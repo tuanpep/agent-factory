@@ -3,6 +3,8 @@ export * as Http from "./http"
 import { Tool } from "@xone/agent/tool"
 import { z } from "zod"
 
+import { Egress } from "./egress"
+
 const MAX_BYTES = 20_000
 const MAX_REDIRECTS = 5
 
@@ -15,7 +17,10 @@ export interface Options {
   fetch?: typeof fetch
 }
 
-/** `http_fetch`: read-only GET requests to http and https URLs, optionally limited to some hosts. */
+/**
+ * `http_fetch`: read-only GET requests to http and https URLs, optionally limited to some hosts. Internal addresses
+ * are refused (see `Egress`).
+ */
 export function tools(options: Options = {}) {
   const maxBytes = options.maxBytes ?? MAX_BYTES
   const send = options.fetch ?? fetch
@@ -57,9 +62,11 @@ export function tools(options: Options = {}) {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new Tool.Error(`Only http and https URLs work, not '${url.protocol}'.`)
     }
-    if (options.allowHosts && !options.allowHosts.some((pattern) => matches(pattern, url.hostname))) {
+    if (options.allowHosts && !options.allowHosts.some((pattern) => Egress.matches(pattern, url.hostname))) {
       throw new Tool.Error(`Host '${url.hostname}' is not allowed. Allowed hosts: ${options.allowHosts.join(", ")}.`)
     }
+    // Checked on the first URL and on every redirect hop, because this runs once per hop.
+    await Egress.check(url, options.allowHosts)
     const response = await send(url, { method: "GET", signal, redirect: "manual" }).catch((error: unknown) => {
       throw new Tool.Error(
         `Request to ${url.hostname} failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -76,13 +83,6 @@ export function tools(options: Options = {}) {
 
 function parse(value: string) {
   return URL.canParse(value) ? new URL(value) : undefined
-}
-
-/** `*.example.com` matches subdomains only; other patterns match the host exactly. Case-insensitive. */
-function matches(pattern: string, hostname: string) {
-  const host = hostname.toLowerCase()
-  const rule = pattern.toLowerCase()
-  return rule.startsWith("*.") ? host.endsWith(rule.slice(1)) : host === rule
 }
 
 function cut(text: string, maxBytes: number) {

@@ -11,6 +11,7 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 - Every model-supplied path goes through `Workspace.resolve`. A new file tool must call it before touching the disk.
 - Tools declare `resources` (file names, hosts) so the permission policy can match them.
 - Errors the model can act on are `Tool.Error`. Outside text (files, web pages) is data: say so in the description.
+- Outbound HTTP goes through `Egress.check` (refuses loopback, private and link-local addresses unless the host is in `allowHosts`). Check every redirect hop.
 - Do not read `process.env`. The caller passes folders, hosts and limits in.
 - Parameters are strict-mode JSON Schema: every property required, optional ones nullable.
 
@@ -22,7 +23,8 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 | `files.ts`     | `Files.tools({ workspaceDir })`: `list_files`, `read_file`, `write_file`.                                                                                                                                                       |
 | `notes.ts`     | `Notes.tools({ workspaceDir })`: `save_note`, `read_notes` (`notes.md` in the workspace).                                                                                                                                       |
 | `time.ts`      | `Time.tools()`: `get_current_time`.                                                                                                                                                                                             |
-| `http.ts`      | `Http.tools({ allowHosts?, maxBytes?, fetch? })`: `http_fetch`, GET only, host allowlist, capped response.                                                                                                                      |
+| `egress.ts`    | `Egress.check(url, allowHosts?)`: refuses internal addresses (DNS-resolved), `Egress.blocked(ip)`, `Egress.matches(pattern, host)`.                                                                                             |
+| `http.ts`      | `Http.tools({ allowHosts?, maxBytes?, fetch? })`: `http_fetch`, GET only, host allowlist, `Egress` guard on every hop, capped response.                                                                                         |
 | `memory.ts`    | `Memory.Store` port (`add`, `search`, `list`, `remove`) with `Memory.memory()` and `Memory.file(path)` (JSON lines). `Memory.tools(store)`: `remember` (resource `memory`), `recall` (read-only). Term matching, no embeddings. |
 | `schema.ts`    | `Schema.none`, the parameters of a tool without arguments.                                                                                                                                                                      |
 

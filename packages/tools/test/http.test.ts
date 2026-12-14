@@ -19,28 +19,29 @@ function serve() {
   })
 }
 
+const allowHosts = ["localhost"]
+
 describe("http_fetch", () => {
   test("fetches text with GET", async () => {
     await using server = serve()
-    const outcome = await call(Http.tools(), "http_fetch", { url: `${server.url}page` })
+    const outcome = await call(Http.tools({ allowHosts }), "http_fetch", { url: `${server.url}page` })
     expect(outcome).toEqual({ output: "hello", isError: false })
   })
 
   test("cuts the response to maxBytes and says so", async () => {
     await using server = serve()
-    const outcome = await call(Http.tools({ maxBytes: 10 }), "http_fetch", { url: `${server.url}big` })
+    const outcome = await call(Http.tools({ allowHosts, maxBytes: 10 }), "http_fetch", { url: `${server.url}big` })
     expect(outcome.output).toBe(`${"a".repeat(10)}\n[Cut: showing 10 of 100 bytes]`)
   })
 
   test("never cuts a multi-byte character in half", async () => {
     await using server = serve()
-    const outcome = await call(Http.tools({ maxBytes: 2 }), "http_fetch", { url: `${server.url}accent` })
+    const outcome = await call(Http.tools({ allowHosts, maxBytes: 2 }), "http_fetch", { url: `${server.url}accent` })
     expect(outcome.output).toBe("a\n[Cut: showing 1 of 3 bytes]")
   })
 
   test("follows redirects, checking every hop against the allowlist", async () => {
     await using server = serve()
-    const allowHosts = [server.hostname ?? "localhost"]
     expect(await call(Http.tools({ allowHosts }), "http_fetch", { url: `${server.url}hop` })).toEqual({
       output: "hello",
       isError: false,
@@ -49,9 +50,35 @@ describe("http_fetch", () => {
     expect(away).toMatchObject({ isError: true, output: expect.stringContaining("forbidden.example") })
   })
 
+  test("refuses loopback and metadata addresses unless the host is allowed", async () => {
+    await using server = serve()
+    const loopback = await call(Http.tools(), "http_fetch", { url: `http://127.0.0.1:${server.port}/page` })
+    expect(loopback).toMatchObject({ isError: true, output: expect.stringContaining("refused") })
+    const metadata = await call(Http.tools(), "http_fetch", { url: "http://169.254.169.254/latest/meta-data" })
+    expect(metadata.isError).toBe(true)
+    const named = await call(Http.tools(), "http_fetch", { url: `${server.url}page` })
+    expect(named.output).toContain("refused")
+    const allowed = Http.tools({ allowHosts: ["127.0.0.1"] })
+    expect((await call(allowed, "http_fetch", { url: `http://127.0.0.1:${server.port}/page` })).output).toBe("hello")
+  })
+
+  test("refuses a redirect from a public host to a private address", async () => {
+    const seen: string[] = []
+    const fake = Object.assign(
+      async (input: URL | string | Request) => (
+        seen.push(String(input)),
+        Response.redirect("http://169.254.169.254/latest/meta-data", 302)
+      ),
+      { preconnect: fetch.preconnect },
+    )
+    const outcome = await call(Http.tools({ fetch: fake }), "http_fetch", { url: "http://8.8.8.8/start" })
+    expect(outcome).toMatchObject({ isError: true, output: expect.stringContaining("refused") })
+    expect(seen).toEqual(["http://8.8.8.8/start"])
+  })
+
   test("a non-2xx response is a tool error with the status", async () => {
     await using server = serve()
-    const outcome = await call(Http.tools(), "http_fetch", { url: `${server.url}missing` })
+    const outcome = await call(Http.tools({ allowHosts }), "http_fetch", { url: `${server.url}missing` })
     expect(outcome.isError).toBe(true)
     expect(outcome.output).toContain("404")
   })
@@ -97,7 +124,7 @@ describe("http_fetch", () => {
     const server = serve()
     const url = `${server.url}page`
     await server.stop(true)
-    const outcome = await call(Http.tools(), "http_fetch", { url })
+    const outcome = await call(Http.tools({ allowHosts }), "http_fetch", { url })
     expect(outcome.isError).toBe(true)
     expect(outcome.output).toContain("failed")
   })
