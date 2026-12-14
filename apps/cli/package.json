@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@xone/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Terminal app: list agents and run one headless, with approvals asked on the terminal",
+  "bin": {
+    "xone": "src/main.ts"
+  },
+  "scripts": {
+    "start": "bun --env-file=../../.env src/main.ts",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "typecheck:tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xone/agent": "workspace:*",
+    "@xone/contracts": "workspace:*",
+    "@xone/expense": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

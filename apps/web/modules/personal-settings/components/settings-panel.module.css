@@ -1,0 +1,45 @@
+.root {
+  min-height: 24rem;
+}
+
+/* Sidebar entries: a neutral fill marks the open section, like the app navigation. */
+.list {
+  min-width: 12rem;
+  padding-inline-end: var(--mantine-spacing-md);
+  border-inline-end: 1px solid var(--mantine-color-default-border);
+
+  &[data-orientation="horizontal"] {
+    padding-inline-end: 0;
+    border-inline-end: 0;
+  }
+}
+
+.tab {
+  justify-content: flex-start;
+
+  &:hover {
+    background-color: var(--antd-nav-hover-bg);
+  }
+
+  &[data-active],
+  &[data-active]:hover {
+    background-color: var(--antd-nav-selected-bg);
+    color: var(--antd-nav-selected-color);
+    font-weight: 600;
+  }
+}
+
+.panel {
+  min-width: 0;
+  padding-inline-start: var(--mantine-spacing-xl);
+
+  &[data-orientation="horizontal"] {
+    padding-inline-start: 0;
+    padding-block-start: var(--mantine-spacing-md);
+  }
+}
+
+.row {
+  padding-block: var(--mantine-spacing-lg);
+  border-block-end: 1px solid var(--antd-color-border-secondary);
+}

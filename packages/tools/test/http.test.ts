@@ -1,0 +1,104 @@
+import { describe, expect, test } from "bun:test"
+
+import { Http } from "../src/http"
+import { call } from "./lib/project"
+
+function serve() {
+  return Bun.serve({
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname
+      if (path === "/missing") return new Response("nope", { status: 404 })
+      if (path === "/big") return new Response("a".repeat(100))
+      if (path === "/accent") return new Response("aé")
+      if (path === "/hop") return Response.redirect(`${new URL(request.url).origin}/page`, 302)
+      if (path === "/away") return Response.redirect("http://forbidden.example/secret", 302)
+      if (request.method !== "GET") return new Response("bad method", { status: 405 })
+      return new Response("hello")
+    },
+  })
+}
+
+describe("http_fetch", () => {
+  test("fetches text with GET", async () => {
+    await using server = serve()
+    const outcome = await call(Http.tools(), "http_fetch", { url: `${server.url}page` })
+    expect(outcome).toEqual({ output: "hello", isError: false })
+  })
+
+  test("cuts the response to maxBytes and says so", async () => {
+    await using server = serve()
+    const outcome = await call(Http.tools({ maxBytes: 10 }), "http_fetch", { url: `${server.url}big` })
+    expect(outcome.output).toBe(`${"a".repeat(10)}\n[Cut: showing 10 of 100 bytes]`)
+  })
+
+  test("never cuts a multi-byte character in half", async () => {
+    await using server = serve()
+    const outcome = await call(Http.tools({ maxBytes: 2 }), "http_fetch", { url: `${server.url}accent` })
+    expect(outcome.output).toBe("a\n[Cut: showing 1 of 3 bytes]")
+  })
+
+  test("follows redirects, checking every hop against the allowlist", async () => {
+    await using server = serve()
+    const allowHosts = [server.hostname ?? "localhost"]
+    expect(await call(Http.tools({ allowHosts }), "http_fetch", { url: `${server.url}hop` })).toEqual({
+      output: "hello",
+      isError: false,
+    })
+    const away = await call(Http.tools({ allowHosts }), "http_fetch", { url: `${server.url}away` })
+    expect(away).toMatchObject({ isError: true, output: expect.stringContaining("forbidden.example") })
+  })
+
+  test("a non-2xx response is a tool error with the status", async () => {
+    await using server = serve()
+    const outcome = await call(Http.tools(), "http_fetch", { url: `${server.url}missing` })
+    expect(outcome.isError).toBe(true)
+    expect(outcome.output).toContain("404")
+  })
+
+  test("refuses other schemes and invalid URLs", async () => {
+    const tools = Http.tools()
+    expect((await call(tools, "http_fetch", { url: "file:///etc/passwd" })).output).toContain("Only http and https")
+    expect((await call(tools, "http_fetch", { url: "ftp://example.com/x" })).isError).toBe(true)
+    expect((await call(tools, "http_fetch", { url: "not a url" })).output).toContain("not a valid URL")
+  })
+
+  test("the host allowlist allows exact hosts and wildcard subdomains", async () => {
+    await using server = serve()
+    const allowed = Http.tools({ allowHosts: ["localhost"] })
+    expect((await call(allowed, "http_fetch", { url: `http://localhost:${server.port}/p` })).output).toBe("hello")
+
+    const other = await call(Http.tools({ allowHosts: ["example.com"] }), "http_fetch", { url: `${server.url}p` })
+    expect(other.isError).toBe(true)
+    expect(other.output).toContain("is not allowed")
+
+    const seen: string[] = []
+    const fake = Object.assign(
+      async (input: URL | string | Request) => (seen.push(String(input)), new Response("ok")),
+      {
+        preconnect: fetch.preconnect,
+      },
+    )
+    const wild = Http.tools({ allowHosts: ["*.example.com"], fetch: fake })
+    expect((await call(wild, "http_fetch", { url: "https://api.example.com/x" })).output).toBe("ok")
+    expect((await call(wild, "http_fetch", { url: "https://example.com/x" })).isError).toBe(true)
+    expect((await call(wild, "http_fetch", { url: "https://evilexample.com/x" })).isError).toBe(true)
+    expect(seen).toEqual(["https://api.example.com/x"])
+  })
+
+  test("declares host resources, readOnly and a timeout", () => {
+    const [tool] = Http.tools()
+    expect(tool!.readOnly).toBe(true)
+    expect(tool!.timeoutMs).toBe(15_000)
+    expect(tool!.resources?.({ url: "https://api.example.com/x?y=1" })).toEqual(["api.example.com"])
+  })
+
+  test("a connection failure becomes a tool error", async () => {
+    const server = serve()
+    const url = `${server.url}page`
+    await server.stop(true)
+    const outcome = await call(Http.tools(), "http_fetch", { url })
+    expect(outcome.isError).toBe(true)
+    expect(outcome.output).toContain("failed")
+  })
+})

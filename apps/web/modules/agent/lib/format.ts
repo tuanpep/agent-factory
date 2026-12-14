@@ -1,0 +1,23 @@
+/** Indents JSON for reading; anything else is returned as it came. */
+export function prettyJson(text: string): string {
+  const value = parseJson(text);
+  return value === undefined ? text : JSON.stringify(value, null, 2);
+}
+
+/** A one-line hint of a tool call's arguments, such as the file it reads. */
+export function summarizeArguments(text: string): string {
+  const value = parseJson(text);
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return text;
+  return Object.values(value)
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
+    .join(" · ");
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

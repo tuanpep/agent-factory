@@ -1,0 +1,14 @@
+.skip-link {
+  position: absolute;
+  inset-block-start: var(--mantine-spacing-xs);
+  inset-inline-start: var(--mantine-spacing-md);
+  z-index: 1;
+  padding: 4px 8px;
+  border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-body);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}

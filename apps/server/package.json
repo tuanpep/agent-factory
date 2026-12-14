@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@xone/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bun HTTP server: runs live here, the browser follows them over server-sent events",
+  "scripts": {
+    "dev": "bun --env-file=../../.env --watch src/main.ts",
+    "start": "bun --env-file=../../.env src/main.ts",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "typecheck:tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xone/agent": "workspace:*",
+    "@xone/contracts": "workspace:*",
+    "@xone/expense": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

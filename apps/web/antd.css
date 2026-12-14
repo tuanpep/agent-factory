@@ -1,0 +1,284 @@
+body {
+  font-size: var(--mantine-font-size-sm);
+  line-height: var(--mantine-line-height-sm);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizelegibility;
+}
+
+.mantine-Button-root {
+  font-weight: var(--antd-button-font-weight);
+  transition:
+    background-color var(--antd-motion-duration-mid) var(--antd-motion-ease),
+    border-color var(--antd-motion-duration-mid) var(--antd-motion-ease),
+    color var(--antd-motion-duration-mid) var(--antd-motion-ease);
+
+  &[data-variant="default"]:not([data-loading], [data-disabled], :disabled) {
+    &:hover {
+      border-color: var(--antd-button-hover-border);
+      color: var(--antd-button-hover-color);
+    }
+
+    &:active {
+      border-color: var(--antd-button-active-border);
+      color: var(--antd-button-active-color);
+      background-color: var(--antd-button-active-bg-default);
+    }
+  }
+
+  &[data-variant="filled"]:not([data-loading], [data-disabled], :disabled) {
+    &:active {
+      background-color: var(--antd-button-active-bg, var(--button-hover));
+    }
+  }
+
+  &:is(:disabled, [data-disabled]):not([data-loading]) {
+    border-color: var(--mantine-color-disabled-border);
+  }
+}
+
+:is(.mantine-Modal-close, .mantine-Drawer-close) {
+  --cb-icon-size: var(--mantine-font-size-md);
+
+  color: var(--antd-icon-color);
+}
+
+.mantine-Modal-close {
+  --cb-size-md: var(--antd-control-height);
+}
+
+.mantine-Drawer-close {
+  --cb-size-md: calc(var(--mantine-font-size-md) + var(--mantine-spacing-xs));
+}
+
+@media (hover: hover) {
+  .mantine-Burger-root:hover:not(:disabled, [data-disabled]) {
+    background-color: var(--antd-control-item-bg-hover);
+  }
+
+  :is(
+      .mantine-Modal-close,
+      .mantine-Drawer-close
+    )[data-variant="subtle"]:hover:not(:disabled, [data-disabled]) {
+    color: var(--mantine-color-text);
+    background-color: var(--antd-icon-hover-bg);
+  }
+}
+
+.mantine-Button-root:not([data-block]) {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 100%;
+}
+
+.mantine-Input-input[data-variant="default"]:not(
+    [data-error],
+    [data-success],
+    [data-disabled],
+    :disabled
+  ):focus-within {
+  box-shadow: var(--antd-input-focus-shadow);
+}
+
+.mantine-InputWrapper-label {
+  display: inline-block;
+  padding-bottom: var(--mantine-spacing-xs);
+  font-weight: 400;
+}
+
+:is(.mantine-Checkbox-label, .mantine-Radio-label) {
+  font-size: var(--mantine-font-size-sm);
+}
+
+:is(.mantine-Checkbox-input, .mantine-Radio-radio):not(
+  :checked,
+  :disabled,
+  [data-error],
+  [data-indeterminate]
+) {
+  border-color: var(--antd-stroke-accessible);
+
+  &:hover {
+    border-color: var(--mantine-color-text);
+  }
+}
+
+.mantine-Badge-root {
+  --badge-height-sm: 20px;
+  --badge-fz-sm: var(--mantine-font-size-xs);
+  --badge-padding-x-sm: 6px;
+
+  font-weight: 600;
+  text-transform: none;
+}
+
+.mantine-Pagination-control:not(:disabled, [data-disabled]) {
+  border-color: transparent;
+  background-color: var(--mantine-color-default);
+
+  &[data-active] {
+    border-color: var(--antd-color-link);
+    background-color: var(--mantine-color-default);
+    color: var(--antd-color-link);
+    font-weight: 600;
+  }
+
+  &[data-active]:hover {
+    background-color: var(--antd-button-hover-bg);
+  }
+
+  &:hover:not([data-active]) {
+    background-color: var(--antd-color-bg-text-hover);
+  }
+}
+
+.mantine-Breadcrumbs-breadcrumb {
+  color: var(--mantine-color-dimmed);
+}
+
+.mantine-Breadcrumbs-breadcrumb:last-child {
+  color: var(--mantine-color-text);
+}
+
+@media (hover: hover) {
+  .mantine-Input-input[data-variant="default"]:hover:not(
+      :disabled,
+      :focus-within,
+      [data-disabled],
+      [data-error],
+      [data-success]
+    ) {
+    --input-bd: var(--antd-input-hover-border);
+  }
+}
+
+/* Keep the 4px track but give pointer users a 24px target. */
+:is(.mantine-Slider-root, .mantine-RangeSlider-root):not(
+  [data-orientation="vertical"]
+),
+:is(.mantine-Slider-trackContainer, .mantine-RangeSlider-trackContainer):not(
+  [data-orientation="vertical"]
+) {
+  height: var(--antd-control-height-sm);
+}
+
+.mantine-Tree-label {
+  min-height: var(--antd-control-height-sm);
+  border-radius: var(--mantine-radius-sm);
+
+  &:hover:not([data-selected]) {
+    background-color: var(--antd-control-item-bg-hover);
+  }
+
+  &[data-selected] {
+    background-color: var(--antd-option-selected-bg);
+  }
+}
+
+:is(
+  .mantine-Combobox-option,
+  .mantine-Autocomplete-option,
+  .mantine-Cascader-option,
+  .mantine-Select-option,
+  .mantine-MultiSelect-option,
+  .mantine-TagsInput-option,
+  .mantine-TreeSelect-option
+) {
+  min-height: var(--antd-option-height);
+  padding: var(--antd-option-padding);
+  line-height: var(--mantine-line-height-sm);
+
+  &[data-combobox-selected]:not([data-combobox-disabled]) {
+    background-color: var(--antd-option-selected-bg);
+    color: var(--antd-option-selected-color);
+    font-weight: var(--antd-option-selected-weight);
+  }
+
+  &[data-combobox-active]:not(
+      [data-combobox-selected],
+      [data-combobox-disabled]
+    ) {
+    background-color: var(--antd-option-active-bg);
+    color: var(--mantine-color-text);
+    font-weight: 400;
+  }
+
+  &[data-combobox-active][data-combobox-selected]:not(
+      [data-combobox-disabled]
+    ) {
+    background-color: var(--antd-option-selected-hover-bg);
+  }
+}
+
+.mantine-Tabs-root[data-variant="default"] {
+  --tab-border-color: var(--antd-color-border-secondary);
+  --tab-hover-color: transparent;
+  --tabs-list-gap: var(--antd-tab-gap);
+}
+
+.mantine-Tabs-tab[data-variant="default"] {
+  padding: var(--antd-tab-padding);
+  color: var(--antd-tab-color);
+  line-height: var(--mantine-line-height-sm);
+}
+
+.mantine-Tabs-tab[data-variant="default"][data-active] {
+  border-color: transparent;
+  box-shadow: inset 0 calc(-1 * var(--antd-tab-ink-height)) 0 0
+    var(--antd-tab-ink);
+  color: var(--antd-tab-selected-color);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .mantine-Tabs-tab[data-variant="default"]:hover:not(
+      [data-active],
+      [data-disabled]
+    ) {
+    border-color: transparent;
+    box-shadow: inset 0 calc(-1 * var(--antd-tab-ink-height)) 0 0
+      var(--antd-tab-ink-hover);
+    color: var(--antd-tab-hover-color);
+  }
+}
+
+/* Selected nav item: neutral fill plus a brand bar on the leading edge. */
+.mantine-NavLink-root {
+  position: relative;
+
+  &[data-active]::before {
+    position: absolute;
+    inset-block: 8px;
+    inset-inline-start: 0;
+    width: var(--antd-nav-indicator-width);
+    border-radius: var(--antd-nav-indicator-width);
+    background-color: var(--antd-nav-indicator);
+    content: "";
+  }
+}
+
+@media (hover: hover) {
+  .mantine-NavLink-root:hover:not([data-active], [data-disabled]) {
+    background-color: var(--antd-nav-hover-bg);
+  }
+
+  /* Cards that are links lift slightly on hover. */
+  a.mantine-Card-root:hover {
+    border-color: var(--antd-card-hover-border);
+    box-shadow: var(--antd-card-hover-shadow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mantine-Button-root {
+    transition: none;
+  }
+}
+
+/* Personal setting: reduce motion regardless of the system setting. */
+:root[data-motion="reduce"] :is(*, ::before, ::after) {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}

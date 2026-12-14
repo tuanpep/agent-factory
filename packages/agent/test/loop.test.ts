@@ -1,0 +1,248 @@
+import { describe, expect, test } from "bun:test"
+import { z } from "zod"
+
+import type { Event } from "@xone/contracts/event"
+
+import { Agent } from "../src/agent"
+import { Engine } from "../src/engine"
+import { Model } from "../src/model"
+import { ScriptedModel } from "../src/model/scripted"
+import { Store } from "../src/store"
+import { Tool } from "../src/tool"
+
+const empty = { type: "object", properties: {}, required: [], additionalProperties: false }
+
+function tool(name: string, run: (signal?: AbortSignal) => Promise<string>, extra: Partial<Tool.Info> = {}) {
+  return Tool.define({
+    name,
+    description: name,
+    parameters: empty,
+    input: z.object({}),
+    execute: (_input, context) => run(context.signal),
+    ...extra,
+  })
+}
+
+function setup(
+  script: ScriptedModel.Reply[],
+  tools: Tool.Info[],
+  options: Partial<Engine.Options> & { maxSteps?: number } = {},
+  wrap: (model: Model.Info) => Model.Info = (model) => model,
+) {
+  const scripted = ScriptedModel.create(script)
+  const engine = Engine.create({
+    model: wrap(scripted.model),
+    tools: Tool.registry(tools),
+    store: Store.memory(),
+    ruleset: { "*": "allow" },
+    permissionTimeoutMs: 60_000,
+    agents: Agent.registry([
+      Agent.define({ name: "test", description: "test", prompt: "test", tools: "*", maxSteps: options.maxSteps ?? 20 }),
+    ]),
+    ...options,
+  })
+  const events: Event.Info[] = []
+  engine.subscribeAll((event) => {
+    if ("seq" in event) events.push(event)
+  })
+  return { engine, scripted, events }
+}
+
+const call = (name: string) => ({ name, arguments: {} })
+
+describe("Tool.truncate", () => {
+  test("keeps head and tail with a note in the middle", () => {
+    expect(Tool.truncate("short", 10)).toBe("short")
+    const out = Tool.truncate("a".repeat(50) + "b".repeat(50), 20)
+    expect(out).toBe(`${"a".repeat(10)}\n… [80 characters omitted] …\n${"b".repeat(10)}`)
+  })
+})
+
+describe("Tool.definitions", () => {
+  test("strict unless the tool says otherwise", () => {
+    const registry = Tool.registry([tool("a", async () => ""), tool("b", async () => "", { strict: false })])
+    expect(registry.definitions().map((definition) => definition.strict)).toEqual([true, false])
+  })
+})
+
+describe("Loop", () => {
+  test("caps tool output in the event and in the history", async () => {
+    const ctx = setup([{ calls: [call("big")] }, { text: "ok" }], [tool("big", async () => "x".repeat(1000))], {
+      toolOutputMaxChars: 100,
+    })
+    await ctx.engine.run({ task: "t" })
+    const finished = ctx.events.find((event) => event.type === "tool.finished")
+    expect(finished).toMatchObject({ output: expect.stringContaining("900 characters omitted") })
+    expect(ctx.scripted.requests[1]!.messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: (finished as Extract<Event.Info, { type: "tool.finished" }>).output,
+    })
+  })
+
+  test("nudges at the repeat limit and stops at twice the limit as looped", async () => {
+    const same = { calls: [{ name: "ping", arguments: { b: 1, a: { d: 1, c: 2 } } }] }
+    const swapped = { calls: [{ name: "ping", arguments: { a: { c: 2, d: 1 }, b: 1 } }] }
+    const ctx = setup([same, swapped, same, swapped, same, swapped], [tool("ping", async () => "pong")], {
+      repeatLimit: 2,
+      maxSteps: 10,
+    })
+    const result = await ctx.engine.run({ task: "t" })
+    expect(result.status).toBe("looped")
+    expect(result.steps).toBe(4)
+    expect(ctx.events.filter((event) => event.type === "loop.detected")).toMatchObject([
+      { repeats: 2, action: "nudged" },
+      { repeats: 4, action: "stopped" },
+    ])
+    expect(ctx.scripted.requests[2]!.messages.at(-1)).toMatchObject({ role: "user" })
+    expect(ctx.engine.store.get(result.runID)?.status).toBe("looped")
+  })
+
+  test("changing the calls resets the count", async () => {
+    const ctx = setup(
+      [{ calls: [call("a")] }, { calls: [call("b")] }, { calls: [call("a")] }, { text: "done" }],
+      [tool("a", async () => "a"), tool("b", async () => "b")],
+      { repeatLimit: 2 },
+    )
+    expect((await ctx.engine.run({ task: "t" })).status).toBe("completed")
+    expect(ctx.events.some((event) => event.type === "loop.detected")).toBe(false)
+  })
+
+  test("read-only calls overlap, results stay in call order", async () => {
+    let running = 0
+    let peak = 0
+    const reader = (name: string, ms: number) =>
+      tool(
+        name,
+        async () => {
+          peak = Math.max(peak, ++running)
+          await Bun.sleep(ms)
+          running--
+          return name
+        },
+        { readOnly: true },
+      )
+    const ctx = setup(
+      [{ calls: [call("slow"), call("fast")] }, { text: "ok" }],
+      [reader("slow", 60), reader("fast", 5)],
+    )
+    await ctx.engine.run({ task: "t" })
+    expect(peak).toBe(2)
+    const tail = ctx.scripted.requests[1]!.messages.slice(-2)
+    expect(tail.map((message) => message.content)).toEqual(["slow", "fast"])
+    expect(ctx.events.filter((event) => event.type === "tool.finished").map((event) => event.callID)).toEqual(
+      tail.map((message) => (message as Model.ToolMessage).callID),
+    )
+  })
+
+  test("calls that are not read-only run one after another", async () => {
+    let running = 0
+    let peak = 0
+    const writer = (name: string) =>
+      tool(name, async () => {
+        peak = Math.max(peak, ++running)
+        await Bun.sleep(10)
+        running--
+        return name
+      })
+    const ctx = setup([{ calls: [call("w1"), call("w2")] }, { text: "ok" }], [writer("w1"), writer("w2")])
+    await ctx.engine.run({ task: "t" })
+    expect(peak).toBe(1)
+  })
+
+  test("a tool that is not read-only starts only after the read-only calls before it finish", async () => {
+    const order: string[] = []
+    const reader = tool(
+      "read",
+      async () => {
+        order.push("read start")
+        await Bun.sleep(30)
+        order.push("read end")
+        return "r"
+      },
+      { readOnly: true },
+    )
+    const writer = tool("write", async () => {
+      order.push("write start")
+      return "w"
+    })
+    const ctx = setup([{ calls: [call("read"), call("write")] }, { text: "ok" }], [reader, writer])
+    await ctx.engine.run({ task: "t" })
+    expect(order).toEqual(["read start", "read end", "write start"])
+  })
+
+  test("a tool that outlives its timeout fails with a timeout message", async () => {
+    const hang = tool(
+      "hang",
+      (signal) => new Promise<string>((resolve) => signal?.addEventListener("abort", () => resolve("late"))),
+      {
+        timeoutMs: 20,
+      },
+    )
+    const ctx = setup([{ calls: [call("hang")] }, { text: "ok" }], [hang])
+    const result = await ctx.engine.run({ task: "t" })
+    expect(result).toMatchObject({ status: "completed", toolErrors: 1 })
+    expect(ctx.events.find((event) => event.type === "tool.finished")).toMatchObject({
+      isError: true,
+      output: expect.stringContaining("timed out after 20 ms"),
+    })
+  })
+
+  test("a timeout fires even when the tool ignores its signal", async () => {
+    const stuck = tool("stuck", () => new Promise<string>(() => {}), { timeoutMs: 20 })
+    const ctx = setup([{ calls: [call("stuck")] }, { text: "ok" }], [stuck])
+    expect((await ctx.engine.run({ task: "t" })).toolErrors).toBe(1)
+  })
+
+  test("cancelling mid-batch still answers every call", async () => {
+    const ctx = setup(
+      [{ calls: [call("hang"), call("after")] }],
+      [
+        tool(
+          "hang",
+          (signal) =>
+            new Promise<string>((resolve) =>
+              signal?.aborted ? resolve("stopped") : signal?.addEventListener("abort", () => resolve("stopped")),
+            ),
+        ),
+        tool("after", async () => "ran"),
+      ],
+    )
+    const info = ctx.engine.start({ task: "t" })
+    ctx.engine.subscribe(
+      info.id,
+      0,
+      (event) =>
+        event.type === "tool.called" && event.tool === "hang" && queueMicrotask(() => ctx.engine.cancel(info.id)),
+    )
+    await new Promise<void>((resolve) => ctx.engine.subscribeAll((event) => event.type === "run.finished" && resolve()))
+    const messages = ctx.engine.store.messages(info.id)!
+    expect(messages.filter((message) => message.role === "tool")).toHaveLength(2)
+    expect(messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Cancelled") })
+    expect(ctx.engine.store.get(info.id)?.status).toBe("aborted")
+  })
+
+  test("publishes model.retried with the current step", async () => {
+    const retrying = (model: Model.Info): Model.Info => ({
+      id: model.id,
+      generate: (request) => {
+        request.onRetry?.({ attempt: 1, delayMs: 250, reason: "rate_limit", message: "slow down" })
+        return model.generate(request)
+      },
+    })
+    const ctx = setup([{ text: "hi" }], [], {}, retrying)
+    await ctx.engine.run({ task: "t" })
+    expect(ctx.events.find((event) => event.type === "model.retried")).toMatchObject({
+      step: 1,
+      attempt: 1,
+      delayMs: 250,
+      reason: "rate_limit",
+      message: "slow down",
+    })
+  })
+
+  test("a compaction option below the trigger leaves the run untouched", async () => {
+    const ctx = setup([{ text: "hi" }], [], { compaction: { triggerTokens: 1_000_000, keepRecent: 4 } })
+    expect((await ctx.engine.run({ task: "t" })).status).toBe("completed")
+    expect(ctx.events.some((event) => event.type === "context.compacted")).toBe(false)
+  })
+})

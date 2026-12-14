@@ -1,0 +1,6 @@
+[install]
+exact = true
+
+[test]
+# Tests run per package (`bun test` inside packages/<name>, or `bun run test` from the root via turbo).
+root = "./do-not-run-tests-from-root"

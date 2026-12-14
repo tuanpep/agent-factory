@@ -1,0 +1,47 @@
+/* Agent and user text. About 75 characters a line keeps long answers easy to follow. */
+.text {
+  max-width: 75ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer {
+  position: sticky;
+  inset-block-end: var(--mantine-spacing-md);
+  z-index: 1;
+  box-shadow: var(--mantine-shadow-md);
+}
+
+.starter {
+  display: block;
+  height: 100%;
+  padding: var(--mantine-spacing-sm);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  text-align: start;
+  transition: border-color var(--antd-motion-duration-mid)
+    var(--antd-motion-ease);
+
+  &:hover {
+    border-color: var(--mantine-primary-color-filled);
+  }
+}
+
+.tool-header {
+  display: block;
+  width: 100%;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-md);
+
+  &:hover {
+    background-color: var(--antd-control-item-bg-hover);
+  }
+}
+
+.answer {
+  background-color: var(--antd-color-bg-layout);
+}
+
+.waiting {
+  box-shadow: 0 0 0 1px var(--mantine-color-orange-filled);
+}

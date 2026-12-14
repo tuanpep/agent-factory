@@ -1,0 +1,29 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "ui": "tui",
+  "globalDependencies": ["bunfig.toml", "package.json", "tsconfig.json"],
+  "globalPassThroughEnv": ["OPENAI_API_KEY", "OPENAI_BASE_URL", "MODEL", "XONE_PORT", "XONE_SERVER_URL", "XONE_CONFIG"],
+  "tasks": {
+    // `transit` folds every workspace dependency into the hash, so a change in a dependency re-checks its
+    // dependents. Packages export their sources, so nothing waits for a build. No package defines a transit script.
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
+    "typecheck": {
+      "dependsOn": ["transit"]
+    },
+    "test": {
+      "dependsOn": ["transit"],
+      "outputs": []
+    },
+    "lint": {},
+    "build": {
+      "dependsOn": ["transit"],
+      "outputs": [".next/**", "!.next/cache/**", "dist/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    }
+  }
+}

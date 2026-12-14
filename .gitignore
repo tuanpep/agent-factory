@@ -1,0 +1,46 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.*
+
+# Build output
+dist
+dist-ssr
+.next
+out
+build
+*.tsbuildinfo
+next-env.d.ts
+
+# Turborepo
+.turbo
+
+# Tests
+coverage
+test-results
+playwright-report
+blob-report
+
+# Agent runtime output: run logs, generated reports, scratch copies for evals
+.xone
+workspace/report.md
+workspace/totals.md
+workspace/notes.md
+
+# Logs
+logs
+*.log
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea
+.DS_Store
+*.sw?
+
+# Secrets: never commit your API key
+.env
+.env.*
+!.env.example
+*.pem

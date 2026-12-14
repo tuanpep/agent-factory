@@ -1,0 +1,51 @@
+export * as Run from "./run"
+
+import { z } from "zod"
+
+import { TokenUsage } from "./token-usage"
+
+/**
+ * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
+ * repeated the same tool calls until the loop guard stopped it.
+ */
+export const Status = z.enum([
+  "completed",
+  "max_steps",
+  "looped",
+  "budget_exceeded",
+  "aborted",
+  "failed",
+  "interrupted",
+])
+export type Status = z.infer<typeof Status>
+
+export const CreateInput = z.object({
+  task: z.string().trim().min(1, "Describe a task"),
+  /** Which agent runs the task. The server's default agent when left out. */
+  agent: z.string().min(1).optional(),
+  /** Continue this session: the run starts from the session's history and uses the session's agent. */
+  sessionID: z.string().min(1).optional(),
+})
+export type CreateInput = z.infer<typeof CreateInput>
+
+/** A run as stored: what was asked, and its outcome once it has one. */
+export const Info = z.object({
+  id: z.string(),
+  task: z.string(),
+  agent: z.string(),
+  model: z.string(),
+  /** Set when another run delegated this one (a subagent run). */
+  parentRunID: z.string().nullable(),
+  sessionID: z.string().nullable(),
+  status: z.union([z.literal("running"), Status]),
+  createdAt: z.string(),
+  finishedAt: z.string().nullable(),
+  answer: z.string().nullable(),
+  /** The validated `finish` arguments, for agents with a typed output. */
+  output: z.unknown().optional(),
+  steps: z.number().int(),
+  toolCalls: z.number().int(),
+  toolErrors: z.number().int(),
+  usage: TokenUsage.Info,
+})
+export type Info = z.infer<typeof Info>

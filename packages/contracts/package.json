@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@xone/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Everything the browser and the server agree on: Zod schemas, the route table and a typed client. Browser-safe.",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "generate": "bun run script/generate.ts",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "typecheck:tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}
