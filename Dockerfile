@@ -34,7 +34,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 FROM oven/bun:${BUN_VERSION}-slim AS server
 WORKDIR /app
 ENV NODE_ENV=production \
-  XONE_PORT=3001
+  XONE_PORT=3001 \
+  XONE_HOST=0.0.0.0
 COPY --from=server-deps /app ./
 COPY . .
 # Source stays root-owned and read-only. The agent writes only to the run database (.xone) and the workspace.
