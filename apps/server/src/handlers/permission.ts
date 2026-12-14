@@ -1,12 +1,12 @@
 import { Api } from "@xone/contracts/api"
-import type { Host } from "@xone/agent/host"
+import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
 
 import { Http } from "../http"
 
-export function permissionHandlers(assistant: Host.Info) {
-  const permission = assistant.engine.permission
-  const store = assistant.engine.store
+export function permissionHandlers(app: Builder.Info) {
+  const permission = app.engine.permission
+  const store = app.engine.store
   return new Hono()
     .get(Api.routes.permission.list.path, () => Http.json(permission.list()))
     .get(Api.routes.permission.rules.path, () => Http.json(store.savedRules()))

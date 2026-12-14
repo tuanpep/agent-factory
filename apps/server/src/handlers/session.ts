@@ -1,12 +1,12 @@
 import { Engine } from "@xone/agent/engine"
 import { Api } from "@xone/contracts/api"
-import type { Host } from "@xone/agent/host"
+import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
 
 import { Http } from "../http"
 
-export function sessionHandlers(assistant: Host.Info) {
-  const engine = assistant.engine
+export function sessionHandlers(app: Builder.Info) {
+  const engine = app.engine
   return new Hono()
     .get(Api.routes.session.list.path, () => Http.json(engine.listSessions()))
     .post(Api.routes.session.create.path, async (c) => {

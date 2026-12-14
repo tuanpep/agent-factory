@@ -8,6 +8,8 @@ export type Mode = z.infer<typeof Mode>
 
 /** What clients may know about an agent. Prompts and rules stay on the server. */
 export const Summary = z.object({
+  /** What runs, sessions and saved approvals refer to. Agents defined in files use their name. */
+  id: z.string(),
   name: z.string(),
   description: z.string(),
   mode: Mode,

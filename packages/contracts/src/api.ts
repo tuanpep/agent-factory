@@ -3,10 +3,12 @@ export * as Api from "./api"
 import { z } from "zod"
 
 import { Agent } from "./agent"
-import { Chat } from "./chat"
+import { AgentSpec } from "./agent-spec"
+import { Catalog } from "./catalog"
 import { Event } from "./event"
 import { Health } from "./health"
 import { Permission } from "./permission"
+import { Registry } from "./registry"
 import { Run } from "./run"
 import { Session } from "./session"
 
@@ -21,10 +23,46 @@ export const routes = {
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
+    create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
+    get: { method: "GET", path: "/api/agents/:agentID", response: AgentSpec.Detail },
+    update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
+    remove: { method: "DELETE", path: "/api/agents/:agentID" },
   },
-  chat: {
-    send: { method: "POST", path: "/api/chat", body: Chat.Input, response: Chat.Reply },
-    reset: { method: "DELETE", path: "/api/chat" },
+  catalog: {
+    packs: { method: "GET", path: "/api/catalog/packs", response: z.array(Catalog.Pack) },
+  },
+  registry: {
+    list: {
+      method: "GET",
+      path: "/api/registry",
+      query: Registry.ListQuery,
+      response: z.array(Registry.Summary),
+    },
+    create: { method: "POST", path: "/api/registry", body: Registry.Input, response: Registry.Item },
+    get: { method: "GET", path: "/api/registry/:itemID", response: Registry.Item },
+    /** Refused when `kind` or an MCP server's `prefix` changes. */
+    update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.Input, response: Registry.Item },
+    /** Refused while an agent uses the item or it is the ceiling. */
+    remove: { method: "DELETE", path: "/api/registry/:itemID" },
+    usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },
+    /** MCP servers only: connect with the stored settings and list the tools, without changing anything. */
+    test: { method: "POST", path: "/api/registry/:itemID/test", response: Registry.McpTest },
+    categories: { method: "GET", path: "/api/categories", response: z.array(Registry.CategoryCount) },
+    /**
+     * Skills only. The body is the file itself (not JSON), sent with its own Content-Type, at most
+     * `Registry.MAX_FILE_BYTES`. Its name goes URI-encoded in the `FILE_NAME_HEADER` header, which also keeps other
+     * sites from posting files (a custom header needs a preflight). Its text is extracted before anything is stored.
+     */
+    upload: { method: "POST", path: "/api/registry/:itemID/files", response: Registry.SkillFile },
+    /** Answers with the original bytes. */
+    download: { method: "GET", path: "/api/registry/:itemID/files/:fileID" },
+    fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
+    removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
+  },
+  settings: {
+    ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.Ceiling },
+    /** Recompiles every agent; runs already going keep their rules. */
+    setCeiling: { method: "PUT", path: "/api/settings/ceiling", body: Registry.Ceiling, response: Registry.Ceiling },
   },
   run: {
     list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
@@ -50,6 +88,9 @@ export const routes = {
     forget: { method: "DELETE", path: "/api/permissions/rules/:ruleID" },
   },
 } as const
+
+/** Carries an uploaded file's name, URI-encoded. */
+export const FILE_NAME_HEADER = "X-File-Name"
 
 /** The SSE event name every stream route uses. */
 export const STREAM_EVENT = "event"

@@ -32,7 +32,7 @@ export function evaluateAll(ruleset: Permission.Ruleset, tool: string, resources
 export function evaluateSaved(
   ruleset: Permission.Ruleset,
   saved: Permission.SavedRule[],
-  agent: string | null,
+  agentID: string | null,
   tool: string,
   resources: string[],
 ): Permission.Action {
@@ -41,7 +41,7 @@ export function evaluateSaved(
       (rule) =>
         rule.action === "allow" &&
         rule.tool === tool &&
-        (rule.agent === null || rule.agent === agent) &&
+        (rule.agentID === null || rule.agentID === agentID) &&
         (rule.pattern === "*" || rule.pattern === resource),
     )
   const decide = (resource?: string) => {

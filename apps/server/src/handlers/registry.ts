@@ -1,0 +1,105 @@
+import type { Builder } from "@xone/builder/builder"
+import { Api } from "@xone/contracts/api"
+import type { AgentSpec } from "@xone/contracts/agent-spec"
+import { Hono } from "hono"
+
+import { Http } from "../http"
+
+export function registryHandlers(app: Builder.Info) {
+  const registry = app.registry
+  return new Hono()
+    .get(Api.routes.registry.list.path, (c) => {
+      const query = Api.routes.registry.list.query.safeParse(c.req.query())
+      if (!query.success) return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+      return Http.json(registry.list(query.data))
+    })
+    .post(Api.routes.registry.create.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.create.body)
+      if ("response" in input) return input.response
+      const saved = await registry.create(input.data)
+      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.item, 201)
+    })
+    .get(Api.routes.registry.get.path, (c) => {
+      const item = registry.get(c.req.param("itemID"))
+      return item ? Http.json(item) : missing()
+    })
+    .put(Api.routes.registry.update.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.update.body)
+      if ("response" in input) return input.response
+      const saved = await registry.update(c.req.param("itemID"), input.data)
+      if (!saved) return missing()
+      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.item)
+    })
+    .delete(Api.routes.registry.remove.path, async (c) => {
+      const removed = await registry.remove(c.req.param("itemID"))
+      if (removed === false) return missing()
+      return removed === true ? Http.empty() : invalid(removed.errors)
+    })
+    .get(Api.routes.registry.usage.path, (c) => {
+      const usage = registry.usage(c.req.param("itemID"))
+      return usage ? Http.json(usage) : missing()
+    })
+    .post(Api.routes.registry.test.path, async (c) => {
+      const result = await registry.test(c.req.param("itemID"))
+      if (!result) return Http.error("not_found", "No MCP server with that ID")
+      return "error" in result ? Http.error("upstream", result.error) : Http.json(result)
+    })
+    .get(Api.routes.registry.categories.path, () => Http.json(registry.categories()))
+    .post(Api.routes.registry.upload.path, async (c) => {
+      // Required: a page on another site cannot send a custom header without a preflight, which this server refuses.
+      const header = c.req.header(Api.FILE_NAME_HEADER)
+      const decoded = header === undefined ? undefined : safeDecode(header)
+      const name = decoded?.split(/[\\/]/).at(-1)?.trim()
+      if (!name) return Http.error("bad_request", `Give the file name, URI-encoded, in the ${Api.FILE_NAME_HEADER} header`)
+      const contentType = c.req.header("content-type") ?? "application/octet-stream"
+      if (contentType.startsWith("multipart/form-data"))
+        return Http.error("bad_request", "Send the file itself as the body, not a form")
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
+      const saved = await registry.upload(c.req.param("itemID"), { name, contentType, bytes })
+      if (!saved) return Http.error("not_found", "No skill with that ID")
+      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.file, 201)
+    })
+    .get(Api.routes.registry.download.path, async (c) => {
+      const found = await registry.download(c.req.param("itemID"), c.req.param("fileID"))
+      if (!found) return Http.error("not_found", "No file with that ID")
+      return new Response(found.blob, {
+        headers: {
+          "Content-Type": found.file.contentType,
+          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(found.file.name)}`,
+        },
+      })
+    })
+    .get(Api.routes.registry.fileText.path, async (c) => {
+      const text = await registry.fileText(c.req.param("itemID"), c.req.param("fileID"))
+      return text === undefined ? Http.error("not_found", "No file with that ID") : Http.json({ text })
+    })
+    .delete(Api.routes.registry.removeFile.path, async (c) =>
+      (await registry.removeFile(c.req.param("itemID"), c.req.param("fileID")))
+        ? Http.empty()
+        : Http.error("not_found", "No file with that ID"),
+    )
+    .get(Api.routes.settings.ceiling.path, () => Http.json(app.ceiling.get()))
+    .put(Api.routes.settings.setCeiling.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.settings.setCeiling.body)
+      if ("response" in input) return input.response
+      const saved = await app.ceiling.set(input.data)
+      return "errors" in saved ? invalid(saved.errors) : Http.json(saved)
+    })
+}
+
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return undefined
+  }
+}
+
+function missing() {
+  return Http.error("not_found", "No registry item with that ID")
+}
+
+function invalid(errors: AgentSpec.FieldError[]) {
+  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+}

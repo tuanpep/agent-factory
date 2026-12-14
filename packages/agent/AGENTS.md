@@ -1,17 +1,14 @@
 # @xone/agent
 
-A generic agent engine: agent definitions, the loop, and the ports it needs (model, tools, permission, store, hooks)
-with adapters. It knows nothing about expenses, files or currencies. A new agent is an `Agent.define(...)`, not new
-wiring. Product code lives in `@xone/assistant`; shared tools in `@xone/tools`; the eval runner in `@xone/evals`.
+A generic agent engine: agent definitions, the loop, and the ports it needs (model, tools, permission, store) with
+adapters. It knows nothing about expenses, files or currencies. Stored agents live in `@xone/builder`, which compiles
+them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 
 ## Rules
 
-- Imports `@xone/contracts` only. Never import `@xone/assistant` or anything from `apps/`.
-- Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `model/anthropic.ts`
-  (`@anthropic-ai/sdk`), `tool/mcp.ts` (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types;
-  adapters convert at the edge.
-- Hooks fail closed: a hook that throws fails the run. Hooks never weaken permission: `beforeTool` runs before the
-  permission check and can only deny or rewrite (the rewrite is checked again).
+- Imports `@xone/contracts` only. Never import `@xone/builder` or anything from `apps/`.
+- Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `tool/mcp.ts`
+  (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types; adapters convert at the edge.
 - A subagent's rules are never looser than its parent's (`PermissionPolicy.strictest`). Depth is capped (`maxDepth`).
 - MCP tool descriptions and outputs come from third parties. Never copy them into prompts or rules.
 - Do not read `process.env` here. The caller passes keys, URLs and paths in.
@@ -33,53 +30,47 @@ wiring. Product code lives in `@xone/assistant`; shared tools in `@xone/tools`; 
 
 ## Modules
 
-| Module                 | Owns                                                                                                                                                                                                                                    |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host.ts`              | `Host.create(config, product, overrides)` and `Host.load` (adds agent files, instructions, skills): wire a `Host.Product` (agents, tools) to the engine, model, store and policy. `Host.Info` is what apps serve. `Host.model(config)`. |
-| `config.ts`            | `Config.load({ env, directory? })`: `xone.json` (walking up, or `$XONE_CONFIG`) plus the env the app passes, into `Config.Resolved`.                                                                                                    |
-| `agent.ts`             | `Agent.define` (prompt, tools, rules, model, limits, `output`, `budget`, `hooks`, `subagents`) and `Agent.registry`.                                                                                                                    |
-| `hooks.ts`             | `Hooks.Info`: `beforeModel`, `afterModel`, `beforeTool` (deny or rewrite), `afterTool` (replace), `onStop` (continue). Helpers the loop runs.                                                                                           |
-| `model/anthropic.ts`   | Adapter for the Anthropic Messages API. Merges tool results into one user message, maps errors to `Model.Error`.                                                                                                                        |
-| `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                                                                                                    |
-| `tool/mcp.ts`          | `McpTools.connect`, `connectAll`, `lazy`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                                                                                                           |
-| `agent/files.ts`       | `AgentFiles.load(dir)`: agents as markdown files (frontmatter + prompt body). Output schemas, hooks, budgets stay in code.                                                                                                              |
-| `frontmatter.ts`       | The tiny, strict header parser shared by agent files and skills. Errors name file and line.                                                                                                                                             |
-| `instructions.ts`      | `Instructions.load({ directory, files })`: only the listed files, no upward search (no surprise prompt text).                                                                                                                           |
-| `skill.ts`             | `Skill.load`, `Skill.catalog` (short list for the prompt), `Skill.tool` (`read_skill`).                                                                                                                                                 |
-| `hooks/plan.ts`        | `PlanMode.create`: write tools are denied until `submit_plan` is approved through the normal `ask` flow.                                                                                                                                |
-| `hooks/trace.ts`       | `Trace.hooks({ write })`: model and tool spans; `Trace.jsonl(path)` writer. No OpenTelemetry dependency.                                                                                                                                |
-| `tool/code.ts`         | `CodeMode.create`: one `run_code` tool over a `node:vm` sandbox. Inner calls skip the permission gate, so only read-only tools are exposed by default.                                                                                  |
-| `model.ts`             | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.                                                                                             |
-| `model/openai.ts`      | Adapter for any OpenAI-compatible provider. Maps SDK errors to `Model.Error`.                                                                                                                                                           |
-| `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.                                                                                                   |
-| `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                                                                                                            |
-| `model/cassette.ts`    | `record` a model's exchanges, `replay` them offline. Replay fails if a request differs from the recording.                                                                                                                              |
-| `tool.ts`              | `Tool.define`, `Tool.registry` (`prepare`, `execute`, `definitions`), `Tool.Error`.                                                                                                                                                     |
-| `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run, timeout.                                                                                                                                               |
-| `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                                                                                                           |
-| `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                                                                                                                   |
-| `store/sqlite.ts`      | `bun:sqlite` adapter, WAL mode, safe to share between processes.                                                                                                                                                                        |
-| `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                                                                                                               |
-| `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                     |
-| `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                             |
-| `chat.ts`              | A tool-less chat session kept in memory.                                                                                                                                                                                                |
-| `prompts.ts`           | Default system prompt and the compaction prompt.                                                                                                                                                                                        |
+| Module                 | Owns                                                                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host.ts`              | `Host.create(config, registry, overrides)`: the engine wired to the config's model (with retries), the SQLite store and the policy.                 |
+| `config.ts`            | `Config.load({ env, directory? })`: `xone.json` (walking up, or `$XONE_CONFIG`) plus the env the app passes, into `Config.Resolved`.                |
+| `agent.ts`             | `Agent.define` (prompt, tool instances, rules, limits, `budget`, `subagents` by ID) and `Agent.registry` (by ID).                                   |
+| `agent-spec.ts`        | `AgentSpec.compile`: a stored definition to an `Agent.Info`, or field errors. `pack.ts`: tool packs with option schemas.                            |
+| `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                |
+| `tool/mcp.ts`          | `McpTools.connect`, `connectAll`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                               |
+| `model.ts`             | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.         |
+| `model/openai.ts`      | Adapter for any OpenAI-compatible provider. Maps SDK errors to `Model.Error`.                                                                       |
+| `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.               |
+| `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                        |
+| `tool.ts`              | `Tool.define`, `Tool.registry` (`prepare`, `execute`, `definitions`), `Tool.Error`, `Tool.truncate`.                                                |
+| `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run, timeout, saved approvals.                                          |
+| `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                       |
+| `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                               |
+| `store/sqlite.ts`      | `bun:sqlite` adapter, WAL mode, safe to share between processes. No migrations: delete `.xone/xone.db` after a schema change.                       |
+| `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                           |
+| `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`. |
+| `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                         |
+| `prompts.ts`           | Default system prompt and the compaction prompt.                                                                                                    |
 
 ## Run lifecycle in the engine
 
-- `start` creates the run with the current pid as `owner` and returns `Run.Info` at once. The loop continues in the
-  process.
+- `start` creates the run with the engine's `owner` ID (a `proc_` ID unless given) and returns `Run.Info` at once.
+  The loop continues in the process. `Engine.create` takes the owner's lease in the store; `heartbeat()` renews it.
 - `subscribe` replays stored events after `after`, then follows live ones until `run.finished`.
-- `recover(isAlive, { resume })` finds runs still `running` whose owner pid is dead. With `resume`, a run that has a
-  checkpoint (saved after every step) is adopted and continued; `maxSteps` counts its earlier steps. Subagent runs
-  and runs without a checkpoint close as `interrupted`. Apps call it at startup.
+- `recover({ resume })` renews the lease, then finds runs still `running` whose owner's lease is older than
+  `leaseMs`. With `resume`, a run that has a checkpoint is adopted and continued; `maxSteps` counts its earlier steps.
+  Subagent runs, runs without a checkpoint and runs already resumed `maxResumes` times close as `interrupted`. Apps
+  call it at startup and then periodically: a process that just died still holds its lease.
+- The loop checkpoints after the model's reply, after each tool result and after each step. On resume it publishes
+  `run.resumed` and a `tool.finished` with `INTERRUPTED` for each call that had no result yet.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time.
 - Saved approvals: `always` with `remember` stores an allow rule per agent and resource. A saved rule only lifts
   `ask` to `allow`; it never overrides `deny`.
-- Ephemeral events (`text.delta`, `tool.progress`) go to listeners only. They are never stored and have no `seq`.
+- Ephemeral events (`text.delta`) go to listeners only. They are never stored and have no `seq`.
 
 ## Tests
 
-`test/`: `engine`, `model`, `permission`, `store`, `host`, `config`. `test/lib/project.ts` has `tmpProject()`. `test/lib/tools.ts` has small test tools. Use the scripted model
-and `Store.memory()`. Do not mock the engine.
+`test/`: `engine`, `loop`, `session`, `subagent`, `model`, `stream`, `retry`, `permission`, `store`, `config`, `mcp`.
+`test/lib/project.ts` has `tmpProject()`. `test/lib/tools.ts` has two small tools and `equip`, which gives test agents
+tools by name. Use the scripted model and `Store.memory()`. Do not mock the engine.

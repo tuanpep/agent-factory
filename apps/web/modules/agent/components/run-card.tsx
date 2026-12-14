@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   Card,
-  Code,
   Collapse,
   Divider,
   Group,
@@ -144,17 +143,6 @@ export function RunCard({
               </Text>
             </Paper>
           </Group>
-        )}
-
-        {run.output !== undefined && (
-          <Stack gap={4}>
-            <Text size="xs" c="dimmed" fw={500}>
-              {t("typedOutput")}
-            </Text>
-            <Code block mah={320} style={{ overflow: "auto" }}>
-              {JSON.stringify(run.output, null, 2)}
-            </Code>
-          </Stack>
         )}
 
         <Group gap="xs" justify="space-between">

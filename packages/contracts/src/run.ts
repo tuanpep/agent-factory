@@ -21,8 +21,8 @@ export type Status = z.infer<typeof Status>
 
 export const CreateInput = z.object({
   task: z.string().trim().min(1, "Describe a task"),
-  /** Which agent runs the task. The server's default agent when left out. */
-  agent: z.string().min(1).optional(),
+  /** The ID of the agent that runs the task. The server's default agent when left out. */
+  agentID: z.string().min(1).optional(),
   /** Continue this session: the run starts from the session's history and uses the session's agent. */
   sessionID: z.string().min(1).optional(),
 })
@@ -32,6 +32,9 @@ export type CreateInput = z.infer<typeof CreateInput>
 export const Info = z.object({
   id: z.string(),
   task: z.string(),
+  /** The agent that ran it. Survives renames. */
+  agentID: z.string(),
+  /** The agent's name when the run started, for display. */
   agent: z.string(),
   model: z.string(),
   /** Set when another run delegated this one (a subagent run). */
@@ -41,8 +44,6 @@ export const Info = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   answer: z.string().nullable(),
-  /** The validated `finish` arguments, for agents with a typed output. */
-  output: z.unknown().optional(),
   steps: z.number().int(),
   toolCalls: z.number().int(),
   toolErrors: z.number().int(),

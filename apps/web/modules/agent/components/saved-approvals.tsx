@@ -16,10 +16,12 @@ import { useState } from "react";
 /** Approvals kept beyond a run. Loaded when opened, so they are current. */
 export function SavedApprovals({
   rules,
+  agentName,
   onOpen,
   onForget,
 }: {
   rules: Permission.SavedRule[];
+  agentName: (agentID: string) => string;
   onOpen: () => Promise<unknown>;
   onForget: (ruleID: string) => Promise<void>;
 }) {
@@ -60,7 +62,10 @@ export function SavedApprovals({
               >
                 <Text size="sm">
                   {t("savedApproval", {
-                    agent: rule.agent ?? t("anyAgent"),
+                    agent:
+                      rule.agentID === null
+                        ? t("anyAgent")
+                        : agentName(rule.agentID),
                     tool: rule.tool,
                     pattern:
                       rule.pattern === "*" ? t("allResources") : rule.pattern,

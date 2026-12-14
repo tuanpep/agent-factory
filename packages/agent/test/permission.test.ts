@@ -34,7 +34,7 @@ describe("PermissionPolicy", () => {
 describe("PermissionPolicy.evaluateSaved", () => {
   const rule = (overrides: Partial<PermissionContract.SavedRule>): PermissionContract.SavedRule => ({
     id: "rul_1",
-    agent: "a",
+    agentID: "a",
     tool: "write_file",
     pattern: "*",
     action: "allow",
@@ -47,7 +47,7 @@ describe("PermissionPolicy.evaluateSaved", () => {
     const saved = [rule({})]
     expect(PermissionPolicy.evaluateSaved(asks, saved, "a", "write_file", ["x.md"])).toBe("allow")
     expect(PermissionPolicy.evaluateSaved(asks, saved, "b", "write_file", ["x.md"])).toBe("ask")
-    expect(PermissionPolicy.evaluateSaved(asks, [rule({ agent: null })], "b", "write_file", ["x.md"])).toBe("allow")
+    expect(PermissionPolicy.evaluateSaved(asks, [rule({ agentID: null })], "b", "write_file", ["x.md"])).toBe("allow")
     expect(PermissionPolicy.evaluateSaved(asks, saved, "a", "read_file", ["x.md"])).toBe("ask")
   })
 
@@ -179,7 +179,7 @@ describe("Permission gate", () => {
     test("always with remember saves one rule per resource", async () => {
       const ctx = withSaved()
       expect(await answer(ctx, true)).toEqual({ allowed: true })
-      expect(ctx.rules.map((rule) => [rule.agent, rule.tool, rule.pattern, rule.action])).toEqual([
+      expect(ctx.rules.map((rule) => [rule.agentID, rule.tool, rule.pattern, rule.action])).toEqual([
         ["a", "write_file", "a.md", "allow"],
         ["a", "write_file", "b.md", "allow"],
       ])
@@ -209,6 +209,17 @@ describe("Permission gate", () => {
       await rejected
       expect(ctx.rules).toEqual([])
       expect(ctx.published.filter((event) => event.type === "permission.replied" && "remembered" in event)).toEqual([])
+    })
+
+    test("a tool in noRemember treats always as once: nothing saved, and the next call asks again", async () => {
+      const ctx = withSaved()
+      const locked = ctx.base.scoped({ write_file: "ask" }, "a", ["write_file"])
+      const first = locked.ask(input)
+      ctx.base.reply(ctx.base.list()[0]!.id, "always", undefined, true)
+      expect(await first).toEqual({ allowed: true })
+      expect(ctx.rules).toEqual([])
+      void locked.ask(input)
+      expect(ctx.base.list("run_1")).toHaveLength(1)
     })
 
     test("a saved rule applies to a later run of the same agent, not to another agent", async () => {

@@ -22,7 +22,9 @@ const RETRY_MS = 1000;
 export function useAgentRuns() {
   const [runs, setRuns] = useState<RunView[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [agents, setAgents] = useState<Agent.Summary[]>([]);
+  /** Every agent, subagents included, so saved approvals can name theirs. */
+  const [allAgents, setAllAgents] = useState<Agent.Summary[]>([]);
+  /** The chosen agent's ID. */
   const [agent, setAgent] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session.Info[]>([]);
   const [rules, setRules] = useState<Permission.SavedRule[]>([]);
@@ -51,7 +53,7 @@ export function useAgentRuns() {
             after: seq.current.get(runID) ?? 0,
             signal: controller.signal,
             onEvent(event) {
-              // Live-only events (text.delta, tool.progress) have no seq and must not move the resume point.
+              // Live-only events (text.delta) have no seq and must not move the resume point.
               if (isStored(event)) seq.current.set(runID, event.seq);
               if (event.type === "run.finished") state.finished = true;
               patch(runID, (run) => applyEvent(run, event));
@@ -89,9 +91,9 @@ export function useAgentRuns() {
     client.agent
       .list()
       .then((list) => {
-        const people = list.filter((item) => item.mode !== "subagent");
-        setAgents(people);
-        setAgent((current) => current ?? people[0]?.name ?? null);
+        setAllAgents(list);
+        const first = list.find((item) => item.mode !== "subagent");
+        setAgent((current) => current ?? first?.id ?? null);
       })
       .catch((cause: unknown) => setError(errorMessage(cause)));
     client.session
@@ -117,7 +119,7 @@ export function useAgentRuns() {
         .create(
           sessionID
             ? { task, sessionID }
-            : { task, ...(agent ? { agent } : {}) },
+            : { task, ...(agent ? { agentID: agent } : {}) },
         )
         .then((info) => {
           show([info]);
@@ -143,7 +145,7 @@ export function useAgentRuns() {
   const createSession = useCallback(async () => {
     setError(null);
     await client.session
-      .create(agent ? { agent } : {})
+      .create(agent ? { agentID: agent } : {})
       .then((session) => {
         setSessions((current) => [session, ...current]);
         setSessionID(session.id);
@@ -196,6 +198,11 @@ export function useAgentRuns() {
     },
     [loadRules],
   );
+  /** An agent's current name; the ID when it no longer exists. */
+  const agentName = useCallback(
+    (id: string) => allAgents.find((item) => item.id === id)?.name ?? id,
+    [allAgents],
+  );
   /** Hides finished runs from this page; they stay stored on the server. */
   const clear = useCallback(
     () =>
@@ -206,7 +213,8 @@ export function useAgentRuns() {
   return {
     runs,
     error,
-    agents,
+    agents: allAgents.filter((item) => item.mode !== "subagent"),
+    agentName,
     agent,
     setAgent,
     sessions,

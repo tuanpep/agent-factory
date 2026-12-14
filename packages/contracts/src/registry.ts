@@ -1,0 +1,167 @@
+export * as Registry from "./registry"
+
+import { z } from "zod"
+
+import { Id } from "./id"
+import { Permission } from "./permission"
+
+/**
+ * Parts that agents reuse instead of defining their own: permission policies, skills, MCP servers and prompt blocks.
+ * Each is created once and referenced by ID from any number of agents. Editing one changes every agent that uses it;
+ * deleting one is refused while an agent uses it.
+ */
+export const Kind = z.enum(["policy", "skill", "mcp", "prompt"])
+export type Kind = z.infer<typeof Kind>
+
+/**
+ * Groups items for reuse and for pickers: `common` for company-wide parts, one per domain (`travel`, `finance`). It
+ * does not limit which agent may use an item.
+ */
+export const Category = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(40)
+  .default("common")
+export type Category = z.infer<typeof Category>
+
+export const DEFAULT_CATEGORY = "common"
+
+/** Unique per kind. Renaming breaks nothing, because agents refer to items by ID. */
+const Name = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _")
+
+/** Permission rules an agent takes on. An agent's policies are merged in order, then its own rules, then capped. */
+export const PolicySpec = z.object({
+  rules: Permission.Ruleset,
+  /** Tools whose `always` reply is never saved as a standing approval, such as one that spends money. */
+  noRemember: z.array(z.string().min(1)).default([]),
+})
+export type PolicySpec = z.infer<typeof PolicySpec>
+
+/** Largest file a skill takes. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024
+
+/**
+ * A document attached to a skill, such as a policy PDF. The original is kept for download; its text is extracted on
+ * upload, and that text is what the model reads.
+ */
+export const SkillFile = z.object({
+  id: Id.File,
+  /** The uploaded file name, with its extension. */
+  name: z.string().min(1),
+  contentType: z.string(),
+  size: z.number().int().nonnegative(),
+  /** Length of the extracted text. */
+  chars: z.number().int().nonnegative(),
+  uploadedAt: z.string(),
+})
+export type SkillFile = z.infer<typeof SkillFile>
+
+/**
+ * What a person writes: short instructions the model loads on demand with the `skill` tool; the item's description
+ * tells it when. Files are added and removed through their own routes, never through this body.
+ */
+export const SkillInputSpec = z.strictObject({ body: z.string().default("") })
+export type SkillInputSpec = z.infer<typeof SkillInputSpec>
+
+export const SkillSpec = z.object({ body: z.string().default(""), files: z.array(SkillFile).default([]) })
+export type SkillSpec = z.infer<typeof SkillSpec>
+
+/** Markdown put before an agent's own prompt, in the order the agent lists its prompts. */
+export const PromptSpec = z.object({ body: z.string().min(1) })
+export type PromptSpec = z.infer<typeof PromptSpec>
+
+/** Values of `env`, `args` and `headers` hold secrets as `${env:NAME}`, filled from the server's environment. */
+export const Stdio = z.object({
+  type: z.literal("stdio"),
+  command: z.string().min(1),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).default({}),
+})
+export type Stdio = z.infer<typeof Stdio>
+
+export const Http = z.object({
+  type: z.literal("http"),
+  url: z.url(),
+  headers: z.record(z.string(), z.string()).default({}),
+})
+export type Http = z.infer<typeof Http>
+
+export const McpSpec = z.object({
+  /**
+   * Tools are named `<prefix>_<tool>` and policies key on those names, so the prefix cannot change after creation.
+   * No `_`, so the name splits back into prefix and tool.
+   */
+  prefix: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+    .max(24),
+  transport: z.discriminatedUnion("type", [Stdio, Http]),
+})
+export type McpSpec = z.infer<typeof McpSpec>
+
+const fields = { name: Name, category: Category, description: z.string().default("") }
+const stamps = { createdAt: z.string(), updatedAt: z.string() }
+
+const inputs = {
+  policy: z.object({ kind: z.literal("policy"), ...fields, spec: PolicySpec }),
+  skill: z.object({ kind: z.literal("skill"), ...fields, spec: SkillInputSpec }),
+  mcp: z.object({ kind: z.literal("mcp"), ...fields, spec: McpSpec }),
+  prompt: z.object({ kind: z.literal("prompt"), ...fields, spec: PromptSpec }),
+}
+
+/** Create or replace an item. On replace, `kind` and an MCP server's `prefix` must stay the same. */
+export const Input = z.discriminatedUnion("kind", [inputs.policy, inputs.skill, inputs.mcp, inputs.prompt])
+export type Input = z.infer<typeof Input>
+
+export const Item = z.discriminatedUnion("kind", [
+  inputs.policy.extend({ id: Id.Policy, ...stamps }),
+  inputs.skill.extend({ id: Id.Skill, ...stamps, spec: SkillSpec }),
+  inputs.mcp.extend({ id: Id.McpServer, ...stamps }),
+  inputs.prompt.extend({ id: Id.Prompt, ...stamps }),
+])
+export type Item = z.infer<typeof Item>
+export type Of<K extends Kind> = Extract<Item, { kind: K }>
+
+/** An item in a list, without its spec. */
+export const Summary = z.object({
+  id: z.string(),
+  kind: Kind,
+  name: z.string(),
+  category: z.string(),
+  description: z.string(),
+  updatedAt: z.string(),
+})
+export type Summary = z.infer<typeof Summary>
+
+/** Filters for the list. Both optional. */
+export const ListQuery = z.object({ kind: Kind.optional(), category: z.string().optional() })
+export type ListQuery = z.infer<typeof ListQuery>
+
+/** Who uses an item: shown before an edit, and the reason a delete is refused. */
+export const Usage = z.object({
+  agents: z.array(z.object({ id: Id.Agent, name: z.string() })),
+  /** True when the item is the policy ceiling. */
+  ceiling: z.boolean(),
+})
+export type Usage = z.infer<typeof Usage>
+
+/** One category with how many items of each kind it holds. */
+export const CategoryCount = z.object({
+  name: z.string(),
+  counts: z.partialRecord(Kind, z.number().int().nonnegative()),
+})
+export type CategoryCount = z.infer<typeof CategoryCount>
+
+/** What an MCP server offers, from a test connection. A server that cannot be reached answers with an error. */
+export const McpTest = z.object({
+  tools: z.array(z.object({ name: z.string(), description: z.string() })),
+})
+export type McpTest = z.infer<typeof McpTest>
+
+/** The policy every agent's rules are capped by. `null`: the `permission` of xone.json. */
+export const Ceiling = z.object({ policyID: Id.Policy.nullable() })
+export type Ceiling = z.infer<typeof Ceiling>
+
+/** The text extracted from a skill file. */
+export const FileText = z.object({ text: z.string() })
+export type FileText = z.infer<typeof FileText>

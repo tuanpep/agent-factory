@@ -2,11 +2,12 @@ export * as Client from "./client"
 
 import type { z } from "zod"
 
+import type { AgentSpec } from "./agent-spec"
 import { Api } from "./api"
-import type { Chat } from "./chat"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
 import type { Permission } from "./permission"
+import type { Registry } from "./registry"
 import type { Run } from "./run"
 import type { Session } from "./session"
 import { Sse } from "./sse"
@@ -28,7 +29,15 @@ export class Error extends globalThis.Error {
 }
 
 type Route = { method: string; path: string }
-type Init = { params?: Record<string, string>; query?: Record<string, string>; body?: unknown; signal?: AbortSignal }
+type Init = {
+  params?: Record<string, string>
+  query?: Record<string, string>
+  body?: unknown
+  /** Sent as is, with its own type, instead of as JSON. */
+  file?: Blob
+  fileName?: string
+  signal?: AbortSignal
+}
 
 /** A typed client for every route in Api. Validates what the server sends back. */
 export function create(options: Options = {}) {
@@ -37,10 +46,18 @@ export function create(options: Options = {}) {
 
   async function send(route: Route, init: Init = {}) {
     const query = init.query ? `?${new URLSearchParams(init.query)}` : ""
+    const json = init.body !== undefined
     const response = await doFetch(baseUrl + Api.path(route.path, init.params) + query, {
       method: route.method,
-      headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      headers: init.file
+        ? {
+            "Content-Type": init.file.type || "application/octet-stream",
+            [Api.FILE_NAME_HEADER]: encodeURIComponent(init.fileName ?? "file"),
+          }
+        : json
+          ? { "Content-Type": "application/json" }
+          : undefined,
+      body: init.file ?? (json ? JSON.stringify(init.body) : undefined),
       signal: init.signal,
     })
     if (response.ok) return response
@@ -60,12 +77,63 @@ export function create(options: Options = {}) {
 
     agent: {
       list: async () => read(await send(Api.routes.agent.list), Api.routes.agent.list.response),
+      /** Fields left out take the spec's defaults. */
+      create: async (input: z.input<typeof AgentSpec.Input>) =>
+        read(await send(Api.routes.agent.create, { body: input }), Api.routes.agent.create.response),
+      get: async (agentID: string) =>
+        read(await send(Api.routes.agent.get, { params: { agentID } }), Api.routes.agent.get.response),
+      update: async (agentID: string, input: z.input<typeof AgentSpec.Input>) =>
+        read(
+          await send(Api.routes.agent.update, { params: { agentID }, body: input }),
+          Api.routes.agent.update.response,
+        ),
+      remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
     },
 
-    chat: {
-      send: async (input: Chat.Input) =>
-        read(await send(Api.routes.chat.send, { body: input }), Api.routes.chat.send.response),
-      reset: async () => void (await send(Api.routes.chat.reset)),
+    catalog: {
+      packs: async () => read(await send(Api.routes.catalog.packs), Api.routes.catalog.packs.response),
+    },
+
+    registry: {
+      list: async (query: Registry.ListQuery = {}) =>
+        read(await send(Api.routes.registry.list, { query: defined(query) }), Api.routes.registry.list.response),
+      /** Fields left out take the item's defaults. */
+      create: async (input: z.input<typeof Registry.Input>) =>
+        read(await send(Api.routes.registry.create, { body: input }), Api.routes.registry.create.response),
+      get: async (itemID: string) =>
+        read(await send(Api.routes.registry.get, { params: { itemID } }), Api.routes.registry.get.response),
+      update: async (itemID: string, input: z.input<typeof Registry.Input>) =>
+        read(
+          await send(Api.routes.registry.update, { params: { itemID }, body: input }),
+          Api.routes.registry.update.response,
+        ),
+      remove: async (itemID: string) => void (await send(Api.routes.registry.remove, { params: { itemID } })),
+      usage: async (itemID: string) =>
+        read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
+      test: async (itemID: string) =>
+        read(await send(Api.routes.registry.test, { params: { itemID } }), Api.routes.registry.test.response),
+      categories: async () => read(await send(Api.routes.registry.categories), Api.routes.registry.categories.response),
+      /** Attaches a file to a skill. `name` keeps the extension, which decides how its text is read. */
+      upload: async (itemID: string, file: Blob, name: string) =>
+        read(
+          await send(Api.routes.registry.upload, { params: { itemID }, file, fileName: name }),
+          Api.routes.registry.upload.response,
+        ),
+      download: async (itemID: string, fileID: string) =>
+        (await send(Api.routes.registry.download, { params: { itemID, fileID } })).blob(),
+      fileText: async (itemID: string, fileID: string) =>
+        read(
+          await send(Api.routes.registry.fileText, { params: { itemID, fileID } }),
+          Api.routes.registry.fileText.response,
+        ),
+      removeFile: async (itemID: string, fileID: string) =>
+        void (await send(Api.routes.registry.removeFile, { params: { itemID, fileID } })),
+    },
+
+    settings: {
+      ceiling: async () => read(await send(Api.routes.settings.ceiling), Api.routes.settings.ceiling.response),
+      setCeiling: async (input: Registry.Ceiling) =>
+        read(await send(Api.routes.settings.setCeiling, { body: input }), Api.routes.settings.setCeiling.response),
     },
 
     run: {
@@ -119,3 +187,8 @@ export function create(options: Options = {}) {
   }
 }
 export type Client = ReturnType<typeof create>
+
+/** Query values without the unset ones, so `undefined` never reaches the URL. */
+function defined(query: Record<string, string | undefined>) {
+  return Object.fromEntries(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined))
+}

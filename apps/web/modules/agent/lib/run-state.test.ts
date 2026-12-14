@@ -24,6 +24,7 @@ const request = {
 const start = fromInfo({
   id: runID,
   task: "task",
+  agentID: "agt_assistant",
   agent: "assistant",
   model: "m",
   parentRunID: null,
@@ -193,40 +194,6 @@ describe("new events", () => {
   const toolOf = (run: ReturnType<typeof fromInfo>) =>
     run.trace.find((entry): entry is ToolItem => entry.kind === "tool");
 
-  it("puts a hook note on its tool call, or in the trace when no call matches", () => {
-    const events = [
-      called("c1"),
-      {
-        ...base,
-        seq: 2,
-        type: "hook.applied",
-        step: 1,
-        hook: "guard",
-        action: "denied",
-        callID: "c1",
-        message: "no",
-      },
-      {
-        ...base,
-        seq: 3,
-        type: "hook.applied",
-        step: 1,
-        hook: "stop",
-        action: "continued",
-      },
-    ] as Event.Info[];
-    const run = events.reduce(applyEvent, start);
-    expect(toolOf(run)?.hooks).toEqual([
-      { step: 1, hook: "guard", action: "denied", message: "no" },
-    ]);
-    expect(run.trace[1]).toEqual({
-      kind: "hook",
-      step: 1,
-      hook: "stop",
-      action: "continued",
-    });
-  });
-
   it("links a task call to its subagent run and its outcome", () => {
     const events = [
       called("c1"),
@@ -264,7 +231,7 @@ describe("new events", () => {
     });
   });
 
-  it("records budget.exceeded and a typed output with the budget_exceeded status", () => {
+  it("records budget.exceeded with the budget_exceeded status", () => {
     const events = [
       {
         ...base,
@@ -281,7 +248,6 @@ describe("new events", () => {
         type: "run.finished",
         status: "budget_exceeded",
         answer: "",
-        output: { total: 5 },
         steps: 2,
         toolCalls: 0,
         toolErrors: 0,
@@ -292,10 +258,7 @@ describe("new events", () => {
     expect(run.trace).toEqual([
       { kind: "budget", step: 2, limit: "tokens", used: 120, max: 100 },
     ]);
-    expect(run).toMatchObject({
-      status: "budget_exceeded",
-      output: { total: 5 },
-    });
+    expect(run.status).toBe("budget_exceeded");
   });
 
   it("builds live text from deltas and replaces it when the step finishes", () => {
@@ -325,22 +288,6 @@ describe("new events", () => {
     expect(finished.typing).toBeNull();
     expect(finished.lastSeq).toBe(1);
   });
-
-  it("shows the latest progress on a tool call without moving lastSeq", () => {
-    const progress = (message: string): Event.Ephemeral => ({
-      runID,
-      type: "tool.progress",
-      step: 1,
-      callID: "c1",
-      message,
-    });
-    const run = [called("c1"), progress("a"), progress("b")].reduce(
-      applyEvent,
-      start,
-    );
-    expect(toolOf(run)?.progress).toBe("b");
-    expect(run.lastSeq).toBe(1);
-  });
 });
 
 describe("toolState", () => {
@@ -363,5 +310,33 @@ describe("toolState", () => {
     const finished = finishing.reduce(applyEvent, asked);
     expect(toolState(tool(finished))).toBe("rejected");
     expect(pendingApprovals(finished)).toBe(0);
+  });
+  it("expires an approval the dead process asked for when the run resumes", () => {
+    const asked = asking.reduce(applyEvent, start);
+    const resumed = [
+      {
+        ...base,
+        seq: 5,
+        type: "run.resumed",
+        fromStep: 1,
+        interruptedCalls: ["c1"],
+      },
+      {
+        ...base,
+        seq: 6,
+        type: "tool.finished",
+        step: 1,
+        callID: "c1",
+        tool: "write_file",
+        output: "Interrupted",
+        isError: true,
+        durationMs: 0,
+      },
+    ] satisfies Event.Info[];
+    const run = resumed.reduce(applyEvent, asked);
+    expect(pendingApprovals(run)).toBe(0);
+    expect(tool(run).permission).toEqual({ state: "reject", timedOut: true });
+    expect(run.trace.at(-1)).toEqual({ kind: "resumed", step: 1 });
+    expect(run.status).toBe("running");
   });
 });

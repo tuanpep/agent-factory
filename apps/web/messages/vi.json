@@ -55,6 +55,7 @@
     "stop": "Dừng",
     "step": "Bước {step}",
     "compacted": "Đã rút gọn {count} tin nhắn cũ",
+    "resumed": "Tiếp tục sau khi khởi động lại, từ bước {step}",
     "approve": "Cho phép",
     "reject": "Từ chối",
     "approved": "Đã cho phép",
@@ -110,15 +111,7 @@
     "session": "Phiên",
     "noSession": "Không có phiên",
     "newSession": "Phiên mới",
-    "typedOutput": "Kết quả có cấu trúc",
     "openRun": "Mở lượt chạy",
-    "hookApplied": "Hook {hook}: {action}",
-    "hookAction": {
-      "denied": "đã từ chối lệnh gọi",
-      "rewrote": "đã sửa tham số",
-      "replaced": "đã thay kết quả",
-      "continued": "đã cho chạy tiếp"
-    },
     "budgetExceeded": "Vượt ngân sách: {used}/{max} {limit}",
     "budgetLimit": {
       "tokens": "token"

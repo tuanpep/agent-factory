@@ -9,7 +9,9 @@
     "XONE_PORT",
     "XONE_HOST",
     "XONE_SERVER_URL",
-    "XONE_CONFIG"
+    "XONE_CONFIG",
+    "XONE_DATABASE_URL",
+    "XONE_TEST_DATABASE_URL"
   ],
   "tasks": {
     // `transit` folds every workspace dependency into the hash, so a change in a dependency re-checks its

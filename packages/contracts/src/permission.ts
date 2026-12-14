@@ -42,11 +42,11 @@ export type ReplyInput = z.infer<typeof ReplyInput>
 
 /**
  * An allow the person asked to keep. It lifts `ask` to `allow` for one tool and one resource pattern (`*` for the
- * whole tool) and never overrides `deny`. `agent` null applies to every agent.
+ * whole tool) and never overrides `deny`. `agentID` null applies to every agent.
  */
 export const SavedRule = z.object({
   id: z.string(),
-  agent: z.string().nullable(),
+  agentID: z.string().nullable(),
   tool: z.string(),
   pattern: z.string(),
   action: z.literal("allow"),

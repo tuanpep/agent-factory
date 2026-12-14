@@ -4,27 +4,28 @@ import type { Event } from "@xone/contracts/event"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
-import type { Hooks } from "../src/hooks"
 import { Loop } from "../src/loop"
 import { ScriptedModel } from "../src/model/scripted"
 import { Store } from "../src/store"
-import { testTools } from "./lib/tools"
+import { equip, type Template, testTools } from "./lib/tools"
 
-const assistant = Agent.define({
+const assistant: Template = {
   name: "assistant",
   description: "Does tasks.",
   prompt: "You help.",
   tools: "*",
   maxSteps: 5,
-})
+}
 
-function setup(script: ScriptedModel.Reply[], options: Partial<Engine.Options> = {}) {
+function setup(
+  script: ScriptedModel.Reply[],
+  { agents = [assistant], ...options }: Partial<Omit<Engine.Options, "agents">> & { agents?: Template[] } = {},
+) {
   const scripted = ScriptedModel.create(script)
   const tools = testTools()
   const engine = Engine.create({
     model: scripted.model,
-    tools: tools.tools,
-    agents: Agent.registry([assistant]),
+    agents: Agent.registry(equip(agents, tools.list)),
     store: Store.memory(),
     ruleset: { "*": "allow", write_file: "ask" },
     permissionTimeoutMs: 60_000,
@@ -113,7 +114,7 @@ describe("Engine", () => {
     const loop = { calls: [{ name: "list_files", arguments: {} }] }
     expect(
       (
-        await setup([loop, loop], { agents: Agent.registry([{ ...assistant, maxSteps: 2 }]) }).engine.run({
+        await setup([loop, loop], { agents: [{ ...assistant, maxSteps: 2 }] }).engine.run({
           task: "loop",
         })
       ).status,
@@ -125,58 +126,39 @@ describe("Engine", () => {
 
   test("recover closes runs whose process died", () => {
     const store = Store.memory()
-    store.create({ id: "run_dead", task: "t", agent: "assistant", model: "m", owner: 999_999 })
+    store.create({
+      id: "run_dead",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_dead",
+    })
     const ctx = setup([], { store })
-    expect(ctx.engine.recover(() => false)).toEqual({ resumed: [], interrupted: ["run_dead"] })
+    expect(ctx.engine.recover()).toEqual({ resumed: [], interrupted: ["run_dead"] })
     expect(store.get("run_dead")?.status).toBe("interrupted")
     expect(store.events("run_dead").at(-1)).toMatchObject({ type: "run.finished", status: "interrupted" })
   })
 
-  test("engine and agent hooks both run, engine first", async () => {
-    const seen: string[] = []
-    const hook = (name: string) => ({
-      name,
-      beforeTool: () => {
-        seen.push(name)
-      },
-    })
-    const agent = Agent.define({ ...assistant, hooks: [hook("agent")] })
-    const ctx = setup([{ calls: [{ name: "list_files", arguments: {} }] }, { text: "ok" }], {
-      agents: Agent.registry([agent]),
-      hooks: [hook("engine")],
-    })
-    await ctx.engine.run({ task: "go" })
-    expect(seen).toEqual(["engine", "agent"])
-  })
-
-  test("a hook can deny a tool call, and the agent's budget reaches the loop", async () => {
-    const deny: Hooks.Info = {
-      name: "no-list",
-      beforeTool: () => ({ action: "deny", message: "Listing is off." }),
-    }
-    const ctx = setup([{ calls: [{ name: "list_files", arguments: {} }] }, { text: "ok" }], { hooks: [deny] })
-    const result = await ctx.engine.run({ task: "go" })
-    expect(result.toolErrors).toBe(1)
-    expect(ctx.scripted.requests[1]!.messages.at(-1)!.content).toContain("Listing is off.")
-
-    const budgeted = Agent.define({ ...assistant, budget: { maxTokens: 500 } })
+  test("the agent's budget reaches the loop", async () => {
+    const budgeted = { ...assistant, budget: { maxTokens: 500 } }
     const priced = setup(
       [{ calls: [{ name: "list_files", arguments: {} }], usage: { input: 1000, output: 0, total: 1000 } }],
       {
-        agents: Agent.registry([budgeted]),
+        agents: [budgeted],
       },
     )
     expect((await priced.engine.run({ task: "go" })).status).toBe("budget_exceeded")
   })
 
   describe("agents", () => {
-    const reader = Agent.define({
+    const reader: Template = {
       name: "reader",
       description: "Only lists files.",
       prompt: "Read only.",
       tools: ["list_files"],
       maxSteps: 3,
-    })
+    }
     const finish = { text: "Done." }
 
     test("starts the default agent, and records the agent and a parent run", async () => {
@@ -188,22 +170,22 @@ describe("Engine", () => {
     })
 
     test("run.started names the agent that ran", async () => {
-      const ctx = setup([finish], { agents: Agent.registry([assistant, reader]) })
-      await ctx.engine.run({ task: "x", agent: "reader" })
+      const ctx = setup([finish], { agents: [assistant, reader] })
+      await ctx.engine.run({ task: "x", agentID: "reader" })
       expect(ctx.events[0]).toMatchObject({ type: "run.started", agent: "reader" })
     })
 
     test("an unknown agent is a clear error and starts nothing", () => {
       const ctx = setup([])
-      expect(() => ctx.engine.start({ task: "x", agent: "nobody" })).toThrow("Unknown agent 'nobody'")
+      expect(() => ctx.engine.start({ task: "x", agentID: "nobody" })).toThrow("Unknown agent 'nobody'")
       expect(ctx.engine.store.list()).toEqual([])
     })
 
     test("an agent sees only its tools; the others are unknown to the model", async () => {
       const ctx = setup([{ calls: [{ name: "write_file", arguments: { filename: "r.md", content: "x" } }] }, finish], {
-        agents: Agent.registry([reader]),
+        agents: [reader],
       })
-      const result = await ctx.engine.run({ task: "write", agent: "reader" })
+      const result = await ctx.engine.run({ task: "write", agentID: "reader" })
       const offered = JSON.stringify(ctx.scripted.requests[0]!.tools)
       expect(offered).toContain("list_files")
       expect(offered).not.toContain("write_file")
@@ -215,24 +197,13 @@ describe("Engine", () => {
 
     test("the agent's step limit applies", async () => {
       const loop = { calls: [{ name: "list_files", arguments: {} }] }
-      const ctx = setup([loop, loop, loop, loop], { agents: Agent.registry([{ ...reader, maxSteps: 1 }]) })
+      const ctx = setup([loop, loop, loop, loop], { agents: [{ ...reader, maxSteps: 1 }] })
       expect(await ctx.engine.run({ task: "x" })).toMatchObject({ status: "max_steps", steps: 1 })
-    })
-
-    test("an agent can use its own model; an unknown model name fails at create", async () => {
-      const other = ScriptedModel.create([finish])
-      const picky = { ...reader, model: "other" }
-      const ctx = setup([], { agents: Agent.registry([picky]), models: { other: other.model } })
-      const result = await ctx.engine.run({ task: "x" })
-      expect(other.requests).toHaveLength(1)
-      expect(ctx.scripted.requests).toHaveLength(0)
-      expect(ctx.engine.store.get(result.runID)).toMatchObject({ model: other.model.id })
-      expect(() => setup([], { agents: Agent.registry([{ ...reader, model: "missing" }]) })).toThrow("unknown model")
     })
 
     test("an agent's rules win over the base ruleset for the keys they set", async () => {
       const trusting = { ...assistant, permission: { write_file: "allow" as const } }
-      const ctx = setup([write, { text: "Written." }], { agents: Agent.registry([trusting]) })
+      const ctx = setup([write, { text: "Written." }], { agents: [trusting] })
       const result = await ctx.engine.run({ task: "write" })
       expect(result.status).toBe("completed")
       expect(ctx.files.get("r.md")).toBe("# hi")
@@ -252,9 +223,9 @@ describe("Engine", () => {
     })
 
     test("an always with remember outlives the run for the same agent only", async () => {
-      const other = { ...assistant, name: "other" }
+      const other = { ...assistant, id: "other", name: "other" }
       const ctx = setup([write, { text: "1" }, write, { text: "2" }, write, { text: "3" }], {
-        agents: Agent.registry([assistant, other]),
+        agents: [assistant, other],
       })
       let asked = 0
       ctx.engine.subscribeAll((event) => {
@@ -262,25 +233,35 @@ describe("Engine", () => {
         asked += 1
         ctx.engine.permission.reply(event.request.id, "always", undefined, true)
       })
-      await ctx.engine.run({ task: "write", agent: "assistant" })
-      expect(ctx.engine.store.savedRules()).toMatchObject([{ agent: "assistant", tool: "write_file", pattern: "r.md" }])
-      await ctx.engine.run({ task: "write", agent: "assistant" })
+      await ctx.engine.run({ task: "write", agentID: "assistant" })
+      expect(ctx.engine.store.savedRules()).toMatchObject([
+        { agentID: "assistant", tool: "write_file", pattern: "r.md" },
+      ])
+      await ctx.engine.run({ task: "write", agentID: "assistant" })
       expect(asked).toBe(1)
-      await ctx.engine.run({ task: "write", agent: "other" })
+      await ctx.engine.run({ task: "write", agentID: "other" })
       expect(asked).toBe(2)
     })
 
     test("summaries list what clients may know", () => {
-      const ctx = setup([], { agents: Agent.registry([assistant, reader]) })
+      const ctx = setup([], { agents: [assistant, reader] })
       expect(ctx.engine.summaries()).toEqual([
         {
+          id: "assistant",
           name: "assistant",
           description: "Does tasks.",
           mode: "primary",
           model: "scripted",
           tools: ["list_files", "write_file"],
         },
-        { name: "reader", description: "Only lists files.", mode: "primary", model: "scripted", tools: ["list_files"] },
+        {
+          id: "reader",
+          name: "reader",
+          description: "Only lists files.",
+          mode: "primary",
+          model: "scripted",
+          tools: ["list_files"],
+        },
       ])
     })
   })

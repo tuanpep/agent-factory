@@ -87,7 +87,6 @@ describe("RetryModel", () => {
     new Model.Error("auth", "no", 401),
     new Model.Error("bad_request", "bad", 400),
     new Model.Error("aborted", "stop"),
-    new Model.Error("cassette", "mismatch"),
     new Model.Error("provider", "teapot", 418),
   ])("does not retry %p", async (error) => {
     const { model, delays, requests } = setup([{ error }, { text: "ok" }])

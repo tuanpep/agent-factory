@@ -1,0 +1,94 @@
+import { describe, expect, test } from "bun:test"
+
+import { AgentSpec } from "../src/agent-spec"
+import { Id } from "../src/id"
+
+describe("Id", () => {
+  test("agent makes IDs the schema accepts", () => {
+    expect(Id.Agent.safeParse(Id.agent()).success).toBe(true)
+  })
+
+  test("create makes IDs of each registry kind", () => {
+    expect(Id.Policy.safeParse(Id.create("policy")).success).toBe(true)
+    expect(Id.Skill.safeParse(Id.create("skill")).success).toBe(true)
+    expect(Id.McpServer.safeParse(Id.create("mcp")).success).toBe(true)
+    expect(Id.Prompt.safeParse(Id.create("prompt")).success).toBe(true)
+    expect(Id.Policy.safeParse(Id.create("skill")).success).toBe(false)
+  })
+
+  test("rejects another prefix, a missing body and upper case", () => {
+    expect(Id.Agent.safeParse("prv_abc").success).toBe(false)
+    expect(Id.Agent.safeParse("agt_").success).toBe(false)
+    expect(Id.Agent.safeParse("agt_ABC").success).toBe(false)
+    expect(Id.Agent.safeParse("agent").success).toBe(false)
+  })
+})
+
+describe("AgentSpec.Info", () => {
+  const minimal = { id: "agt_1", name: "researcher" }
+
+  test("applies defaults", () => {
+    expect(AgentSpec.Info.parse(minimal)).toEqual({
+      ...minimal,
+      description: "",
+      category: "common",
+      prompts: [],
+      prompt: "",
+      tools: [],
+      skills: [],
+      subagents: [],
+      policies: [],
+      permission: {},
+      limits: {},
+      mode: "primary",
+    })
+  })
+
+  test("parses a full spec", () => {
+    const spec = AgentSpec.Info.parse({
+      ...minimal,
+      tools: [{ pack: "files", tools: ["read_file"], options: { folder: "docs" } }],
+      subagents: ["agt_2"],
+      permission: { write_file: "ask" },
+      limits: { maxSteps: 5, budget: { maxTokens: 50000 } },
+      mode: "all",
+    })
+    expect(spec.tools).toHaveLength(1)
+  })
+
+  test("references registry items by ID", () => {
+    const spec = AgentSpec.Info.parse({
+      ...minimal,
+      category: "travel",
+      prompts: ["prm_1"],
+      tools: [{ pack: "time" }, { mcp: "mcp_1", tools: ["search_flights"] }],
+      skills: ["skl_1"],
+      policies: ["pol_1", "pol_2"],
+    })
+    expect(spec.tools).toEqual([{ pack: "time" }, { mcp: "mcp_1", tools: ["search_flights"] }])
+  })
+
+  test("rejects registry references by name or of the wrong kind", () => {
+    expect(AgentSpec.Info.safeParse({ ...minimal, skills: ["travel-policy"] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, policies: ["skl_1"] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ mcp: "flights" }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ mcp: "mcp_1", options: {} }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, category: "Travel Team" }).success).toBe(false)
+  })
+
+  test("rejects names as references, mixed tool refs and bad limits", () => {
+    expect(AgentSpec.Info.safeParse({ ...minimal, subagents: ["helper"] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ pack: "files", http: "htl_1" }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, name: "has space" }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, mode: "admin" }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, limits: { maxSteps: 0 } }).success).toBe(false)
+  })
+
+  test("the input has no ID", () => {
+    expect(AgentSpec.Input.safeParse({ name: "a" }).success).toBe(true)
+  })
+
+  test("drops fields it does not know, such as those of older specs", () => {
+    expect(AgentSpec.Info.parse({ ...minimal, model: null, hooks: [] })).not.toHaveProperty("hooks")
+  })
+})

@@ -21,6 +21,7 @@ export function AgentConsole() {
     runs: all,
     error,
     agents,
+    agentName,
     agent,
     setAgent,
     sessions,
@@ -112,7 +113,12 @@ export function AgentConsole() {
         </Alert>
       )}
 
-      <SavedApprovals rules={rules} onOpen={loadRules} onForget={forget} />
+      <SavedApprovals
+        rules={rules}
+        agentName={agentName}
+        onOpen={loadRules}
+        onForget={forget}
+      />
 
       <TaskComposer onSubmit={start} />
     </Stack>

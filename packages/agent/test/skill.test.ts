@@ -1,77 +1,43 @@
 import { expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import path from "node:path"
 
-import { Skill } from "../src/skill"
-import { Tool } from "../src/tool"
+import { SkillTool } from "../src/tool/skill"
 
-async function tmpDir(files: Record<string, string>) {
-  const directory = await mkdtemp(path.join(tmpdir(), "xone-skills-"))
-  await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(path.join(directory, name), text)))
-  return { directory, [Symbol.asyncDispose]: () => rm(directory, { recursive: true, force: true }) }
-}
+const context = { runID: "r", callID: "c" }
+const long = "x".repeat(SkillTool.PAGE_CHARS + 10)
+const tool = SkillTool.create([
+  {
+    name: "travel-policy",
+    description: "Fare rules",
+    body: "Check the cap.",
+    files: [{ name: "policy.pdf", chars: long.length, read: async () => long }],
+  },
+  { name: "empty", description: "", body: "", files: [] },
+])
 
-const layouts = {
-  "csv.md": "---\ndescription: Read CSV files\n---\nRead all rows.",
-  "report/SKILL.md": "---\ndescription: Write reports\n---\nUse headings.",
-  "notes.txt": "ignored",
-  "empty-dir/readme.md": "ignored",
-}
-
-test("loads both layouts, sorted by name", async () => {
-  await using dir = await tmpDir(layouts)
-  const skills = await Skill.load(dir.directory)
-  expect(skills.map(({ name, description, body }) => ({ name, description, body }))).toEqual([
-    { name: "csv", description: "Read CSV files", body: "Read all rows." },
-    { name: "report", description: "Write reports", body: "Use headings." },
-  ])
+test("without a file it returns the instructions and lists the files", async () => {
+  expect(await tool.execute({ name: "travel-policy" }, context)).toBe(
+    `Check the cap.\n\nFiles, read with \`file\`:\n- policy.pdf (${long.length} characters)`,
+  )
+  expect(await tool.execute({ name: "empty", file: null, offset: null }, context)).toBe("This skill has no instructions.")
 })
 
-test("a missing folder means no skills, and a skill without a description is an error", async () => {
-  await using dir = await tmpDir({ "bad.md": "---\n---\nBody" })
-  expect(await Skill.load(path.join(dir.directory, "nope"))).toEqual([])
-  await expect(Skill.load(dir.directory)).rejects.toThrow("'description' is required")
-  await using unknown = await tmpDir({ "bad.md": "---\ndescription: d\ntags: x\n---\nBody" })
-  await expect(Skill.load(unknown.directory)).rejects.toThrow("bad.md:3: unknown key 'tags'")
+test("reads a file a page at a time and says where to go on", async () => {
+  const first = await tool.execute({ name: "travel-policy", file: "policy.pdf", offset: null }, context)
+  expect(first).toEndWith(
+    `[Characters 0-${SkillTool.PAGE_CHARS} of ${long.length}. Call again with offset ${SkillTool.PAGE_CHARS} to read on.]`,
+  )
+  const rest = await tool.execute({ name: "travel-policy", file: "policy.pdf", offset: SkillTool.PAGE_CHARS }, context)
+  expect(rest).toBe(`${"x".repeat(10)}\n\n[Characters ${SkillTool.PAGE_CHARS}-${long.length} of ${long.length}. End of file.]`)
 })
 
-test("the same name in both layouts is an error", async () => {
-  await using dir = await tmpDir({
-    "a.md": "---\ndescription: d\n---\nOne",
-    "a/SKILL.md": "---\ndescription: d\n---\nTwo",
-  })
-  await expect(Skill.load(dir.directory)).rejects.toThrow("already exists")
+test("an unknown file names the ones there are", async () => {
+  await expect(tool.execute({ name: "travel-policy", file: "nope.pdf" }, context)).rejects.toThrow(
+    "Skill 'travel-policy' has no file 'nope.pdf'. Its files: policy.pdf.",
+  )
 })
 
-test("catalog lists names and descriptions, and is empty without skills", async () => {
-  await using dir = await tmpDir(layouts)
-  const text = Skill.catalog(await Skill.load(dir.directory))
-  expect(text).toContain("- csv: Read CSV files")
-  expect(text).toContain("- report: Write reports")
-  expect(text).toContain("read_skill")
-  expect(Skill.catalog([])).toBe("")
-})
-
-test("read_skill returns the body, is strict and read only, and refuses unknown names", async () => {
-  await using dir = await tmpDir(layouts)
-  const skills = await Skill.load(dir.directory)
-  const tools = Tool.registry([Skill.tool(skills)])
-  const [definition] = tools.definitions()
-  expect(definition).toMatchObject({ name: "read_skill", strict: true })
-  expect(definition?.parameters).toMatchObject({
-    required: ["name"],
-    additionalProperties: false,
-    properties: { name: { enum: ["csv", "report"] } },
-  })
-
-  const prepared = tools.prepare("read_skill", '{"name":"report"}')
-  if ("error" in prepared) throw new Error(prepared.error)
-  expect(prepared.tool.readOnly).toBe(true)
-  expect(await tools.execute(prepared, { runID: "r", callID: "c" })).toEqual({
-    output: "Use headings.",
-    isError: false,
-  })
-  expect(tools.prepare("read_skill", '{"name":"nope"}')).toHaveProperty("error")
-  expect(() => Skill.tool([])).toThrow("at least one")
+test("the prompt lists skills with their files", () => {
+  expect(
+    SkillTool.prompt([{ name: "t", description: "d", body: "", files: [{ name: "a.docx", chars: 1, read: async () => "" }] }]),
+  ).toBe("Skills you can load with the `skill` tool:\n- t: d (files: a.docx)")
 })

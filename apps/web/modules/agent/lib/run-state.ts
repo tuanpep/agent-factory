@@ -3,13 +3,6 @@ import type { Permission } from "@xone/contracts/permission";
 import type { Run } from "@xone/contracts/run";
 import type { TokenUsage } from "@xone/contracts/token-usage";
 
-export interface HookNote {
-  step: number;
-  hook: string;
-  action: Event.Of<"hook.applied">["action"];
-  message?: string;
-}
-
 export type TraceItem =
   | {
       kind: "thought";
@@ -31,10 +24,6 @@ export type TraceItem =
       output?: string;
       isError?: boolean;
       durationMs?: number;
-      /** The latest live progress line; only streamed, so it is gone after a reconnect. */
-      progress?: string;
-      /** Hooks that changed this call. */
-      hooks: HookNote[];
       /** Set when this call delegated to a subagent (the `task` tool). */
       subagent?: {
         childRunID: string;
@@ -44,6 +33,8 @@ export type TraceItem =
       };
     }
   | { kind: "compacted"; removedMessages: number }
+  /** The process running this died; the run continued after `step` in another one. */
+  | { kind: "resumed"; step: number }
   | {
       kind: "retried";
       step: number;
@@ -58,7 +49,6 @@ export type TraceItem =
       repeats: number;
       action: "nudged" | "stopped";
     }
-  | ({ kind: "hook" } & HookNote)
   | {
       kind: "budget";
       step: number;
@@ -76,8 +66,6 @@ export interface RunView {
   lastSeq: number;
   trace: TraceItem[];
   answer: string | null;
-  /** The typed result of an agent with an output schema. */
-  output?: unknown;
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
   typing: { step: number; text: string } | null;
   status: Run.Status | "running";
@@ -154,6 +142,26 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
   switch (event.type) {
     case "run.started":
       return next;
+    case "run.resumed": {
+      // Approvals asked by the dead process can no longer be answered: show them like an ask that timed out.
+      const interrupted = new Set(event.interruptedCalls);
+      return {
+        ...next,
+        trace: [
+          ...next.trace.map((item) =>
+            item.kind === "tool" &&
+            interrupted.has(item.callID) &&
+            item.permission?.state === "pending"
+              ? {
+                  ...item,
+                  permission: { state: "reject" as const, timedOut: true },
+                }
+              : item,
+          ),
+          { kind: "resumed", step: event.fromStep },
+        ],
+      };
+    }
     case "step.finished":
       return {
         ...next,
@@ -185,7 +193,6 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             tool: event.tool,
             arguments: event.arguments,
             permission: null,
-            hooks: [],
           },
         ],
       };
@@ -252,28 +259,6 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           },
         ],
       };
-    case "hook.applied": {
-      const note: HookNote = {
-        step: event.step,
-        hook: event.hook,
-        action: event.action,
-        ...(event.message ? { message: event.message } : {}),
-      };
-      const target = event.callID
-        ? next.trace.find(
-            (item): item is ToolItem =>
-              item.kind === "tool" && item.callID === event.callID,
-          )
-        : undefined;
-      return target
-        ? {
-            ...next,
-            trace: patchTool(next.trace, target.callID, {
-              hooks: [...target.hooks, note],
-            }),
-          }
-        : { ...next, trace: [...next.trace, { kind: "hook", ...note }] };
-    }
     case "subagent.started":
       return {
         ...next,
@@ -320,7 +305,6 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         typing: null,
         status: event.status,
         answer: event.answer,
-        ...(event.output === undefined ? {} : { output: event.output }),
         steps: event.steps,
         toolCalls: event.toolCalls,
         toolErrors: event.toolErrors,
@@ -330,18 +314,12 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
 }
 
 function applyLive(run: RunView, event: Event.Ephemeral): RunView {
-  if (event.type === "text.delta")
-    return {
-      ...run,
-      typing: {
-        step: event.step,
-        text:
-          (run.typing?.step === event.step ? run.typing.text : "") +
-          event.delta,
-      },
-    };
   return {
     ...run,
-    trace: patchTool(run.trace, event.callID, { progress: event.message }),
+    typing: {
+      step: event.step,
+      text:
+        (run.typing?.step === event.step ? run.typing.text : "") + event.delta,
+    },
   };
 }

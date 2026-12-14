@@ -2,19 +2,8 @@ export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { Permission } from "@xone/contracts/permission"
-import type { z } from "zod"
 
-import type { Hooks } from "./hooks"
-
-/** A typed final answer: the agent gets a `finish` tool with these parameters, and the run ends when it succeeds. */
-export interface Output {
-  /** Validates the `finish` arguments. Failures go back to the model. */
-  schema: z.ZodType
-  /** Strict-mode JSON Schema for the `finish` tool. */
-  parameters: Record<string, unknown>
-  /** Shown to the model as the `finish` tool's description. */
-  description?: string
-}
+import type { Tool } from "./tool"
 
 /** Limits for one run of the agent. A run that passes one ends as `budget_exceeded`. */
 export interface Budget {
@@ -23,52 +12,60 @@ export interface Budget {
 
 /** An agent is data: a prompt, the tools it may use, and limits. The engine runs any of them. */
 export interface Info {
-  /** Unique key. Runs record it. */
+  /** Unique and stable: runs, sessions and saved approvals refer to it, so a rename breaks nothing. */
+  id: string
+  /** Unique. What people and the delegating model see. */
   name: string
-  /** What the agent is for: shown to people and, later, to agents choosing whom to delegate to. */
+  /** What the agent is for: shown to people and to agents choosing whom to delegate to. */
   description: string
   prompt: string
-  /** Names from the engine's tool pool, or `"*"` for all of them. */
-  tools: string[] | "*"
+  /** The tools this agent may call. */
+  tools: Tool.Info[]
   /** Rules layered over the engine's base ruleset: for the keys they set, these win. */
   permission?: Permission.Ruleset
-  /** A key of the engine's `models`. The engine's default model when unset. */
-  model?: string
+  /** Tools whose `always` reply counts as `once`: never saved, never granted for the rest of the run. */
+  noRemember?: string[]
   maxSteps: number
   mode: AgentContract.Mode
-  output?: Output
   budget?: Budget
-  /** Run after the engine's own hooks. */
-  hooks?: Hooks.Info[]
-  /** Agents this one may delegate to through the `task` tool. */
+  /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
 }
 
-export type Input = Omit<Info, "maxSteps" | "mode"> & Partial<Pick<Info, "maxSteps" | "mode">>
+export type Input = Omit<Info, "id" | "maxSteps" | "mode"> & Partial<Pick<Info, "id" | "maxSteps" | "mode">>
 
 export const DEFAULT_MAX_STEPS = 10
 
+/** An agent defined in code (tests) has no stored ID, so its name is its ID. */
 export function define(input: Input): Info {
-  return { ...input, maxSteps: input.maxSteps ?? DEFAULT_MAX_STEPS, mode: input.mode ?? "primary" }
+  return {
+    ...input,
+    id: input.id ?? input.name,
+    maxSteps: input.maxSteps ?? DEFAULT_MAX_STEPS,
+    mode: input.mode ?? "primary",
+  }
 }
 
 export interface Registry {
-  get(name: string): Info | undefined
+  get(id: string): Info | undefined
   list(): Info[]
-  /** The first agent that takes tasks from people. */
-  default(): Info
+  /** The first agent that takes tasks from people. Undefined while there is none. */
+  default(): Info | undefined
 }
 
-/** Throws on duplicate names, and when no agent can take a task from a person. */
-export function registry(agents: Info[]): Registry {
-  const byName = new Map(agents.map((agent) => [agent.name, agent]))
-  if (byName.size !== agents.length) throw new globalThis.Error("Duplicate agent names")
+/** Throws on duplicate IDs or names, and when no agent can take a task from a person. */
+export function registry(agents: Info[]) {
+  const byID = new Map(agents.map((agent) => [agent.id, agent]))
+  if (byID.size !== agents.length) throw new globalThis.Error("Duplicate agent IDs")
+  if (new Set(agents.map((agent) => agent.name)).size !== agents.length) {
+    throw new globalThis.Error("Duplicate agent names")
+  }
   const first = agents.find((agent) => agent.mode !== "subagent")
   if (!first) throw new globalThis.Error("At least one agent must have mode 'primary' or 'all'")
 
   return {
-    get: (name) => byName.get(name),
+    get: (id: string) => byID.get(id),
     list: () => [...agents],
     default: () => first,
-  }
+  } satisfies Registry
 }

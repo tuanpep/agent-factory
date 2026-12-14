@@ -11,14 +11,15 @@ export interface Call {
   /** The delegating run. */
   runID: string
   callID: string
-  agent: string
+  /** The chosen agent's ID. The model picks by name. */
+  agentID: string
   prompt: string
   signal?: AbortSignal
 }
 
 export interface Options {
   /** The agents the model may pick from. */
-  agents: { name: string; description: string }[]
+  agents: { id: string; name: string; description: string }[]
   /** Runs the child to its end and returns what the model reads, or throws `Tool.Error`. */
   delegate: (call: Call) => Promise<string>
 }
@@ -56,7 +57,7 @@ export function create(options: Options): Tool.Info {
       options.delegate({
         runID: context.runID,
         callID: context.callID,
-        agent: input.agent,
+        agentID: options.agents.find((agent) => agent.name === input.agent)!.id,
         prompt: input.prompt,
         signal: context.signal,
       }),

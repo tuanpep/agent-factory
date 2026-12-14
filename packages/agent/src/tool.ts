@@ -9,12 +9,6 @@ export interface Context {
   runID: string
   callID: string
   signal?: AbortSignal
-  /** Name of the agent running the call. Set by the loop. */
-  agent?: string
-  /** The loop step the call belongs to. Set by the loop. */
-  step?: number
-  /** Reports what a long call is doing. Shown live and never stored. Does nothing when nobody is listening. */
-  progress?: (message: string) => void
 }
 
 export interface Info<Input = unknown> {
@@ -52,7 +46,6 @@ export type Outcome = { output: string; isError: boolean }
 /** The tools an agent may call: their definitions for the model, and parse-then-run for the loop. */
 export interface Registry {
   names(): string[]
-  select(names: string[] | "*"): Registry
   definitions(): Model.ToolDefinition[]
   /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
   prepare(name: string, raw: string): Prepared | { error: string }
@@ -66,14 +59,6 @@ export function registry(tools: Info[]): Registry {
 
   return {
     names: () => [...byName.keys()],
-
-    /** A registry holding only the named tools, for one agent. Unknown names throw: a definition is wrong. */
-    select(names) {
-      if (names === "*") return registry(tools)
-      const missing = names.filter((name) => !byName.has(name))
-      if (missing.length) throw new globalThis.Error(`Unknown tools: ${missing.join(", ")}`)
-      return registry(names.map((name) => byName.get(name)!))
-    },
 
     definitions: (): Model.ToolDefinition[] =>
       tools.map((tool) => ({

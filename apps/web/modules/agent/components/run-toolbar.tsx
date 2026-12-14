@@ -17,8 +17,9 @@ export function RunToolbar({
   onNewSession,
 }: {
   agents: Agent.Summary[];
+  /** The chosen agent's ID. */
   agent: string | null;
-  onAgent: (agent: string) => void;
+  onAgent: (agentID: string) => void;
   sessions: Session.Info[];
   sessionID: string | null;
   onSession: (sessionID: string | null) => void;
@@ -32,10 +33,10 @@ export function RunToolbar({
       <Select
         aria-label={t("agent")}
         data={agents.map((item) => ({
-          value: item.name,
+          value: item.id,
           label: item.name,
         }))}
-        value={current?.agent ?? agent}
+        value={current?.agentID ?? agent}
         onChange={(value) => value && onAgent(value)}
         disabled={current !== undefined || agents.length === 0}
         allowDeselect={false}

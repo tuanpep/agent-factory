@@ -43,11 +43,16 @@ export function create(options: Options): Gate {
   // `always` replies, per run: run ID -> tool names allowed for the rest of that run.
   const always = new Map<string, Set<string>>()
 
-  async function ask(input: AskInput, ruleset: PermissionContract.Ruleset, agent: string | null): Promise<Decision> {
+  async function ask(
+    input: AskInput,
+    ruleset: PermissionContract.Ruleset,
+    agentID: string | null,
+    noRemember: string[] = [],
+  ): Promise<Decision> {
     const action = PermissionPolicy.evaluateSaved(
       ruleset,
       options.saved?.list() ?? [],
-      agent,
+      agentID,
       input.tool,
       input.resources,
     )
@@ -77,7 +82,10 @@ export function create(options: Options): Gate {
       pending.set(request.id, { request, settle })
     })
     options.publish(input.runID, { type: "permission.asked", request })
-    const { remember, ...result } = await answer
+    const answered = await answer
+    // A locked tool asks every time: its `always` neither saves a rule nor covers the rest of the run.
+    const locked = noRemember.includes(input.tool)
+    const { remember, ...result } = locked ? { ...answered, remember: false } : answered
     options.publish(input.runID, {
       type: "permission.replied",
       requestID: request.id,
@@ -85,26 +93,27 @@ export function create(options: Options): Gate {
       ...result,
       ...(remember ? { remembered: true } : {}),
     })
-    if (remember) save(input, agent)
-    if (result.reply === "always") always.set(input.runID, (always.get(input.runID) ?? new Set()).add(input.tool))
+    if (remember) save(input, agentID)
+    if (result.reply === "always" && !locked)
+      always.set(input.runID, (always.get(input.runID) ?? new Set()).add(input.tool))
     return result.reply === "reject"
       ? { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
       : { allowed: true }
   }
 
   /** One rule per resource the call touched, or one for the whole tool when it touched none. */
-  function save(input: AskInput, agent: string | null) {
+  function save(input: AskInput, agentID: string | null) {
     const existing = options.saved?.list() ?? []
     const patterns = input.resources.length ? [...new Set(input.resources)] : ["*"]
     patterns
       .filter(
         (pattern) =>
-          !existing.some((rule) => rule.agent === agent && rule.tool === input.tool && rule.pattern === pattern),
+          !existing.some((rule) => rule.agentID === agentID && rule.tool === input.tool && rule.pattern === pattern),
       )
       .forEach((pattern) =>
         options.saved?.add({
           id: Identifier.ascending("rul"),
-          agent,
+          agentID,
           tool: input.tool,
           pattern,
           action: "allow",
@@ -116,8 +125,11 @@ export function create(options: Options): Gate {
   const gate: Gate = {
     ask: (input) => ask(input, options.ruleset, null),
 
-    /** The same gate (shared pending requests and grants) deciding by `ruleset`, for `agent`'s saved approvals. */
-    scoped: (ruleset, agent) => ({ ...gate, ask: (input) => ask(input, ruleset, agent ?? null) }),
+    /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
+    scoped: (ruleset, agentID, noRemember) => ({
+      ...gate,
+      ask: (input) => ask(input, ruleset, agentID ?? null, noRemember),
+    }),
 
     /** Returns false when no request with that ID is waiting. */
     reply(requestID: string, reply: PermissionContract.Reply, message?: string, remember?: boolean) {
@@ -143,8 +155,11 @@ export function create(options: Options): Gate {
 
 export interface Gate {
   ask(input: AskInput): Promise<Decision>
-  /** A gate that shares this one's pending requests and `always` grants but decides by `ruleset`. */
-  scoped(ruleset: PermissionContract.Ruleset, agent?: string): Gate
+  /**
+   * A gate that shares this one's pending requests and `always` grants but decides by `ruleset`. An `always` reply
+   * for a tool in `noRemember` counts as `once`.
+   */
+  scoped(ruleset: PermissionContract.Ruleset, agentID?: string, noRemember?: string[]): Gate
   /**
    * Returns false when no request with that ID is waiting. `remember` with `always` saves the grant for the run's
    * agent beyond this run.

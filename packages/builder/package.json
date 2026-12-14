@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@xone/builder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Configuration managed through the API: stored agents and the live registry the engine runs them from",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun check",
+    "typecheck:tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xone/agent": "workspace:*",
+    "@xone/contracts": "workspace:*",
+    "@xone/tools": "workspace:*",
+    "officeparser": "8.9.0",
+    "pdfjs-dist": "6.5.438",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

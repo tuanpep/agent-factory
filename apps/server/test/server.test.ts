@@ -11,7 +11,14 @@ import type { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
-import { Assistant } from "@xone/assistant/assistant"
+import { Pack } from "@xone/agent/pack"
+import { AgentStore } from "@xone/builder/agent-store"
+import { Builder } from "@xone/builder/builder"
+import { FileStore } from "@xone/builder/file-store"
+import { RegistryStore } from "@xone/builder/registry-store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Packs } from "@xone/tools/packs"
+import { z } from "zod"
 
 import { Server } from "../src/server"
 
@@ -25,17 +32,34 @@ async function setup(script: ScriptedModel.Reply[], tools: Tool.Info[] = [], mod
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   await Bun.write(path.join(directory, "xone.json"), "{}")
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
-  const assistant = Assistant.create(config, {
-    model: model ?? ScriptedModel.create(script).model,
-    store: Store.memory(),
-    tools,
+  const extra = Pack.define({ name: "extra", description: "", options: z.strictObject({}), tools: () => tools })
+  const app = await Builder.create(config, {
+    agents: AgentStore.memory(),
+    registry: RegistryStore.memory(),
+    files: FileStore.memory(),
+    packs: [...Packs.standard(config), ...(tools.length ? [extra] : [])],
+    overrides: { model: model ?? ScriptedModel.create(script).model, store: Store.memory() },
   })
-  const server = Server.listen(assistant, { port: 0 })
+  const assistant = await app.agents.create(
+    AgentSpec.Input.parse({
+      name: "assistant",
+      tools: ["files", "notes", "time", ...(tools.length ? ["extra"] : [])].map((pack) => ({ pack })),
+    }),
+  )
+  if (!("spec" in assistant)) throw new Error("The test agent did not compile")
+  const server = Server.listen(app, { port: 0 })
   cleanup.push(
     () => server.stop(true),
+    () => app.close(),
     () => rm(directory, { recursive: true, force: true }),
   )
-  return { assistant, config, url: server.url.origin, client: Client.create({ baseUrl: server.url.origin }) }
+  return {
+    app,
+    config,
+    assistantID: assistant.spec.id,
+    url: server.url.origin,
+    client: Client.create({ baseUrl: server.url.origin }),
+  }
 }
 
 const writeScript = () => [
@@ -62,7 +86,7 @@ async function follow(client: Client.Client, runID: string, after: number, until
   return seen
 }
 
-test("health lists the model and tools", async () => {
+test("health names the model", async () => {
   const ctx = await setup([])
   expect(await ctx.client.health()).toMatchObject({ ok: true, model: "scripted" })
 })
@@ -168,18 +192,18 @@ test("lists the agents clients may choose", async () => {
 
 test("a run records the agent it ran, and an unknown agent is a 400", async () => {
   const ctx = await setup([{ text: "Done." }])
-  const run = await ctx.client.run.create({ task: "hi", agent: "assistant" })
-  expect(run).toMatchObject({ agent: "assistant", parentRunID: null })
+  const run = await ctx.client.run.create({ task: "hi", agentID: ctx.assistantID })
+  expect(run).toMatchObject({ agentID: ctx.assistantID, agent: "assistant", parentRunID: null })
   const response = await fetch(`${ctx.url}/api/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ task: "hi", agent: "nobody" }),
+    body: JSON.stringify({ task: "hi", agentID: "agt_nobody" }),
   })
   expect(response.status).toBe(400)
   expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
 })
 
-test("extra tools from the app join the pool of agents that use every tool", async () => {
+test("an agent can be given tools the app connects, such as MCP tools", async () => {
   const connection = await McpTools.connect("echo", {
     command: process.execPath,
     args: [path.join(import.meta.dir, "../../../packages/agent/test/fixtures/echo-server.ts")],
@@ -194,7 +218,7 @@ test("a session continues its history across runs and reports its runs", async (
   const scripted = ScriptedModel.create([{ text: "Four." }, { text: "Eight." }])
   const ctx = await setup([], [], scripted.model)
   const session = await ctx.client.session.create({})
-  expect(session).toMatchObject({ agent: "assistant", title: "New session", lastRunID: null })
+  expect(session).toMatchObject({ agentID: ctx.assistantID, agent: "assistant", title: "New session", lastRunID: null })
 
   const first = await ctx.client.run.create({ task: "What is 2+2?", sessionID: session.id })
   await follow(ctx.client, first.id, 0, (event) => event.type === "run.finished")
@@ -216,10 +240,12 @@ test("session errors: unknown session is 404, agent mismatch and a running previ
   await expect(ctx.client.run.create({ task: "hi", sessionID: "session_missing" })).rejects.toMatchObject({
     status: 404,
   })
-  await expect(ctx.client.session.create({ agent: "nobody" })).rejects.toMatchObject({ status: 400 })
+  await expect(ctx.client.session.create({ agentID: "agt_nobody" })).rejects.toMatchObject({ status: 400 })
 
   const session = await ctx.client.session.create({})
-  await expect(ctx.client.run.create({ task: "hi", sessionID: session.id, agent: "other" })).rejects.toMatchObject({
+  await expect(
+    ctx.client.run.create({ task: "hi", sessionID: session.id, agentID: "agt_other" }),
+  ).rejects.toMatchObject({
     status: 400,
   })
   // The first run waits for permission, so it is still running.
@@ -286,4 +312,127 @@ test("a body over the limit is rejected before the handler reads it", async () =
   })
   expect(response.status).toBe(413)
   expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
+})
+
+test("agents are created, changed and removed through the API, and run at once", async () => {
+  const ctx = await setup([{ text: "sunny" }, { text: "rainy" }])
+  const created = await ctx.client.agent.create({
+    name: "weather",
+    prompt: "Answer about the weather.",
+    tools: [{ pack: "http", options: { allowHosts: ["api.open-meteo.com"] } }],
+  })
+  expect((await ctx.client.agent.list()).map((agent) => agent.name)).toEqual(["assistant", "weather"])
+  const session = await ctx.client.session.create({ agentID: created.id })
+  const first = await ctx.client.run.create({ task: "Hanoi?", sessionID: session.id })
+  expect(first).toMatchObject({ agentID: created.id, agent: "weather" })
+  await follow(ctx.client, first.id, 0, (event) => event.type === "run.finished")
+
+  // A rename keeps the agent's sessions and runs: they refer to its ID.
+  await ctx.client.agent.update(created.id, { ...created, name: "forecast" })
+  expect((await ctx.client.agent.get(created.id)).spec.name).toBe("forecast")
+  const second = await ctx.client.run.create({ task: "Hue?", sessionID: session.id })
+  expect(second).toMatchObject({ agentID: created.id, agent: "forecast" })
+  await follow(ctx.client, second.id, 0, (event) => event.type === "run.finished")
+  expect(await ctx.client.run.get(first.id)).toMatchObject({ agentID: created.id, agent: "weather" })
+  await expect(ctx.client.agent.create({ name: "forecast" })).rejects.toMatchObject({ status: 400 })
+
+  await ctx.client.agent.remove(created.id)
+  await expect(ctx.client.agent.get(created.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("registry items are created once and reused by agents through the API", async () => {
+  const ctx = await setup([])
+  const skill = await ctx.client.registry.create({
+    kind: "skill",
+    name: "travel-policy",
+    category: "travel",
+    description: "Cabin and fare rules",
+    spec: { body: "Economy under 6 hours." },
+  })
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "flight-approvals",
+    category: "travel",
+    spec: { rules: { echo_add: "ask" }, noRemember: ["echo_add"] },
+  })
+  const echo = path.join(import.meta.dir, "../../../packages/agent/test/fixtures/echo-server.ts")
+  const server = await ctx.client.registry.create({
+    kind: "mcp",
+    name: "echo",
+    spec: { prefix: "echo", transport: { type: "stdio", command: process.execPath, args: [echo] } },
+  })
+  expect((await ctx.client.registry.test(server.id)).tools.map((tool) => tool.name)).toContain("echo_add")
+
+  const booker = await ctx.client.agent.create({
+    name: "booker",
+    category: "travel",
+    tools: [{ mcp: server.id, tools: ["add"] }],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+  const listed = (await ctx.client.agent.list()).find((agent) => agent.id === booker.id)
+  expect(listed?.tools).toEqual(["echo_add", "skill"])
+  expect(await ctx.client.registry.usage(skill.id)).toEqual({
+    agents: [{ id: booker.id, name: "booker" }],
+    ceiling: false,
+  })
+  expect(await ctx.client.registry.list({ category: "travel" })).toHaveLength(2)
+  expect(await ctx.client.registry.categories()).toEqual([
+    { name: "common", counts: { mcp: 1 } },
+    { name: "travel", counts: { skill: 1, policy: 1 } },
+  ])
+  await expect(ctx.client.registry.remove(skill.id)).rejects.toMatchObject({
+    status: 400,
+    message: "id: Used by: booker",
+  })
+  await expect(ctx.client.agent.create({ name: "x", skills: ["skl_none"] })).rejects.toMatchObject({
+    status: 400,
+    message: "skills.0: Unknown skill 'skl_none'",
+  })
+
+  expect(await ctx.client.settings.ceiling()).toEqual({ policyID: null })
+  expect(await ctx.client.settings.setCeiling({ policyID: policy.id })).toEqual({ policyID: policy.id })
+  await expect(ctx.client.registry.remove(policy.id)).rejects.toMatchObject({ status: 400 })
+  await expect(ctx.client.registry.get("skl_none")).rejects.toMatchObject({ status: 404 })
+})
+
+test("files are uploaded to a skill, read back as text, downloaded and removed", async () => {
+  const ctx = await setup([])
+  const skill = await ctx.client.registry.create({ kind: "skill", name: "travel-policy", spec: { body: "Read it." } })
+  // Larger than the 1 MiB JSON limit: uploads have their own.
+  const big = `Economy under 6 hours.\n${"x".repeat(1024 * 1024 + 10)}`
+  const file = await ctx.client.registry.upload(skill.id, new Blob([big], { type: "text/markdown" }), "rules.md")
+  expect(file).toMatchObject({ name: "rules.md", contentType: "text/markdown", size: big.length })
+  expect((await ctx.client.registry.fileText(skill.id, file.id)).text).toStartWith("Economy under 6 hours.")
+  expect(await (await ctx.client.registry.download(skill.id, file.id)).text()).toBe(big)
+  expect(await ctx.client.registry.get(skill.id)).toMatchObject({ spec: { files: [{ id: file.id }] } })
+
+  await expect(
+    ctx.client.registry.upload(skill.id, new Blob([new Uint8Array([1, 2, 3])], { type: "application/pdf" }), "scan.pdf"),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("file: Cannot read text from 'scan.pdf'") })
+  // A cross-site form can send text/plain but not the name header.
+  const form = await fetch(`${ctx.url}/api/registry/${skill.id}/files`, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: "hi",
+  })
+  expect(form.status).toBe(400)
+  const text = await ctx.client.registry.upload(skill.id, new Blob(["Hello"], { type: "text/plain" }), "notes ä.txt")
+  expect(text.name).toBe("notes ä.txt")
+
+  await ctx.client.registry.removeFile(skill.id, file.id)
+  await expect(ctx.client.registry.download(skill.id, file.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("tool packs are listed with their option schemas", async () => {
+  const ctx = await setup([])
+  const packs = await ctx.client.catalog.packs()
+  expect(packs.find((pack) => pack.name === "http")).toMatchObject({ tools: ["http_fetch"] })
+})
+
+test("a body that is not sent as JSON is refused", async () => {
+  const { url, client } = await setup([])
+  const response = await fetch(`${url}/api/agents`, { method: "POST", body: JSON.stringify({ name: "x" }) })
+  expect(response.status).toBe(400)
+  expect(await client.agent.list()).toHaveLength(1)
 })

@@ -1,13 +1,13 @@
 import { Api } from "@xone/contracts/api"
 import { Engine } from "@xone/agent/engine"
-import type { Host } from "@xone/agent/host"
+import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
 
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 
-export function runHandlers(assistant: Host.Info) {
-  const engine = assistant.engine
+export function runHandlers(app: Builder.Info) {
+  const engine = app.engine
   return (
     new Hono()
       .get(Api.routes.run.list.path, () => Http.json(engine.store.list()))
@@ -15,8 +15,6 @@ export function runHandlers(assistant: Host.Info) {
       .post(Api.routes.run.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.run.create.body)
         if ("response" in input) return input.response
-        if (input.data.agent !== undefined && !engine.agents.get(input.data.agent))
-          return Http.error("bad_request", `Unknown agent '${input.data.agent}'`)
         if (input.data.sessionID !== undefined && !engine.getSession(input.data.sessionID))
           return Http.error("not_found", "No session with that ID")
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.

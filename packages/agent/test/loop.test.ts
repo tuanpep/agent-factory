@@ -32,12 +32,11 @@ function setup(
   const scripted = ScriptedModel.create(script)
   const engine = Engine.create({
     model: wrap(scripted.model),
-    tools: Tool.registry(tools),
     store: Store.memory(),
     ruleset: { "*": "allow" },
     permissionTimeoutMs: 60_000,
     agents: Agent.registry([
-      Agent.define({ name: "test", description: "test", prompt: "test", tools: "*", maxSteps: options.maxSteps ?? 20 }),
+      Agent.define({ name: "test", description: "test", prompt: "test", tools, maxSteps: options.maxSteps ?? 20 }),
     ]),
     ...options,
   })

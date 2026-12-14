@@ -12,14 +12,16 @@ import type { Model } from "./model"
 export interface CreateInput {
   id: string
   task: string
+  agentID: string
+  /** The agent's name now, kept for display after a rename. */
   agent: string
   model: string
   /** Set when another run delegated this one. */
   parentRunID?: string
   /** Set when the run continues a session. */
   sessionID?: string
-  /** The process running it, so a restart can tell a live run from an orphaned one. */
-  owner: number
+  /** The process running it (`Engine` owner ID), so its lease tells a live run from an orphaned one. */
+  owner: string
 }
 
 export interface Outcome {
@@ -29,8 +31,6 @@ export interface Outcome {
   toolCalls: number
   toolErrors: number
   usage: TokenUsage.Info
-  /** The validated `finish` arguments, for agents with a typed output. */
-  output?: unknown
   /** The full history the model saw, for debugging. */
   messages: Model.Message[]
 }
@@ -49,11 +49,13 @@ export interface Store {
   list(limit?: number): Run.Info[]
   events(runID: string, after?: number): Event.Info[]
   messages(runID: string): Model.Message[] | undefined
-  /** Runs still marked running whose owner process is gone. */
-  orphans(isAlive: (owner: number) => boolean): string[]
+  /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
+  heartbeat(owner: string, at: number): void
+  /** Runs still marked running whose owner last renewed its lease before `staleBefore`, or never did. */
+  orphans(staleBefore: number): string[]
   /** Re-marks a run as owned by another process, when a restart takes over an orphan. */
-  adopt(runID: string, owner: number): void
-  createSession(input: { id: string; agent: string; title: string }): Session.Info
+  adopt(runID: string, owner: string): void
+  createSession(input: { id: string; agentID: string; agent: string; title: string }): Session.Info
   getSession(sessionID: string): Session.Info | undefined
   /** Newest first, by last update. */
   listSessions(limit?: number): Session.Info[]
@@ -75,9 +77,10 @@ export interface Store {
 export function memory(): Store {
   const runs = new Map<
     string,
-    { info: Run.Info; owner: number; events: Event.Info[]; messages?: Model.Message[]; checkpoint?: Loop.Checkpoint }
+    { info: Run.Info; owner: string; events: Event.Info[]; messages?: Model.Message[]; checkpoint?: Loop.Checkpoint }
   >()
   const sessions = new Map<string, Session.Info>()
+  const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const entry = (runID: string) => {
     const found = runs.get(runID)
@@ -110,9 +113,10 @@ export function memory(): Store {
         .slice(0, limit),
     events: (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: (runID) => runs.get(runID)?.messages,
-    orphans: (isAlive) =>
+    heartbeat: (owner, at) => void leases.set(owner, at),
+    orphans: (staleBefore) =>
       [...runs.values()]
-        .filter((run) => run.info.status === "running" && !isAlive(run.owner))
+        .filter((run) => run.info.status === "running" && (leases.get(run.owner) ?? -Infinity) < staleBefore)
         .map((run) => run.info.id),
     adopt: (runID, owner) => void (entry(runID).owner = owner),
     createSession(input) {
@@ -145,6 +149,7 @@ export function initial(input: CreateInput): Run.Info {
   return {
     id: input.id,
     task: input.task,
+    agentID: input.agentID,
     agent: input.agent,
     model: input.model,
     parentRunID: input.parentRunID ?? null,
@@ -170,6 +175,5 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     toolCalls: outcome.toolCalls,
     toolErrors: outcome.toolErrors,
     usage: outcome.usage,
-    ...(outcome.output === undefined ? {} : { output: outcome.output }),
   }
 }

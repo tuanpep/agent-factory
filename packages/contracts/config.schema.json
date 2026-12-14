@@ -84,22 +84,6 @@
       "default": "workspace",
       "type": "string"
     },
-    "agentsDir": {
-      "default": "agents",
-      "type": "string"
-    },
-    "skillsDir": {
-      "default": "skills",
-      "type": "string"
-    },
-    "instructions": {
-      "default": [],
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
-    },
     "permission": {
       "default": {
         "*": "allow",
@@ -113,11 +97,7 @@
         "anyOf": [
           {
             "type": "string",
-            "enum": [
-              "allow",
-              "ask",
-              "deny"
-            ]
+            "enum": ["allow", "ask", "deny"]
           },
           {
             "type": "object",
@@ -126,11 +106,7 @@
             },
             "additionalProperties": {
               "type": "string",
-              "enum": [
-                "allow",
-                "ask",
-                "deny"
-              ]
+              "enum": ["allow", "ask", "deny"]
             }
           }
         ]
@@ -169,9 +145,7 @@
                 }
               }
             },
-            "required": [
-              "command"
-            ]
+            "required": ["command"]
           },
           {
             "type": "object",
@@ -190,11 +164,31 @@
                 }
               }
             },
-            "required": [
-              "url"
-            ]
+            "required": ["url"]
           }
         ]
+      }
+    },
+    "recovery": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "resume": {
+          "default": true,
+          "type": "boolean"
+        },
+        "maxResumes": {
+          "default": 3,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "leaseSeconds": {
+          "default": 30,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
       }
     },
     "permissionTimeoutSeconds": {

@@ -6,7 +6,6 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
-import { Hooks } from "./hooks"
 import { Model } from "./model"
 import type { Permission } from "./permission"
 import { Prompts } from "./prompts"
@@ -30,9 +29,6 @@ export interface Options {
   /** Nudge the model after this many identical steps in a row, stop the run at twice that. Off when unset. */
   repeatLimit?: number
   systemPrompt?: string
-  /** Engine hooks first, then the agent's. */
-  hooks?: Hooks.Info[]
-  output?: Agent.Output
   budget?: Agent.Budget
   /** Earlier conversation (a session's previous run), without its system prompt. Goes before the task. */
   history?: Model.Message[]
@@ -60,32 +56,16 @@ export const INTERRUPTED =
   "Interrupted: the process restarted before this call finished. Call it again if it is still needed."
 export const CANCELLED = "Cancelled: the run was cancelled before this call ran."
 export const NOT_RUN = "Not run: the previous run ended before this call was answered."
-/** Name of the tool that ends a run with a typed answer, when the agent has an `output`. */
-export const FINISH = "finish"
-/** How often `onStop` hooks may send the model back to work in one run. */
-export const MAX_CONTINUES = 3
 
 /**
  * The agent loop. Each step is one model call; every tool call it asks for is answered, matched by ID,
  * before the next step. Ends when the model stops calling tools, the step limit is hit, the run is
  * cancelled, the model repeats itself, a budget runs out or a model call fails. The caller records the outcome
  * and announces `run.finished`.
- *
- * Hooks (`options.hooks`, in order) run around the model call, each tool call and the final answer. A hook that
- * throws fails the run with `Hook <name> failed: ...` (fail closed).
- *
- * With `options.output` the model also gets a `finish` tool; the run completes when a call to it passes the
- * schema, with `answer` the JSON text and `output` the data.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
   const state: State = options.resume
-    ? {
-        messages: [...structuredClone(options.resume.messages), ...interrupted(options.resume.messages)],
-        usage: options.resume.usage,
-        steps: options.resume.steps,
-        toolCalls: options.resume.toolCalls,
-        toolErrors: options.resume.toolErrors,
-      }
+    ? resume(options, options.resume)
     : {
         messages: [
           { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
@@ -97,7 +77,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         toolCalls: 0,
         toolErrors: 0,
       }
-  const memory: Memory = { repeats: 0, continues: 0 }
+  const memory: Memory = { repeats: 0 }
   if (!options.resume) {
     options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
   }
@@ -109,7 +89,6 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const outcome = await step(options, state, memory)
     if (outcome.kind !== "failed") options.checkpoint?.(snapshot(state))
     if (outcome.kind === "done") return end("completed", lastText(state.messages))
-    if (outcome.kind === "finished") return end("completed", outcome.answer)
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
     if (outcome.kind === "looped") {
@@ -129,7 +108,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
 }
 
 /**
- * A session's earlier conversation, without system prompts. A run that ended mid-step (budget, failed hook) can
+ * A session's earlier conversation, without system prompts. A run that ended mid-step (budget, failure) can
  * leave tool calls without results, which providers reject, so those get a result here.
  */
 function history(messages: Model.Message[]): Model.Message[] {
@@ -137,17 +116,47 @@ function history(messages: Model.Message[]): Model.Message[] {
   return [...kept, ...interrupted(kept, NOT_RUN)]
 }
 
-/** Tool calls of the last assistant message that have no result: the process died while they ran. */
+/** Results for the tool calls of the last assistant message that have none: the run ended while they ran. */
 function interrupted(messages: Model.Message[], content = INTERRUPTED): Model.ToolMessage[] {
+  return unanswered(messages).map((call) => ({ role: "tool", callID: call.id, content }))
+}
+
+function unanswered(messages: Model.Message[]): Model.ToolCall[] {
   const index = messages.findLastIndex((message) => message.role === "assistant")
   const last = messages[index]
   if (last?.role !== "assistant") return []
   const answered = new Set(
     messages.slice(index + 1).flatMap((message) => (message.role === "tool" ? [message.callID] : [])),
   )
-  return Model.toolCalls(last)
-    .filter((call) => !answered.has(call.id))
-    .map((call) => ({ role: "tool", callID: call.id, content }))
+  return Model.toolCalls(last).filter((call) => !answered.has(call.id))
+}
+
+/**
+ * The state to continue from after the process died. Checkpoints are taken after the model's reply and after each
+ * tool result, so only the calls that were running or waiting for approval at the crash lack a result. Each one is
+ * answered with `INTERRUPTED` and reported, so the trace does not show it running forever.
+ */
+function resume(options: Options, checkpoint: Checkpoint): State {
+  const calls = unanswered(checkpoint.messages)
+  options.publish({ type: "run.resumed", fromStep: checkpoint.steps, interruptedCalls: calls.map((call) => call.id) })
+  calls.forEach((call) =>
+    options.publish({
+      type: "tool.finished",
+      step: checkpoint.steps,
+      callID: call.id,
+      tool: call.name,
+      output: INTERRUPTED,
+      isError: true,
+      durationMs: 0,
+    }),
+  )
+  return {
+    messages: [...structuredClone(checkpoint.messages), ...interrupted(checkpoint.messages)],
+    usage: checkpoint.usage,
+    steps: checkpoint.steps,
+    toolCalls: checkpoint.toolCalls + calls.length,
+    toolErrors: checkpoint.toolErrors + calls.length,
+  }
 }
 
 function snapshot(state: State): Checkpoint {
@@ -166,12 +175,9 @@ type Memory = {
   measured?: { tokens: number; messageCount: number }
   signature?: string
   repeats: number
-  /** How many times an `onStop` hook has sent the model back to work. */
-  continues: number
 }
 type StepOutcome =
   | { kind: "done" }
-  | { kind: "finished"; answer: string }
   | { kind: "budget"; message: string }
   | { kind: "continue" }
   | { kind: "looped" }
@@ -187,57 +193,14 @@ async function step(options: Options, state: State, memory: Memory): Promise<Ste
 async function advance(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
   const reply = await generate(options, state, memory)
   const calls = Model.toolCalls(reply.message)
-  // The budget only stops more work: a final answer or a valid `finish` always completes the run.
-  if (calls.length === 0) {
-    const stopped = await stop(options, state, memory, reply.message)
-    return stopped.kind === "done" ? stopped : (overBudget(options, state) ?? stopped)
-  }
-
-  const finishes = options.output ? calls.filter((call) => call.name === FINISH) : []
-  const others = calls.filter((call) => !finishes.includes(call))
-  const exceeded = others.length ? overBudget(options, state) : undefined
+  // The budget only stops more work: a final answer always completes the run.
+  if (calls.length === 0) return { kind: "done" }
+  // A crash from here on resumes with this reply instead of asking the model again.
+  options.checkpoint?.(snapshot(state))
+  const exceeded = overBudget(options, state)
   if (exceeded) return exceeded
-  await answerCalls(options, state, others)
-  const finished = await answerFinishes(options, state, finishes)
-  if (finished) return finished
-  return (others.length ? undefined : overBudget(options, state)) ?? guard(options, state, memory, calls)
-}
-
-const hooksOf = (options: Options) => options.hooks ?? []
-const contextOf = (options: Options, step: number): Hooks.Context => ({
-  runID: options.runID,
-  agent: options.agent,
-  step,
-  signal: options.signal,
-})
-
-/** A reply without tool calls: the answer, unless the agent needs a `finish` call or a hook sends it back. */
-async function stop(
-  options: Options,
-  state: State,
-  memory: Memory,
-  message: Model.AssistantMessage,
-): Promise<StepOutcome> {
-  if (options.output) {
-    state.messages.push({
-      role: "user",
-      content: `Give your final answer by calling the \`${FINISH}\` tool. A plain text reply does not end the run.`,
-    })
-    return { kind: "continue" }
-  }
-  if (memory.continues >= MAX_CONTINUES) return { kind: "done" }
-  const again = await Hooks.onStop(hooksOf(options), message.content ?? "", contextOf(options, state.steps))
-  if (!again) return { kind: "done" }
-  memory.continues++
-  options.publish({
-    type: "hook.applied",
-    step: state.steps,
-    hook: again.hook,
-    action: "continued",
-    message: again.text,
-  })
-  state.messages.push({ role: "user", content: again.text })
-  return { kind: "continue" }
+  await answerCalls(options, state, calls)
+  return guard(options, state, memory, calls)
 }
 
 /** Ends the run when a limit in `options.budget` is passed. */
@@ -261,23 +224,6 @@ function overBudget(options: Options, state: State): StepOutcome | undefined {
   return undefined
 }
 
-function definitions(options: Options): Model.ToolDefinition[] {
-  const output = options.output
-  return [
-    ...options.tools.definitions(),
-    ...(output
-      ? [
-          {
-            name: FINISH,
-            description: output.description ?? "Call this with your final answer. It ends the run.",
-            parameters: output.parameters,
-            strict: true,
-          },
-        ]
-      : []),
-  ]
-}
-
 /**
  * Compacts if due, then makes the one model call of the step and records its reply. With `publishEphemeral` and a
  * model that has `stream`, the call streams and each text delta is published live (never stored).
@@ -297,16 +243,12 @@ async function generate(options: Options, state: State, memory: Memory) {
   }
 
   const sent = state.messages.length
-  const request = await Hooks.beforeModel(
-    hooksOf(options),
-    {
-      messages: state.messages,
-      tools: definitions(options),
-      signal: options.signal,
-      onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
-    },
-    contextOf(options, state.steps),
-  )
+  const request: Model.Request = {
+    messages: state.messages,
+    tools: options.tools.definitions(),
+    signal: options.signal,
+    onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
+  }
   const model = options.model
   const response =
     options.publishEphemeral && model.stream
@@ -327,7 +269,6 @@ async function generate(options: Options, state: State, memory: Memory) {
     finishReason: response.finishReason,
     usage: response.usage,
   })
-  await Hooks.afterModel(hooksOf(options), response, contextOf(options, state.steps))
   return response
 }
 
@@ -364,11 +305,9 @@ type Running = {
   started: number
   outcome: Promise<Tool.Outcome>
   parallel: boolean
-  /** False for calls cancelled before they started: `afterTool` hooks never saw the call. */
-  hooked: boolean
 }
 
-/** A call that passed hooks, parsing and permission (or was refused), not yet started. */
+/** A call that passed parsing and permission (or was refused), not yet started. */
 type Approved = Omit<Running, "outcome" | "started"> & { run: () => Promise<Tool.Outcome> }
 
 function start(approved: Approved): Running {
@@ -376,12 +315,8 @@ function start(approved: Approved): Running {
   return { ...rest, started: performance.now(), outcome: run() }
 }
 
-/**
- * Publishes `tool.called`, runs `beforeTool` hooks, parses, asks permission, and starts the tool unless it was
- * refused. Hooks see the call first, so a rewrite is what gets parsed, checked and run.
- */
-async function begin(options: Options, step: number, original: Model.ToolCall): Promise<Approved> {
-  const call = original
+/** Publishes `tool.called`, parses, asks permission, and starts the tool unless it was refused. */
+async function begin(options: Options, step: number, call: Model.ToolCall): Promise<Approved> {
   options.publish({
     type: "tool.called",
     step,
@@ -389,30 +324,15 @@ async function begin(options: Options, step: number, original: Model.ToolCall): 
     tool: call.name,
     arguments: call.arguments,
   })
-  const hooked = await Hooks.beforeTool(hooksOf(options), call, contextOf(options, step))
-  hooked.rewrote.forEach((hook) =>
-    options.publish({ type: "hook.applied", step, hook, action: "rewrote", callID: call.id }),
-  )
-  const refused = (outcome: Tool.Outcome): Approved => ({
-    call: hooked.call,
-    run: () => Promise.resolve(outcome),
-    parallel: false,
-    hooked: true,
-  })
-  if (hooked.denied) {
-    const { hook, message } = hooked.denied
-    options.publish({ type: "hook.applied", step, hook, action: "denied", callID: call.id, message })
-    return refused({ output: `Denied by ${hook}: ${message}`, isError: true })
-  }
-
-  const prepared = options.tools.prepare(hooked.call.name, hooked.call.arguments)
+  const refused = (outcome: Tool.Outcome): Approved => ({ call, run: () => Promise.resolve(outcome), parallel: false })
+  const prepared = options.tools.prepare(call.name, call.arguments)
   if ("error" in prepared) return refused(Tool.failure(prepared.error))
   const decision = await options.permission.ask({
     runID: options.runID,
     callID: call.id,
     tool: prepared.tool.name,
     resources: prepared.resources,
-    arguments: hooked.call.arguments,
+    arguments: call.arguments,
   })
   if (!decision.allowed && decision.reason === "denied") {
     return refused(
@@ -432,11 +352,8 @@ async function begin(options: Options, step: number, original: Model.ToolCall): 
       runID: options.runID,
       callID: call.id,
       signal: options.signal,
-      agent: options.agent,
-      step,
-      progress: (message) => options.publishEphemeral?.({ type: "tool.progress", step, callID: call.id, message }),
     })
-  return { call: hooked.call, run, parallel: prepared.tool.readOnly === true, hooked: true }
+  return { call, run, parallel: prepared.tool.readOnly === true }
 }
 
 function cancelled(options: Options, step: number, call: Model.ToolCall): Running {
@@ -452,19 +369,11 @@ function cancelled(options: Options, step: number, call: Model.ToolCall): Runnin
     started: performance.now(),
     outcome: Promise.resolve({ output: CANCELLED, isError: false }),
     parallel: false,
-    hooked: false,
   }
 }
 
 async function finish(options: Options, state: State, running: Running) {
-  const executed = await running.outcome
-  const replaced = running.hooked
-    ? await Hooks.afterTool(hooksOf(options), running.call, executed, contextOf(options, state.steps))
-    : { outcome: executed, replacedBy: [] }
-  replaced.replacedBy.forEach((hook) =>
-    options.publish({ type: "hook.applied", step: state.steps, hook, action: "replaced", callID: running.call.id }),
-  )
-  const settled = replaced.outcome
+  const settled = await running.outcome
   const outcome = options.toolOutputMaxChars
     ? { ...settled, output: Tool.truncate(settled.output, options.toolOutputMaxChars) }
     : settled
@@ -480,65 +389,8 @@ async function finish(options: Options, state: State, running: Running) {
   state.toolCalls++
   if (outcome.isError) state.toolErrors++
   state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
-}
-
-/**
- * Answers the `finish` calls of a reply, after its other calls. The first one that passes the schema ends the run;
- * later ones are told the run is over. An invalid one is a tool error the model can fix. Not subject to permission
- * or tool hooks: it changes nothing outside the run.
- */
-async function answerFinishes(
-  options: Options,
-  state: State,
-  calls: Model.ToolCall[],
-): Promise<StepOutcome | undefined> {
-  const output = options.output
-  if (!output) return undefined
-  let accepted: { data: unknown } | undefined
-  for (const call of calls) {
-    const started = performance.now()
-    options.publish({
-      type: "tool.called",
-      step: state.steps,
-      callID: call.id,
-      tool: call.name,
-      arguments: call.arguments,
-    })
-    const outcome = await settleFinish(options, output, call, accepted !== undefined)
-    if ("data" in outcome && !accepted) accepted = { data: outcome.data }
-    const result = "data" in outcome ? { output: "Finished.", isError: false } : outcome
-    options.publish({
-      type: "tool.finished",
-      step: state.steps,
-      callID: call.id,
-      tool: call.name,
-      output: result.output,
-      isError: result.isError,
-      durationMs: Math.round(performance.now() - started),
-    })
-    state.toolCalls++
-    if (result.isError) state.toolErrors++
-    state.messages.push({ role: "tool", callID: call.id, content: result.output })
-  }
-  if (!accepted) return undefined
-  state.output = accepted.data
-  return { kind: "finished", answer: JSON.stringify(accepted.data) }
-}
-
-async function settleFinish(
-  options: Options,
-  output: Agent.Output,
-  call: Model.ToolCall,
-  alreadyFinished: boolean,
-): Promise<Tool.Outcome | { data: unknown }> {
-  if (alreadyFinished) return { output: "Ignored: the run already finished with an earlier call.", isError: false }
-  if (options.signal?.aborted) return { output: CANCELLED, isError: false }
-  const json = parse(call.arguments)
-  if (typeof json === "string") return Tool.failure(`Arguments for '${FINISH}' are not valid JSON.`)
-  const parsed = output.schema.safeParse(json)
-  if (parsed.success) return { data: parsed.data }
-  const details = parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
-  return Tool.failure(`Invalid arguments for '${FINISH}': ${details.join("; ")}.`)
+  // A crash after this keeps the result: the call does not run again on resume.
+  options.checkpoint?.(snapshot(state))
 }
 
 /** Counts identical steps in a row: a nudge at the limit, a stop at twice the limit. */

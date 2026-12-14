@@ -9,7 +9,6 @@ import type { Session } from "@xone/contracts/session"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
-import type { Hooks } from "./hooks"
 import { Loop } from "./loop"
 import type { Model } from "./model"
 import { Permission } from "./permission"
@@ -19,12 +18,8 @@ import { Tool } from "./tool"
 import { TaskTool } from "./tool/task"
 
 export interface Options {
-  /** The default model: used by agents that name no model. */
+  /** The model every agent uses. */
   model: Model.Info
-  /** Models agents may pick by name through `Agent.Info.model`. */
-  models?: Record<string, Model.Info>
-  /** The pool of tools. Each agent sees the part of it that it names. */
-  tools: Tool.Registry
   agents: Agent.Registry
   store: Store.Store
   /** The base rules. An agent's own rules are layered over them. */
@@ -33,10 +28,14 @@ export interface Options {
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
-  /** Recorded on each run so a restart can find runs whose process died. Defaults to this process. */
-  owner?: number
-  /** Run for every agent, before the agent's own hooks. */
-  hooks?: Hooks.Info[]
+  /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
+  owner?: string
+  /** How long the owner's lease lasts: runs of an owner that has not called `heartbeat` for this long are orphans. */
+  leaseMs?: number
+  /** `recover` closes a run as `interrupted` once it has been resumed this many times. Defaults to 3. */
+  maxResumes?: number
+  /** The clock for leases, in epoch milliseconds. Tests pass their own. */
+  now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
   maxDepth?: number
 }
@@ -46,8 +45,8 @@ export type Listener = (event: Event.Streamed) => void
 
 export interface StartInput {
   task: string
-  /** Defaults to the registry's default agent, or the session's agent. */
-  agent?: string
+  /** The agent's ID. Defaults to the registry's default agent, or the session's agent. */
+  agentID?: string
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
   sessionID?: string
   parentRunID?: string
@@ -62,7 +61,7 @@ export class ConflictError extends Error {
   override name = "ConflictError"
 }
 
-/** The caller named an agent or model that is not registered. Apps report it as a bad request. */
+/** The caller named an agent or session that does not exist. Apps report it as a bad request. */
 export class UnknownError extends Error {
   override name = "UnknownError"
 }
@@ -77,6 +76,13 @@ export function create(options: Options) {
   const everyRun = new Set<Listener>()
   const active = new Map<string, { controller: AbortController; done: Promise<Store.Outcome> }>()
   const maxDepth = options.maxDepth ?? 2
+  const owner = options.owner ?? Identifier.ascending("proc")
+  const leaseMs = options.leaseMs ?? 30_000
+  const maxResumes = options.maxResumes ?? 3
+  const now = options.now ?? Date.now
+  const heartbeat = () => options.store.heartbeat(owner, now())
+  // Claim the lease before the first run, so no other process takes this one's runs for orphans.
+  heartbeat()
   // Delegation bookkeeping, kept while a run is active.
   const depths = new Map<string, number>()
   const children = new Map<string, Set<string>>()
@@ -112,15 +118,13 @@ export function create(options: Options) {
       toolCalls: outcome.toolCalls,
       toolErrors: outcome.toolErrors,
       usage: outcome.usage,
-      output: outcome.output,
     })
     listeners.delete(runID)
   }
 
   // A misconfigured agent should fail at startup, not on its first run.
   options.agents.list().forEach((agent) => {
-    options.tools.select(agent.tools)
-    modelFor(agent)
+    Tool.registry(agent.tools)
     checkSubagents(agent)
   })
 
@@ -131,36 +135,27 @@ export function create(options: Options) {
     saved: { list: () => options.store.savedRules(), add: (rule) => options.store.saveRule(rule) },
   })
 
-  function modelFor(agent: Agent.Info) {
-    if (agent.model === undefined) return options.model
-    const found = options.models?.[agent.model]
-    if (!found) throw new UnknownError(`Agent '${agent.name}' uses unknown model '${agent.model}'`)
-    return found
-  }
-
   function checkSubagents(agent: Agent.Info) {
-    agent.subagents?.forEach((name) => {
-      const found = options.agents.get(name)
-      if (!found) throw new UnknownError(`Agent '${agent.name}' lists unknown subagent '${name}'`)
+    agent.subagents?.forEach((id) => {
+      const found = options.agents.get(id)
+      if (!found) throw new UnknownError(`Agent '${agent.name}' lists unknown subagent '${id}'`)
       if (found.mode === "primary") {
-        throw new globalThis.Error(`Agent '${agent.name}' lists '${name}' as a subagent, but its mode is 'primary'`)
+        throw new globalThis.Error(
+          `Agent '${agent.name}' lists '${found.name}' as a subagent, but its mode is 'primary'`,
+        )
       }
     })
-    if (agent.subagents?.length && selectTools(agent).names().includes(TaskTool.NAME)) {
+    if (agent.subagents?.length && agent.tools.some((tool) => tool.name === TaskTool.NAME)) {
       throw new globalThis.Error(`Agent '${agent.name}' has subagents, so it cannot also have a tool named 'task'`)
     }
   }
 
-  function selectTools(agent: Agent.Info) {
-    return options.tools.select(agent.tools)
-  }
-
   /** The agent's tools, plus `task` when it may delegate. */
   function toolsFor(agent: Agent.Info): Tool.Registry {
-    const base = selectTools(agent)
+    const base = Tool.registry(agent.tools)
     if (!agent.subagents?.length) return base
     const task = TaskTool.create({
-      agents: agent.subagents.map((name) => options.agents.get(name)!),
+      agents: agent.subagents.map((id) => options.agents.get(id)!),
       delegate,
     })
     return withTask(base, task)
@@ -174,14 +169,14 @@ export function create(options: Options) {
         `Delegation is limited to ${maxDepth} levels and this run is at level ${depth}. Do the work yourself.`,
       )
     }
-    const child = start({ task: call.prompt, agent: call.agent, parentRunID: call.runID })
+    const child = start({ task: call.prompt, agentID: call.agentID, parentRunID: call.runID })
     const step = callSteps.get(call.runID)?.get(call.callID) ?? 0
     publish(call.runID, {
       type: "subagent.started",
       step,
       callID: call.callID,
       childRunID: child.id,
-      agent: call.agent,
+      agent: child.agent,
     })
     const stop = () => active.get(child.id)?.controller.abort()
     if (call.signal?.aborted) stop()
@@ -198,17 +193,17 @@ export function create(options: Options) {
       usage: outcome.usage,
     })
     if (outcome.status !== "completed") {
-      throw new Tool.Error(`Subagent '${call.agent}' ended as ${outcome.status}: ${outcome.answer}`)
+      throw new Tool.Error(`Subagent '${child.agent}' ended as ${outcome.status}: ${outcome.answer}`)
     }
-    const output = outcome.output
-    return output === undefined ? outcome.answer : JSON.stringify(output)
+    return outcome.answer
   }
 
   function createSession(input: Session.CreateInput = {}) {
-    const agent = input.agent === undefined ? options.agents.default() : options.agents.get(input.agent)
-    if (!agent) throw unknownAgent(input.agent)
+    const agent = input.agentID === undefined ? options.agents.default() : options.agents.get(input.agentID)
+    if (!agent) throw unknownAgent(input.agentID)
     return options.store.createSession({
       id: Identifier.ascending("session"),
+      agentID: agent.id,
       agent: agent.name,
       title: input.title ?? DEFAULT_TITLE,
     })
@@ -217,27 +212,27 @@ export function create(options: Options) {
   function start(input: StartInput) {
     const session = input.sessionID === undefined ? undefined : options.store.getSession(input.sessionID)
     if (input.sessionID !== undefined && !session) throw new UnknownError(`Unknown session '${input.sessionID}'`)
-    if (session && input.agent !== undefined && input.agent !== session.agent) {
-      throw new ConflictError(`Session '${session.id}' uses agent '${session.agent}', not '${input.agent}'`)
+    if (session && input.agentID !== undefined && input.agentID !== session.agentID) {
+      throw new ConflictError(`Session '${session.id}' uses agent '${session.agent}', not '${input.agentID}'`)
     }
-    const name = session?.agent ?? input.agent
-    const agent = name === undefined ? options.agents.default() : options.agents.get(name)
-    if (!agent) throw unknownAgent(name)
+    const agentID = session?.agentID ?? input.agentID
+    const agent = agentID === undefined ? options.agents.default() : options.agents.get(agentID)
+    if (!agent) throw unknownAgent(agentID)
     const previous = session?.lastRunID ? options.store.get(session.lastRunID) : undefined
     if (previous?.status === "running") {
       throw new ConflictError("The session's previous run is still running: wait for the previous run to finish")
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
     const history = previous ? (conversation(previous.id) ?? []) : []
-    const model = modelFor(agent)
     const info = options.store.create({
       id: Identifier.ascending("run"),
       task: input.task,
+      agentID: agent.id,
       agent: agent.name,
       parentRunID: input.parentRunID,
       sessionID: session?.id,
-      model: model.id,
-      owner: options.owner ?? process.pid,
+      model: options.model.id,
+      owner,
     })
     if (session) {
       options.store.touchSession(
@@ -246,7 +241,7 @@ export function create(options: Options) {
         session.title === DEFAULT_TITLE ? input.task.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : undefined,
       )
     }
-    launch(info, agent, model, { history })
+    launch(info, agent, { history })
     return info
   }
 
@@ -256,21 +251,16 @@ export function create(options: Options) {
     return messages?.filter((message) => message.role !== "system")
   }
 
-  function unknownAgent(name: string | undefined) {
+  function unknownAgent(id: string | undefined) {
     const known = options.agents
       .list()
-      .map((candidate) => candidate.name)
+      .map((candidate) => (candidate.id === candidate.name ? candidate.id : `${candidate.id} (${candidate.name})`))
       .join(", ")
-    return new UnknownError(`Unknown agent '${name}'. Available agents: ${known}.`)
+    return new UnknownError(`Unknown agent '${id}'. Available agents: ${known}.`)
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */
-  function launch(
-    info: Run.Info,
-    agent: Agent.Info,
-    model: Model.Info,
-    extra: { history?: Model.Message[]; resume?: Loop.Checkpoint },
-  ) {
+  function launch(info: Run.Info, agent: Agent.Info, extra: { history?: Model.Message[]; resume?: Loop.Checkpoint }) {
     const parentRunID = info.parentRunID ?? undefined
     const parentRules = parentRunID === undefined ? undefined : rulesets.get(parentRunID)
     const own = PermissionPolicy.merge(options.ruleset, agent.permission)
@@ -281,7 +271,6 @@ export function create(options: Options) {
     if (parentRunID !== undefined) {
       children.set(parentRunID, (children.get(parentRunID) ?? new Set()).add(info.id))
     }
-    const hooks = [...(options.hooks ?? []), ...(agent.hooks ?? [])]
     const controller = new AbortController()
     // Cancelling must also answer a pending approval, or the loop would wait on it, and stop the children.
     controller.signal.addEventListener(
@@ -296,16 +285,14 @@ export function create(options: Options) {
       runID: info.id,
       task: info.task,
       agent: agent.name,
-      model,
+      model: options.model,
       tools: toolsFor(agent),
-      permission: permission.scoped(rules, agent.name),
+      permission: permission.scoped(rules, agent.id, agent.noRemember),
       maxSteps: agent.maxSteps,
       compaction: options.compaction,
       toolOutputMaxChars: options.toolOutputMaxChars,
       repeatLimit: options.repeatLimit,
       systemPrompt: agent.prompt,
-      hooks,
-      output: agent.output,
       budget: agent.budget,
       history: extra.history,
       resume: extra.resume,
@@ -319,11 +306,6 @@ export function create(options: Options) {
       // Children finish before their parent's tool call returns, so their usage is complete here.
       const total = { ...outcome, usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()) }
       ;[depths, children, childUsage, rulesets, callSteps].forEach((map) => map.delete(info.id))
-      hooks.forEach((hook) =>
-        Promise.resolve()
-          .then(() => hook.onRunEnd?.({ runID: info.id, agent: agent.name }))
-          .catch((cause: unknown) => console.error(`[hook:${hook.name}] onRunEnd failed`, cause)),
-      )
       if (parentRunID !== undefined) children.get(parentRunID)?.delete(info.id)
       close(info.id, total)
       return total
@@ -333,7 +315,6 @@ export function create(options: Options) {
 
   return {
     model: options.model,
-    tools: options.tools,
     agents: options.agents,
     store: options.store,
     permission,
@@ -347,15 +328,16 @@ export function create(options: Options) {
     /** What clients may know about each agent. */
     summaries(): AgentContract.Summary[] {
       return options.agents.list().map((agent) => ({
+        id: agent.id,
         name: agent.name,
         description: agent.description,
         mode: agent.mode,
-        model: agent.model ?? options.model.id,
+        model: options.model.id,
         tools: toolsFor(agent).names(),
       }))
     },
 
-    /** Start and wait: for evals. Aborting `signal` cancels the run. */
+    /** Start and wait: for tests. Aborting `signal` cancels the run. */
     async run(input: StartInput & { signal?: AbortSignal }) {
       const info = start(input)
       input.signal?.addEventListener("abort", () => active.get(info.id)?.controller.abort(), { once: true })
@@ -389,32 +371,42 @@ export function create(options: Options) {
       return run !== undefined
     },
 
+    /** Renews this engine's lease. Apps call it every few seconds, well within `leaseMs`. */
+    heartbeat,
+
     /**
-     * Handles runs left `running` by a process that died.
+     * Handles runs left `running` by a process whose lease expired. Renews this engine's own lease first. Apps call
+     * it at startup and then periodically, since a process that just died still holds a valid lease for a while.
      *
      * By default each is closed as `interrupted`, so its stream ends. With `resume`, an orphan that has a
      * checkpoint (and is not a subagent run: its parent's checkpoint predates it and would repeat the delegation)
-     * is continued in this process instead: the store's owner becomes this process, and the loop picks up from the
+     * is continued in this process instead: the store's owner becomes this engine, and the loop picks up from the
      * checkpoint with the same agent and model. `maxSteps` counts all of a run's steps, those before the
-     * checkpoint included, so a resumed run never gets more steps than a fresh one. The loop publishes the
-     * events; the engine adds none.
+     * checkpoint included, so a resumed run never gets more steps than a fresh one. A run already resumed
+     * `maxResumes` times is closed instead: it may be what kills the process. The loop publishes the events.
      */
-    recover(isAlive: (owner: number) => boolean = alive, recovery: { resume?: boolean } = {}) {
+    recover(recovery: { resume?: boolean } = {}) {
+      heartbeat()
       const resumed: string[] = []
       const interrupted: string[] = []
-      options.store.orphans(isAlive).forEach((runID) => {
+      options.store.orphans(now() - leaseMs).forEach((runID) => {
         const info = options.store.get(runID)!
-        const checkpoint = recovery.resume ? options.store.lastCheckpoint(runID) : undefined
-        const agent = options.agents.get(info.agent)
+        const resumes = options.store.events(runID).filter((event) => event.type === "run.resumed").length
+        const exhausted = resumes >= maxResumes
+        const checkpoint = recovery.resume && !exhausted ? options.store.lastCheckpoint(runID) : undefined
+        const agent = options.agents.get(info.agentID)
         if (checkpoint && agent && info.parentRunID === null) {
-          options.store.adopt(runID, options.owner ?? process.pid)
-          launch(info, agent, modelFor(agent), { resume: checkpoint })
+          options.store.adopt(runID, owner)
+          launch(info, agent, { resume: checkpoint })
           resumed.push(runID)
           return
         }
         close(runID, {
           status: "interrupted",
-          answer: "The run stopped because its process ended.",
+          answer:
+            recovery.resume && exhausted
+              ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
+              : "The run stopped because its process ended.",
           steps: info.steps,
           toolCalls: info.toolCalls,
           toolErrors: info.toolErrors,
@@ -435,18 +427,8 @@ function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
   const mine = (name: string) => name === task.name
   return {
     names: () => [...base.names(), task.name],
-    select: (names) => withTask(base.select(names), task),
     definitions: () => [...base.definitions(), ...extra.definitions()],
     prepare: (name, raw) => (mine(name) ? extra : base).prepare(name, raw),
     execute: (prepared, context) => (mine(prepared.tool.name) ? extra : base).execute(prepared, context),
-  }
-}
-
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
   }
 }

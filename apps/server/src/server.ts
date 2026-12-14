@@ -1,6 +1,7 @@
 export * as Server from "./server"
 
-import type { Host } from "@xone/agent/host"
+import type { Builder } from "@xone/builder/builder"
+import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { logger } from "hono/logger"
@@ -8,18 +9,25 @@ import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
 import { agentHandlers } from "./handlers/agent"
-import { chatHandlers } from "./handlers/chat"
 import { healthHandlers } from "./handlers/health"
 import { permissionHandlers } from "./handlers/permission"
+import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
 import { sessionHandlers } from "./handlers/session"
 import { Http } from "./http"
 
-/** Largest request body any route accepts. Responses, including event streams, are not limited. */
+/** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
 const MAX_BODY_BYTES = 1024 * 1024
+/** File uploads, the one route whose body is not JSON. */
+const UPLOAD = /^\/api\/registry\/[^/]+\/files$/
+
+const limit = (maxSize: number) =>
+  bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
+const jsonLimit = limit(MAX_BODY_BYTES)
+const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
 /** The HTTP app, without a socket. */
-export function create(assistant: Host.Info, options: { log?: boolean } = {}) {
+export function create(app: Builder.Info, options: { log?: boolean } = {}) {
   return (
     new Hono()
       .use(requestId())
@@ -30,18 +38,13 @@ export function create(assistant: Host.Info, options: { log?: boolean } = {}) {
       })
       .use(secureHeaders())
       .use(options.log ? logger() : async (_, next) => next())
-      .use(
-        bodyLimit({
-          maxSize: MAX_BODY_BYTES,
-          onError: () => Http.error("bad_request", `Request body is larger than ${MAX_BODY_BYTES} bytes`, 413),
-        }),
-      )
-      .route("/", healthHandlers(assistant))
-      .route("/", agentHandlers(assistant))
-      .route("/", chatHandlers(assistant))
-      .route("/", runHandlers(assistant))
-      .route("/", sessionHandlers(assistant))
-      .route("/", permissionHandlers(assistant))
+      .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? uploadLimit : jsonLimit)(c, next))
+      .route("/", healthHandlers(app))
+      .route("/", agentHandlers(app))
+      .route("/", runHandlers(app))
+      .route("/", sessionHandlers(app))
+      .route("/", permissionHandlers(app))
+      .route("/", registryHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
         console.error(cause)
@@ -50,13 +53,13 @@ export function create(assistant: Host.Info, options: { log?: boolean } = {}) {
   )
 }
 
-/** Serves the assistant. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
-export function listen(assistant: Host.Info, options: { port: number; hostname?: string; log?: boolean }) {
+/** Serves the app. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
+export function listen(app: Builder.Info, options: { port: number; hostname?: string; log?: boolean }) {
   return Bun.serve({
     port: options.port,
     hostname: options.hostname,
     // Event streams stay open for as long as a run takes, including while a person decides.
     idleTimeout: 0,
-    fetch: create(assistant, { log: options.log }).fetch,
+    fetch: create(app, { log: options.log }).fetch,
   })
 }

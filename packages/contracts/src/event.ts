@@ -17,6 +17,14 @@ export const Info = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("run.started"), task: z.string(), agent: z.string(), model: z.string() }),
   z.object({
     ...base,
+    type: z.literal("run.resumed"),
+    /** The last step the checkpoint holds; the run continues after it. */
+    fromStep: z.number().int().nonnegative(),
+    /** Calls that were still running or waiting for approval when the process died. Each gets a `tool.finished`. */
+    interruptedCalls: z.array(z.string()),
+  }),
+  z.object({
+    ...base,
     type: z.literal("step.finished"),
     step: z.number().int(),
     /** The model's own text: its plan before tool calls, or the final answer. */
@@ -68,16 +76,6 @@ export const Info = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
-    type: z.literal("hook.applied"),
-    step: z.number().int(),
-    hook: z.string(),
-    /** What the hook changed: `denied` a tool call, `rewrote` its arguments, `replaced` its output, `continued` a stop. */
-    action: z.enum(["denied", "rewrote", "replaced", "continued"]),
-    callID: z.string().optional(),
-    message: z.string().optional(),
-  }),
-  z.object({
-    ...base,
     type: z.literal("subagent.started"),
     step: z.number().int(),
     callID: z.string(),
@@ -116,7 +114,6 @@ export const Info = z.discriminatedUnion("type", [
     type: z.literal("run.finished"),
     status: Run.Status,
     answer: z.string(),
-    output: z.unknown().optional(),
     steps: z.number().int(),
     toolCalls: z.number().int(),
     toolErrors: z.number().int(),
@@ -134,18 +131,10 @@ export type Input = DistributiveOmit<Info, "runID" | "seq" | "time">
 
 /**
  * Live-only events: pushed to listeners as they happen, never stored and without a `seq`. A client that
- * reconnects does not get them back; the stored events that follow (`step.finished`, `tool.finished`) carry the
- * final values.
+ * reconnects does not get them back; the stored `step.finished` that follows carries the final text.
  */
 export const Ephemeral = z.discriminatedUnion("type", [
   z.object({ runID: z.string(), type: z.literal("text.delta"), step: z.number().int(), delta: z.string() }),
-  z.object({
-    runID: z.string(),
-    type: z.literal("tool.progress"),
-    step: z.number().int(),
-    callID: z.string(),
-    message: z.string(),
-  }),
 ])
 export type Ephemeral = z.infer<typeof Ephemeral>
 export type EphemeralInput = DistributiveOmit<Ephemeral, "runID">

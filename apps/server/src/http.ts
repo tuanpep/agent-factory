@@ -19,6 +19,9 @@ export function empty() {
 
 /** Validates a JSON body once, at the boundary. Returns the data or a 400 response. */
 export async function body<T>(req: Request, schema: z.ZodType<T>): Promise<{ data: T } | { response: Response }> {
+  // A page on another site can post `text/plain` without a preflight, so only JSON is accepted.
+  if (!req.headers.get("content-type")?.startsWith("application/json"))
+    return { response: error("bad_request", "Send the body as application/json") }
   const parsed = schema.safeParse(await req.json().catch(() => undefined))
   if (parsed.success) return { data: parsed.data }
   return { response: error("bad_request", parsed.error.issues.map((issue) => issue.message).join("; ")) }

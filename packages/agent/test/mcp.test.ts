@@ -59,22 +59,6 @@ test("aborting cancels the call", async () => {
   await call.catch(() => undefined)
 })
 
-test("lazy search_tools finds tools and use_tool runs the real one", async () => {
-  const connection = await open()
-  const [search, use] = McpTools.lazy([connection])
-  expect(search!.readOnly).toBe(true)
-  expect(search!.strict).not.toBe(false)
-  const found = await search!.execute({ query: "add numbers" }, context)
-  expect(found).toContain("echo_add")
-  expect(found).not.toContain("echo_echo")
-  expect(await search!.execute({ query: "zzz" }, context)).toContain("No tools match")
-
-  expect(use!.resources?.({ name: "echo_add", arguments: "{}" })).toEqual(["echo_add"])
-  expect(await use!.execute({ name: "echo_echo", arguments: '{"text":"yo"}' }, context)).toBe("yo")
-  await expect(use!.execute({ name: "nope", arguments: "{}" }, context)).rejects.toBeInstanceOf(Tool.Error)
-  await expect(use!.execute({ name: "echo_echo", arguments: "[1" }, context)).rejects.toBeInstanceOf(Tool.Error)
-})
-
 test("close stops the server process", async () => {
   const connection = await McpTools.connect("echo", echo)
   await connection.close()

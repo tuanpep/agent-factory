@@ -55,6 +55,7 @@
     "stop": "Stop",
     "step": "Step {step}",
     "compacted": "Compacted {count} older messages",
+    "resumed": "Resumed after a restart, from step {step}",
     "approve": "Approve",
     "reject": "Reject",
     "approved": "Approved",
@@ -110,15 +111,7 @@
     "session": "Session",
     "noSession": "No session",
     "newSession": "New session",
-    "typedOutput": "Output",
     "openRun": "Open run",
-    "hookApplied": "Hook {hook} {action}",
-    "hookAction": {
-      "denied": "denied the call",
-      "rewrote": "rewrote the arguments",
-      "replaced": "replaced the output",
-      "continued": "continued the run"
-    },
     "budgetExceeded": "Budget exceeded: {used} of {max} {limit}",
     "budgetLimit": {
       "tokens": "tokens"

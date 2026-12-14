@@ -3,8 +3,8 @@
 import { Divider, Group, Stack, Text } from "@mantine/core";
 import {
   IconArrowsMinimize,
+  IconPlayerPlay,
   IconCoin,
-  IconPlugConnected,
   IconBulb,
   IconRefresh,
   IconRepeat,
@@ -63,6 +63,19 @@ export function RunTrace({
               }
             />
           );
+        if (item.kind === "resumed")
+          return (
+            <Divider
+              key={`resumed-${index}`}
+              variant="dashed"
+              label={
+                <Group gap={4}>
+                  <IconPlayerPlay size={12} aria-hidden />
+                  {t("resumed", { step: item.step })}
+                </Group>
+              }
+            />
+          );
         if (item.kind === "retried")
           return (
             <Group key={`retried-${index}`} gap="xs" wrap="nowrap">
@@ -88,23 +101,6 @@ export function RunTrace({
                 {t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
                   repeats: item.repeats,
                 })}
-              </Text>
-            </Group>
-          );
-        if (item.kind === "hook")
-          return (
-            <Group key={`hook-${index}`} gap="xs" wrap="nowrap">
-              <IconPlugConnected
-                size={14}
-                aria-hidden
-                color="var(--mantine-color-orange-filled)"
-              />
-              <Text size="xs" c="dimmed">
-                {t("hookApplied", {
-                  hook: item.hook,
-                  action: t(`hookAction.${item.action}`),
-                })}
-                {item.message ? `: ${item.message}` : ""}
               </Text>
             </Group>
           );

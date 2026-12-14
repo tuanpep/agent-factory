@@ -4,44 +4,47 @@ import type { Event } from "@xone/contracts/event"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
+import type { Model } from "../src/model"
 import { ScriptedModel } from "../src/model/scripted"
 import { PermissionPolicy } from "../src/permission/policy"
 import { Store } from "../src/store"
-import { testTools } from "./lib/tools"
+import { equip, type Template, testTools } from "./lib/tools"
 
 const delegateCall = (agent: string, prompt = "Do the thing.") => ({
   calls: [{ name: "task", arguments: { agent, description: "work", prompt } }],
 })
 
-const researcher = Agent.define({
+const researcher: Template = {
   name: "researcher",
   description: "Looks things up.",
   prompt: "Research.",
   tools: ["list_files"],
-  model: "child",
   mode: "subagent",
-})
+}
 
 function setup(
   parentScript: ScriptedModel.Reply[],
   childScript: ScriptedModel.Reply[],
-  options: Partial<Engine.Options> & { child?: Agent.Info } = {},
+  options: Partial<Engine.Options> & { child?: Template } = {},
 ) {
   const { child: childAgent = researcher, ...engineOptions } = options
   const parent = ScriptedModel.create(parentScript)
   const child = ScriptedModel.create(childScript)
-  const lead = Agent.define({
+  // One model for the engine: the child's requests (its system prompt) go to the child's script.
+  const routed: Model.Info = {
+    id: "scripted",
+    generate: (request) => (request.messages[0]?.content === "Research." ? child : parent).model.generate(request),
+  }
+  const lead: Template = {
     name: "lead",
     description: "Delegates.",
     prompt: "Lead.",
     tools: ["list_files"],
     subagents: ["researcher"],
-  })
+  }
   const engine = Engine.create({
-    model: parent.model,
-    models: { child: child.model },
-    tools: testTools().tools,
-    agents: Agent.registry([lead, childAgent]),
+    model: routed,
+    agents: Agent.registry(equip([lead, childAgent], testTools().list)),
     store: Store.memory(),
     ruleset: { "*": "allow" },
     permissionTimeoutMs: 60_000,
@@ -113,14 +116,14 @@ describe("subagents", () => {
   })
 
   test("delegation stops at maxDepth", async () => {
-    const both = Agent.define({
+    const both: Template = {
       name: "both",
       description: "Delegates to itself.",
       prompt: "Recurse.",
       tools: ["list_files"],
       mode: "all",
       subagents: ["both"],
-    })
+    }
     const model = ScriptedModel.create([
       delegateCall("both"), // depth 0 -> 1
       delegateCall("both"), // depth 1 -> 2 refused at maxDepth 1
@@ -129,8 +132,7 @@ describe("subagents", () => {
     ])
     const engine = Engine.create({
       model: model.model,
-      tools: testTools().tools,
-      agents: Agent.registry([both]),
+      agents: Agent.registry(equip([both], testTools().list)),
       store: Store.memory(),
       ruleset: { "*": "allow" },
       permissionTimeoutMs: 60_000,
@@ -165,7 +167,7 @@ describe("subagents", () => {
   })
 
   test("a child never has looser rules than its parent", async () => {
-    const lenient = Agent.define({ ...researcher, permission: { "*": "allow", list_files: "allow" } })
+    const lenient = { ...researcher, permission: { "*": "allow" as const, list_files: "allow" as const } }
     const ctx = setup(
       [delegateCall("researcher"), { text: "ok" }],
       [{ calls: [{ name: "list_files", arguments: {} }] }, { text: "done" }],
@@ -199,15 +201,14 @@ describe("subagents", () => {
     const make = (agents: Agent.Info[]) => () =>
       Engine.create({
         model: ScriptedModel.create([]).model,
-        tools: testTools().tools,
         agents: Agent.registry(agents),
         store: Store.memory(),
         ruleset: {},
         permissionTimeoutMs: 1000,
       })
     const lead = (subagents: string[]) =>
-      Agent.define({ name: "lead", description: "d", prompt: "p", tools: "*", subagents })
-    const primary = Agent.define({ name: "other", description: "d", prompt: "p", tools: "*" })
+      Agent.define({ name: "lead", description: "d", prompt: "p", tools: [], subagents })
+    const primary = Agent.define({ name: "other", description: "d", prompt: "p", tools: [] })
     expect(make([lead(["missing"])])).toThrow("unknown subagent 'missing'")
     expect(make([lead(["other"]), primary])).toThrow("mode is 'primary'")
   })

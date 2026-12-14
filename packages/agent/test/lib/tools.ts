@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { Agent } from "../../src/agent"
 import { Tool } from "../../src/tool"
 
 /** Two small tools for engine tests: one that reads, one that writes into a Map. */
@@ -31,4 +32,17 @@ export function testTools() {
     }),
   ]
   return { tools: Tool.registry(list), list, files }
+}
+
+/** An agent as tests write it: tools by name, `"*"` for all of them. */
+export type Template = Omit<Agent.Input, "tools"> & { tools: string[] | "*" }
+
+/** Defines each agent with the tools it names from `list`. */
+export function equip(templates: Template[], list: Tool.Info[]): Agent.Info[] {
+  return templates.map((template) =>
+    Agent.define({
+      ...template,
+      tools: template.tools === "*" ? list : list.filter((tool) => template.tools.includes(tool.name)),
+    }),
+  )
 }

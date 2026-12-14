@@ -34,14 +34,7 @@ export const Info = z.object({
     .prefault({}),
   /** The only folder file tools may touch, relative to xone.json. */
   workspace: z.string().default("workspace"),
-  /** Agents written as markdown files (`<name>.md`), relative to xone.json. Missing folder: none. */
-  agentsDir: z.string().default("agents"),
-  /** Skills the model reads on demand (`<name>.md` or `<name>/SKILL.md`), relative to xone.json. */
-  skillsDir: z.string().default("skills"),
-  /** Instruction files (such as `AGENTS.md`) put in front of every agent's prompt, relative to xone.json. */
-  instructions: z.array(z.string().min(1)).default([]),
   permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
-  /** How long a run waits for a person before an `ask` counts as rejected. */
   /** MCP servers whose tools join the tool pool, named `<server>_<tool>`. */
   mcp: z
     .record(
@@ -56,6 +49,18 @@ export const Info = z.object({
       ]),
     )
     .default({}),
+  /** Runs whose process died, found by an expired lease. */
+  recovery: z
+    .object({
+      /** Continue them from their last checkpoint. Off: close them as `interrupted`. */
+      resume: z.boolean().default(true),
+      /** A run is closed as `interrupted` once it has been resumed this many times: it may be what crashes the process. */
+      maxResumes: z.number().int().nonnegative().default(3),
+      /** A process that has not renewed its lease for this long is dead, and its runs are orphans. */
+      leaseSeconds: z.number().int().positive().default(30),
+    })
+    .prefault({}),
+  /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
 })
 export type Info = z.infer<typeof Info>

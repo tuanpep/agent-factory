@@ -1,0 +1,419 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { Store } from "@xone/agent/store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Registry } from "@xone/contracts/registry"
+import { Packs } from "@xone/tools/packs"
+
+import { AgentStore } from "../src/agent-store"
+import { PostgresAgentStore } from "../src/agent-store/postgres"
+import { Builder } from "../src/builder"
+import { FileStore } from "../src/file-store"
+import { S3FileStore } from "../src/file-store/s3"
+import { RegistryStore } from "../src/registry-store"
+import { PostgresRegistryStore } from "../src/registry-store/postgres"
+import { document } from "./lib/documents"
+
+const spec = (input: object) => AgentSpec.Input.parse(input)
+
+const item = (input: object) => Registry.Input.parse(input)
+const echo = path.join(import.meta.dir, "../../agent/test/fixtures/echo-server.ts")
+
+async function setup(
+  options: { registry?: RegistryStore.Store; files?: FileStore.Store; env?: Record<string, string> } = {},
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
+  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const builder = await Builder.create(config, {
+    agents: AgentStore.memory(),
+    registry: options.registry ?? RegistryStore.memory(),
+    files: options.files ?? FileStore.memory(),
+    env: options.env,
+    packs: Packs.standard(config),
+    overrides: { model: ScriptedModel.create([]).model, store: Store.memory() },
+  })
+  return {
+    builder,
+    config,
+    async [Symbol.asyncDispose]() {
+      await builder.close()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
+
+/** Creates an item and returns it, or fails the test with the errors. */
+async function created(builder: Builder.Info, input: object) {
+  const saved = await builder.registry.create(item(input))
+  if ("errors" in saved) throw new Error(JSON.stringify(saved.errors))
+  return saved.item
+}
+
+async function agent(builder: Builder.Info, input: object) {
+  const saved = await builder.agents.create(spec(input))
+  if ("errors" in saved) throw new Error(JSON.stringify(saved.errors))
+  return saved.spec
+}
+
+test("a fresh install has no agents, and a created one is runnable at once", async () => {
+  await using ctx = await setup()
+  expect(ctx.builder.engine.summaries()).toEqual([])
+  const saved = await ctx.builder.agents.create(
+    spec({ name: "weather", tools: [{ pack: "http", options: { allowHosts: ["api.open-meteo.com"] } }] }),
+  )
+  expect(saved).toMatchObject({ spec: { name: "weather" } })
+  expect(ctx.builder.engine.summaries()).toMatchObject([{ name: "weather", tools: ["http_fetch"] }])
+})
+
+test("a bad definition is refused field by field and stored nowhere", async () => {
+  await using ctx = await setup()
+  const saved = await ctx.builder.agents.create(
+    spec({ name: "x", tools: [{ pack: "nope" }, { pack: "time", tools: ["fly"] }] }),
+  )
+  expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
+    "tools.0.pack",
+    "tools.1.tools",
+  ])
+  expect(ctx.builder.engine.summaries()).toEqual([])
+})
+
+test("an agent cannot be looser than the policy ceiling", async () => {
+  await using ctx = await setup()
+  const saved = await ctx.builder.agents.create(
+    spec({ name: "w", tools: [{ pack: "files" }], permission: { "*": "allow" } }),
+  )
+  if (!("spec" in saved)) throw new Error("not created")
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission?.write_file).toBe("ask")
+})
+
+test("names are unique and a used subagent cannot be removed", async () => {
+  await using ctx = await setup()
+  const helper = await ctx.builder.agents.create(spec({ name: "helper", mode: "subagent" }))
+  if (!("spec" in helper)) throw new Error("not created")
+  await ctx.builder.agents.create(spec({ name: "lead", subagents: [helper.spec.id] }))
+  expect(await ctx.builder.agents.create(spec({ name: "Lead" }))).toHaveProperty("errors")
+  expect(await ctx.builder.agents.remove(helper.spec.id)).toHaveProperty("errors")
+  expect(await ctx.builder.agents.update(helper.spec.id, spec({ name: "helper" }))).toHaveProperty("errors")
+})
+
+describe("registry", () => {
+  test("prompt blocks, skills and policies shape the compiled agent", async () => {
+    await using ctx = await setup()
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Be brief." } })
+    const travel = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      category: "travel",
+      description: "Cabin and fare rules",
+      spec: { body: "Economy under 6 hours." },
+    })
+    const approvals = await created(ctx.builder, {
+      kind: "policy",
+      name: "approvals",
+      spec: { rules: { get_current_time: "allow", write_file: "deny" }, noRemember: ["write_file"] },
+    })
+    const booker = await agent(ctx.builder, {
+      name: "booker",
+      prompt: "You book flights.",
+      prompts: [voice.id],
+      tools: [{ pack: "time" }, { pack: "files" }],
+      skills: [travel.id],
+      policies: [approvals.id],
+      permission: { write_file: "ask" },
+    })
+    const compiled = ctx.builder.engine.agents.get(booker.id)!
+    expect(compiled.prompt).toStartWith("Be brief.\n\nYou book flights.\n\nSkills you can load")
+    expect(compiled.prompt).toContain("- travel-policy: Cabin and fare rules")
+    expect(compiled.tools.map((tool) => tool.name)).toContain("skill")
+    const skill = compiled.tools.find((tool) => tool.name === "skill")!
+    expect(await skill.execute({ name: "travel-policy" }, { runID: "r", callID: "c" })).toBe("Economy under 6 hours.")
+    // The agent's own rule replaces the policy's for write_file; the ceiling still asks for it.
+    expect(compiled.permission).toMatchObject({ get_current_time: "allow", write_file: "ask" })
+    expect(compiled.noRemember).toEqual(["write_file"])
+  })
+
+  test("an edit reaches every agent using the item; a used item cannot be deleted", async () => {
+    await using ctx = await setup()
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Be brief." } })
+    const a = await agent(ctx.builder, { name: "a", prompts: [voice.id] })
+    const b = await agent(ctx.builder, { name: "b", prompts: [voice.id] })
+    await ctx.builder.registry.update(voice.id, item({ kind: "prompt", name: "voice", spec: { body: "Be kind." } }))
+    expect([a, b].map((spec) => ctx.builder.engine.agents.get(spec.id)?.prompt)).toEqual(["Be kind.", "Be kind."])
+    expect(ctx.builder.registry.usage(voice.id)).toEqual({
+      agents: [
+        { id: a.id, name: "a" },
+        { id: b.id, name: "b" },
+      ],
+      ceiling: false,
+    })
+    expect(await ctx.builder.registry.remove(voice.id)).toEqual({
+      errors: [{ path: ["id"], message: "Used by: a, b" }],
+    })
+    await ctx.builder.agents.remove(a.id)
+    await ctx.builder.agents.remove(b.id)
+    expect(await ctx.builder.registry.remove(voice.id)).toBe(true)
+  })
+
+  test("unknown or wrong-kind references are refused per field", async () => {
+    await using ctx = await setup()
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "x" } })
+    const saved = await ctx.builder.agents.create(
+      spec({
+        name: "x",
+        skills: ["skl_none"],
+        policies: [voice.id.replace("prm_", "pol_")],
+        tools: [{ mcp: "mcp_none" }],
+      }),
+    )
+    expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
+      "skills.0",
+      "policies.0",
+      "tools.0.mcp",
+    ])
+  })
+
+  test("names are unique per kind, kinds cannot change, and lists filter by kind and category", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, { kind: "policy", name: "base", spec: { rules: {} } })
+    await created(ctx.builder, { kind: "skill", name: "base", category: "travel", spec: { body: "x" } })
+    expect(
+      await ctx.builder.registry.create(item({ kind: "policy", name: "BASE", spec: { rules: {} } })),
+    ).toHaveProperty("errors")
+    expect(
+      await ctx.builder.registry.update(policy.id, item({ kind: "skill", name: "s", spec: { body: "x" } })),
+    ).toEqual({
+      errors: [{ path: ["kind"], message: "Cannot change 'policy' to 'skill'" }],
+    })
+    expect(ctx.builder.registry.list({ category: "travel" }).map((summary) => summary.kind)).toEqual(["skill"])
+    expect(ctx.builder.registry.list({ kind: "policy" }).map((summary) => summary.name)).toEqual(["base"])
+    expect(ctx.builder.registry.categories()).toEqual([
+      { name: "common", counts: { policy: 1 } },
+      { name: "travel", counts: { skill: 1 } },
+    ])
+  })
+
+  test("a registry policy can be the ceiling, which caps every agent and cannot be deleted", async () => {
+    await using ctx = await setup()
+    const strict = await created(ctx.builder, {
+      kind: "policy",
+      name: "strict",
+      spec: { rules: { "*": "ask", get_current_time: "allow" }, noRemember: ["save_note"] },
+    })
+    const open = await agent(ctx.builder, {
+      name: "open",
+      tools: [{ pack: "time" }, { pack: "notes" }],
+      permission: { "*": "allow" },
+    })
+    expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
+    expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id })
+    const capped = ctx.builder.engine.agents.get(open.id)!
+    expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow", write_file: "ask" })
+    expect(capped.noRemember).toEqual(["save_note"])
+    expect(ctx.builder.registry.usage(strict.id)?.ceiling).toBe(true)
+    expect(await ctx.builder.registry.remove(strict.id)).toHaveProperty("errors")
+    expect(await ctx.builder.ceiling.set({ policyID: "pol_none" })).toHaveProperty("errors")
+    await ctx.builder.ceiling.set({ policyID: null })
+    expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
+  })
+
+  test("an MCP server connects on save and gives agents its tools, picked without the prefix", async () => {
+    await using ctx = await setup({ env: { BUN_PATH: process.execPath } })
+    const transport = { type: "stdio", command: "${env:BUN_PATH}", args: [echo] }
+    const server = await created(ctx.builder, { kind: "mcp", name: "echo-server", spec: { prefix: "echo", transport } })
+    expect(await ctx.builder.registry.test(server.id)).toMatchObject({
+      tools: expect.arrayContaining([{ name: "echo_echo", description: "[echo] Echo the text back." }]),
+    })
+    const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["echo"] }] })
+    expect(ctx.builder.engine.agents.get(user.id)?.tools.map((tool) => tool.name)).toEqual(["echo_echo"])
+    const missing = await ctx.builder.agents.create(spec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }))
+    expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'echo-server' has no tool echo_nope")
+    const renamed = { kind: "mcp", name: "echo", spec: { prefix: "other", transport } }
+    expect(await ctx.builder.registry.update(server.id, item(renamed))).toHaveProperty("errors")
+  })
+
+  test("an MCP server that cannot connect is stored nowhere", async () => {
+    await using ctx = await setup()
+    const missingVariable = { type: "stdio", command: "${env:NOPE}" }
+    expect(
+      await ctx.builder.registry.create(
+        item({ kind: "mcp", name: "bad", spec: { prefix: "bad", transport: missingVariable } }),
+      ),
+    ).toEqual({
+      errors: [{ path: ["spec", "transport"], message: "Cannot connect: Environment variable NOPE is not set" }],
+    })
+    expect(ctx.builder.registry.list()).toEqual([])
+  })
+
+  test("a stored MCP server that fails at startup makes its agents report why", async () => {
+    const registry = RegistryStore.memory()
+    const now = new Date().toISOString()
+    await registry.create(
+      Registry.Item.parse({
+        id: "mcp_1",
+        kind: "mcp",
+        name: "gone",
+        spec: { prefix: "gone", transport: { type: "stdio", command: "${env:GONE}" } },
+        createdAt: now,
+        updatedAt: now,
+      }),
+    )
+    await using ctx = await setup({ registry })
+    const saved = await ctx.builder.agents.create(spec({ name: "u", tools: [{ mcp: "mcp_1" }] }))
+    expect("errors" in saved && saved.errors[0]?.message).toBe(
+      "MCP server 'gone' is not connected: Environment variable GONE is not set",
+    )
+  })
+})
+
+describe("skill files", () => {
+  const upload = async (format: "docx" | "pdf" | "xlsx", name = `travel-policy.${format}`) => ({
+    name,
+    contentType: "application/octet-stream",
+    bytes: await document(format),
+  })
+
+  test("an uploaded document is kept as is, and the agent reads its text through the skill tool", async () => {
+    const files = FileStore.memory()
+    await using ctx = await setup({ files })
+    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: { body: "Read the policy." } })
+    const saved = await ctx.builder.registry.upload(skill.id, await upload("docx"))
+    if (!saved || "errors" in saved) throw new Error("not uploaded")
+    expect(saved.file.name).toBe("travel-policy.docx")
+    expect(saved.file.chars).toBeGreaterThan(0)
+    const downloaded = await ctx.builder.registry.download(skill.id, saved.file.id)
+    expect(new Uint8Array(await downloaded!.blob.arrayBuffer())).toEqual(await document("docx"))
+    expect(await ctx.builder.registry.fileText(skill.id, saved.file.id)).toContain("Economy under 6 hours.")
+
+    const booker = await agent(ctx.builder, { name: "booker", skills: [skill.id] })
+    const compiled = ctx.builder.engine.agents.get(booker.id)!
+    expect(compiled.prompt).toContain("- travel-policy: (no description) (files: travel-policy.docx)")
+    const tool = compiled.tools.find((candidate) => candidate.name === "skill")!
+    const text = await tool.execute({ name: "travel-policy", file: "travel-policy.docx" }, { runID: "r", callID: "c" })
+    expect(text).toContain("3000000 VND")
+
+    // Editing the skill keeps its files; removing the skill removes them from the store.
+    await ctx.builder.registry.update(skill.id, item({ kind: "skill", name: "travel-policy", spec: { body: "New." } }))
+    expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { body: "New.", files: [{ id: saved.file.id }] } })
+    await ctx.builder.agents.remove(booker.id)
+    expect(await ctx.builder.registry.remove(skill.id)).toBe(true)
+    expect(await files.get(`skills/${skill.id}/${saved.file.id}/original`)).toBeUndefined()
+  })
+
+  test("a file can be removed, names are unique per skill, and unreadable files are stored nowhere", async () => {
+    await using ctx = await setup()
+    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: {} })
+    const pdf = await ctx.builder.registry.upload(skill.id, await upload("pdf"))
+    if (!pdf || "errors" in pdf) throw new Error("not uploaded")
+    expect(await ctx.builder.registry.upload(skill.id, await upload("pdf"))).toEqual({
+      errors: [{ path: ["name"], message: "The skill already has a file named 'travel-policy.pdf'" }],
+    })
+    const broken = { name: "scan.pdf", contentType: "application/pdf", bytes: new Uint8Array([1, 2, 3]) }
+    expect(await ctx.builder.registry.upload(skill.id, broken)).toMatchObject({ errors: [{ path: ["file"] }] })
+    expect(await ctx.builder.registry.removeFile(skill.id, pdf.file.id)).toBe(true)
+    expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { files: [] } })
+    expect(await ctx.builder.registry.removeFile(skill.id, pdf.file.id)).toBe(false)
+    const policy = await created(ctx.builder, { kind: "policy", name: "p", spec: { rules: {} } })
+    expect(await ctx.builder.registry.upload(policy.id, await upload("xlsx"))).toBeUndefined()
+  })
+})
+
+/** The store contract, run against memory and, when `XONE_TEST_DATABASE_URL` is set, PostgreSQL. */
+const url = process.env.XONE_TEST_DATABASE_URL
+if (!url) console.log("Skipping the PostgreSQL store tests: XONE_TEST_DATABASE_URL is not set")
+
+const adapters: [string, boolean, () => Promise<AgentStore.Store>][] = [
+  ["memory", false, async () => AgentStore.memory()],
+  ["postgres", !url, () => PostgresAgentStore.open(url!)],
+]
+
+adapters.forEach(([name, skip, open]) => {
+  describe.skipIf(skip)(`agent store: ${name}`, () => {
+    test("keeps specs across create, update and remove", async () => {
+      const store = await open()
+      const id = `agt_test${Date.now()}`
+      const info = AgentSpec.Info.parse({ id, name: id, prompt: "p", starters: ["hi"] })
+      await store.create(info)
+      expect((await store.list()).find((found) => found.id === id)).toEqual(info)
+      await store.update({ ...info, prompt: "q" })
+      expect((await store.list()).find((found) => found.id === id)?.prompt).toBe("q")
+      await store.remove(id)
+      expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
+      await store.close()
+    })
+  })
+})
+
+const registryAdapters: [string, boolean, () => Promise<RegistryStore.Store>][] = [
+  ["memory", false, async () => RegistryStore.memory()],
+  ["postgres", !url, () => PostgresRegistryStore.open(url!)],
+]
+
+registryAdapters.forEach(([name, skip, open]) => {
+  describe.skipIf(skip)(`registry store: ${name}`, () => {
+    test("keeps items across create, update and remove, and keeps the ceiling", async () => {
+      const store = await open()
+      const id = `pol_test${Date.now()}`
+      const now = new Date().toISOString()
+      const info = Registry.Item.parse({
+        id,
+        kind: "policy",
+        name: id,
+        spec: { rules: { "*": "ask" } },
+        createdAt: now,
+        updatedAt: now,
+      })
+      await store.create(info)
+      expect((await store.list()).find((found) => found.id === id)).toEqual(info)
+      await store.update({ ...info, category: "travel" })
+      expect((await store.list()).find((found) => found.id === id)?.category).toBe("travel")
+      await store.setCeiling(id)
+      expect(await store.ceiling()).toBe(id)
+      await store.setCeiling(null)
+      expect(await store.ceiling()).toBeNull()
+      await store.remove(id)
+      expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
+      await store.close()
+    })
+  })
+})
+
+
+/** The file store contract: memory, and S3 (MinIO) when `XONE_TEST_S3_ENDPOINT` is set. */
+const s3 = process.env.XONE_TEST_S3_ENDPOINT
+if (!s3) console.log("Skipping the S3 file store tests: XONE_TEST_S3_ENDPOINT is not set")
+
+const fileAdapters: [string, boolean, () => FileStore.Store][] = [
+  ["memory", false, () => FileStore.memory()],
+  [
+    "s3",
+    !s3,
+    () =>
+      S3FileStore.open({
+        endpoint: s3!,
+        bucket: process.env.XONE_TEST_S3_BUCKET ?? "xone-files",
+        accessKeyId: process.env.XONE_TEST_S3_ACCESS_KEY ?? "xone",
+        secretAccessKey: process.env.XONE_TEST_S3_SECRET_KEY ?? "xone-secret",
+      }),
+  ],
+]
+
+fileAdapters.forEach(([name, skip, open]) => {
+  describe.skipIf(skip)(`file store: ${name}`, () => {
+    test("keeps bytes and their type until removed", async () => {
+      const store = open()
+      const key = `test/${Date.now()}/a.bin`
+      const bytes = new Uint8Array([0, 255, 1, 254])
+      await store.put(key, bytes, "application/pdf")
+      const blob = await store.get(key)
+      expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(bytes)
+      expect(blob!.type).toStartWith("application/pdf")
+      await store.remove([key, `${key}.missing`])
+      expect(await store.get(key)).toBeUndefined()
+    })
+  })
+})

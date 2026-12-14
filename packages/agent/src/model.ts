@@ -64,7 +64,7 @@ export interface Info {
   stream?(request: Request, onDelta: (delta: string) => void): Promise<Response>
 }
 
-export type ErrorReason = "auth" | "rate_limit" | "bad_request" | "network" | "aborted" | "provider" | "cassette"
+export type ErrorReason = "auth" | "rate_limit" | "bad_request" | "network" | "aborted" | "provider"
 
 /** Every failure from a model call, with one reason per failure kind. */
 export class Error extends globalThis.Error {

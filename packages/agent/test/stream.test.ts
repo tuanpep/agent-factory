@@ -5,8 +5,6 @@ import type { Event } from "@xone/contracts/event"
 
 import { Loop } from "../src/loop"
 import { Model } from "../src/model"
-import { AnthropicModel } from "../src/model/anthropic"
-import { Cassette } from "../src/model/cassette"
 import { OpenAIModel } from "../src/model/openai"
 import { RetryModel } from "../src/model/retry"
 import { ScriptedModel } from "../src/model/scripted"
@@ -105,102 +103,6 @@ describe("OpenAIModel.stream", () => {
   })
 })
 
-describe("AnthropicModel.stream", () => {
-  const seen: { body?: Record<string, unknown> } = {}
-  const server = Bun.serve({
-    port: 0,
-    async fetch(req) {
-      const body = (await req.json()) as { model: string }
-      seen.body = body
-      if (body.model === "boom")
-        return Response.json({ type: "error", error: { type: "api_error", message: "down" } }, { status: 500 })
-      return sse([
-        {
-          event: "message_start",
-          data: {
-            type: "message_start",
-            message: {
-              id: "m",
-              type: "message",
-              role: "assistant",
-              model: body.model,
-              content: [],
-              stop_reason: null,
-              stop_sequence: null,
-              usage: { input_tokens: 10, cache_read_input_tokens: 5, cache_creation_input_tokens: 3, output_tokens: 1 },
-            },
-          },
-        },
-        {
-          event: "content_block_start",
-          data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        },
-        {
-          event: "content_block_delta",
-          data: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Let me " } },
-        },
-        {
-          event: "content_block_delta",
-          data: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "check." } },
-        },
-        { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
-        {
-          event: "content_block_start",
-          data: {
-            type: "content_block_start",
-            index: 1,
-            content_block: { type: "tool_use", id: "toolu_9", name: "add", input: {} },
-          },
-        },
-        {
-          event: "content_block_delta",
-          data: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"a":1,' } },
-        },
-        {
-          event: "content_block_delta",
-          data: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '"b":2}' } },
-        },
-        { event: "content_block_stop", data: { type: "content_block_stop", index: 1 } },
-        {
-          event: "message_delta",
-          data: {
-            type: "message_delta",
-            delta: { stop_reason: "tool_use", stop_sequence: null },
-            usage: { output_tokens: 4 },
-          },
-        },
-        { event: "message_stop", data: { type: "message_stop" } },
-      ])
-    },
-  })
-  afterAll(() => server.stop(true))
-  const model = (id: string) =>
-    AnthropicModel.create({ apiKey: "k", baseURL: server.url.origin, model: id, maxTokens: 16 })
-
-  test("emits text deltas and assembles tool calls and usage like generate", async () => {
-    const deltas: string[] = []
-    const response = await model("m").stream!({ messages: [user("go")] }, (delta) => deltas.push(delta))
-    expect(deltas).toEqual(["Let me ", "check."])
-    expect(response).toEqual({
-      message: {
-        role: "assistant",
-        content: "Let me check.",
-        toolCalls: [{ id: "toolu_9", name: "add", arguments: '{"a":1,"b":2}' }],
-      },
-      finishReason: "tool_use",
-      usage: { input: 18, output: 4, total: 22 },
-    })
-    expect(seen.body).toMatchObject({ stream: true })
-  })
-
-  test("maps errors like generate", async () => {
-    const error = await model("boom").stream!({ messages: [user("go")] }, () => {}).catch((cause: unknown) => cause)
-    expect(error).toBeInstanceOf(Model.Error)
-    expect((error as Model.Error).reason).toBe("provider")
-    expect((error as Model.Error).status).toBe(500)
-  })
-})
-
 describe("ScriptedModel.stream", () => {
   test("splits the text into deltas that join back and records the request", async () => {
     const scripted = ScriptedModel.create([{ text: "hello streaming world" }])
@@ -251,26 +153,6 @@ describe("RetryModel.stream", () => {
     expect(error).toBe(failure)
     expect(state.calls).toBe(1)
     expect(retries).toEqual([])
-  })
-})
-
-describe("Cassette with streaming", () => {
-  test("records a streamed call as a normal exchange and replays it through stream and generate", async () => {
-    const scripted = ScriptedModel.create([{ text: "recorded answer" }])
-    const recorder = Cassette.record(scripted.model)
-    const live: string[] = []
-    await recorder.model.stream!({ messages: [user("q")] }, (delta) => live.push(delta))
-    expect(live.join("")).toBe("recorded answer")
-    expect(recorder.data.exchanges).toHaveLength(1)
-
-    const replayed: string[] = []
-    const streamed = await Cassette.replay(recorder.data).stream!({ messages: [user("q")] }, (delta) =>
-      replayed.push(delta),
-    )
-    expect(replayed).toEqual(["recorded answer"])
-    expect(streamed.message.content).toBe("recorded answer")
-    const plain = await Cassette.replay(recorder.data).generate({ messages: [user("q")] })
-    expect(plain.message.content).toBe("recorded answer")
   })
 })
 
@@ -386,7 +268,7 @@ describe("Loop", () => {
     ])
   })
 
-  test("checkpoint is called once per step with the counters so far", async () => {
+  test("checkpoint is called after the reply, after each result and after each step", async () => {
     const scripted = ScriptedModel.create([
       { text: "a", calls: [{ name: "add", arguments: {} }], usage: { input: 1, output: 1, total: 2 } },
       { text: "b", usage: { input: 2, output: 2, total: 4 } },
@@ -394,12 +276,15 @@ describe("Loop", () => {
     const snapshots: Loop.Checkpoint[] = []
     await run(scripted.model, { checkpoint: (snapshot) => snapshots.push(snapshot) }).outcome
     expect(snapshots.map((s) => [s.steps, s.toolCalls, s.toolErrors, s.usage.total])).toEqual([
+      [1, 0, 0, 2],
+      [1, 1, 0, 2],
       [1, 1, 0, 2],
       [2, 1, 0, 6],
     ])
-    // The first snapshot is a copy: later steps did not change it.
-    expect(snapshots[0]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"])
-    expect(snapshots[1]?.messages.at(-1)).toMatchObject({ role: "assistant", content: "b" })
+    // Each snapshot is a copy: later steps did not change it.
+    expect(snapshots[0]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"])
+    expect(snapshots[1]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"])
+    expect(snapshots[3]?.messages.at(-1)).toMatchObject({ role: "assistant", content: "b" })
   })
 
   test("resume continues from a checkpoint, answers interrupted calls and counts the step budget", async () => {
@@ -431,12 +316,17 @@ describe("Loop", () => {
     const sent = scripted.requests[0]?.messages ?? []
     expect(sent.filter((m) => m.role === "user")).toHaveLength(1)
     expect(sent.at(-1)).toEqual({ role: "tool", callID: "c2", content: Loop.INTERRUPTED })
+    // The resume and the interrupted call are recorded, so the trace does not show c2 running forever.
+    expect(result.events.slice(0, 2)).toMatchObject([
+      { type: "run.resumed", fromStep: 2, interruptedCalls: ["c2"] },
+      { type: "tool.finished", step: 2, callID: "c2", tool: "add", output: Loop.INTERRUPTED, isError: true },
+    ])
     expect(outcome).toMatchObject({
       status: "completed",
       answer: "resumed answer",
       steps: 3,
-      toolCalls: 4,
-      toolErrors: 1,
+      toolCalls: 5,
+      toolErrors: 2,
       usage: { input: 20, output: 10, total: 30 },
     })
   })

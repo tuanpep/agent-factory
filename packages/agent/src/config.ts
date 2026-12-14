@@ -7,6 +7,10 @@ import { Config as ConfigContract } from "@xone/contracts/config"
 export const FILE = "xone.json"
 
 export interface Resolved {
+  /** Where configuration such as agents is stored (PostgreSQL). */
+  databaseURL: string
+  /** Where files attached to skills are stored: any S3-compatible service, MinIO locally. */
+  files: { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string }
   /** The folder holding xone.json: relative paths in it resolve from here. */
   directory: string
   info: ConfigContract.Info
@@ -48,6 +52,14 @@ export async function load(options: LoadOptions): Promise<Resolved> {
     port: Number(env.XONE_PORT ?? 3001),
     workspaceDir: path.resolve(directory, parsed.data.workspace),
     dataDir: path.resolve(directory, ".xone"),
+    databaseURL: env.XONE_DATABASE_URL ?? "postgres://xone:xone@127.0.0.1:5433/xone",
+    // Defaults match docker-compose.yml's local MinIO.
+    files: {
+      endpoint: env.XONE_S3_ENDPOINT ?? "http://127.0.0.1:9000",
+      bucket: env.XONE_S3_BUCKET ?? "xone-files",
+      accessKeyId: env.XONE_S3_ACCESS_KEY ?? "xone",
+      secretAccessKey: env.XONE_S3_SECRET_KEY ?? "xone-secret",
+    },
   }
 }
 

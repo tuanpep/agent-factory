@@ -24,21 +24,18 @@ export function open(file: string): Store.Store {
   db.run("PRAGMA busy_timeout = 5000")
   db.run(`CREATE TABLE IF NOT EXISTS run (
     id TEXT PRIMARY KEY,
-    owner INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    parent_run_id TEXT,
+    session_id TEXT,
     info TEXT NOT NULL,
-    messages TEXT
+    messages TEXT,
+    checkpoint TEXT
   )`)
-  // Databases made before agents existed lack these columns; their info JSON lacks the fields too.
-  const columns = db
-    .query<{ name: string }, []>("SELECT name FROM pragma_table_info('run')")
-    .all()
-    .map((c) => c.name)
-  if (!columns.includes("agent")) db.run(`ALTER TABLE run ADD COLUMN agent TEXT NOT NULL DEFAULT '${LEGACY_AGENT}'`)
-  if (!columns.includes("parent_run_id")) db.run("ALTER TABLE run ADD COLUMN parent_run_id TEXT")
-  if (!columns.includes("session_id")) db.run("ALTER TABLE run ADD COLUMN session_id TEXT")
-  if (!columns.includes("checkpoint")) db.run("ALTER TABLE run ADD COLUMN checkpoint TEXT")
   db.run(`CREATE TABLE IF NOT EXISTS session (
     id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
     agent TEXT NOT NULL,
     title TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -51,10 +48,14 @@ export function open(file: string): Store.Store {
     data TEXT NOT NULL,
     PRIMARY KEY (run_id, seq)
   )`)
-
+  // One row per engine: a process whose `seen_at` is older than the lease is dead.
+  db.run(`CREATE TABLE IF NOT EXISTS process (
+    owner TEXT PRIMARY KEY,
+    seen_at INTEGER NOT NULL
+  )`)
   db.run(`CREATE TABLE IF NOT EXISTS permission_rule (
     id TEXT PRIMARY KEY,
-    agent TEXT,
+    agent_id TEXT,
     tool TEXT NOT NULL,
     pattern TEXT NOT NULL,
     action TEXT NOT NULL,
@@ -62,25 +63,30 @@ export function open(file: string): Store.Store {
   )`)
 
   const insertRun = db.query(
-    "INSERT INTO run (id, owner, agent, parent_run_id, session_id, info) VALUES ($id, $owner, $agent, $parent, $session, $info)",
+    "INSERT INTO run (id, owner, agent_id, agent, parent_run_id, session_id, info) VALUES ($id, $owner, $agentID, $agent, $parent, $session, $info)",
   )
   const updateRun = db.query("UPDATE run SET info = $info, messages = $messages WHERE id = $id")
   const selectRun = db.query<RunRow & { messages: string | null; checkpoint: string | null }, { id: string }>(
-    "SELECT info, agent, parent_run_id, session_id, messages, checkpoint FROM run WHERE id = $id",
+    "SELECT info, agent_id, agent, parent_run_id, session_id, messages, checkpoint FROM run WHERE id = $id",
   )
   const selectRuns = db.query<RunRow, { limit: number }>(
-    "SELECT info, agent, parent_run_id, session_id FROM run ORDER BY id DESC LIMIT $limit",
+    "SELECT info, agent_id, agent, parent_run_id, session_id FROM run ORDER BY id DESC LIMIT $limit",
   )
-  const selectRunning = db.query<RunRow & { id: string; owner: number }, Record<string, never>>(
-    "SELECT id, owner, info, agent, parent_run_id, session_id FROM run",
+  const upsertLease = db.query(
+    "INSERT INTO process (owner, seen_at) VALUES ($owner, $at) ON CONFLICT (owner) DO UPDATE SET seen_at = $at",
+  )
+  const selectOrphans = db.query<{ id: string }, { before: number }>(
+    `SELECT run.id FROM run LEFT JOIN process ON process.owner = run.owner
+     WHERE json_extract(run.info, '$.status') = 'running' AND (process.seen_at IS NULL OR process.seen_at < $before)
+     ORDER BY run.id`,
   )
   const selectSessionRuns = db.query<RunRow, { session: string }>(
-    "SELECT info, agent, parent_run_id, session_id FROM run WHERE session_id = $session ORDER BY id",
+    "SELECT info, agent_id, agent, parent_run_id, session_id FROM run WHERE session_id = $session ORDER BY id",
   )
   const updateOwner = db.query("UPDATE run SET owner = $owner WHERE id = $id")
   const updateCheckpoint = db.query("UPDATE run SET checkpoint = $checkpoint WHERE id = $id")
   const insertSession = db.query(
-    "INSERT INTO session (id, agent, title, created_at, updated_at) VALUES ($id, $agent, $title, $now, $now)",
+    "INSERT INTO session (id, agent_id, agent, title, created_at, updated_at) VALUES ($id, $agentID, $agent, $title, $now, $now)",
   )
   const selectSession = db.query<SessionRow, { id: string }>("SELECT * FROM session WHERE id = $id")
   const selectSessions = db.query<SessionRow, { limit: number }>(
@@ -91,7 +97,7 @@ export function open(file: string): Store.Store {
   )
   const selectRules = db.query<RuleRow, Record<string, never>>("SELECT * FROM permission_rule ORDER BY id")
   const insertRule = db.query(
-    "INSERT OR REPLACE INTO permission_rule (id, agent, tool, pattern, action, created_at) VALUES ($id, $agent, $tool, $pattern, $action, $createdAt)",
+    "INSERT OR REPLACE INTO permission_rule (id, agent_id, tool, pattern, action, created_at) VALUES ($id, $agentID, $tool, $pattern, $action, $createdAt)",
   )
   const deleteRule = db.query("DELETE FROM permission_rule WHERE id = $id")
   const lastSeq = db.query<{ seq: number | null }, { run: string }>(
@@ -102,10 +108,11 @@ export function open(file: string): Store.Store {
     "SELECT data FROM event WHERE run_id = $run AND seq > $after ORDER BY seq",
   )
 
-  // The columns are the source for agent and parent, so rows written before they existed still read.
+  // The columns hold the agent and the links; `info` holds the rest of the run.
   const readInfo = (row: RunRow) =>
     Run.Info.parse({
       ...JSON.parse(row.info),
+      agentID: row.agent_id,
       agent: row.agent,
       parentRunID: row.parent_run_id,
       sessionID: row.session_id,
@@ -113,6 +120,7 @@ export function open(file: string): Store.Store {
   const readSession = (row: SessionRow) =>
     Session.Info.parse({
       id: row.id,
+      agentID: row.agent_id,
       agent: row.agent,
       title: row.title,
       createdAt: row.created_at,
@@ -126,6 +134,7 @@ export function open(file: string): Store.Store {
       insertRun.run({
         id: input.id,
         owner: input.owner,
+        agentID: input.agentID,
         agent: input.agent,
         parent: input.parentRunID ?? null,
         session: input.sessionID ?? null,
@@ -164,11 +173,8 @@ export function open(file: string): Store.Store {
       const row = selectRun.get({ id: runID })
       return row?.messages ? (JSON.parse(row.messages) as Model.Message[]) : undefined
     },
-    orphans: (isAlive) =>
-      selectRunning
-        .all({})
-        .filter((row) => readInfo(row).status === "running" && !isAlive(row.owner))
-        .map((row) => row.id),
+    heartbeat: (owner, at) => void upsertLease.run({ owner, at }),
+    orphans: (staleBefore) => selectOrphans.all({ before: staleBefore }).map((row) => row.id),
     adopt: (runID, owner) => void updateOwner.run({ id: runID, owner }),
     createSession(input) {
       insertSession.run({ ...input, now: new Date().toISOString() })
@@ -198,7 +204,7 @@ export function open(file: string): Store.Store {
       selectRules.all({}).map((row) =>
         Permission.SavedRule.parse({
           id: row.id,
-          agent: row.agent,
+          agentID: row.agent_id,
           tool: row.tool,
           pattern: row.pattern,
           action: row.action,
@@ -212,6 +218,7 @@ export function open(file: string): Store.Store {
 
 interface RunRow {
   info: string
+  agent_id: string
   agent: string
   parent_run_id: string | null
   session_id: string | null
@@ -219,7 +226,7 @@ interface RunRow {
 
 interface RuleRow {
   id: string
-  agent: string | null
+  agent_id: string | null
   tool: string
   pattern: string
   action: string
@@ -228,12 +235,10 @@ interface RuleRow {
 
 interface SessionRow {
   id: string
+  agent_id: string
   agent: string
   title: string
   created_at: string
   updated_at: string
   last_run_id: string | null
 }
-
-/** The agent name given to runs stored before runs recorded one. */
-const LEGACY_AGENT = "default"

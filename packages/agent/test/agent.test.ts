@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test"
 
 import { Agent } from "../src/agent"
 
-const base = { name: "a", description: "d", prompt: "p", tools: "*" } as const
+const base = { name: "a", description: "d", prompt: "p", tools: [] }
 
 describe("Agent", () => {
-  test("define defaults maxSteps to 10 and mode to primary", () => {
-    expect(Agent.define(base)).toEqual({ ...base, maxSteps: 10, mode: "primary" })
+  test("define defaults the ID to the name, maxSteps to 10 and mode to primary", () => {
+    expect(Agent.define(base)).toEqual({ ...base, id: "a", maxSteps: 10, mode: "primary" })
     expect(Agent.define({ ...base, maxSteps: 3, mode: "subagent" })).toMatchObject({ maxSteps: 3, mode: "subagent" })
   })
 
@@ -14,6 +14,7 @@ describe("Agent", () => {
     const registry = Agent.registry([Agent.define(base), Agent.define({ ...base, name: "b" })])
     expect(registry.get("b")?.name).toBe("b")
     expect(registry.get("c")).toBeUndefined()
+    expect(Agent.registry([Agent.define({ ...base, id: "agt_1" })]).get("agt_1")?.name).toBe("a")
     expect(registry.list().map((agent) => agent.name)).toEqual(["a", "b"])
   })
 

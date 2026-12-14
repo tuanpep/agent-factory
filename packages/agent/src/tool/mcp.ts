@@ -55,67 +55,6 @@ export async function connectAll(
   }
 }
 
-/**
- * For servers with many tools: two small tools replace them all. `search_tools` finds tools and shows their
- * schemas; `use_tool` runs one. `use_tool` lists the real tool name as its resource, so permission rules match it.
- */
-export function lazy(connections: Connection[]): Tool.Info[] {
-  const all = connections.flatMap((connection) => connection.tools)
-  const byName = new Map(all.map((tool) => [tool.name, tool]))
-
-  const search = Tool.define({
-    name: "search_tools",
-    description:
-      "Search the tools of connected external servers by name or description. Returns matching tool names, " +
-      "descriptions and parameter schemas. Call this before use_tool.",
-    parameters: {
-      type: "object",
-      properties: { query: { type: "string", description: "Words to look for in tool names and descriptions." } },
-      required: ["query"],
-      additionalProperties: false,
-    },
-    input: z.object({ query: z.string() }),
-    readOnly: true,
-    async execute(input) {
-      const words = input.query.toLowerCase().split(/\s+/).filter(Boolean)
-      const found = all.filter((tool) => {
-        const text = `${tool.name} ${tool.description}`.toLowerCase()
-        return words.every((word) => text.includes(word))
-      })
-      if (!found.length) return `No tools match '${input.query}'.`
-      return found
-        .map((tool) => `${tool.name}: ${tool.description}\nparameters: ${JSON.stringify(tool.parameters)}`)
-        .join("\n\n")
-    },
-  })
-
-  const use = Tool.define({
-    name: "use_tool",
-    description:
-      "Run a tool found with search_tools. Pass its exact name and its arguments as a JSON object encoded in a string.",
-    parameters: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "Exact tool name from search_tools." },
-        arguments: { type: "string", description: "The tool's arguments as a JSON object string, such as {}." },
-      },
-      required: ["name", "arguments"],
-      additionalProperties: false,
-    },
-    input: z.object({ name: z.string(), arguments: z.string() }),
-    resources: (input) => [input.name],
-    async execute(input, context) {
-      const tool = byName.get(input.name)
-      if (!tool) throw new Tool.Error(`Unknown tool '${input.name}'. Use search_tools to find one.`)
-      const parsed = parseArguments(input.arguments)
-      if (!parsed) throw new Tool.Error("arguments must be a JSON object encoded as a string.")
-      return tool.execute(parsed, context)
-    },
-  })
-
-  return [search, use]
-}
-
 function transport(server: Server) {
   return "command" in server
     ? new StdioClientTransport({
@@ -165,17 +104,4 @@ function describe(content: unknown): string {
       return `[${part.type ?? "unknown"}]`
     })
     .join("\n")
-}
-
-function parseArguments(raw: string): Record<string, unknown> | undefined {
-  if (!raw.trim()) return {}
-  const json: unknown = (() => {
-    try {
-      return JSON.parse(raw)
-    } catch {
-      return undefined
-    }
-  })()
-  const parsed = z.record(z.string(), z.unknown()).safeParse(json)
-  return parsed.success ? parsed.data : undefined
 }

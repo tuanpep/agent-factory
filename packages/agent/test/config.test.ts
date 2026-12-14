@@ -46,10 +46,3 @@ test("mcp servers are optional and accept a command or a url", async () => {
   expect(project.config.info.mcp.files).toEqual({ command: "bunx", args: ["server"], env: { A: "b" } })
   expect(project.config.info.mcp.web).toEqual({ url: "https://example.com/mcp" })
 })
-
-test("agentsDir, skillsDir and instructions have defaults", async () => {
-  await using plain = await tmpProject()
-  expect(plain.config.info).toMatchObject({ agentsDir: "agents", skillsDir: "skills", instructions: [] })
-  await using project = await tmpProject({ agentsDir: "a", skillsDir: "s", instructions: ["AGENTS.md"] })
-  expect(project.config.info).toMatchObject({ agentsDir: "a", skillsDir: "s", instructions: ["AGENTS.md"] })
-})

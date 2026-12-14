@@ -95,22 +95,6 @@ export function ToolCallItem({
         </Group>
       </UnstyledButton>
 
-      {state === "running" && item.progress && (
-        <Text size="xs" c="dimmed" px="sm" pb="xs" truncate>
-          {item.progress}
-        </Text>
-      )}
-
-      {item.hooks.map((hook, index) => (
-        <Text key={index} size="xs" c="dimmed" px="sm" pb="xs">
-          {t("hookApplied", {
-            hook: hook.hook,
-            action: t(`hookAction.${hook.action}`),
-          })}
-          {hook.message ? `: ${hook.message}` : ""}
-        </Text>
-      ))}
-
       {child && (
         <Group gap="xs" px="sm" pb="xs">
           <Text size="xs" c="dimmed">

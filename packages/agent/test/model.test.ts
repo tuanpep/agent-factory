@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 
 import { Model } from "../src/model"
-import { Cassette } from "../src/model/cassette"
 import { OpenAIModel } from "../src/model/openai"
 import { ScriptedModel } from "../src/model/scripted"
 
@@ -85,38 +84,6 @@ describe("ScriptedModel", () => {
     await expect(model.generate({ messages })).rejects.toThrow("offline")
     expect((await model.generate({ messages })).usage).toEqual({ input: 1, output: 2, total: 3 })
     expect(requests).toHaveLength(2)
-  })
-})
-
-describe("Cassette", () => {
-  const conversation = (output: string): Model.Message[] => [
-    { role: "system", content: "s" },
-    { role: "user", content: "task" },
-    {
-      role: "assistant",
-      content: null,
-      toolCalls: [{ id: "c1", name: "t", arguments: "{}" }],
-    },
-    { role: "tool", callID: "c1", content: output },
-  ]
-
-  test("replays what was recorded, ignoring tool output that changes between runs", async () => {
-    const recorder = Cassette.record(ScriptedModel.create([{ text: "first" }]).model)
-    await recorder.model.generate({ messages: conversation("12:00") })
-    const data = JSON.parse(JSON.stringify(recorder.data)) as Cassette.Data
-    const replayed = await Cassette.replay(data).generate({ messages: conversation("12:05") })
-    expect(replayed.message.content).toBe("first")
-  })
-
-  test("fails loudly when the conversation changed", async () => {
-    const recorder = Cassette.record(ScriptedModel.create([{ text: "first" }]).model)
-    await recorder.model.generate({ messages: conversation("x") })
-    const changed = conversation("x").with(1, { role: "user", content: "a different task" })
-    const error = await Cassette.replay(recorder.data)
-      .generate({ messages: changed })
-      .catch((cause: unknown) => cause)
-    expect(error).toMatchObject({ reason: "cassette" })
-    expect(String((error as Error).message)).toContain("message 2")
   })
 })
 

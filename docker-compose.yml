@@ -3,6 +3,57 @@
 name: xone
 
 services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: xone
+      POSTGRES_PASSWORD: ${XONE_DB_PASSWORD:-xone}
+      POSTGRES_DB: xone
+    volumes:
+      - xone-pg:/var/lib/postgresql/data
+    ports:
+      # For `bun run dev`. Never on every interface.
+      - "127.0.0.1:${XONE_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xone -d xone"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  # Files attached to skills, such as policy documents. Console: http://localhost:9001
+  # MinIO no longer publishes images; pgsty/minio is Pigsty's maintained build of the same server.
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${XONE_S3_ACCESS_KEY:-xone}
+      MINIO_ROOT_PASSWORD: ${XONE_S3_SECRET_KEY:-xone-secret}
+    volumes:
+      - xone-files:/data
+    ports:
+      # For `bun run dev`. Never on every interface.
+      - "127.0.0.1:${XONE_S3_PORT:-9000}:9000"
+      - "127.0.0.1:${XONE_S3_CONSOLE_PORT:-9001}:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  # Creates the bucket once, then exits.
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-12-07T07-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
+             mc mb --ignore-existing local/$${XONE_S3_BUCKET}"
+    environment:
+      MINIO_ROOT_USER: ${XONE_S3_ACCESS_KEY:-xone}
+      MINIO_ROOT_PASSWORD: ${XONE_S3_SECRET_KEY:-xone-secret}
+      XONE_S3_BUCKET: ${XONE_S3_BUCKET:-xone-files}
+
   server:
     build:
       context: .
@@ -14,6 +65,13 @@ services:
       XONE_PORT: "3001"
       # The server binds 127.0.0.1 by default; in the container it must accept the web container's requests.
       XONE_HOST: "0.0.0.0"
+      XONE_DATABASE_URL: postgres://xone:${XONE_DB_PASSWORD:-xone}@postgres:5432/xone
+      XONE_S3_ENDPOINT: http://minio:9000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${XONE_SERVER_PORT:-3001}:3001" # never on every interface
     volumes:
@@ -42,3 +100,5 @@ services:
 
 volumes:
   xone-data:
+  xone-pg:
+  xone-files:
