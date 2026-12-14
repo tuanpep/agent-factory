@@ -19,6 +19,7 @@
         "@xone/agent": "workspace:*",
         "@xone/assistant": "workspace:*",
         "@xone/contracts": "workspace:*",
+        "hono": "4.13.26",
         "zod": "catalog:",
       },
       "devDependencies": {

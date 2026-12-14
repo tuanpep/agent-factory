@@ -9,8 +9,8 @@ export function json(body: unknown, status = 200) {
   return Response.json(body, { status })
 }
 
-export function error(code: ErrorBody.Code, message: string) {
-  return json({ error: { code, message } } satisfies ErrorBody.Info, STATUS[code])
+export function error(code: ErrorBody.Code, message: string, status = STATUS[code]) {
+  return json({ error: { code, message } } satisfies ErrorBody.Info, status)
 }
 
 export function empty() {

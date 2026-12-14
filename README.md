@@ -38,7 +38,7 @@ app, which forwards it to `http://server:3001` over the compose network; that UR
 | Path                 | What it is                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
 | `apps/web`           | Next.js + Mantine UI. Depends only on `@xone/contracts`.                                            |
-| `apps/server`        | Bun HTTP + SSE server around the assistant. Recovers orphaned runs at startup.                      |
+| `apps/server`        | Bun + Hono HTTP + SSE server around the assistant. Recovers orphaned runs at startup.               |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.              |
 | `packages/agent`     | Generic agent engine. Agents, ports, adapters, config loading and `Host` (product → engine wiring). |
 | `packages/tools`     | Standard tools any agent can use: workspace files, notes, time, HTTP fetch.                         |

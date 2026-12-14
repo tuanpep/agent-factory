@@ -1,6 +1,6 @@
 # @xone/server
 
-Bun HTTP + SSE server around the assistant. It adapts HTTP to `Host.Info` (`@xone/agent/host`) and nothing more; only `main.ts` names the product. Business logic
+Bun HTTP + SSE server (Hono app served by `Bun.serve`) around the assistant. It adapts HTTP to `Host.Info` (`@xone/agent/host`) and nothing more; only `main.ts` names the product. Business logic
 belongs in `@xone/agent` or `@xone/assistant`.
 
 ## Rules
@@ -8,8 +8,15 @@ belongs in `@xone/agent` or `@xone/assistant`.
 - Depends on `@xone/contracts`, `@xone/agent` and `@xone/assistant`.
 - `src/main.ts` is the only place that loads config, connects MCP servers, creates the assistant, calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens.
-  `Server.listen(assistant, { port })` takes everything it needs as arguments, so tests can pass port 0.
+  `Server.listen(assistant, { port, hostname?, log? })` takes everything it needs as arguments, so tests can pass
+  port 0. `main.ts` binds `XONE_HOST` (default `127.0.0.1`; containers set `0.0.0.0`).
+- Each handler file returns a `Hono` sub-app that `server.ts` mounts. Handlers get the raw `Request` from
+  `c.req.raw` and return bare `Response`s built by `Http`.
 - Handlers read paths and schemas from `Api.routes`. Never write a path string or a body schema in a handler.
+- Middleware lives in `server.ts`: `requestId` (copied onto the response, since bare Responses drop earlier headers),
+  `secureHeaders`, `bodyLimit` (1 MiB, answers 413 with a `bad_request` body; responses and SSE are not limited) and
+  `logger` (only when `log` is set). No CORS: the web app proxies same-origin. `notFound` and `onError` use
+  `Http.error`.
 - Validate a JSON body once with `Http.body`. Return errors with `Http.error(code, message)`. Do not build error
   bodies by hand.
 - Streams go through `EventFeed.response`. Bun reports a client disconnect by cancelling the stream, not always
@@ -26,7 +33,7 @@ belongs in `@xone/agent` or `@xone/assistant`.
 | Module                   | Owns                                                              |
 | ------------------------ | ----------------------------------------------------------------- |
 | `main.ts`                | Startup: config, assistant, recover orphaned runs, listen.        |
-| `server.ts`              | `Server.listen`: `Bun.serve` with the route tables, 404 and 500.  |
+| `server.ts`              | `Server.create` (Hono app, middleware, 404, 500) and `listen`.    |
 | `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body`.             |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal. |
 | `handlers/health.ts`     | `GET /api/health`.                                                |

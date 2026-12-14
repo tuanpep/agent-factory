@@ -1,20 +1,19 @@
 import { Api } from "@xone/contracts/api"
 import { Engine } from "@xone/agent/engine"
 import type { Host } from "@xone/agent/host"
+import { Hono } from "hono"
 
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 
-type WithRunID = Request & { params: { runID: string } }
-
 export function runHandlers(assistant: Host.Info) {
   const engine = assistant.engine
-  return {
-    [Api.routes.run.list.path]: {
-      GET: () => Http.json(engine.store.list()),
+  return (
+    new Hono()
+      .get(Api.routes.run.list.path, () => Http.json(engine.store.list()))
       /** Starts a run that lives on the server, and answers at once. */
-      POST: async (req: Request) => {
-        const input = await Http.body(req, Api.routes.run.create.body)
+      .post(Api.routes.run.create.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.run.create.body)
         if ("response" in input) return input.response
         if (input.data.agent !== undefined && !engine.agents.get(input.data.agent))
           return Http.error("bad_request", `Unknown agent '${input.data.agent}'`)
@@ -29,31 +28,22 @@ export function runHandlers(assistant: Host.Info) {
           }
           throw cause
         }
-      },
-    },
-
-    [Api.routes.run.get.path]: {
-      GET: (req: WithRunID) => {
-        const info = engine.store.get(req.params.runID)
+      })
+      .get(Api.routes.run.get.path, (c) => {
+        const info = engine.store.get(c.req.param("runID"))
         return info ? Http.json(info) : Http.error("not_found", "No run with that ID")
-      },
-    },
-
-    /** Replays stored events after `after` (or Last-Event-ID), follows live ones, and ends with run.finished. */
-    [Api.routes.run.events.path]: {
-      GET: (req: WithRunID) => {
-        const runID = req.params.runID
+      })
+      /** Replays stored events after `after` (or Last-Event-ID), follows live ones, and ends with run.finished. */
+      .get(Api.routes.run.events.path, (c) => {
+        const runID = c.req.param("runID")
         if (!engine.store.get(runID)) return Http.error("not_found", "No run with that ID")
-        const after = Number(new URL(req.url).searchParams.get("after") ?? req.headers.get("Last-Event-ID") ?? 0)
-        return EventFeed.response(req, (send, disconnected) => follow(runID, after, send, disconnected))
-      },
-    },
-
-    [Api.routes.run.cancel.path]: {
-      POST: (req: WithRunID) =>
-        engine.cancel(req.params.runID) ? Http.empty() : Http.error("not_found", "No running run with that ID"),
-    },
-  }
+        const after = Number(c.req.query("after") ?? c.req.header("Last-Event-ID") ?? 0)
+        return EventFeed.response(c.req.raw, (send, disconnected) => follow(runID, after, send, disconnected))
+      })
+      .post(Api.routes.run.cancel.path, (c) =>
+        engine.cancel(c.req.param("runID")) ? Http.empty() : Http.error("not_found", "No running run with that ID"),
+      )
+  )
 
   function follow(runID: string, after: number, send: (data: unknown, id?: number) => void, disconnected: AbortSignal) {
     return new Promise<void>((resolve) => {

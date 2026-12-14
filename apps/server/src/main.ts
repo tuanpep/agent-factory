@@ -15,7 +15,12 @@ const mcp = await McpTools.connectAll(config.info.mcp)
 const assistant = await Assistant.load(config, { tools: mcp.tools })
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
 const recovered = assistant.engine.recover(undefined, { resume: RESUME_ORPHANED_RUNS })
-const server = Server.listen(assistant, { port: config.port })
+const server = Server.listen(assistant, {
+  port: config.port,
+  // Local only unless told otherwise; the container sets XONE_HOST=0.0.0.0.
+  hostname: process.env.XONE_HOST ?? "127.0.0.1",
+  log: true,
+})
 
 console.log(`xone server on ${server.url} (model ${assistant.engine.model.id}, workspace ${config.workspaceDir})`)
 if (recovered.interrupted.length) {

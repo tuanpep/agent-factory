@@ -258,3 +258,32 @@ test("live-only events are sent without an id line; stored ones keep theirs", as
     true,
   )
 })
+
+test("an unknown path is a typed 404", async () => {
+  const { url } = await setup([])
+  const response = await fetch(`${url}/api/nope`)
+  expect(response.status).toBe(404)
+  expect(await response.json()).toEqual({ error: { code: "not_found", message: "Not found" } })
+})
+
+test("every response carries a request id, and a caller's own id is kept", async () => {
+  const { url } = await setup([])
+  const first = await fetch(`${url}/api/health`)
+  const second = await fetch(`${url}/api/health`)
+  expect(first.headers.get("X-Request-Id")).toBeTruthy()
+  expect(first.headers.get("X-Request-Id")).not.toBe(second.headers.get("X-Request-Id"))
+  expect(first.headers.get("X-Content-Type-Options")).toBe("nosniff")
+  const own = await fetch(`${url}/api/health`, { headers: { "X-Request-Id": "abc-123" } })
+  expect(own.headers.get("X-Request-Id")).toBe("abc-123")
+})
+
+test("a body over the limit is rejected before the handler reads it", async () => {
+  const { url } = await setup([])
+  const response = await fetch(`${url}/api/runs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: "x".repeat(2 * 1024 * 1024) }),
+  })
+  expect(response.status).toBe(413)
+  expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
+})
