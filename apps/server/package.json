@@ -14,8 +14,8 @@
   },
   "dependencies": {
     "@xone/agent": "workspace:*",
+    "@xone/assistant": "workspace:*",
     "@xone/contracts": "workspace:*",
-    "@xone/expense": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

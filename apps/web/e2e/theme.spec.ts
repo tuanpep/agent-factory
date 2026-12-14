@@ -13,7 +13,7 @@ test("uses 32px controls with the brand primary", async ({ page }) => {
   await page.goto("/");
 
   const task = page.getByRole("textbox", { name: en.Agent.task });
-  await task.fill(en.Agent.starters.total);
+  await task.fill(en.Agent.starters.files);
   await task.focus();
   await expect(task).toHaveCSS("border-color", primary);
 

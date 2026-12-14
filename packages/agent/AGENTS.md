@@ -2,11 +2,11 @@
 
 A generic agent engine: agent definitions, the loop, and the ports it needs (model, tools, permission, store, hooks)
 with adapters. It knows nothing about expenses, files or currencies. A new agent is an `Agent.define(...)`, not new
-wiring. Product code lives in `@xone/expense`; shared tools in `@xone/tools`; the eval runner in `@xone/evals`.
+wiring. Product code lives in `@xone/assistant`; shared tools in `@xone/tools`; the eval runner in `@xone/evals`.
 
 ## Rules
 
-- Imports `@xone/contracts` only. Never import `@xone/expense` or anything from `apps/`.
+- Imports `@xone/contracts` only. Never import `@xone/assistant` or anything from `apps/`.
 - Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `model/anthropic.ts`
   (`@anthropic-ai/sdk`), `tool/mcp.ts` (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types;
   adapters convert at the edge.

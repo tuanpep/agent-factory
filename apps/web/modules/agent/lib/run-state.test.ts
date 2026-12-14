@@ -24,7 +24,7 @@ const request = {
 const start = fromInfo({
   id: runID,
   task: "task",
-  agent: "expense",
+  agent: "assistant",
   model: "m",
   parentRunID: null,
   sessionID: null,
@@ -44,7 +44,7 @@ const asking: Event.Info[] = [
     seq: 1,
     type: "run.started",
     task: "task",
-    agent: "expense",
+    agent: "assistant",
     model: "m",
   },
   {

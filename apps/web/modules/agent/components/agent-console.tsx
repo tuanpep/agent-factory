@@ -14,7 +14,7 @@ import { RunToolbar } from "./run-toolbar";
 import { StarterTasks } from "./starter-tasks";
 import { TaskComposer } from "./task-composer";
 
-/** Give the expense agent a task and watch each step as it happens. */
+/** Give the agent a task and watch each step as it happens. */
 export function AgentConsole() {
   const t = useTranslations("Agent");
   const {

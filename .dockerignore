@@ -1,0 +1,33 @@
+# Installed and built inside the image
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/*.tsbuildinfo
+**/next-env.d.ts
+
+# Secrets reach the containers through env_file, never the image
+.env
+.env.*
+!.env.example
+*.pem
+
+# Local state: the run database and generated reports
+.xone
+**/.xone
+workspace/report*.md
+workspace/totals.md
+workspace/notes.md
+
+# Not needed to build or run
+.git
+.vscode
+.idea
+**/coverage
+**/test-results
+**/playwright-report
+**/blob-report
+*.log
+Dockerfile
+docker-compose.yml
+.dockerignore

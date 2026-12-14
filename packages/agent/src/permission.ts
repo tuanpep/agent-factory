@@ -30,7 +30,7 @@ export interface Options {
 
 /**
  * The permission gate: decides tool calls against the ruleset and, for `ask`, waits for a person.
- * Replies come from any adapter (HTTP, terminal, auto-approve). Pending requests are process-wide.
+ * Replies come from any adapter (HTTP, a test, auto-approve). Pending requests are process-wide.
  */
 export function create(options: Options): Gate {
   const pending = new Map<

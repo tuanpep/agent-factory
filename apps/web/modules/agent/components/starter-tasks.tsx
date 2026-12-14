@@ -12,7 +12,7 @@ import { useTranslations } from "next-intl";
 
 import classes from "./agent.module.css";
 
-const starterKeys = ["report", "total", "convert"] as const;
+const starterKeys = ["files", "write", "time"] as const;
 
 /** The empty page: example tasks that start a run in one click. */
 export function StarterTasks({ onPick }: { onPick: (task: string) => void }) {

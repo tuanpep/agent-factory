@@ -5,7 +5,7 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 
 ## Rules
 
-- Dependencies point one way: `contracts <- agent <- (tools, evals) <- expense <- apps`. `apps/web` sees only
+- Dependencies point one way: `contracts <- agent <- (tools, evals) <- assistant <- apps`. `apps/web` sees only
   `@xone/contracts`. `@xone/agent` never imports `tools`, `evals` or a product. `@xone/contracts` imports nothing
   internal. `tools` and `evals` know nothing about any product.
 - Each provider SDK is imported by exactly one adapter file: `openai` by `packages/agent/src/model/openai.ts`,
@@ -27,7 +27,7 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 - During focused work, run `bun typecheck` / `bun test` from the package directory. Never run `bun test` from the
   root: `bunfig.toml` points it at a folder that does not exist on purpose.
 - `typecheck` uses `bun check`; `typecheck:tsc` uses the TypeScript compiler. When they disagree, tsc is right.
-- After changing a prompt or a tool, re-record the eval cassettes (see `packages/expense/AGENTS.md`).
+- After changing a prompt or a tool, re-record the eval cassettes of any product that has them.
 
 ## Style Guide
 
@@ -63,14 +63,13 @@ Adapted from opencode's guide.
 
 ## Testing
 
-- Avoid mocks. Use the real thing with a small adapter: the scripted model (`@xone/agent/model/scripted`), fixture
-  rates (`Rates.fixture`), the memory store, and a real server on port 0 driven by the real `Client`.
+- Avoid mocks. Use the real thing with a small adapter: the scripted model (`@xone/agent/model/scripted`), the memory store, and a real server on port 0 driven by the real `Client`.
 - The store contract suite runs against both the memory and the SQLite adapter. A new adapter joins that suite.
-- Evals are deterministic and offline with cassettes: `bun run eval -- --replay`.
+- Evals are deterministic and offline with cassettes (`@xone/evals`).
 - Test the implementation; do not copy logic into tests.
 - Tests live in `<package>/test/`. Use `await using` with `tmpProject()` for anything that touches files.
 
 ## Commits
 
 Conventional commits: `type(scope): summary`, types `feat`, `fix`, `docs`, `chore`, `refactor`, `test`; scope is one
-package or app name (`contracts`, `agent`, `expense`, `server`, `web`) or omitted.
+package or app name (`contracts`, `agent`, `assistant`, `server`, `web`) or omitted.

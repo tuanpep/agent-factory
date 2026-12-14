@@ -1,11 +1,11 @@
 # @xone/evals
 
 A generic eval runner: tasks with checks, `live`, `record` and `replay` modes, cassettes, a results table. It knows
-nothing about a product. A product plugs in through one setup function (the expense one is `@xone/expense/eval/setup`).
+nothing about a product. A product plugs in through one setup function.
 
 ## Rules
 
-- Imports `@xone/agent` only. Never import `@xone/expense` or anything from `apps/`.
+- Imports `@xone/agent` only. Never import a product or anything from `apps/`.
 - Treat messages and fixtures as opaque JSON. Comparing requests is `Cassette`'s job (`@xone/agent/model/cassette`).
 - A cassette is `<task id>.json`: `{ model, fixtures }`. `fixtures` holds named product data (`rates`, `weather`, ...)
   that the product's `fixtures()` returns in `record` mode and receives back in `replay` mode.

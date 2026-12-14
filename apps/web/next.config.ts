@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import bundleAnalyzer from "@next/bundle-analyzer";
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
@@ -13,6 +15,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  /** The Docker image runs a self-contained server; local `next start` keeps the default output. */
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
+  /** Trace from the monorepo root so workspace packages and hoisted modules land in the standalone build. */
+  outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   /** Workspace packages ship TypeScript source. */
   transpilePackages: ["@xone/contracts"],
   /** The page and the agent API look like one site: no CORS, no key in the browser. */

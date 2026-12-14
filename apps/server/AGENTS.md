@@ -1,11 +1,11 @@
 # @xone/server
 
-Bun HTTP + SSE server around the expense assistant. It adapts HTTP to `Host.Info` (`@xone/agent/host`) and nothing more; only `main.ts` names the product. Business logic
-belongs in `@xone/agent` or `@xone/expense`.
+Bun HTTP + SSE server around the assistant. It adapts HTTP to `Host.Info` (`@xone/agent/host`) and nothing more; only `main.ts` names the product. Business logic
+belongs in `@xone/agent` or `@xone/assistant`.
 
 ## Rules
 
-- Depends on `@xone/contracts`, `@xone/agent` and `@xone/expense`.
+- Depends on `@xone/contracts`, `@xone/agent` and `@xone/assistant`.
 - `src/main.ts` is the only place that loads config, connects MCP servers, creates the assistant, calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens.
   `Server.listen(assistant, { port })` takes everything it needs as arguments, so tests can pass port 0.
@@ -40,5 +40,5 @@ belongs in `@xone/agent` or `@xone/expense`.
 
 ## Tests
 
-`test/server.test.ts` starts a real server on port 0 with a scripted model, fixture rates and the memory store, and
+`test/server.test.ts` starts a real server on port 0 with a scripted model, and the memory store, and
 drives it with the real `Client` from `@xone/contracts/client`. No mocks.

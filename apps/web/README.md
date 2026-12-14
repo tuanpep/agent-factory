@@ -1,6 +1,6 @@
 # @xone/web
 
-Next.js 16 + Mantine UI for the expense agent. Depends only on `@xone/contracts`.
+Next.js 16 + Mantine UI for the agent. Depends only on `@xone/contracts`.
 
 Run `bun install` and `bun run dev` from the repo root: that starts this app on http://localhost:3000 and the agent
 server together.
@@ -9,7 +9,7 @@ server together.
 
 | Path | What it is                                                                              |
 | ---- | --------------------------------------------------------------------------------------- |
-| `/`  | Expense agent console (`modules/agent/`): start runs, follow events, approve tool calls |
+| `/`  | Agent console (`modules/agent/`): start runs, follow events, approve tool calls |
 
 Language, color mode, density and motion are set in the settings dialog, opened from the sidebar
 (`modules/personal-settings/`).

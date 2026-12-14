@@ -4,7 +4,7 @@
     "language": "Language",
     "languageError": "Could not change language. Please try again.",
     "skipToContent": "Skip to content",
-    "description": "Travel expense agent: reads receipts, converts currencies and writes expense reports."
+    "description": "General agent: reads and writes files in a workspace, with approvals."
   },
   "Status": {
     "notFound": "Page not found",
@@ -19,7 +19,7 @@
     "collapseNavigation": "Collapse navigation",
     "expandNavigation": "Expand navigation",
     "nav": {
-      "agent": "Expense agent"
+      "agent": "Agent"
     },
     "settings": "Settings",
     "closeSettings": "Close settings"
@@ -45,12 +45,12 @@
     }
   },
   "Agent": {
-    "title": "Expense agent",
+    "title": "Agent",
     "runs": "Agent runs",
     "clear": "Clear",
     "empty": "Give the agent a task",
     "task": "Task",
-    "taskPlaceholder": "Read expenses.csv and total it in USD…",
+    "taskPlaceholder": "Summarize the files in the workspace…",
     "run": "Run",
     "stop": "Stop",
     "step": "Step {step}",
@@ -74,9 +74,9 @@
       "budget_exceeded": "Stopped: budget exceeded"
     },
     "starters": {
-      "report": "Read expenses.csv, convert every expense to USD at the rate on the day it was spent, total the USD amounts by month, and write a short expense report to report.md with the monthly totals and the largest single expense in USD.",
-      "total": "What is the total of all expenses in USD?",
-      "convert": "How many US dollars is 12,800 Japanese yen today?"
+      "files": "List the files in the workspace and summarize each one.",
+      "write": "Write a short to-do list for today to todo.md.",
+      "time": "What is the date and time right now?"
     },
     "retried": "Model call failed ({reason}); retrying (attempt {attempt})",
     "loopNudged": "Repeated the same tool calls {repeats} times; asked to change approach",

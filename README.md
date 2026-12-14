@@ -1,40 +1,54 @@
 # Agent playground
 
-A travel expense agent. It reads receipts in several currencies, converts them at the European Central Bank rate for
-the day each was spent, and writes expense reports. The course brief is in [ASSIGNMENT.md](ASSIGNMENT.md); your
-answers go in [NOTES.md](NOTES.md).
+A generic agent engine with an HTTP server and a web client. It ships one general assistant that works with the files
+in `workspace/`.
 
 ```bash
 cp .env.example .env                                            # set OPENAI_API_KEY
 bun install
 bun run dev                                                     # server on :3001, web on :3000
-bun run eval -- --record                                        # eval set, real model; saves cassettes
-bun run eval -- --replay                                        # then: from cassettes, no key, no network
 ```
 
 Behavior lives in [xone.json](xone.json) (model, step limit, compaction, tool output cap, loop guard, retries, workspace,
 permission rules). Secrets live in
 `.env`.
 
+## Docker
+
+```bash
+cp .env.example .env                                            # set OPENAI_API_KEY
+docker compose up --build                                       # web on :3000, server on :3001
+```
+
+One [Dockerfile](Dockerfile) builds two images. `server` runs `apps/server` on Bun from TypeScript source with
+production dependencies only. `web` is a Next.js standalone build run by Node. The browser calls `/api/*` on the web
+app, which forwards it to `http://server:3001` over the compose network; that URL is fixed at build time
+(`XONE_SERVER_URL` build argument).
+
+- Secrets come from `.env` through `env_file`; they never enter an image. `xone.json` is baked into the server image,
+  so rebuild after changing it.
+- `./workspace` is mounted into the server, so receipts you add and reports the agent writes are on your disk.
+- The run database lives in the `xone-data` volume. `docker compose down -v` deletes it.
+- Change the host ports with `XONE_WEB_PORT` and `XONE_SERVER_PORT`.
+
 ## Layout
 
 `apps/` are deployables: thin wiring and I/O. `packages/` are libraries.
 
-| Path                 | What it is                                                                                                |
-| -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `apps/web`           | Next.js + Mantine UI. Depends only on `@xone/contracts`.                                                  |
-| `apps/cli`           | Terminal app: `bun run xone -- agents \| run \| chat \| runs \| events`. Approvals asked on the terminal. |
-| `apps/server`        | Bun HTTP + SSE server around the expense assistant. Recovers orphaned runs at startup.                    |
-| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.                    |
-| `packages/agent`     | Generic agent engine. Agents, ports, adapters, config loading and `Host` (product → engine wiring).       |
-| `packages/tools`     | Standard tools any agent can use: workspace files, notes, time, HTTP fetch.                               |
-| `packages/evals`     | Generic eval runner: tasks with checks, live, record and replay modes, cassettes.                         |
-| `packages/expense`   | The product: exchange rates, tools, prompt, its `Host.Product`, evals with cassettes.                     |
+| Path                 | What it is                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `apps/web`           | Next.js + Mantine UI. Depends only on `@xone/contracts`.                                            |
+| `apps/server`        | Bun HTTP + SSE server around the assistant. Recovers orphaned runs at startup.                      |
+| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.              |
+| `packages/agent`     | Generic agent engine. Agents, ports, adapters, config loading and `Host` (product → engine wiring). |
+| `packages/tools`     | Standard tools any agent can use: workspace files, notes, time, HTTP fetch.                         |
+| `packages/evals`     | Generic eval runner: tasks with checks, live, record and replay modes, cassettes.                   |
+| `packages/assistant` | The default product: one general agent and its `Host.Product`. Add your agents here.                |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 
 ```text
-contracts  <-  agent  <-  tools, evals  <-  expense  <-  apps/server
+contracts  <-  agent  <-  tools, evals  <-  assistant  <-  apps/server
 contracts  <-  apps/web
 ```
 
@@ -132,7 +146,7 @@ Defined once in `packages/contracts/src/api.ts`. Errors are `{ "error": { "code"
   "write_file": {                        // patterns match what the call touches (file names)
     "*": "ask",
     "report*.md": "allow",               // last matching pattern wins
-    "expenses.csv": "deny"
+    "secret.txt": "deny"
   }
 }
 ```
@@ -142,35 +156,25 @@ asks. `permissionTimeoutSeconds` (default 600) sets how long an `ask` waits.
 
 ## Scripts
 
-| Command                   | What it does                                              |
-| ------------------------- | --------------------------------------------------------- |
-| `bun run dev`             | Server (watch) and web together, through turbo            |
-| `bun run dev:server`      | Server only, on `XONE_PORT` (default 3001)                |
-| `bun run dev:web`         | Web only                                                  |
-| `bun run eval -- [flags]` | Eval set (see below)                                      |
-| `bun run build`           | Build every workspace that has a build                    |
-| `bun run typecheck`       | Typecheck every workspace                                 |
-| `bun run lint`            | Lint every workspace                                      |
-| `bun run test`            | Tests in every workspace. Never `bun test` from the root. |
-| `bun run check`           | Typecheck and lint                                        |
-| `bun run format`          | Prettier on packages, server and root files               |
+| Command              | What it does                                              |
+| -------------------- | --------------------------------------------------------- |
+| `bun run dev`        | Server (watch) and web together, through turbo            |
+| `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                |
+| `bun run dev:web`    | Web only                                                  |
+| `bun run build`      | Build every workspace that has a build                    |
+| `bun run typecheck`  | Typecheck every workspace                                 |
+| `bun run lint`       | Lint every workspace                                      |
+| `bun run test`       | Tests in every workspace. Never `bun test` from the root. |
+| `bun run check`      | Typecheck and lint                                        |
+| `bun run format`     | Prettier on packages, server and root files               |
 
 ## Evals
 
-The eval set is six tasks in `packages/expense/src/eval/tasks.ts`. Each check looks at the result (numbers, files),
-not the wording. The ground truth is computed in code from `workspace/expenses.csv` and the same rates.
-
-| Command                                  | Mode   | What happens                                                              |
-| ---------------------------------------- | ------ | ------------------------------------------------------------------------- |
-| `bun run eval -- --runs 3 [--task <id>]` | live   | Real model and real rates, `--runs` times per task.                       |
-| `bun run eval -- --record [--task <id>]` | record | Real model once per task. Saves a cassette (model exchanges and rates).   |
-| `bun run eval -- --replay [--task <id>]` | replay | Cassettes only. No key, no network, same result every time. Use it in CI. |
-
-Cassettes live in `packages/expense/cassettes/`. Replay compares each request with the recording and fails if a prompt
-or tool changed. Record again after such a change. Results are written to `.xone/evals/`.
+`@xone/evals` runs tasks with checks in `live`, `record` or `replay` mode. The default assistant has no eval set yet:
+see [packages/evals/AGENTS.md](packages/evals/AGENTS.md) to add one.
 
 ## Testing
 
-Tests live in each package's `test/` folder. They avoid mocks: a scripted model adapter, fixture rates, the memory
+Tests live in each package's `test/` folder. They avoid mocks: a scripted model adapter, the memory
 store, and a real server on port 0 driven by the real `Client`. The store contract suite runs against both adapters.
 Run `bun run test` from the root, or `bun test` inside one package.

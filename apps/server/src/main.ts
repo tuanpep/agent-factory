@@ -1,6 +1,6 @@
 import { Config } from "@xone/agent/config"
 import { McpTools } from "@xone/agent/tool/mcp"
-import { Expense } from "@xone/expense/expense"
+import { Assistant } from "@xone/assistant/assistant"
 
 import { Server } from "./server"
 
@@ -12,7 +12,7 @@ const config = await Config.load({ env: process.env }).catch((cause: unknown) =>
   process.exit(1)
 })
 const mcp = await McpTools.connectAll(config.info.mcp)
-const assistant = await Expense.load(config, { tools: mcp.tools })
+const assistant = await Assistant.load(config, { tools: mcp.tools })
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
 const recovered = assistant.engine.recover(undefined, { resume: RESUME_ORPHANED_RUNS })
 const server = Server.listen(assistant, { port: config.port })

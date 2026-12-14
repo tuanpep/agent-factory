@@ -14,7 +14,7 @@ export function resolve(workspaceDir: string, filename: string) {
   const target = path.resolve(root, filename)
   const relative = path.relative(root, target)
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Tool.Error(`'${filename}' is outside the workspace. Use a plain file name such as expenses.csv.`)
+    throw new Tool.Error(`'${filename}' is outside the workspace. Use a plain file name such as notes.txt.`)
   }
   return target
 }

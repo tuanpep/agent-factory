@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A generic agent engine: the loop and its ports (model, tools, permission, store) with adapters. Knows nothing about expenses.",
+  "description": "A generic agent engine: the loop and its ports (model, tools, permission, store) with adapters. Knows nothing about any product.",
   "exports": {
     "./*": "./src/*.ts"
   },

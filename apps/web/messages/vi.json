@@ -4,7 +4,7 @@
     "language": "Ngôn ngữ",
     "languageError": "Không thể đổi ngôn ngữ. Vui lòng thử lại.",
     "skipToContent": "Chuyển đến nội dung chính",
-    "description": "Trợ lý chi phí công tác: đọc hóa đơn, quy đổi tiền tệ và lập báo cáo chi phí."
+    "description": "Trợ lý đa năng: đọc và ghi tệp trong workspace, có bước xin phép."
   },
   "Status": {
     "notFound": "Không tìm thấy trang",
@@ -19,7 +19,7 @@
     "collapseNavigation": "Thu gọn điều hướng",
     "expandNavigation": "Mở rộng điều hướng",
     "nav": {
-      "agent": "Trợ lý chi phí"
+      "agent": "Trợ lý"
     },
     "settings": "Cài đặt",
     "closeSettings": "Đóng cài đặt"
@@ -45,12 +45,12 @@
     }
   },
   "Agent": {
-    "title": "Trợ lý chi phí",
+    "title": "Trợ lý",
     "runs": "Các lượt chạy",
     "clear": "Xóa",
     "empty": "Giao cho trợ lý một nhiệm vụ",
     "task": "Nhiệm vụ",
-    "taskPlaceholder": "Đọc expenses.csv và tính tổng theo USD…",
+    "taskPlaceholder": "Tóm tắt các tệp trong workspace…",
     "run": "Chạy",
     "stop": "Dừng",
     "step": "Bước {step}",
@@ -74,9 +74,9 @@
       "budget_exceeded": "Dừng: vượt ngân sách"
     },
     "starters": {
-      "report": "Đọc expenses.csv, quy đổi từng khoản sang USD theo tỷ giá ngày chi, cộng tổng USD theo tháng, rồi viết báo cáo ngắn vào report.md gồm tổng từng tháng và khoản chi lớn nhất tính bằng USD.",
-      "total": "Tổng tất cả các khoản chi là bao nhiêu USD?",
-      "convert": "12.800 yên Nhật hôm nay bằng bao nhiêu đô la Mỹ?"
+      "files": "Liệt kê các tệp trong workspace và tóm tắt từng tệp.",
+      "write": "Viết danh sách việc cần làm ngắn cho hôm nay vào todo.md.",
+      "time": "Bây giờ là ngày giờ nào?"
     },
     "retried": "Gọi mô hình thất bại ({reason}); đang thử lại (lần {attempt})",
     "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",

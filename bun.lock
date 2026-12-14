@@ -12,31 +12,13 @@
         "typescript": "catalog:",
       },
     },
-    "apps/cli": {
-      "name": "@xone/cli",
-      "version": "0.1.0",
-      "bin": {
-        "xone": "src/main.ts",
-      },
-      "dependencies": {
-        "@xone/agent": "workspace:*",
-        "@xone/contracts": "workspace:*",
-        "@xone/expense": "workspace:*",
-        "zod": "catalog:",
-      },
-      "devDependencies": {
-        "@tsconfig/bun": "catalog:",
-        "@types/bun": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
     "apps/server": {
       "name": "@xone/server",
       "version": "0.1.0",
       "dependencies": {
         "@xone/agent": "workspace:*",
+        "@xone/assistant": "workspace:*",
         "@xone/contracts": "workspace:*",
-        "@xone/expense": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -106,6 +88,19 @@
         "typescript": "catalog:",
       },
     },
+    "packages/assistant": {
+      "name": "@xone/assistant",
+      "version": "0.1.0",
+      "dependencies": {
+        "@xone/agent": "workspace:*",
+        "@xone/tools": "workspace:*",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/contracts": {
       "name": "@xone/contracts",
       "version": "0.1.0",
@@ -124,22 +119,6 @@
       "dependencies": {
         "@xone/agent": "workspace:*",
         "@xone/contracts": "workspace:*",
-        "zod": "catalog:",
-      },
-      "devDependencies": {
-        "@tsconfig/bun": "catalog:",
-        "@types/bun": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/expense": {
-      "name": "@xone/expense",
-      "version": "0.1.0",
-      "dependencies": {
-        "@xone/agent": "workspace:*",
-        "@xone/contracts": "workspace:*",
-        "@xone/evals": "workspace:*",
-        "@xone/tools": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -695,13 +674,11 @@
 
     "@xone/agent": ["@xone/agent@workspace:packages/agent"],
 
-    "@xone/cli": ["@xone/cli@workspace:apps/cli"],
+    "@xone/assistant": ["@xone/assistant@workspace:packages/assistant"],
 
     "@xone/contracts": ["@xone/contracts@workspace:packages/contracts"],
 
     "@xone/evals": ["@xone/evals@workspace:packages/evals"],
-
-    "@xone/expense": ["@xone/expense@workspace:packages/expense"],
 
     "@xone/server": ["@xone/server@workspace:apps/server"],
 

@@ -11,8 +11,7 @@ import type { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
-import { Expense } from "@xone/expense/expense"
-import { Rates } from "@xone/expense/rates"
+import { Assistant } from "@xone/assistant/assistant"
 
 import { Server } from "../src/server"
 
@@ -25,11 +24,9 @@ afterEach(async () => {
 async function setup(script: ScriptedModel.Reply[], tools: Tool.Info[] = [], model?: Model.Info) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   await Bun.write(path.join(directory, "xone.json"), "{}")
-  await Bun.write(path.join(directory, "workspace", "expenses.csv"), "date,item,amount,currency\n")
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
-  const assistant = Expense.create(config, {
+  const assistant = Assistant.create(config, {
     model: model ?? ScriptedModel.create(script).model,
-    rates: Rates.fixture({ currencies: {}, quotes: {} }),
     store: Store.memory(),
     tools,
   })
@@ -164,15 +161,15 @@ test("bad input and unknown IDs get typed errors", async () => {
 test("lists the agents clients may choose", async () => {
   const ctx = await setup([])
   const agents = await ctx.client.agent.list()
-  expect(agents.map((agent) => agent.name)).toEqual(["expense"])
+  expect(agents.map((agent) => agent.name)).toEqual(["assistant"])
   expect(agents[0]).toMatchObject({ mode: "primary", model: "scripted" })
   expect(agents[0]!.tools).toContain("write_file")
 })
 
 test("a run records the agent it ran, and an unknown agent is a 400", async () => {
   const ctx = await setup([{ text: "Done." }])
-  const run = await ctx.client.run.create({ task: "hi", agent: "expense" })
-  expect(run).toMatchObject({ agent: "expense", parentRunID: null })
+  const run = await ctx.client.run.create({ task: "hi", agent: "assistant" })
+  expect(run).toMatchObject({ agent: "assistant", parentRunID: null })
   const response = await fetch(`${ctx.url}/api/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -197,7 +194,7 @@ test("a session continues its history across runs and reports its runs", async (
   const scripted = ScriptedModel.create([{ text: "Four." }, { text: "Eight." }])
   const ctx = await setup([], [], scripted.model)
   const session = await ctx.client.session.create({})
-  expect(session).toMatchObject({ agent: "expense", title: "New session", lastRunID: null })
+  expect(session).toMatchObject({ agent: "assistant", title: "New session", lastRunID: null })
 
   const first = await ctx.client.run.create({ task: "What is 2+2?", sessionID: session.id })
   await follow(ctx.client, first.id, 0, (event) => event.type === "run.finished")
