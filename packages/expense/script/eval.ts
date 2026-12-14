@@ -3,10 +3,11 @@
 import path from "node:path"
 import { parseArgs } from "node:util"
 
+import { Config } from "@xone/agent/config"
 import { Evaluation } from "@xone/evals/evaluation"
-import { Config } from "@xone/expense/config"
-import { CASSETTE_DIR, EvalSetup } from "@xone/expense/eval/setup"
-import { tasks } from "@xone/expense/eval/tasks"
+
+import { CASSETTE_DIR, EvalSetup } from "../src/eval/setup"
+import { tasks } from "../src/eval/tasks"
 
 const args = parseArgs({
   args: Bun.argv.slice(2),

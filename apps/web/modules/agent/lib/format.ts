@@ -21,3 +21,7 @@ function parseJson(text: string): unknown {
     return undefined;
   }
 }
+
+export function errorMessage(cause: unknown) {
+  return cause instanceof Error ? cause.message : String(cause);
+}

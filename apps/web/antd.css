@@ -86,11 +86,11 @@ body {
   font-weight: 400;
 }
 
-:is(.mantine-Checkbox-label, .mantine-Radio-label) {
+.mantine-Checkbox-label {
   font-size: var(--mantine-font-size-sm);
 }
 
-:is(.mantine-Checkbox-input, .mantine-Radio-radio):not(
+.mantine-Checkbox-input:not(
   :checked,
   :disabled,
   [data-error],
@@ -112,34 +112,6 @@ body {
   text-transform: none;
 }
 
-.mantine-Pagination-control:not(:disabled, [data-disabled]) {
-  border-color: transparent;
-  background-color: var(--mantine-color-default);
-
-  &[data-active] {
-    border-color: var(--antd-color-link);
-    background-color: var(--mantine-color-default);
-    color: var(--antd-color-link);
-    font-weight: 600;
-  }
-
-  &[data-active]:hover {
-    background-color: var(--antd-button-hover-bg);
-  }
-
-  &:hover:not([data-active]) {
-    background-color: var(--antd-color-bg-text-hover);
-  }
-}
-
-.mantine-Breadcrumbs-breadcrumb {
-  color: var(--mantine-color-dimmed);
-}
-
-.mantine-Breadcrumbs-breadcrumb:last-child {
-  color: var(--mantine-color-text);
-}
-
 @media (hover: hover) {
   .mantine-Input-input[data-variant="default"]:hover:not(
       :disabled,
@@ -152,38 +124,7 @@ body {
   }
 }
 
-/* Keep the 4px track but give pointer users a 24px target. */
-:is(.mantine-Slider-root, .mantine-RangeSlider-root):not(
-  [data-orientation="vertical"]
-),
-:is(.mantine-Slider-trackContainer, .mantine-RangeSlider-trackContainer):not(
-  [data-orientation="vertical"]
-) {
-  height: var(--antd-control-height-sm);
-}
-
-.mantine-Tree-label {
-  min-height: var(--antd-control-height-sm);
-  border-radius: var(--mantine-radius-sm);
-
-  &:hover:not([data-selected]) {
-    background-color: var(--antd-control-item-bg-hover);
-  }
-
-  &[data-selected] {
-    background-color: var(--antd-option-selected-bg);
-  }
-}
-
-:is(
-  .mantine-Combobox-option,
-  .mantine-Autocomplete-option,
-  .mantine-Cascader-option,
-  .mantine-Select-option,
-  .mantine-MultiSelect-option,
-  .mantine-TagsInput-option,
-  .mantine-TreeSelect-option
-) {
+:is(.mantine-Combobox-option, .mantine-Select-option) {
   min-height: var(--antd-option-height);
   padding: var(--antd-option-padding);
   line-height: var(--mantine-line-height-sm);
@@ -260,12 +201,6 @@ body {
 @media (hover: hover) {
   .mantine-NavLink-root:hover:not([data-active], [data-disabled]) {
     background-color: var(--antd-nav-hover-bg);
-  }
-
-  /* Cards that are links lift slightly on hover. */
-  a.mantine-Card-root:hover {
-    border-color: var(--antd-card-hover-border);
-    box-shadow: var(--antd-card-hover-shadow);
   }
 }
 

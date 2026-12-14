@@ -1,10 +1,10 @@
 import { Engine } from "@xone/agent/engine"
 import { Api } from "@xone/contracts/api"
-import type { Assistant } from "@xone/expense/assistant"
+import type { Host } from "@xone/agent/host"
 
 import { Http } from "../http"
 
-export function sessionHandlers(assistant: Assistant.Assistant) {
+export function sessionHandlers(assistant: Host.Info) {
   const engine = assistant.engine
   return {
     [Api.routes.session.list.path]: {

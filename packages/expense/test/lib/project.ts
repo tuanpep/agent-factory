@@ -2,9 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { Config } from "../../src/config"
+import { Config } from "@xone/agent/config"
+
 import { Rates } from "../../src/rates"
-import { Weather } from "../../src/weather"
+import { Weather } from "@xone/tools/weather"
 
 /** A temporary project: xone.json plus a workspace with a small expenses file. Use with `await using`. */
 export async function tmpProject(xone: object = {}) {
@@ -27,38 +28,5 @@ export const rates = Rates.fixture({
   },
 })
 
-/** Recorded weather: Tokyo on the hotel night, and Bangkok right now. */
-export const weather = Weather.fixture({
-  reports: {
-    "2026-10-03:tokyo": {
-      place: "Tokyo, Japan",
-      latitude: 35.6895,
-      longitude: 139.69171,
-      timezone: "Asia/Tokyo",
-      date: "2026-10-03",
-      day: {
-        date: "2026-10-03",
-        conditions: "slight rain",
-        temperatureMax: 24.1,
-        temperatureMin: 18.3,
-        precipitation: 4.2,
-      },
-    },
-    "now:bangkok": {
-      place: "Bangkok, Thailand",
-      latitude: 13.75398,
-      longitude: 100.50144,
-      timezone: "Asia/Bangkok",
-      date: null,
-      current: {
-        time: "2026-12-14T14:30",
-        temperature: 31.2,
-        feelsLike: 34.5,
-        humidity: 58,
-        precipitation: 0,
-        windSpeed: 9.4,
-        conditions: "partly cloudy",
-      },
-    },
-  },
-})
+/** No recorded weather: the expense tasks never ask for it. The weather tool is tested in @xone/tools. */
+export const weather = Weather.fixture({ reports: {} })

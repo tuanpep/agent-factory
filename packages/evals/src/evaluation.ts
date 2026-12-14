@@ -55,6 +55,28 @@ export interface Instance<Context> {
 
 export type Setup<Context> = (input: Input) => Promise<Instance<Context>>
 
+/** A product service that can be recorded into a cassette and answered from it, such as exchange rates. */
+export interface Recordable<Provider, Recording> {
+  record(provider: Provider): { provider: Provider; recording: Recording }
+  fixture(recording: Recording): Provider
+}
+
+/**
+ * The provider a task uses in this mode: the real one (`live`), the real one recorded (`record`), or the fixture the
+ * cassette saved under `name` (`replay`). `recording` is set in `record` mode only: what `fixtures()` saves as `name`.
+ */
+export function service<Provider, Recording>(
+  input: Input,
+  name: string,
+  real: Provider,
+  adapter: Recordable<Provider, Recording>,
+): { provider: Provider; recording?: () => Recording } {
+  if (input.mode === "replay") return { provider: adapter.fixture(input.fixtures[name] as Recording) }
+  if (input.mode === "live") return { provider: real }
+  const recorded = adapter.record(real)
+  return { provider: recorded.provider, recording: () => recorded.recording }
+}
+
 export interface Options<Context> {
   mode: Mode
   tasks: Task<Context>[]

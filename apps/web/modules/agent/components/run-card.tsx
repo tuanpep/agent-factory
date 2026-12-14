@@ -16,7 +16,6 @@ import {
   Text,
   ThemeIcon,
 } from "@mantine/core";
-import type { Permission } from "@xone/contracts/permission";
 import {
   IconChevronDown,
   IconChevronUp,
@@ -27,6 +26,7 @@ import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
 import { pendingApprovals, type RunView } from "../lib/run-state";
+import type { OnReply } from "../lib/reply";
 import classes from "./agent.module.css";
 import { RunTrace } from "./run-trace";
 
@@ -51,12 +51,7 @@ export function RunCard({
   run: RunView;
   onOpen: (runID: string) => Promise<void>;
   onCancel: () => Promise<void>;
-  onReply: (
-    requestID: string,
-    reply: Permission.Reply,
-    message?: string,
-    remember?: boolean,
-  ) => Promise<void>;
+  onReply: OnReply;
 }) {
   const t = useTranslations("Agent");
   const traceID = useId();

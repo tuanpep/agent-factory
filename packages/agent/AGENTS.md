@@ -34,36 +34,38 @@ wiring. Product code lives in `@xone/expense`; shared tools in `@xone/tools`; th
 
 ## Modules
 
-| Module                 | Owns                                                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `agent.ts`             | `Agent.define` (prompt, tools, rules, model, limits, `output`, `budget`, `hooks`, `subagents`) and `Agent.registry`.                                   |
-| `hooks.ts`             | `Hooks.Info`: `beforeModel`, `afterModel`, `beforeTool` (deny or rewrite), `afterTool` (replace), `onStop` (continue). Helpers the loop runs.          |
-| `pricing.ts`           | `Pricing.cost(usage, price)` for budgets and reporting. Prices come from config.                                                                       |
-| `model/anthropic.ts`   | Adapter for the Anthropic Messages API. Merges tool results into one user message, maps errors to `Model.Error`.                                       |
-| `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                   |
-| `tool/mcp.ts`          | `McpTools.connect`, `connectAll`, `lazy`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                          |
-| `agent/files.ts`       | `AgentFiles.load(dir)`: agents as markdown files (frontmatter + prompt body). Output schemas, hooks, budgets stay in code.                             |
-| `frontmatter.ts`       | The tiny, strict header parser shared by agent files and skills. Errors name file and line.                                                            |
-| `instructions.ts`      | `Instructions.load({ directory, files })`: only the listed files, no upward search (no surprise prompt text).                                          |
-| `skill.ts`             | `Skill.load`, `Skill.catalog` (short list for the prompt), `Skill.tool` (`read_skill`).                                                                |
-| `hooks/plan.ts`        | `PlanMode.create`: write tools are denied until `submit_plan` is approved through the normal `ask` flow.                                               |
-| `hooks/trace.ts`       | `Trace.hooks({ write })`: model and tool spans; `Trace.jsonl(path)` writer. No OpenTelemetry dependency.                                               |
-| `tool/code.ts`         | `CodeMode.create`: one `run_code` tool over a `node:vm` sandbox. Inner calls skip the permission gate, so only read-only tools are exposed by default. |
-| `model.ts`             | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.            |
-| `model/openai.ts`      | Adapter for any OpenAI-compatible provider. Maps SDK errors to `Model.Error`.                                                                          |
-| `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.                  |
-| `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                           |
-| `model/cassette.ts`    | `record` a model's exchanges, `replay` them offline. Replay fails if a request differs from the recording.                                             |
-| `tool.ts`              | `Tool.define`, `Tool.registry` (`prepare`, `execute`, `definitions`), `Tool.Error`.                                                                    |
-| `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run, timeout.                                                              |
-| `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                          |
-| `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                                  |
-| `store/sqlite.ts`      | `bun:sqlite` adapter, WAL mode, safe to share between processes.                                                                                       |
-| `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                              |
-| `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.    |
-| `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                            |
-| `chat.ts`              | A tool-less chat session kept in memory.                                                                                                               |
-| `prompts.ts`           | Default system prompt and the compaction prompt.                                                                                                       |
+| Module                 | Owns                                                                                                                                                                                                                                    |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host.ts`              | `Host.create(config, product, overrides)` and `Host.load` (adds agent files, instructions, skills): wire a `Host.Product` (agents, tools) to the engine, model, store and policy. `Host.Info` is what apps serve. `Host.model(config)`. |
+| `config.ts`            | `Config.load({ env, directory? })`: `xone.json` (walking up, or `$XONE_CONFIG`) plus the env the app passes, into `Config.Resolved`.                                                                                                    |
+| `agent.ts`             | `Agent.define` (prompt, tools, rules, model, limits, `output`, `budget`, `hooks`, `subagents`) and `Agent.registry`.                                                                                                                    |
+| `hooks.ts`             | `Hooks.Info`: `beforeModel`, `afterModel`, `beforeTool` (deny or rewrite), `afterTool` (replace), `onStop` (continue). Helpers the loop runs.                                                                                           |
+| `pricing.ts`           | `Pricing.cost(usage, price)` for budgets and reporting. Prices come from config.                                                                                                                                                        |
+| `model/anthropic.ts`   | Adapter for the Anthropic Messages API. Merges tool results into one user message, maps errors to `Model.Error`.                                                                                                                        |
+| `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                                                                                                    |
+| `tool/mcp.ts`          | `McpTools.connect`, `connectAll`, `lazy`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                                                                                                           |
+| `agent/files.ts`       | `AgentFiles.load(dir)`: agents as markdown files (frontmatter + prompt body). Output schemas, hooks, budgets stay in code.                                                                                                              |
+| `frontmatter.ts`       | The tiny, strict header parser shared by agent files and skills. Errors name file and line.                                                                                                                                             |
+| `instructions.ts`      | `Instructions.load({ directory, files })`: only the listed files, no upward search (no surprise prompt text).                                                                                                                           |
+| `skill.ts`             | `Skill.load`, `Skill.catalog` (short list for the prompt), `Skill.tool` (`read_skill`).                                                                                                                                                 |
+| `hooks/plan.ts`        | `PlanMode.create`: write tools are denied until `submit_plan` is approved through the normal `ask` flow.                                                                                                                                |
+| `hooks/trace.ts`       | `Trace.hooks({ write })`: model and tool spans; `Trace.jsonl(path)` writer. No OpenTelemetry dependency.                                                                                                                                |
+| `tool/code.ts`         | `CodeMode.create`: one `run_code` tool over a `node:vm` sandbox. Inner calls skip the permission gate, so only read-only tools are exposed by default.                                                                                  |
+| `model.ts`             | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.                                                                                             |
+| `model/openai.ts`      | Adapter for any OpenAI-compatible provider. Maps SDK errors to `Model.Error`.                                                                                                                                                           |
+| `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.                                                                                                   |
+| `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                                                                                                            |
+| `model/cassette.ts`    | `record` a model's exchanges, `replay` them offline. Replay fails if a request differs from the recording.                                                                                                                              |
+| `tool.ts`              | `Tool.define`, `Tool.registry` (`prepare`, `execute`, `definitions`), `Tool.Error`.                                                                                                                                                     |
+| `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run, timeout.                                                                                                                                               |
+| `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                                                                                                           |
+| `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                                                                                                                   |
+| `store/sqlite.ts`      | `bun:sqlite` adapter, WAL mode, safe to share between processes.                                                                                                                                                                        |
+| `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                                                                                                               |
+| `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                     |
+| `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                             |
+| `chat.ts`              | A tool-less chat session kept in memory.                                                                                                                                                                                                |
+| `prompts.ts`           | Default system prompt and the compaction prompt.                                                                                                                                                                                        |
 
 ## Run lifecycle in the engine
 
@@ -81,5 +83,5 @@ wiring. Product code lives in `@xone/expense`; shared tools in `@xone/tools`; th
 
 ## Tests
 
-`test/`: `engine`, `model`, `permission`, `store`. `test/lib/tools.ts` has small test tools. Use the scripted model
+`test/`: `engine`, `model`, `permission`, `store`, `host`, `config`. `test/lib/project.ts` has `tmpProject()`. `test/lib/tools.ts` has small test tools. Use the scripted model
 and `Store.memory()`. Do not mock the engine.

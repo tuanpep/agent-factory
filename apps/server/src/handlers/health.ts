@@ -1,10 +1,10 @@
 import { Api } from "@xone/contracts/api"
 import type { Health } from "@xone/contracts/health"
-import type { Assistant } from "@xone/expense/assistant"
+import type { Host } from "@xone/agent/host"
 
 import { Http } from "../http"
 
-export function healthHandlers(assistant: Assistant.Assistant) {
+export function healthHandlers(assistant: Host.Info) {
   return {
     [Api.routes.health.get.path]: {
       GET: () =>

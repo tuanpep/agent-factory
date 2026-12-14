@@ -12,7 +12,6 @@ import {
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import type { Permission } from "@xone/contracts/permission";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -25,6 +24,7 @@ import { useId, useState } from "react";
 
 import { prettyJson, summarizeArguments } from "../lib/format";
 import { toolState, type ToolItem, type ToolState } from "../lib/run-state";
+import type { OnReply } from "../lib/reply";
 import classes from "./agent.module.css";
 import { ApprovalPrompt } from "./approval-prompt";
 
@@ -44,12 +44,7 @@ export function ToolCallItem({
 }: {
   item: ToolItem;
   onOpen: (runID: string) => Promise<void>;
-  onReply: (
-    requestID: string,
-    reply: Permission.Reply,
-    message?: string,
-    remember?: boolean,
-  ) => Promise<void>;
+  onReply: OnReply;
 }) {
   const t = useTranslations("Agent");
   const detailsID = useId();

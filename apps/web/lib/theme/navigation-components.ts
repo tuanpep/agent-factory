@@ -1,14 +1,4 @@
-import {
-  Accordion,
-  Breadcrumbs,
-  Burger,
-  Menubar,
-  NavLink,
-  Splitter,
-  Stepper,
-  Toolbar,
-  Tree,
-} from "@mantine/core";
+import { Burger, NavLink } from "@mantine/core";
 
 import {
   antdColorVars,
@@ -29,30 +19,6 @@ export const navigationComponents = {
         minWidth: antdSizeVars.controlHeight,
         minHeight: antdSizeVars.controlHeight,
         borderRadius: antdScalars.borderRadius,
-      },
-    },
-  }),
-  Accordion: Accordion.extend({
-    defaultProps: { variant: "contained", radius: "lg" },
-    styles: (_theme, { variant }) =>
-      variant === "contained"
-        ? {
-            item: { borderColor: antdColorVars.colorBorder },
-            control: {
-              backgroundColor: antdColorVars.colorFillAlter,
-              padding: `${antdScalars.paddingXS}px ${antdScalars.paddingSM}px`,
-            },
-            panel: { backgroundColor: antdColorVars.colorBgContainer },
-            content: { padding: antdScalars.paddingSM },
-          }
-        : {},
-  }),
-  Breadcrumbs: Breadcrumbs.extend({
-    styles: {
-      root: { fontSize: antdSizeVars.fontSize },
-      separator: {
-        color: antdColorVars.colorTextTertiary,
-        marginInline: antdScalars.marginXS,
       },
     },
   }),
@@ -77,28 +43,5 @@ export const navigationComponents = {
           : antdColorVars.colorTextSecondary,
       },
     }),
-  }),
-  Menubar: Menubar.extend({
-    styles: {
-      target: { borderRadius: antdScalars.borderRadiusSM },
-    },
-  }),
-  Stepper: Stepper.extend({
-    defaultProps: { size: "sm", iconSize: antdScalars.controlHeight },
-    styles: {
-      stepDescription: { color: antdColorVars.colorTextDescription },
-    },
-  }),
-  Tree: Tree.extend({
-    defaultProps: { levelOffset: "lg" },
-  }),
-  Toolbar: Toolbar.extend({
-    defaultProps: { size: "sm", radius: "md" },
-  }),
-  Splitter: Splitter.extend({
-    defaultProps: {
-      lineSize: 1,
-      handleColor: antdColorVars.colorBorderSecondary,
-    },
   }),
 };

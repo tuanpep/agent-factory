@@ -1,6 +1,6 @@
 export * as Server from "./server"
 
-import type { Assistant } from "@xone/expense/assistant"
+import type { Host } from "@xone/agent/host"
 
 import { agentHandlers } from "./handlers/agent"
 import { chatHandlers } from "./handlers/chat"
@@ -11,7 +11,7 @@ import { sessionHandlers } from "./handlers/session"
 import { Http } from "./http"
 
 /** Serves the assistant. Port 0 picks a free port, which tests use. */
-export function listen(assistant: Assistant.Assistant, options: { port: number }) {
+export function listen(assistant: Host.Info, options: { port: number }) {
   return Bun.serve({
     port: options.port,
     // Event streams stay open for as long as a run takes, including while a person decides.

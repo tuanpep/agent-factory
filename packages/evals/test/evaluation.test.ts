@@ -164,6 +164,36 @@ describe("Evaluation", () => {
     }))
 })
 
+describe("Evaluation.service", () => {
+  /** A provider of one number, with a recording of every answer. */
+  type Price = { price(): Promise<number> }
+  const adapter: Evaluation.Recordable<Price, { value?: number }> = {
+    record(provider) {
+      const recording: { value?: number } = {}
+      return { recording, provider: { price: async () => (recording.value = await provider.price()) } }
+    },
+    fixture: (recording) => ({ price: async () => recording.value ?? 0 }),
+  }
+  const real: Price = { price: async () => 42 }
+  const input = (mode: Evaluation.Mode, fixtures: Evaluation.Fixtures = {}) =>
+    ({ mode, fixtures }) as unknown as Evaluation.Input
+
+  test("live uses the real provider and records nothing", async () => {
+    const live = Evaluation.service(input("live"), "price", real, adapter)
+    expect(live.provider).toBe(real)
+    expect(live.recording).toBeUndefined()
+  })
+
+  test("record keeps what the real provider answered; replay answers from it", async () => {
+    const recorded = Evaluation.service(input("record"), "price", real, adapter)
+    expect(await recorded.provider.price()).toBe(42)
+    const fixtures = { price: recorded.recording?.() }
+    expect(fixtures.price).toEqual({ value: 42 })
+    const replayed = Evaluation.service(input("replay", fixtures), "price", { price: async () => -1 }, adapter)
+    expect(await replayed.provider.price()).toBe(42)
+  })
+})
+
 describe("Script.strict", () => {
   const run = (model: Model.Info) =>
     Engine.create({

@@ -7,16 +7,13 @@ import type { Run } from "@xone/contracts/run";
 import type { Session } from "@xone/contracts/session";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { errorMessage } from "./format";
 import { applyEvent, fromInfo, isStored, type RunView } from "./run-state";
 
 /** Same origin: Next.js forwards /api/* to the agent server, so the browser never holds a key. */
 const client = Client.create();
 const HISTORY = 10;
 const RETRY_MS = 1000;
-
-function errorMessage(cause: unknown) {
-  return cause instanceof Error ? cause.message : String(cause);
-}
 
 /**
  * Runs live on the server. This page lists recent ones and follows each until it finishes, resuming

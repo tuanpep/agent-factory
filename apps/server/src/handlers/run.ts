@@ -1,13 +1,13 @@
 import { Api } from "@xone/contracts/api"
 import { Engine } from "@xone/agent/engine"
-import type { Assistant } from "@xone/expense/assistant"
+import type { Host } from "@xone/agent/host"
 
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 
 type WithRunID = Request & { params: { runID: string } }
 
-export function runHandlers(assistant: Assistant.Assistant) {
+export function runHandlers(assistant: Host.Info) {
   const engine = assistant.engine
   return {
     [Api.routes.run.list.path]: {

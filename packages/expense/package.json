@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The travel expense assistant built on @xone/agent: config, tools, exchange rates, prompts and evals",
+  "description": "The travel expense assistant built on @xone/agent: its agent, tools, exchange rates, prompt and evals",
   "exports": {
     "./*": "./src/*.ts"
   },

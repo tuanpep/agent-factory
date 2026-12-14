@@ -5,7 +5,7 @@ import { Tool } from "../../src/tool"
 /** Two small tools for engine tests: one that reads, one that writes into a Map. */
 export function testTools() {
   const files = new Map<string, string>([["expenses.csv", "date,item,amount,currency"]])
-  const tools = Tool.registry([
+  const list = [
     Tool.define({
       name: "list_files",
       description: "List files.",
@@ -29,6 +29,6 @@ export function testTools() {
         return "ok"
       },
     }),
-  ])
-  return { tools, files }
+  ]
+  return { tools: Tool.registry(list), list, files }
 }

@@ -26,10 +26,10 @@ permission rules). Secrets live in
 | `apps/cli`           | Terminal app: `bun run xone -- agents \| run \| chat \| runs \| events`. Approvals asked on the terminal. |
 | `apps/server`        | Bun HTTP + SSE server around the expense assistant. Recovers orphaned runs at startup.                    |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.                    |
-| `packages/agent`     | Generic agent engine. Agents, ports (model, tools, permission, store), OpenAI and Anthropic adapters.     |
+| `packages/agent`     | Generic agent engine. Agents, ports, adapters, config loading and `Host` (product → engine wiring).       |
 | `packages/tools`     | Standard tools any agent can use: workspace files, notes, time, HTTP fetch.                               |
 | `packages/evals`     | Generic eval runner: tasks with checks, live, record and replay modes, cassettes.                         |
-| `packages/expense`   | The product: config, workspace sandbox, exchange rates, tools, prompt, `Assistant`, evals with cassettes. |
+| `packages/expense`   | The product: exchange rates, tools, prompt, its `Host.Product`, evals with cassettes.                     |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 

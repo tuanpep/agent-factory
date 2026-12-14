@@ -21,11 +21,3 @@ export const elevatedDropdownPanelStyles = {
     padding: antdScalars.paddingXXS,
   },
 } as const;
-
-/** Popover and HoverCard panels: same chrome with roomier padding. */
-export const popoverPanelStyles = {
-  dropdown: {
-    ...elevatedDropdownPanelStyles.dropdown,
-    padding: antdScalars.paddingSM,
-  },
-} as const;

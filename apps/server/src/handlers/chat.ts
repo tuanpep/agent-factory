@@ -1,9 +1,9 @@
 import { Api } from "@xone/contracts/api"
-import type { Assistant } from "@xone/expense/assistant"
+import type { Host } from "@xone/agent/host"
 
 import { Http } from "../http"
 
-export function chatHandlers(assistant: Assistant.Assistant) {
+export function chatHandlers(assistant: Host.Info) {
   return {
     [Api.routes.chat.send.path]: {
       POST: async (req: Request) => {

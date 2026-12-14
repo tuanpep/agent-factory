@@ -23,7 +23,7 @@ const themes: Record<Density, MantineThemeOverride> = {
 
 export const createAppTheme = (density: Density) => themes[density];
 
-const { Button, Card, Input, NavLink, Select, Tabs } = antdComponentTokens;
+const { Button, Input, NavLink, Select, Tabs } = antdComponentTokens;
 const V = antdColorVars;
 
 export const cssVariablesResolver: CSSVariablesResolver = (theme) => {
@@ -36,7 +36,6 @@ export const cssVariablesResolver: CSSVariablesResolver = (theme) => {
       "--antd-control-height-lg": `${antd.controlHeightLG}px`,
       "--antd-motion-duration-mid": `${antd.motionDurationMid}s`,
       "--antd-motion-ease": antd.motionEaseInOut,
-      "--antd-color-bg-text-hover": V.colorFillSecondary,
       "--antd-icon-color": V.colorTextTertiary,
       "--antd-icon-hover-bg": V.colorFillSecondary,
       "--antd-button-hover-bg": Button.defaultHoverBg,
@@ -56,8 +55,6 @@ export const cssVariablesResolver: CSSVariablesResolver = (theme) => {
       "--antd-nav-selected-color": NavLink.selectedColor,
       "--antd-nav-indicator": NavLink.indicatorColor,
       "--antd-nav-indicator-width": `${NavLink.indicatorWidth}px`,
-      "--antd-card-hover-border": Card.hoverBorderColor,
-      "--antd-card-hover-shadow": Card.hoverShadow,
       "--antd-option-active-bg": Select.optionActiveBg,
       "--antd-option-selected-bg": Select.optionSelectedBg,
       "--antd-option-selected-hover-bg": V.controlItemBgActiveHover,

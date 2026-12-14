@@ -7,10 +7,12 @@ server together.
 
 ## Pages
 
-| Path           | What it is                                                                              |
-| -------------- | --------------------------------------------------------------------------------------- |
-| `/`            | Expense agent console (`modules/agent/`): start runs, follow events, approve tool calls |
-| `/preferences` | Language, color mode, density and motion (`modules/personal-settings/`)                 |
+| Path | What it is                                                                              |
+| ---- | --------------------------------------------------------------------------------------- |
+| `/`  | Expense agent console (`modules/agent/`): start runs, follow events, approve tool calls |
+
+Language, color mode, density and motion are set in the settings dialog, opened from the sidebar
+(`modules/personal-settings/`).
 
 ## Configuration
 
@@ -33,7 +35,7 @@ No secret reaches the browser.
 | `lib/theme/`, `theme.ts`, `antd.css` | Mantine themed from Ant Design token names                       |
 | `messages/*.json`                    | Copy; keep keys aligned between `vi` and `en`                    |
 
-See [UI-COMPONENTS.md](UI-COMPONENTS.md) for the themed component catalog. Third-party sources are listed in
+Third-party sources are listed in
 `THIRD_PARTY_NOTICES.md`.
 
 ## Scripts

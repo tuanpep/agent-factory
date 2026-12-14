@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import { Config } from "@xone/agent/config"
 import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
@@ -10,8 +11,7 @@ import type { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
-import { Assistant } from "@xone/expense/assistant"
-import { Config } from "@xone/expense/config"
+import { Expense } from "@xone/expense/expense"
 import { Rates } from "@xone/expense/rates"
 
 import { Server } from "../src/server"
@@ -27,7 +27,7 @@ async function setup(script: ScriptedModel.Reply[], tools: Tool.Info[] = [], mod
   await Bun.write(path.join(directory, "xone.json"), "{}")
   await Bun.write(path.join(directory, "workspace", "expenses.csv"), "date,item,amount,currency\n")
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
-  const assistant = Assistant.create(config, {
+  const assistant = Expense.create(config, {
     model: model ?? ScriptedModel.create(script).model,
     rates: Rates.fixture({ currencies: {}, quotes: {} }),
     store: Store.memory(),

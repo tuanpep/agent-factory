@@ -1,13 +1,13 @@
 export * as Run from "./run"
 
+import type { Host } from "@xone/agent/host"
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
-import type { Assistant } from "@xone/expense/assistant"
 
 import { Printer } from "./printer"
 
 export interface Options {
-  assistant: Assistant
+  assistant: Host.Info
   task: string
   agent?: string
   /** Continue this session: the run starts from the conversation so far. */
@@ -77,7 +77,7 @@ export function parseAnswer(line: string): Answer {
 }
 
 /** Replays a run's stored events through the same printer. */
-export function replay(assistant: Assistant, runID: string, options: { json: boolean; color: boolean }) {
+export function replay(assistant: Host.Info, runID: string, options: { json: boolean; color: boolean }) {
   const run = assistant.engine.store.get(runID)
   if (!run) return undefined
   const printer = Printer.create({ color: options.color })

@@ -4,16 +4,16 @@ import { Tool } from "@xone/agent/tool"
 import { Files } from "@xone/tools/files"
 import { Notes } from "@xone/tools/notes"
 import { Time } from "@xone/tools/time"
+import { Weather } from "@xone/tools/weather"
 import { z } from "zod"
 
 import type { Rates } from "./rates"
-import { Weather } from "./weather"
 
 /** The expense assistant's toolset, bound to one workspace folder, one rates provider and one weather provider. */
 export function all(options: { workspaceDir: string; rates: Rates.Provider; weather: Weather.Provider }) {
   return [
     convertCurrency(options.rates),
-    getWeather(options.weather),
+    ...Weather.tools(options.weather),
     ...Files.tools({ workspaceDir: options.workspaceDir }),
     ...Time.tools(),
     ...Notes.tools({ workspaceDir: options.workspaceDir }),
@@ -74,40 +74,6 @@ function convertCurrency(rates: Rates.Provider) {
         rateDate: quote.date,
         ...(day && quote.date !== day ? { note: `No rate on ${day}; used the rate from ${quote.date}.` } : {}),
       })
-    },
-  })
-}
-
-function getWeather(weather: Weather.Provider) {
-  return Tool.define({
-    name: "get_weather",
-    readOnly: true,
-    description:
-      "Get the weather for a city: current conditions, or one day's summary (conditions, high and low in °C, " +
-      `precipitation in mm). Works for past days and up to ${Weather.FORECAST_DAYS - 1} days ahead. ` +
-      "Pass null as date for the weather right now. The result names the place it matched: tell the user if it " +
-      "differs from what they meant.",
-    parameters: {
-      type: "object",
-      properties: {
-        location: { type: "string", description: "City name, optionally with country, e.g. Tokyo or Paris, France." },
-        date: {
-          type: ["string", "null"],
-          description: "Day to look up, YYYY-MM-DD, or null for the current weather.",
-        },
-      },
-      required: ["location", "date"],
-      additionalProperties: false,
-    },
-    input: z.object({
-      location: z.string().trim().min(1, "location must not be empty"),
-      date: z.iso.date("date must look like YYYY-MM-DD").nullable().optional(),
-    }),
-    async execute(input) {
-      const day = input.date ?? null
-      const last = Weather.shift(new Date().toISOString().slice(0, 10), Weather.FORECAST_DAYS - 1)
-      if (day && day > last) throw new Tool.Error(`'${day}' is too far ahead. Forecasts reach ${last} at most.`)
-      return JSON.stringify(await weather.lookup(input.location, day))
     },
   })
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 import { createInterface } from "node:readline/promises"
 
+import { Config } from "@xone/agent/config"
 import { McpTools } from "@xone/agent/tool/mcp"
-import { Assistant } from "@xone/expense/assistant"
-import { Config } from "@xone/expense/config"
+import { Expense } from "@xone/expense/expense"
 
 import { Args } from "./args"
 import { Printer } from "./printer"
@@ -18,13 +18,13 @@ if (args.command === "help") {
 }
 
 const color = Printer.useColor(process.stdout.isTTY === true, process.env)
-const config = await Config.load().catch((cause: unknown) =>
+const config = await Config.load({ env: process.env }).catch((cause: unknown) =>
   fail(cause instanceof Error ? cause.message : String(cause)),
 )
 
 // Only a run needs the MCP servers; the listing commands read the store and the agent registry.
 const mcp = args.command === "run" || args.command === "chat" ? await McpTools.connectAll(config.info.mcp) : undefined
-const assistant = await Assistant.load(config, { tools: mcp?.tools })
+const assistant = await Expense.load(config, { tools: mcp?.tools })
 
 const code = await dispatch().catch((cause: unknown) => {
   console.error(cause instanceof Error ? cause.message : cause)

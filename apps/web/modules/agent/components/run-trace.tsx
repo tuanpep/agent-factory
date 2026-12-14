@@ -1,7 +1,6 @@
 "use client";
 
 import { Divider, Group, Stack, Text } from "@mantine/core";
-import type { Permission } from "@xone/contracts/permission";
 import {
   IconArrowsMinimize,
   IconCoin,
@@ -13,6 +12,7 @@ import {
 import { useTranslations } from "next-intl";
 
 import type { TraceItem } from "../lib/run-state";
+import type { OnReply } from "../lib/reply";
 import classes from "./agent.module.css";
 import { ToolCallItem } from "./tool-call-item";
 
@@ -24,12 +24,7 @@ export function RunTrace({
 }: {
   trace: TraceItem[];
   onOpen: (runID: string) => Promise<void>;
-  onReply: (
-    requestID: string,
-    reply: Permission.Reply,
-    message?: string,
-    remember?: boolean,
-  ) => Promise<void>;
+  onReply: OnReply;
 }) {
   const t = useTranslations("Agent");
 

@@ -8,15 +8,11 @@ import {
   createTheme,
   Input,
   InputBase,
-  MultiSelect,
   NativeSelect,
-  NumberInput,
-  Pagination,
   Paper,
-  Radio,
   SegmentedControl,
   Select,
-  Table,
+  Switch,
   Tabs,
   Text,
   Textarea,
@@ -32,7 +28,6 @@ import {
 } from "./antd-tokens";
 import { displayComponents } from "./display-components";
 import { elevatedDropdownPanelStyles } from "./dropdown";
-import { formComponents } from "./form-components";
 import { navigationComponents } from "./navigation-components";
 import {
   defaultControlSize,
@@ -64,7 +59,6 @@ const { Button: buttonTokens, Segmented } = antdComponentTokens;
 export const themeComponents = createTheme({
   components: {
     ...displayComponents,
-    ...formComponents,
     ...navigationComponents,
     Text: Text.extend({
       styles: (theme, { c }) => semanticTextStyle(c, theme),
@@ -170,12 +164,7 @@ export const themeComponents = createTheme({
       defaultProps: { radius: "sm" },
     }),
     TextInput: TextInput.extend({ defaultProps: inputDefaults }),
-    NumberInput: NumberInput.extend({ defaultProps: inputDefaults }),
     Select: Select.extend({
-      defaultProps: inputDefaults,
-      styles: elevatedDropdownPanelStyles,
-    }),
-    MultiSelect: MultiSelect.extend({
       defaultProps: inputDefaults,
       styles: elevatedDropdownPanelStyles,
     }),
@@ -187,15 +176,20 @@ export const themeComponents = createTheme({
         autosize: false,
       },
     }),
+    Switch: Switch.extend({
+      defaultProps: { size: "sm" },
+      styles: {
+        root: {
+          "--switch-height-sm": "22px",
+          "--switch-width-sm": "40px",
+          "--switch-thumb-size-sm": "18px",
+        },
+      },
+    }),
     Checkbox: Checkbox.extend({
       defaultProps: {
         size: "xs",
         radius: "sm",
-      },
-    }),
-    Radio: Radio.extend({
-      defaultProps: {
-        size: "xs",
       },
     }),
     Tabs: Tabs.extend({
@@ -204,29 +198,6 @@ export const themeComponents = createTheme({
         radius: 0,
         variant: "default",
         activateTabWithKeyboard: true,
-      },
-    }),
-    Table: Table.extend({
-      defaultProps: {
-        highlightOnHover: true,
-        highlightOnHoverColor: antdComponentTokens.Table.rowHoverBg,
-        withTableBorder: false,
-        borderColor: antdComponentTokens.Table.borderColor,
-        withColumnBorders: false,
-        verticalSpacing: "sm",
-        horizontalSpacing: "sm",
-      },
-      styles: {
-        thead: {
-          backgroundColor: antdComponentTokens.Table.headerBg,
-        },
-        th: {
-          backgroundColor: antdComponentTokens.Table.headerBg,
-          color: antdComponentTokens.Table.headerColor,
-          fontSize: antdSizeVars.fontSize,
-          fontWeight: 600,
-          lineHeight: antdSizeVars.lineHeight,
-        },
       },
     }),
     Badge: Badge.extend({
@@ -254,16 +225,6 @@ export const themeComponents = createTheme({
           borderColor: antdColorVars.colorBorderSecondary,
         },
       },
-    }),
-    Pagination: Pagination.extend({
-      defaultProps: {
-        size: "md",
-      },
-      vars: () => ({
-        root: {
-          "--pagination-control-fz": antdSizeVars.fontSize,
-        },
-      }),
     }),
     ...overlayComponents,
   },

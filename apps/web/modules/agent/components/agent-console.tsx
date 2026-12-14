@@ -36,7 +36,6 @@ export function AgentConsole() {
     forget,
     clear,
   } = useAgentRuns();
-  const end = useRef<HTMLDivElement>(null);
   const focus = useRef<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   // Inside a session only its runs show; a subagent run opened from a trace stays visible.
@@ -115,7 +114,6 @@ export function AgentConsole() {
 
       <SavedApprovals rules={rules} onOpen={loadRules} onForget={forget} />
 
-      <div ref={end} />
       <TaskComposer onSubmit={start} />
     </Stack>
   );

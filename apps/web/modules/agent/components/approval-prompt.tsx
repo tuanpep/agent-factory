@@ -14,6 +14,9 @@ import { IconCheck, IconChecks, IconX } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { errorMessage } from "../lib/format";
+import type { OnReply } from "../lib/reply";
+
 /** Asks the user to allow one tool call. The run waits until they answer. */
 export function ApprovalPrompt({
   tool,
@@ -22,12 +25,7 @@ export function ApprovalPrompt({
 }: {
   tool: string;
   request: Permission.Request;
-  onReply: (
-    requestID: string,
-    reply: Permission.Reply,
-    message?: string,
-    remember?: boolean,
-  ) => Promise<void>;
+  onReply: OnReply;
 }) {
   const t = useTranslations("Agent");
   const [sending, setSending] = useState<Permission.Reply | null>(null);
@@ -46,7 +44,7 @@ export function ApprovalPrompt({
       message || undefined,
       value === "always" && remember ? true : undefined,
     ).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
       setSending(null);
     });
   }

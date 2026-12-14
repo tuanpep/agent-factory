@@ -329,12 +329,6 @@ export const antdComponentTokens = {
     horizontalItemGutter: 16,
     horizontalItemPadding: `${antdScalars.paddingXS}px 0`,
   },
-  Table: {
-    headerBg: V.colorBgContainer,
-    headerColor: V.colorTextSecondary,
-    rowHoverBg: V.colorFillHover,
-    borderColor: V.colorBorderSecondary,
-  },
   NavLink: {
     height: S.controlHeight,
     hoverBg: V.colorFillHover,
@@ -345,8 +339,6 @@ export const antdComponentTokens = {
   },
   Card: {
     borderColor: V.colorBorderSecondary,
-    hoverBorderColor: V.colorBorderHover,
-    hoverShadow: "var(--mantine-shadow-xs)",
   },
   /** Selected item is filled with the primary color; the track fits its items. */
   Segmented: {

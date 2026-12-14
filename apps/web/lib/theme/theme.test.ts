@@ -10,7 +10,6 @@ import {
   antdPaletteRoles,
   antdPalettes,
   antdScalars,
-  antdSizeVars,
   darkColors,
   lightColors,
 } from "./antd-tokens";
@@ -95,17 +94,12 @@ test("uses compact AI-console tokens", () => {
 });
 
 test("maps popup chrome to Ant elevation", () => {
-  expect(theme.components?.Menu?.defaultProps).toMatchObject({
-    shadow: "md",
-    radius: "lg",
-    zIndex: 1400,
-  });
-
-  // Select-like inputs inherit Combobox defaults and add the panel styles.
+  // Select inherits Combobox defaults and adds the panel styles.
   expect(theme.components?.Combobox?.defaultProps).toMatchObject({
     withinPortal: true,
     shadow: "md",
     radius: "lg",
+    zIndex: 1400,
   });
 
   const selectStyles = theme.components?.Select?.styles as
@@ -113,11 +107,6 @@ test("maps popup chrome to Ant elevation", () => {
 
   expect(selectStyles?.dropdown?.border).toContain(
     antdColorVars.colorBorderSecondary,
-  );
-
-  // HoverCard styles under its own selector, so it needs the panel chrome too.
-  expect(theme.components?.HoverCard?.styles).toEqual(
-    theme.components?.Popover?.styles,
   );
 });
 
@@ -137,18 +126,12 @@ test("uses the mask color behind modals and drawers", () => {
   );
 });
 
-test("styles line tabs and table headers like Ant", () => {
+test("styles line tabs like Ant", () => {
   expect(theme.components?.Tabs?.defaultProps).toMatchObject({
     variant: "default",
     radius: 0,
     color: "blue",
   });
-
-  const tableStyles = theme.components?.Table?.styles as
-    { th?: { fontWeight?: number; fontSize?: string } } | undefined;
-
-  expect(tableStyles?.th?.fontWeight).toBe(600);
-  expect(tableStyles?.th?.fontSize).toBe(antdSizeVars.fontSize);
 
   expect(variables.variables["--antd-tab-gap"]).toBe("16px");
   expect(resolveVar("var(--antd-tab-color)", "light")).toBe(
@@ -326,8 +309,8 @@ describe("density", () => {
       createAppTheme("comfortable"),
     );
 
-    expect(comfortable.components.Table?.styles).toEqual(
-      resolved.components.Table?.styles,
+    expect(comfortable.components.AppShell?.styles).toEqual(
+      resolved.components.AppShell?.styles,
     );
     expect(comfortable.other.density).toBe("comfortable");
     expect(resolved.other.density).toBe("compact");

@@ -1,9 +1,9 @@
 import { Api } from "@xone/contracts/api"
-import type { Assistant } from "@xone/expense/assistant"
+import type { Host } from "@xone/agent/host"
 
 import { Http } from "../http"
 
-export function permissionHandlers(assistant: Assistant.Assistant) {
+export function permissionHandlers(assistant: Host.Info) {
   const permission = assistant.engine.permission
   const store = assistant.engine.store
   return {

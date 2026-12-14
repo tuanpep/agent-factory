@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Standard tools any agent can use: workspace files, notes, time, HTTP fetch",
+  "description": "Standard tools any agent can use: workspace files, notes, time, weather, HTTP fetch",
   "exports": {
     "./*": "./src/*.ts"
   },

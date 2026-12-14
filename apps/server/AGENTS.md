@@ -1,6 +1,6 @@
 # @xone/server
 
-Bun HTTP + SSE server around the expense assistant. It adapts HTTP to `Assistant` and nothing more. Business logic
+Bun HTTP + SSE server around the expense assistant. It adapts HTTP to `Host.Info` (`@xone/agent/host`) and nothing more; only `main.ts` names the product. Business logic
 belongs in `@xone/agent` or `@xone/expense`.
 
 ## Rules

@@ -4,14 +4,15 @@ import { cp, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import type { Config } from "@xone/agent/config"
+import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { Store } from "@xone/agent/store"
-import type { Evaluation } from "@xone/evals/evaluation"
+import { Evaluation } from "@xone/evals/evaluation"
+import { Weather } from "@xone/tools/weather"
 
-import { Assistant } from "../assistant"
-import type { Config } from "../config"
+import { Expense } from "../expense"
 import { Rates } from "../rates"
-import { Weather } from "../weather"
 import { Expenses } from "./expenses"
 import type { Context } from "./tasks"
 
@@ -30,13 +31,13 @@ export interface Live {
  */
 export function create(config: Config.Resolved, live: Live = {}): Evaluation.Setup<Context> {
   return async (input) => {
-    const rates = ratesFor(input, live.rates ?? Rates.frankfurter())
-    const weather = weatherFor(input, live.weather ?? Weather.openMeteo())
+    const rates = Evaluation.service(input, "rates", live.rates ?? Rates.frankfurter(), Rates)
+    const weather = Evaluation.service(input, "weather", live.weather ?? Weather.openMeteo(), Weather)
     const workspaceDir = await mkdtemp(path.join(tmpdir(), `xone-eval-${input.task.id}-`))
     await cp(config.workspaceDir, workspaceDir, { recursive: true })
 
-    const assistant = Assistant.create(config, {
-      model: input.model(live.model ?? (() => Assistant.create(config, { store: Store.memory() }).engine.model)),
+    const assistant = Expense.create(config, {
+      model: input.model(live.model ?? (() => Host.model(config))),
       rates: rates.provider,
       weather: weather.provider,
       store: Store.memory(),
@@ -59,22 +60,4 @@ export function create(config: Config.Resolved, live: Live = {}): Evaluation.Set
       dispose: () => rm(workspaceDir, { recursive: true, force: true }),
     }
   }
-}
-
-function ratesFor(input: Evaluation.Input, real: Rates.Provider) {
-  if (input.mode === "replay") {
-    return { provider: Rates.fixture(input.fixtures.rates as Rates.Recording), recording: undefined }
-  }
-  if (input.mode === "live") return { provider: real, recording: undefined }
-  const recorded = Rates.record(real)
-  return { provider: recorded.provider, recording: () => recorded.recording }
-}
-
-function weatherFor(input: Evaluation.Input, real: Weather.Provider) {
-  if (input.mode === "replay") {
-    return { provider: Weather.fixture(input.fixtures.weather as Weather.Recording), recording: undefined }
-  }
-  if (input.mode === "live") return { provider: real, recording: undefined }
-  const recorded = Weather.record(real)
-  return { provider: recorded.provider, recording: () => recorded.recording }
 }

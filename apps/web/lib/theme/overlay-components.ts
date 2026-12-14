@@ -1,16 +1,4 @@
-import {
-  ActionBar,
-  AppShell,
-  Combobox,
-  Dialog,
-  Drawer,
-  HoverCard,
-  Menu,
-  Modal,
-  Popover,
-  Tooltip,
-  Tour,
-} from "@mantine/core";
+import { AppShell, Combobox, Drawer, Modal, Tooltip } from "@mantine/core";
 
 import {
   antdColorVars,
@@ -22,12 +10,10 @@ import {
   dropdownZIndex,
   elevatedDropdownPanelStyles,
   elevatedDropdownProps,
-  popoverPanelStyles,
 } from "./dropdown";
 
 const OVERLAY_Z_INDEX = {
   modal: 1300,
-  menu: dropdownZIndex,
   popover: dropdownZIndex,
   tooltip: 1600,
 } as const;
@@ -41,17 +27,7 @@ const maskOverlayProps = {
 
 /** Ant elevated panels use `borderRadiusLG` (theme `lg`). */
 export const elevatedRadius = "lg" as const;
-/** Theme shadow key mapped to Ant `boxShadowSecondary`. */
-const elevatedShadow = "md" as const;
 export const defaultControlSize = "sm" as const;
-
-const tooltipPanelStyles = {
-  tooltip: {
-    fontSize: antdSizeVars.fontSize,
-    padding: `${antdScalars.paddingXS - 2}px ${antdScalars.paddingXS}px`,
-    boxShadow: "var(--mantine-shadow-md)",
-  },
-} as const;
 
 const { Modal: modalTokens } = antdComponentTokens;
 
@@ -117,71 +93,6 @@ export const overlayComponents = {
     },
     styles: elevatedDropdownPanelStyles,
   }),
-  Menu: Menu.extend({
-    defaultProps: {
-      zIndex: OVERLAY_Z_INDEX.menu,
-      ...elevatedDropdownProps,
-    },
-    styles: {
-      ...elevatedDropdownPanelStyles,
-      item: {
-        fontSize: antdSizeVars.fontSize,
-        borderRadius: `${antdScalars.borderRadiusSM}px`,
-        minHeight: antdSizeVars.controlHeight,
-        "--menu-item-hover": antdColorVars.controlItemBgHover,
-      },
-      label: {
-        fontSize: antdSizeVars.fontSizeSM,
-        color: antdColorVars.colorTextDescription,
-      },
-      divider: {
-        borderColor: antdColorVars.colorBorderSecondary,
-        marginTop: antdScalars.paddingXXS,
-        marginBottom: antdScalars.paddingXXS,
-      },
-    },
-  }),
-  Popover: Popover.extend({
-    defaultProps: {
-      zIndex: OVERLAY_Z_INDEX.popover,
-      ...elevatedDropdownProps,
-      radius: elevatedRadius,
-    },
-    styles: popoverPanelStyles,
-  }),
-  /** HoverCard reads Popover defaults but styles under its own selector. */
-  HoverCard: HoverCard.extend({
-    defaultProps: {
-      zIndex: OVERLAY_Z_INDEX.popover,
-      ...elevatedDropdownProps,
-      radius: elevatedRadius,
-    },
-    styles: popoverPanelStyles,
-  }),
-  Dialog: Dialog.extend({
-    defaultProps: {
-      radius: elevatedRadius,
-      shadow: elevatedShadow,
-      p: "md",
-    },
-  }),
-  Tour: Tour.extend({
-    defaultProps: {
-      zIndex: OVERLAY_Z_INDEX.tooltip,
-      overlayColor: antdColorVars.colorBgMask,
-      tooltipShadow: elevatedShadow,
-    },
-    styles: {
-      tooltip: {
-        backgroundColor: antdColorVars.colorBgElevated,
-        borderRadius: antdScalars.borderRadiusLG,
-      },
-      title: { fontSize: antdSizeVars.fontSizeLG, fontWeight: 600 },
-    },
-  }),
-  ActionBar: ActionBar.extend({
-    defaultProps: { radius: elevatedRadius, shadow: elevatedShadow },
-  }),
   Tooltip: Tooltip.extend({
     defaultProps: {
       zIndex: OVERLAY_Z_INDEX.tooltip,
@@ -196,7 +107,9 @@ export const overlayComponents = {
     },
     styles: {
       tooltip: {
-        ...tooltipPanelStyles.tooltip,
+        fontSize: antdSizeVars.fontSize,
+        padding: `${antdScalars.paddingXS - 2}px ${antdScalars.paddingXS}px`,
+        boxShadow: "var(--mantine-shadow-md)",
         maxWidth: 250,
       },
     },
