@@ -22,16 +22,17 @@ export interface Resolved {
 export interface LoadOptions {
   /** Where to start looking for xone.json, walking up. Defaults to the working directory. */
   directory?: string
-  env?: Record<string, string | undefined>
+  /** The environment, passed in by the app (`process.env`): this package never reads it itself. */
+  env: Record<string, string | undefined>
 }
 
 export class Error extends globalThis.Error {
   override name = "ConfigError"
 }
 
-/** Reads xone.json (or $XONE_CONFIG) and the environment, validated once at startup. */
-export async function load(options: LoadOptions = {}): Promise<Resolved> {
-  const env = present(options.env ?? process.env)
+/** Reads xone.json (or $XONE_CONFIG) and the given environment, validated once at startup. */
+export async function load(options: LoadOptions): Promise<Resolved> {
+  const env = present(options.env)
   const start = options.directory ?? process.cwd()
   const file = env.XONE_CONFIG ? path.resolve(env.XONE_CONFIG) : await find(start)
   const directory = file ? path.dirname(file) : path.resolve(start)

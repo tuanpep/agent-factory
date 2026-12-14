@@ -29,9 +29,9 @@ test("explains a missing key and an invalid file", async () => {
 })
 
 test("defaultAgent is optional", async () => {
-  await using project = await tmpProject({ defaultAgent: "expense" })
+  await using project = await tmpProject({ defaultAgent: "helper" })
   const config = await Config.load({ directory: project.directory, env: { OPENAI_API_KEY: "sk" } })
-  expect(config.info.defaultAgent).toBe("expense")
+  expect(config.info.defaultAgent).toBe("helper")
   await using plain = await tmpProject()
   const other = await Config.load({ directory: plain.directory, env: { OPENAI_API_KEY: "sk" } })
   expect(other.info.defaultAgent).toBeUndefined()
