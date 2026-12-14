@@ -113,7 +113,11 @@
         "anyOf": [
           {
             "type": "string",
-            "enum": ["allow", "ask", "deny"]
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ]
           },
           {
             "type": "object",
@@ -122,7 +126,11 @@
             },
             "additionalProperties": {
               "type": "string",
-              "enum": ["allow", "ask", "deny"]
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ]
             }
           }
         ]
@@ -161,7 +169,9 @@
                 }
               }
             },
-            "required": ["command"]
+            "required": [
+              "command"
+            ]
           },
           {
             "type": "object",
@@ -180,30 +190,11 @@
                 }
               }
             },
-            "required": ["url"]
+            "required": [
+              "url"
+            ]
           }
         ]
-      }
-    },
-    "pricing": {
-      "default": {},
-      "type": "object",
-      "propertyNames": {
-        "type": "string"
-      },
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "inputPerMTok": {
-            "type": "number",
-            "minimum": 0
-          },
-          "outputPerMTok": {
-            "type": "number",
-            "minimum": 0
-          }
-        },
-        "required": ["inputPerMTok", "outputPerMTok"]
       }
     },
     "permissionTimeoutSeconds": {

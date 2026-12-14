@@ -19,8 +19,6 @@ export interface Output {
 /** Limits for one run of the agent. A run that passes one ends as `budget_exceeded`. */
 export interface Budget {
   maxTokens?: number
-  /** Needs a price for the agent's model in the engine's `pricing`. */
-  maxCostUsd?: number
 }
 
 /** An agent is data: a prompt, the tools it may use, and limits. The engine runs any of them. */

@@ -253,23 +253,8 @@ describe("Budget", () => {
     expect(await ctx.outcome).toMatchObject({ status: "completed" })
   })
 
-  test("ends the run when cost passes the limit", async () => {
-    // 600 * 10 / 1e6 + 400 * 20 / 1e6 = 0.014
-    const ctx = run([{ calls: [{ name: "ping", arguments: {} }], usage }, { text: "never" }], {
-      budget: { maxCostUsd: 0.01 },
-      price: { inputPerMTok: 10, outputPerMTok: 20 },
-    })
-    expect(await ctx.outcome).toMatchObject({ status: "budget_exceeded" })
-    expect(ctx.events).toContainEqual(expect.objectContaining({ type: "budget.exceeded", limit: "cost", max: 0.01 }))
-  })
-
   test("a final answer that passes the limit still completes", async () => {
     const ctx = run([{ text: "the answer", usage }], { budget: { maxTokens: 999 } })
     expect(await ctx.outcome).toMatchObject({ status: "completed", answer: "the answer" })
-  })
-
-  test("the cost limit is ignored without a price", async () => {
-    const ctx = run([{ text: "ok", usage }], { budget: { maxCostUsd: 0.000001 } })
-    expect(await ctx.outcome).toMatchObject({ status: "completed" })
   })
 })

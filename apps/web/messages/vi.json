@@ -121,8 +121,7 @@
     },
     "budgetExceeded": "Vượt ngân sách: {used}/{max} {limit}",
     "budgetLimit": {
-      "tokens": "token",
-      "cost": "USD"
+      "tokens": "token"
     },
     "subagentRunning": "Đã giao cho {agent}",
     "subagentFinished": "{agent} xong: {status} · {tokens} token"

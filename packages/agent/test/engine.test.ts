@@ -149,7 +149,7 @@ describe("Engine", () => {
     expect(seen).toEqual(["engine", "agent"])
   })
 
-  test("a hook can deny a tool call, and the agent's budget and the engine's pricing reach the loop", async () => {
+  test("a hook can deny a tool call, and the agent's budget reaches the loop", async () => {
     const deny: Hooks.Info = {
       name: "no-list",
       beforeTool: () => ({ action: "deny", message: "Listing is off." }),
@@ -159,12 +159,11 @@ describe("Engine", () => {
     expect(result.toolErrors).toBe(1)
     expect(ctx.scripted.requests[1]!.messages.at(-1)!.content).toContain("Listing is off.")
 
-    const budgeted = Agent.define({ ...assistant, budget: { maxCostUsd: 0.001 } })
+    const budgeted = Agent.define({ ...assistant, budget: { maxTokens: 500 } })
     const priced = setup(
       [{ calls: [{ name: "list_files", arguments: {} }], usage: { input: 1000, output: 0, total: 1000 } }],
       {
         agents: Agent.registry([budgeted]),
-        pricing: { scripted: { inputPerMTok: 10, outputPerMTok: 10 } },
       },
     )
     expect((await priced.engine.run({ task: "go" })).status).toBe("budget_exceeded")

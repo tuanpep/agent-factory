@@ -97,7 +97,7 @@ export const Info = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("budget.exceeded"),
     step: z.number().int(),
-    limit: z.enum(["tokens", "cost"]),
+    limit: z.literal("tokens"),
     used: z.number(),
     max: z.number(),
   }),

@@ -56,10 +56,6 @@ export const Info = z.object({
       ]),
     )
     .default({}),
-  /** Prices per million tokens, keyed by model ID. Used for cost reporting and `maxCostUsd` budgets. */
-  pricing: z
-    .record(z.string(), z.object({ inputPerMTok: z.number().nonnegative(), outputPerMTok: z.number().nonnegative() }))
-    .default({}),
   permissionTimeoutSeconds: z.number().int().positive().default(600),
 })
 export type Info = z.infer<typeof Info>

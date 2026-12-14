@@ -121,8 +121,7 @@
     },
     "budgetExceeded": "Budget exceeded: {used} of {max} {limit}",
     "budgetLimit": {
-      "tokens": "tokens",
-      "cost": "USD"
+      "tokens": "tokens"
     },
     "subagentRunning": "Delegated to {agent}",
     "subagentFinished": "{agent} finished: {status} · {tokens} tokens"

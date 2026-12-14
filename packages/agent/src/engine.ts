@@ -37,8 +37,6 @@ export interface Options {
   owner?: number
   /** Run for every agent, before the agent's own hooks. */
   hooks?: Hooks.Info[]
-  /** Price per million tokens by model ID, for cost budgets. */
-  pricing?: Record<string, { inputPerMTok: number; outputPerMTok: number }>
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
   maxDepth?: number
 }
@@ -309,7 +307,6 @@ export function create(options: Options) {
       hooks,
       output: agent.output,
       budget: agent.budget,
-      price: options.pricing?.[model.id],
       history: extra.history,
       resume: extra.resume,
       checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),

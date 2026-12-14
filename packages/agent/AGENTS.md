@@ -14,7 +14,6 @@ wiring. Product code lives in `@xone/assistant`; shared tools in `@xone/tools`; 
   permission check and can only deny or rewrite (the rewrite is checked again).
 - A subagent's rules are never looser than its parent's (`PermissionPolicy.strictest`). Depth is capped (`maxDepth`).
 - MCP tool descriptions and outputs come from third parties. Never copy them into prompts or rules.
-- No prices are hard-coded. `pricing` comes from config.
 - Do not read `process.env` here. The caller passes keys, URLs and paths in.
 - One model call per step. Every tool call in a reply is answered, matched by ID, before the next step, even when the
   run is cancelled mid-batch. Order inside a tool call: parse, then permission, then execute. Parse and permission
@@ -40,7 +39,6 @@ wiring. Product code lives in `@xone/assistant`; shared tools in `@xone/tools`; 
 | `config.ts`            | `Config.load({ env, directory? })`: `xone.json` (walking up, or `$XONE_CONFIG`) plus the env the app passes, into `Config.Resolved`.                                                                                                    |
 | `agent.ts`             | `Agent.define` (prompt, tools, rules, model, limits, `output`, `budget`, `hooks`, `subagents`) and `Agent.registry`.                                                                                                                    |
 | `hooks.ts`             | `Hooks.Info`: `beforeModel`, `afterModel`, `beforeTool` (deny or rewrite), `afterTool` (replace), `onStop` (continue). Helpers the loop runs.                                                                                           |
-| `pricing.ts`           | `Pricing.cost(usage, price)` for budgets and reporting. Prices come from config.                                                                                                                                                        |
 | `model/anthropic.ts`   | Adapter for the Anthropic Messages API. Merges tool results into one user message, maps errors to `Model.Error`.                                                                                                                        |
 | `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                                                                                                    |
 | `tool/mcp.ts`          | `McpTools.connect`, `connectAll`, `lazy`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                                                                                                           |

@@ -9,7 +9,6 @@ import { Compaction } from "./compaction"
 import { Hooks } from "./hooks"
 import { Model } from "./model"
 import type { Permission } from "./permission"
-import { Pricing } from "./pricing"
 import { Prompts } from "./prompts"
 import type { Store } from "./store"
 import { Tool } from "./tool"
@@ -35,8 +34,6 @@ export interface Options {
   hooks?: Hooks.Info[]
   output?: Agent.Output
   budget?: Agent.Budget
-  /** Price of `model`, for `budget.maxCostUsd`. Without it the cost limit is ignored: only tokens are checked. */
-  price?: Pricing.Price
   /** Earlier conversation (a session's previous run), without its system prompt. Goes before the task. */
   history?: Model.Message[]
   /** Continue an interrupted run from its last checkpoint instead of starting from the task. */
@@ -243,7 +240,7 @@ async function stop(
   return { kind: "continue" }
 }
 
-/** Ends the run when a limit in `options.budget` is passed. Cost is only checked when the model has a price. */
+/** Ends the run when a limit in `options.budget` is passed. */
 function overBudget(options: Options, state: State): StepOutcome | undefined {
   const budget = options.budget
   if (!budget) return undefined
@@ -259,14 +256,6 @@ function overBudget(options: Options, state: State): StepOutcome | undefined {
     return {
       kind: "budget",
       message: `Stopped: the run used ${tokens} tokens, over its budget of ${budget.maxTokens}.`,
-    }
-  }
-  const cost = Pricing.cost(state.usage, options.price)
-  if (budget.maxCostUsd !== undefined && cost !== undefined && cost > budget.maxCostUsd) {
-    options.publish({ type: "budget.exceeded", step: state.steps, limit: "cost", used: cost, max: budget.maxCostUsd })
-    return {
-      kind: "budget",
-      message: `Stopped: the run cost $${cost.toFixed(4)}, over its budget of $${budget.maxCostUsd}.`,
     }
   }
   return undefined
