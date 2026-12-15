@@ -1,12 +1,12 @@
 # Agent playground
 
 Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-package rules: `packages/<name>/AGENTS.md`,
-`apps/server/AGENTS.md`, `apps/web/AGENTS.md`.
+`apps/server/AGENTS.md`, `apps/chat/AGENTS.md`, `apps/studio/AGENTS.md`.
 
 ## Rules
 
-- Dependencies point one way: `contracts <- agent <- tools <- builder <- apps`. `apps/web` sees only
-  `@xone/contracts`. `@xone/agent` never imports `tools` or `builder`. `@xone/contracts` imports nothing internal.
+- Dependencies point one way: `contracts <- agent <- tools <- builder <- apps`. `apps/chat` and `apps/studio`
+  see only `@xone/contracts` and `@xone/ui`, which imports nothing internal. `@xone/agent` never imports `tools` or `builder`. `@xone/contracts` imports nothing internal.
   `tools` knows nothing about any product.
 - Each provider SDK is imported by exactly one adapter file: `openai` by `packages/agent/src/model/openai.ts`,
   `@modelcontextprotocol/sdk` by `tool/mcp.ts`. Everything else uses
@@ -15,9 +15,12 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   If an agent needs an engine change, the engine is missing a feature.
 - Packages do not read the environment at import time and do not start servers. Apps load config and start things.
 - `apps/` is thin wiring and I/O. Logic that two apps could share belongs in a package.
+- A call Chat newly makes also goes into `apps/chat/lib/api-access.ts`, or Chat answers it with 404.
 - A change to what the server sends starts in `packages/contracts` (the shape in `src/*.ts`, the route in
-  `src/api.ts`), so server, client and web agree. Adding an event type also needs handling in
-  `apps/web/modules/agent/lib/run-state.ts`.
+  `src/api.ts`), so server, client and both sites agree. Adding an event type also needs handling in
+  `apps/chat/modules/agent/lib/run-state.ts`.
+- The API has no login, so the server and both sites refuse any `Host` not in `XONE_ALLOWED_HOSTS` (default localhost,
+  127.0.0.1, [::1]); only apps read that variable, and `Hosts` in `@xone/contracts/hosts` decides.
 - Behavior settings go in `xone.json` (schema: `packages/contracts/src/config.ts`; run `bun run generate` in
   `packages/contracts` after changing it). Secrets go in `.env` only.
 
@@ -41,7 +44,7 @@ Adapted from opencode's guide.
 - Prefer Bun APIs (`Bun.file`, `Bun.write`, `Bun.serve`).
 - Prefer functional array methods over loops, except where order and `await` matter (tool calls, eval runs).
 - Rely on inference; annotate exports and public interfaces.
-- No semicolons, 120 columns (`bun run format`). `apps/web` keeps its own template style.
+- No semicolons, 120 columns (`bun run format`). `apps/chat`, `apps/studio` and `packages/ui` keep their own template style.
 
 ### Modules and imports
 
@@ -49,7 +52,7 @@ Adapted from opencode's guide.
   Consumers import the namespace and qualify members: `import { Permission } from "@xone/agent/permission"`, then
   `Permission.create(...)`.
 - Packages export `"./*": "./src/*.ts"`. Import the module path (`@xone/contracts/event`), not a barrel.
-  Adapters sit in a folder next to their port: `@xone/agent/model/openai`, `@xone/agent/store/sqlite`.
+  Adapters sit in a folder next to their port: `@xone/agent/model/openai`, `@xone/agent/store/postgres`.
 - Never alias imports and never use `import * as`. When two modules own the same name (`Permission` in contracts and
   agent), import the contracts one as a type with a qualified alias only if both are needed in one file.
 - Workspace packages ship TypeScript source; nothing is built before it is imported.
@@ -57,17 +60,19 @@ Adapted from opencode's guide.
 ### Events
 
 - Event types are `<domain>.<fact>` in past tense or state: `tool.called`, `permission.replied`, `run.finished`.
-- Events record facts only. Derive views by folding them (`apps/web/modules/agent/lib/run-state.ts`).
+- Events record facts only. Derive views by folding them (`apps/chat/modules/agent/lib/run-state.ts`).
 - Every event has a per-run `seq` starting at 1. The store assigns it.
 
 ## Testing
 
 - Avoid mocks. Use the real thing with a small adapter: the scripted model (`@xone/agent/model/scripted`), the memory store, and a real server on port 0 driven by the real `Client`.
-- The store contract suite runs against both the memory and the SQLite adapter. A new adapter joins that suite.
+- The store contract suites run against the memory and the PostgreSQL adapters (the latter when
+  `XONE_TEST_DATABASE_URL` is set). A new adapter joins its suite.
+- A schema change is a new step at the end of the adapter's `STEPS`. Never edit a step that has shipped.
 - Test the implementation; do not copy logic into tests.
 - Tests live in `<package>/test/`. Use `await using` with `tmpProject()` for anything that touches files.
 
 ## Commits
 
 Conventional commits: `type(scope): summary`, types `feat`, `fix`, `docs`, `chore`, `refactor`, `test`; scope is one
-package or app name (`contracts`, `agent`, `builder`, `server`, `web`) or omitted.
+package or app name (`contracts`, `agent`, `tools`, `builder`, `ui`, `server`, `chat`, `studio`) or omitted.

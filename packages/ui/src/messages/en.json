@@ -1,0 +1,42 @@
+{
+  "App": {
+    "language": "Language",
+    "languageError": "Could not change language. Please try again.",
+    "skipToContent": "Skip to content"
+  },
+  "Status": {
+    "notFound": "Page not found",
+    "error": "Something went wrong",
+    "retry": "Try again",
+    "home": "Back to home"
+  },
+  "Shell": {
+    "navigation": "Navigation",
+    "openNavigation": "Open navigation",
+    "closeNavigation": "Close navigation",
+    "collapseNavigation": "Collapse navigation",
+    "expandNavigation": "Expand navigation",
+    "settings": "Settings",
+    "closeSettings": "Close settings"
+  },
+  "PersonalSettings": {
+    "title": "Settings",
+    "appearance": {
+      "title": "Appearance",
+      "colorScheme": "Color mode",
+      "colorSchemes": {
+        "light": "Light",
+        "dark": "Dark",
+        "auto": "System"
+      },
+      "density": "Density",
+      "densities": {
+        "compact": "Compact",
+        "comfortable": "Comfortable"
+      },
+      "reduceMotion": "Reduce motion",
+      "reduceMotionHint": "When off, follows your system setting.",
+      "saveError": "Couldn't save this setting. Try again."
+    }
+  }
+}

@@ -1,5 +1,6 @@
 export * as PostgresRegistryStore from "./postgres"
 
+import { Migrations } from "@xone/agent/store/migrations"
 import { Registry } from "@xone/contracts/registry"
 import { SQL } from "bun"
 
@@ -7,13 +8,9 @@ import type { RegistryStore } from "../registry-store"
 
 const CEILING = "ceiling_policy_id"
 
-/** Connects, creates the tables if they are missing, and returns the store. */
-export async function open(url: string): Promise<RegistryStore.Store> {
-  const sql = new SQL(url)
-  // The lock keeps two servers starting together from racing on CREATE TABLE.
-  await sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('xone.migrate'))`
-    await tx`CREATE TABLE IF NOT EXISTS registry_item (
+/** The first step predates versions, so it may find its tables in place. */
+const STEPS = [
+  `CREATE TABLE IF NOT EXISTS registry_item (
       id          TEXT PRIMARY KEY,
       kind        TEXT NOT NULL,
       name        TEXT NOT NULL,
@@ -21,10 +18,15 @@ export async function open(url: string): Promise<RegistryStore.Store> {
       item        JSONB NOT NULL,
       created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-    )`
-    await tx`CREATE UNIQUE INDEX IF NOT EXISTS registry_item_name ON registry_item (kind, lower(name))`
-    await tx`CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value JSONB NOT NULL)`
-  })
+    );
+  CREATE UNIQUE INDEX IF NOT EXISTS registry_item_name ON registry_item (kind, lower(name));
+  CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value JSONB NOT NULL);`,
+]
+
+/** Connects, brings the tables up to date, and returns the store. */
+export async function open(url: string): Promise<RegistryStore.Store> {
+  const sql = new SQL(url)
+  await Migrations.apply(sql, "registry", STEPS)
 
   return {
     async list() {

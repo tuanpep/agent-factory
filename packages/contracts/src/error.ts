@@ -5,7 +5,7 @@ import { z } from "zod"
 /** Every non-2xx JSON response from the server has this body. */
 export const Info = z.object({
   error: z.object({
-    code: z.enum(["bad_request", "not_found", "upstream", "internal"]),
+    code: z.enum(["bad_request", "forbidden", "not_found", "upstream", "internal"]),
     message: z.string(),
   }),
 })

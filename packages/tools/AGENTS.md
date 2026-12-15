@@ -16,15 +16,15 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 
 ## Modules
 
-| Module         | Owns                                                                                                                                    |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspace.ts` | `Workspace.resolve` (sandbox: no `..`, no absolute paths) and `Workspace.list`.                                                         |
-| `files.ts`     | `Files.tools({ workspaceDir })`: `list_files`, `read_file`, `write_file`.                                                               |
-| `notes.ts`     | `Notes.tools({ workspaceDir })`: `save_note`, `read_notes` (`notes.md` in the workspace).                                               |
-| `time.ts`      | `Time.tools()`: `get_current_time`.                                                                                                     |
-| `egress.ts`    | `Egress.check(url, allowHosts?)`: refuses internal addresses (DNS-resolved), `Egress.blocked(ip)`, `Egress.matches(pattern, host)`.     |
-| `http.ts`      | `Http.tools({ allowHosts?, maxBytes?, fetch? })`: `http_fetch`, GET only, host allowlist, `Egress` guard on every hop, capped response. |
-| `schema.ts`    | `Schema.none`, the parameters of a tool without arguments.                                                                              |
+| Module         | Owns                                                                                                                                                                       |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace.ts` | `Workspace.resolve` (sandbox: no `..`, no absolute paths, symlinks resolved) and `Workspace.list`.                                                                         |
+| `files.ts`     | `Files.tools({ workspaceDir })`: `list_files`, `read_file`, `write_file`.                                                                                                  |
+| `notes.ts`     | `Notes.tools({ workspaceDir })`: `save_note`, `read_notes` (`notes.md` in the workspace).                                                                                  |
+| `time.ts`      | `Time.tools()`: `get_current_time`.                                                                                                                                        |
+| `egress.ts`    | `Egress.check(url, allowHosts?)`: refuses internal addresses (DNS-resolved), `Egress.blocked(ip)`, `Egress.matches(pattern, host)`.                                        |
+| `http.ts`      | `Http.tools({ allowHosts?, maxBytes?, fetch? })`: `http_fetch`, GET only, host allowlist, `Egress` guard on every hop, response read up to `maxBytes`, the rest cancelled. |
+| `schema.ts`    | `Schema.none`, the parameters of a tool without arguments.                                                                                                                 |
 
 `packs.ts`: `Packs.standard({ workspaceDir })`, the modules above as the tool packs agents pick from.
 

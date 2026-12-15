@@ -1,0 +1,123 @@
+{
+  "App": {
+    "name": "Xone Studio",
+    "description": "Tạo trợ lý và các thành phần dùng chung."
+  },
+  "Shell": {
+    "nav": {
+      "agents": "Trợ lý",
+      "registry": "Thư viện",
+      "ceiling": "Giới hạn"
+    }
+  },
+  "Common": {
+    "save": "Lưu",
+    "saved": "Đã lưu",
+    "saveFailed": "Không lưu được",
+    "loading": "Đang tải",
+    "loadFailed": "Không tải được",
+    "delete": "Xóa",
+    "cancel": "Hủy",
+    "confirmDelete": "Xóa {name}? Không thể hoàn tác."
+  },
+  "Rules": {
+    "tool": "Công cụ (* là tất cả)",
+    "pattern": "Mẫu (trống là tất cả)",
+    "action": "Hành động",
+    "allow": "Cho phép",
+    "ask": "Hỏi",
+    "deny": "Từ chối",
+    "add": "Thêm quy tắc",
+    "remove": "Bỏ quy tắc"
+  },
+  "Agents": {
+    "title": "Trợ lý",
+    "new": "Trợ lý mới",
+    "empty": "Chưa có trợ lý nào.",
+    "name": "Tên",
+    "description": "Mô tả",
+    "category": "Nhóm",
+    "mode": "Chế độ",
+    "modes": {
+      "primary": "Nhận nhiệm vụ",
+      "subagent": "Chỉ làm trợ lý phụ",
+      "all": "Cả hai"
+    },
+    "status": "Trạng thái",
+    "ready": "Sẵn sàng",
+    "broken": "Không chạy được",
+    "cannotRun": "Trợ lý này không chạy được",
+    "prompts": "Khối lời nhắc",
+    "prompt": "Lời nhắc",
+    "tools": "Công cụ",
+    "addTool": "Thêm công cụ",
+    "packs": "Bộ công cụ",
+    "mcpServers": "Máy chủ MCP",
+    "mcpServer": "MCP: {name}",
+    "removeTool": "Bỏ {name}",
+    "onlyTools": "Chỉ các công cụ này",
+    "allTools": "Tất cả công cụ",
+    "options": "Tùy chọn (JSON)",
+    "invalidJson": "Nhập một đối tượng JSON.",
+    "skills": "Kỹ năng",
+    "subagents": "Trợ lý phụ",
+    "policies": "Chính sách",
+    "rules": "Quy tắc riêng",
+    "ruleIssues": {
+      "tool": "Mỗi quy tắc cần có công cụ.",
+      "duplicate": "Hai quy tắc trùng công cụ và mẫu."
+    },
+    "maxSteps": "Giới hạn số bước",
+    "maxTokens": "Giới hạn token",
+    "default": "Mặc định"
+  },
+  "Registry": {
+    "title": "Thư viện",
+    "kinds": {
+      "policy": "Chính sách",
+      "skill": "Kỹ năng",
+      "mcp": "Máy chủ MCP",
+      "prompt": "Khối lời nhắc"
+    },
+    "new": {
+      "policy": "Chính sách mới",
+      "skill": "Kỹ năng mới",
+      "mcp": "Máy chủ MCP mới",
+      "prompt": "Khối lời nhắc mới"
+    },
+    "empty": "Chưa có mục nào.",
+    "name": "Tên",
+    "description": "Mô tả",
+    "skillDescriptionHint": "Cho mô hình biết khi nào dùng kỹ năng này.",
+    "category": "Nhóm",
+    "allCategories": "Mọi nhóm",
+    "usedBy": "Đang được dùng nên không xóa được. Lưu sẽ thay đổi cả các mục này.",
+    "isCeiling": "Giới hạn của mọi trợ lý",
+    "promptBody": "Nội dung",
+    "skillBody": "Hướng dẫn",
+    "skillBodyHint": "Mô hình chỉ tải khi cần.",
+    "rules": "Quy tắc",
+    "ruleIssues": {
+      "tool": "Mỗi quy tắc cần có công cụ.",
+      "duplicate": "Hai quy tắc trùng công cụ và mẫu."
+    },
+    "noRemember": "Luôn hỏi lại",
+    "noRememberHint": "Công cụ không bao giờ lưu phê duyệt.",
+    "prefix": "Tiền tố tên công cụ",
+    "headers": "Header",
+    "secretHint": "TÊN=giá trị, mỗi dòng một mục. $'{'env:TÊN'}' chỉ dùng được cho tên trong registry.allowEnv của xone.json.",
+    "test": "Kiểm tra kết nối",
+    "toolCount": "{count} công cụ",
+    "files": "Tệp",
+    "upload": "Tải tệp lên",
+    "fileSize": "{kb} KB",
+    "viewText": "Xem văn bản của {name}",
+    "removeFile": "Bỏ {name}"
+  },
+  "Ceiling": {
+    "title": "Giới hạn quyền",
+    "policy": "Chính sách giới hạn",
+    "hint": "Không trợ lý nào được rộng quyền hơn mức này.",
+    "fromConfig": "Quy tắc trong xone.json"
+  }
+}

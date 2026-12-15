@@ -13,6 +13,7 @@ import { Loop } from "./loop"
 import type { Model } from "./model"
 import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
+import { Queue } from "./queue"
 import type { Store } from "./store"
 import { Tool } from "./tool"
 import { TaskTool } from "./tool/task"
@@ -52,6 +53,11 @@ export interface StartInput {
   parentRunID?: string
 }
 
+/** What a child inherits from the run that started it. */
+type Parent = { runID: string; rules?: PermissionContract.Ruleset; depth: number }
+/** What `launch` needs besides the stored run. */
+type Launch = { tools: Tool.Registry; parent?: Parent; history?: Model.Message[]; resume?: Loop.Checkpoint }
+
 /** The title of a session until its first task names it. */
 export const DEFAULT_TITLE = "New session"
 const TITLE_MAX = 80
@@ -67,22 +73,26 @@ export class UnknownError extends Error {
 }
 
 /**
- * Runs live here, not in a request: `start` returns at once and the run keeps going until it ends or is
+ * Runs live here, not in a request: `start` returns once the run is stored and the run keeps going until it ends or is
  * cancelled. Every event is stored first, then pushed to listeners, so anyone can replay a run and follow it
  * live from any point.
  */
 export function create(options: Options) {
   const listeners = new Map<string, Set<Listener>>()
   const everyRun = new Set<Listener>()
-  const active = new Map<string, { controller: AbortController; done: Promise<Store.Outcome> }>()
+  const active = new Map<string, { controller: AbortController }>()
   const maxDepth = options.maxDepth ?? 2
   const owner = options.owner ?? Identifier.ascending("proc")
   const leaseMs = options.leaseMs ?? 30_000
   const maxResumes = options.maxResumes ?? 3
   const now = options.now ?? Date.now
   const heartbeat = () => options.store.heartbeat(owner, now())
-  // Claim the lease before the first run, so no other process takes this one's runs for orphans.
-  heartbeat()
+  // One task at a time per run. Storing an event and telling listeners is one task, and so is catching up and
+  // starting to follow, so events go out in `seq` order and a new subscriber never misses or repeats one.
+  const queue = Queue.create()
+  // Runs that ended while the store was failing: their outcome is recorded by a later `recover`.
+  const unrecorded = new Map<string, Store.Outcome>()
+  const live = (runID: string) => active.has(runID) || unrecorded.has(runID)
   // Delegation bookkeeping, kept while a run is active.
   const depths = new Map<string, number>()
   const children = new Map<string, Set<string>>()
@@ -91,35 +101,33 @@ export function create(options: Options) {
   // The step of each call that has been announced, per run, so `subagent.*` events can name it.
   const callSteps = new Map<string, Map<string, number>>()
 
-  /** Live-only: pushed to listeners, never stored. */
-  function publishEphemeral(runID: string, input: Event.EphemeralInput) {
-    const event = { ...input, runID } as Event.Ephemeral
-    listeners.get(runID)?.forEach((listener) => listener(event))
+  function notify(event: Event.Streamed) {
+    listeners.get(event.runID)?.forEach((listener) => listener(event))
     everyRun.forEach((listener) => listener(event))
+  }
+
+  /** Live-only: pushed to listeners, never stored. Queued, so it keeps its place among the stored events. */
+  function publishEphemeral(runID: string, input: Event.EphemeralInput) {
+    queue(runID, () => notify({ ...input, runID } as Event.Ephemeral)).catch((cause: unknown) => console.error(cause))
   }
 
   function publish(runID: string, input: Event.Input) {
     if (input.type === "tool.called") {
       callSteps.set(runID, (callSteps.get(runID) ?? new Map<string, number>()).set(input.callID, input.step))
     }
-    const event = options.store.append(runID, input)
-    listeners.get(runID)?.forEach((listener) => listener(event))
-    everyRun.forEach((listener) => listener(event))
-    return event
+    return queue(runID, async () => notify(await options.store.append(runID, input)))
   }
 
+  /** Records the outcome, then tells listeners. The run stops being live in the same task as its last event. */
   function close(runID: string, outcome: Store.Outcome) {
-    options.store.finish(runID, outcome)
-    publish(runID, {
-      type: "run.finished",
-      status: outcome.status,
-      answer: outcome.answer,
-      steps: outcome.steps,
-      toolCalls: outcome.toolCalls,
-      toolErrors: outcome.toolErrors,
-      usage: outcome.usage,
+    return queue(runID, async () => {
+      const event = await options.store.finish(runID, owner, outcome)
+      active.delete(runID)
+      unrecorded.delete(runID)
+      if (event) notify(event)
+      else console.error(`Run ${runID} was taken over by another process; its outcome here is dropped.`)
+      listeners.delete(runID)
     })
-    listeners.delete(runID)
   }
 
   // A misconfigured agent should fail at startup, not on its first run.
@@ -169,22 +177,26 @@ export function create(options: Options) {
         `Delegation is limited to ${maxDepth} levels and this run is at level ${depth}. Do the work yourself.`,
       )
     }
-    const child = start({ task: call.prompt, agentID: call.agentID, parentRunID: call.runID })
     const step = callSteps.get(call.runID)?.get(call.callID) ?? 0
-    publish(call.runID, {
+    const { info: child, done } = await begin({ task: call.prompt, agentID: call.agentID, parentRunID: call.runID })
+    const stop = () => active.get(child.id)?.controller.abort()
+    // The parent may have been cancelled while the child was being stored.
+    if (call.signal?.aborted) stop()
+    call.signal?.addEventListener("abort", stop, { once: true })
+    await publish(call.runID, {
       type: "subagent.started",
       step,
       callID: call.callID,
       childRunID: child.id,
       agent: child.agent,
+    }).catch((cause: unknown) => {
+      stop()
+      throw cause
     })
-    const stop = () => active.get(child.id)?.controller.abort()
-    if (call.signal?.aborted) stop()
-    call.signal?.addEventListener("abort", stop, { once: true })
-    const outcome = await active.get(child.id)!.done
+    const outcome = await done
     call.signal?.removeEventListener("abort", stop)
     childUsage.set(call.runID, TokenUsage.add(childUsage.get(call.runID) ?? TokenUsage.empty(), outcome.usage))
-    publish(call.runID, {
+    await publish(call.runID, {
       type: "subagent.finished",
       step,
       callID: call.callID,
@@ -198,7 +210,7 @@ export function create(options: Options) {
     return outcome.answer
   }
 
-  function createSession(input: Session.CreateInput = {}) {
+  async function createSession(input: Session.CreateInput = {}) {
     const agent = input.agentID === undefined ? options.agents.default() : options.agents.get(input.agentID)
     if (!agent) throw unknownAgent(input.agentID)
     return options.store.createSession({
@@ -209,8 +221,22 @@ export function create(options: Options) {
     })
   }
 
-  function start(input: StartInput) {
-    const session = input.sessionID === undefined ? undefined : options.store.getSession(input.sessionID)
+  async function start(input: StartInput) {
+    return (await begin(input)).info
+  }
+
+  /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
+  async function begin(input: StartInput) {
+    // Taken now: while the run is being stored its parent can end, and with it what the child must inherit.
+    const parent: Parent | undefined =
+      input.parentRunID === undefined
+        ? undefined
+        : {
+            runID: input.parentRunID,
+            rules: rulesets.get(input.parentRunID),
+            depth: depths.get(input.parentRunID) ?? 0,
+          }
+    const session = input.sessionID === undefined ? undefined : await options.store.getSession(input.sessionID)
     if (input.sessionID !== undefined && !session) throw new UnknownError(`Unknown session '${input.sessionID}'`)
     if (session && input.agentID !== undefined && input.agentID !== session.agentID) {
       throw new ConflictError(`Session '${session.id}' uses agent '${session.agent}', not '${input.agentID}'`)
@@ -218,36 +244,41 @@ export function create(options: Options) {
     const agentID = session?.agentID ?? input.agentID
     const agent = agentID === undefined ? options.agents.default() : options.agents.get(agentID)
     if (!agent) throw unknownAgent(agentID)
-    const previous = session?.lastRunID ? options.store.get(session.lastRunID) : undefined
-    if (previous?.status === "running") {
-      throw new ConflictError("The session's previous run is still running: wait for the previous run to finish")
-    }
+    const tools = toolsFor(agent)
+    const previous = session?.lastRunID ? await options.store.get(session.lastRunID) : undefined
+    if (previous?.status === "running") throw stillRunning()
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
-    const history = previous ? (conversation(previous.id) ?? []) : []
-    const info = options.store.create({
+    const history = previous ? ((await conversation(previous.id)) ?? []) : []
+    // Hold a lease before owning a run, so no other process takes it for an orphan.
+    await heartbeat()
+    const run = {
       id: Identifier.ascending("run"),
       task: input.task,
       agentID: agent.id,
       agent: agent.name,
       parentRunID: input.parentRunID,
-      sessionID: session?.id,
       model: options.model.id,
       owner,
-    })
-    if (session) {
-      options.store.touchSession(
-        session.id,
-        info.id,
-        session.title === DEFAULT_TITLE ? input.task.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : undefined,
-      )
     }
-    launch(info, agent, { history })
-    return info
+    const info = session
+      ? await options.store.continueSession(
+          { ...run, sessionID: session.id },
+          session.lastRunID,
+          session.title === DEFAULT_TITLE ? input.task.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : undefined,
+        )
+      : await options.store.create(run)
+    // Another request continued the session since it was read.
+    if (!info) throw stillRunning()
+    return { info, done: launch(info, agent, { tools, parent, history }) }
+  }
+
+  function stillRunning() {
+    return new ConflictError("The session's previous run is still running: wait for the previous run to finish")
   }
 
   /** The messages a follow-up continues from, without any system prompt. */
-  function conversation(runID: string) {
-    const messages = options.store.messages(runID) ?? options.store.lastCheckpoint(runID)?.messages
+  async function conversation(runID: string) {
+    const messages = (await options.store.messages(runID)) ?? (await options.store.lastCheckpoint(runID))?.messages
     return messages?.filter((message) => message.role !== "system")
   }
 
@@ -260,16 +291,15 @@ export function create(options: Options) {
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */
-  function launch(info: Run.Info, agent: Agent.Info, extra: { history?: Model.Message[]; resume?: Loop.Checkpoint }) {
-    const parentRunID = info.parentRunID ?? undefined
-    const parentRules = parentRunID === undefined ? undefined : rulesets.get(parentRunID)
+  function launch(info: Run.Info, agent: Agent.Info, { tools, parent, history, resume }: Launch) {
     const own = PermissionPolicy.merge(options.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
-    const rules = parentRules ? PermissionPolicy.strictest(parentRules, own) : own
+    const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
     rulesets.set(info.id, rules)
-    depths.set(info.id, parentRunID === undefined ? 0 : (depths.get(parentRunID) ?? 0) + 1)
-    if (parentRunID !== undefined) {
-      children.set(parentRunID, (children.get(parentRunID) ?? new Set()).add(info.id))
+    depths.set(info.id, parent ? parent.depth + 1 : 0)
+    // A parent that ended meanwhile is not in `active`: `delegate` stops the child itself.
+    if (parent && active.has(parent.runID)) {
+      children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
     }
     const controller = new AbortController()
     // Cancelling must also answer a pending approval, or the loop would wait on it, and stop the children.
@@ -286,7 +316,7 @@ export function create(options: Options) {
       task: info.task,
       agent: agent.name,
       model: options.model,
-      tools: toolsFor(agent),
+      tools,
       permission: permission.scoped(rules, agent.id, agent.noRemember),
       maxSteps: agent.maxSteps,
       compaction: options.compaction,
@@ -294,23 +324,41 @@ export function create(options: Options) {
       repeatLimit: options.repeatLimit,
       systemPrompt: agent.prompt,
       budget: agent.budget,
-      history: extra.history,
-      resume: extra.resume,
+      history,
+      resume,
       checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),
       publishEphemeral: (event) => publishEphemeral(info.id, event),
       publish: (event) => publish(info.id, event),
       signal: controller.signal,
-    }).then((outcome) => {
-      active.delete(info.id)
-      permission.release(info.id)
-      // Children finish before their parent's tool call returns, so their usage is complete here.
-      const total = { ...outcome, usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()) }
-      ;[depths, children, childUsage, rulesets, callSteps].forEach((map) => map.delete(info.id))
-      if (parentRunID !== undefined) children.get(parentRunID)?.delete(info.id)
-      close(info.id, total)
-      return total
     })
-    active.set(info.id, { controller, done })
+      // The loop turns failures into an outcome. What is left is the store failing at the very start.
+      .catch((cause: unknown): Store.Outcome => ({
+        status: "failed",
+        answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+        steps: info.steps,
+        toolCalls: info.toolCalls,
+        toolErrors: info.toolErrors,
+        usage: info.usage,
+        messages: resume?.messages ?? [],
+      }))
+      .then(async (outcome) => {
+        permission.release(info.id)
+        // Children finish before their parent's tool call returns, so their usage is complete here.
+        const total = {
+          ...outcome,
+          usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
+        }
+        ;[depths, children, childUsage, rulesets, callSteps].forEach((map) => map.delete(info.id))
+        if (parent) children.get(parent.runID)?.delete(info.id)
+        await close(info.id, total).catch((cause: unknown) => {
+          console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)
+          unrecorded.set(info.id, total)
+          active.delete(info.id)
+        })
+        return total
+      })
+    active.set(info.id, { controller })
+    return done
   }
 
   return {
@@ -339,22 +387,30 @@ export function create(options: Options) {
 
     /** Start and wait: for tests. Aborting `signal` cancels the run. */
     async run(input: StartInput & { signal?: AbortSignal }) {
-      const info = start(input)
-      input.signal?.addEventListener("abort", () => active.get(info.id)?.controller.abort(), { once: true })
-      const outcome = await active.get(info.id)!.done
+      const { info, done } = await begin(input)
+      const stop = () => active.get(info.id)?.controller.abort()
+      if (input.signal?.aborted) stop()
+      input.signal?.addEventListener("abort", stop, { once: true })
+      const outcome = await done
       return { runID: info.id, ...outcome }
     },
 
     /**
-     * Replays stored events after `after`, then follows live ones. Returns an unsubscribe function.
-     * Safe without locks: appending and notifying happen in one synchronous step.
+     * Replays stored events after `after`, then follows live ones. Resolves, once the replay is done, to an
+     * unsubscribe function.
      */
-    subscribe(runID: string, after: number, listener: Listener) {
-      options.store.events(runID, after).forEach(listener)
-      if (!active.has(runID)) return () => {}
-      const set = listeners.get(runID) ?? new Set()
-      listeners.set(runID, set.add(listener))
-      return () => set.delete(listener)
+    async subscribe(runID: string, after: number, listener: Listener): Promise<() => void> {
+      // The long part is read while the run goes on; only what came meanwhile is read in its queue, which holds it up.
+      const past = await options.store.events(runID, after)
+      past.forEach(listener)
+      return queue(runID, async () => {
+        const missed = await options.store.events(runID, past.at(-1)?.seq ?? after)
+        missed.forEach(listener)
+        if (!live(runID)) return () => {}
+        const set = listeners.get(runID) ?? new Set()
+        listeners.set(runID, set.add(listener))
+        return () => void set.delete(listener)
+      })
     },
 
     /** Every run's events, live only. Returns an unsubscribe function. */
@@ -363,7 +419,8 @@ export function create(options: Options) {
       return () => everyRun.delete(listener)
     },
 
-    isActive: (runID: string) => active.has(runID),
+    /** True until the run's last event is out. */
+    isActive: live,
 
     cancel(runID: string) {
       const run = active.get(runID)
@@ -385,23 +442,27 @@ export function create(options: Options) {
      * checkpoint included, so a resumed run never gets more steps than a fresh one. A run already resumed
      * `maxResumes` times is closed instead: it may be what kills the process. The loop publishes the events.
      */
-    recover(recovery: { resume?: boolean } = {}) {
-      heartbeat()
+    async recover(recovery: { resume?: boolean } = {}) {
+      await heartbeat()
+      for (const [runID, outcome] of [...unrecorded]) await close(runID, outcome)
       const resumed: string[] = []
       const interrupted: string[] = []
-      options.store.orphans(now() - leaseMs).forEach((runID) => {
-        const info = options.store.get(runID)!
-        const resumes = options.store.events(runID).filter((event) => event.type === "run.resumed").length
+      for (const { runID, owner: stale } of await options.store.orphans(now() - leaseMs)) {
+        // Everything is read before the run is claimed, so a failing read leaves it an orphan for the next sweep.
+        const info = (await options.store.get(runID))!
+        const resumes = (await options.store.events(runID)).filter((event) => event.type === "run.resumed").length
         const exhausted = resumes >= maxResumes
-        const checkpoint = recovery.resume && !exhausted ? options.store.lastCheckpoint(runID) : undefined
+        const checkpoint = await options.store.lastCheckpoint(runID)
+        const messages = (await options.store.messages(runID)) ?? checkpoint?.messages ?? []
+        // Another process may have found the same orphan, and only one may continue or close it.
+        if (!(await options.store.adopt(runID, stale, owner))) continue
         const agent = options.agents.get(info.agentID)
-        if (checkpoint && agent && info.parentRunID === null) {
-          options.store.adopt(runID, owner)
-          launch(info, agent, { resume: checkpoint })
+        if (recovery.resume && !exhausted && checkpoint && agent && info.parentRunID === null) {
+          void launch(info, agent, { tools: toolsFor(agent), resume: checkpoint })
           resumed.push(runID)
-          return
+          continue
         }
-        close(runID, {
+        const outcome: Store.Outcome = {
           status: "interrupted",
           answer:
             recovery.resume && exhausted
@@ -411,10 +472,13 @@ export function create(options: Options) {
           toolCalls: info.toolCalls,
           toolErrors: info.toolErrors,
           usage: info.usage,
-          messages: options.store.messages(runID) ?? options.store.lastCheckpoint(runID)?.messages ?? [],
-        })
+          messages,
+        }
+        // It is this process's now, so no sweep would find it again.
+        unrecorded.set(runID, outcome)
+        await close(runID, outcome)
         interrupted.push(runID)
-      })
+      }
       return { resumed, interrupted }
     },
   }

@@ -1,7 +1,7 @@
 # Resumable runs
 
-Status: implemented (all four gaps). Scope: `packages/agent` (loop, engine, store), `packages/contracts` (one event, one config key),
-`apps/web` (fold), `apps/server` (startup).
+Status: implemented (all four gaps), then moved from SQLite to PostgreSQL; the SQLite notes below are history. Scope: `packages/agent` (loop, engine, store), `packages/contracts` (one event, one config key),
+`apps/chat` (fold), `apps/server` (startup).
 
 ## What exists
 
@@ -9,7 +9,7 @@ Resume is already built, and it is on by default (`RESUME_ORPHANED_RUNS` in `app
 
 - The loop saves a `Loop.Checkpoint` after every step that does not fail (messages, counters, usage). It is one row per
   run, overwritten each time.
-- At startup, `Engine.recover(isAlive, { resume: true })` finds runs still marked `running` whose `owner` pid is dead.
+- At startup, `Engine.recover({ resume: true })` finds runs still marked `running` whose owner's lease has expired (see gap 1: ownership was a pid at first).
   If an orphan has a checkpoint and is not a subagent run, it is adopted and continued. Every other orphan is closed
   as `interrupted`.
 - The resumed run keeps its step count, so `maxSteps` still covers the whole run. Clients reconnect with `?after=` and
@@ -20,9 +20,11 @@ subagent runs.
 
 ## Gaps
 
-### 1. Orphans are never found in Docker (bug)
+### 1. Orphans are never found in Docker (bug, fixed: ownership is a lease)
 
-`owner` is `process.pid`, and a run counts as an orphan when `process.kill(owner, 0)` fails. The server container
+The text below is the original diagnosis. `owner` is now a `proc_` ID with a lease, as described under the fix.
+
+Originally `owner` was `process.pid`, and a run counts as an orphan when `process.kill(owner, 0)` fails. The server container
 runs `CMD ["bun", ...]` in exec form with no `init`, so Bun is PID 1 in every container. After the container
 restarts, the new process is PID 1 again. The check then succeeds against itself, and the dead runs look alive.
 
@@ -38,8 +40,8 @@ PIDs are also reused outside containers, just less often.
 **Fix: an owner ID and a heartbeat, instead of a pid.**
 
 - `owner` becomes a string, `Identifier.ascending("proc")`, created once per `Engine.create`.
-- The store gets a lease: `heartbeat(owner, now)` updates a `process(owner, seen_at)` row. The engine calls it every
-  `leaseMs / 3` while it has active runs.
+- The store gets a lease: `heartbeat(owner, now)` updates a `process(owner, seen_at)` row. The server renews it on its own
+  timer (`apps/server/src/lease.ts`, six times per lease), not only in the recovery sweep.
 - `orphans(now, leaseMs)` returns runs that are `running` and whose owner's `seen_at` is older than `leaseMs`, or
   that have no owner row.
 - `recover` no longer takes `isAlive`. Tests pass a clock instead.
@@ -123,12 +125,12 @@ After changing `packages/contracts/src/config.ts`, run `bun run generate`.
 
 ## Order and tests
 
-| # | Change                              | Tests                                                                                                           |
-| - | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 1 | Owner ID + heartbeat lease          | Store contract suite (memory and SQLite): fresh lease is not orphaned, stale lease is, missing owner row is.    |
-| 2 | Checkpoints after reply and results | Loop test: scripted model with two calls, take the checkpoint after the first result, resume from it in a new engine on the same store. The first tool runs once, the model is called once more, and the second call gets `INTERRUPTED`. |
-| 3 | `run.resumed` + closing events      | `run-state.test.ts`: a pending approval followed by `run.resumed` is no longer counted by `pendingApprovals`.    |
-| 4 | Resume cap + `recovery` config      | Engine test: an orphan with `maxResumes` earlier `run.resumed` events is closed as `interrupted`.               |
+| #   | Change                              | Tests                                                                                                                                                                                                                                    |
+| --- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Owner ID + heartbeat lease          | Store contract suite (memory and SQLite): fresh lease is not orphaned, stale lease is, missing owner row is.                                                                                                                             |
+| 2   | Checkpoints after reply and results | Loop test: scripted model with two calls, take the checkpoint after the first result, resume from it in a new engine on the same store. The first tool runs once, the model is called once more, and the second call gets `INTERRUPTED`. |
+| 3   | `run.resumed` + closing events      | `run-state.test.ts`: a pending approval followed by `run.resumed` is no longer counted by `pendingApprovals`.                                                                                                                            |
+| 4   | Resume cap + `recovery` config      | Engine test: an orphan with `maxResumes` earlier `run.resumed` events is closed as `interrupted`.                                                                                                                                        |
 
 To simulate a crash, create a second `Engine` on the same store with a different owner and an expired lease, then
 call `recover`. No process has to be killed. Use `await using tmpProject()` for the SQLite cases.

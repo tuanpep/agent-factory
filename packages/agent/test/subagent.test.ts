@@ -74,7 +74,10 @@ describe("subagents", () => {
     expect(started).toMatchObject({ agent: "researcher", step: 1 })
     expect(finished).toMatchObject({ childRunID: started.childRunID, status: "completed", usage: { total: 120 } })
     expect(started.runID).toBe(result.runID)
-    expect(ctx.engine.store.get(started.childRunID)).toMatchObject({ parentRunID: result.runID, agent: "researcher" })
+    expect(await ctx.engine.store.get(started.childRunID)).toMatchObject({
+      parentRunID: result.runID,
+      agent: "researcher",
+    })
   })
 
   test("the child's usage is added to the parent's total", async () => {
@@ -85,7 +88,7 @@ describe("subagents", () => {
     const result = await ctx.engine.run({ task: "go" })
     // Two parent steps at 15 tokens each, plus the child's 120.
     expect(result.usage).toEqual({ input: 120, output: 30, total: 150 })
-    expect(ctx.engine.store.get(result.runID)?.usage.total).toBe(150)
+    expect((await ctx.engine.store.get(result.runID))?.usage.total).toBe(150)
   })
 
   test("a child that does not complete comes back as a tool error with its status", async () => {
@@ -150,7 +153,7 @@ describe("subagents", () => {
     const ctx = setup([delegateCall("researcher")], [{ calls: [{ name: "list_files", arguments: {} }] }], {
       ruleset: { "*": "allow", list_files: "ask" },
     })
-    const info = ctx.engine.start({ task: "go" })
+    const info = await ctx.engine.start({ task: "go" })
     // The child waits for approval of list_files; cancel the parent then.
     const asked = await new Promise<Event.Info>((resolve) =>
       ctx.engine.subscribeAll((event) => event.type === "permission.asked" && resolve(event)),
@@ -161,8 +164,8 @@ describe("subagents", () => {
       ctx.engine.subscribeAll((event) => event.type === "run.finished" && event.runID === info.id && resolve()),
     )
     const child = ctx.events.find((event) => event.type === "subagent.started")!.childRunID
-    expect(ctx.engine.store.get(child)?.status).toBe("aborted")
-    expect(ctx.engine.store.get(info.id)?.status).toBe("aborted")
+    expect((await ctx.engine.store.get(child))?.status).toBe("aborted")
+    expect((await ctx.engine.store.get(info.id))?.status).toBe("aborted")
     expect(ctx.engine.isActive(child)).toBe(false)
   })
 
@@ -176,7 +179,7 @@ describe("subagents", () => {
     const result = await ctx.engine.run({ task: "go" })
     // list_files is denied for the parent's rules, so the child's call to it is denied too.
     const child = ctx.events.find((event) => event.type === "subagent.started")!.childRunID
-    expect(ctx.engine.store.get(child)).toMatchObject({ toolErrors: 1 })
+    expect(await ctx.engine.store.get(child)).toMatchObject({ toolErrors: 1 })
     expect(result.status).toBe("completed")
   })
 
@@ -194,7 +197,7 @@ describe("subagents", () => {
     const result = await ctx.engine.run({ task: "go" })
     const asked = ctx.events.find((event) => event.type === "permission.asked")!
     expect(asked.runID).not.toBe(result.runID)
-    expect(ctx.engine.store.get(asked.runID)?.parentRunID).toBe(result.runID)
+    expect((await ctx.engine.store.get(asked.runID))?.parentRunID).toBe(result.runID)
   })
 
   test("invalid subagent configuration throws at create", () => {

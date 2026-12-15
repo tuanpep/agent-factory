@@ -1,0 +1,251 @@
+export * as PostgresStore from "./postgres"
+
+import { Event } from "@xone/contracts/event"
+import { Permission } from "@xone/contracts/permission"
+import { Run } from "@xone/contracts/run"
+import { Session } from "@xone/contracts/session"
+import { SQL } from "bun"
+
+import type { Loop } from "../loop"
+import type { Model } from "../model"
+import { Store } from "../store"
+import { Migrations } from "./migrations"
+
+/**
+ * Model and tool text is JSON, not JSONB: JSONB refuses `\u0000`, which a fetched page or a file can hold. IDs sort by
+ * creation, and only byte order (`COLLATE "C"`) keeps that whatever the database's locale.
+ */
+const STEPS = [
+  `CREATE TABLE session (
+     id          TEXT COLLATE "C" PRIMARY KEY,
+     agent_id    TEXT NOT NULL,
+     agent       TEXT NOT NULL,
+     title       TEXT NOT NULL,
+     last_run_id TEXT,
+     created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+     updated_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+   );
+   CREATE INDEX session_updated ON session (updated_at DESC, id DESC);
+
+   CREATE TABLE run (
+     id         TEXT COLLATE "C" PRIMARY KEY,
+     owner      TEXT NOT NULL,
+     session_id TEXT REFERENCES session (id),
+     status     TEXT NOT NULL,
+     last_seq   INTEGER NOT NULL DEFAULT 0,
+     info       JSON NOT NULL,
+     messages   JSON
+   );
+   CREATE INDEX run_session ON run (session_id, id) WHERE session_id IS NOT NULL;
+   CREATE INDEX run_running ON run (owner) WHERE status = 'running';
+
+   CREATE TABLE run_event (
+     run_id TEXT COLLATE "C" NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+     seq    INTEGER NOT NULL,
+     type   TEXT NOT NULL,
+     time   TEXT NOT NULL,
+     data   JSON NOT NULL,
+     PRIMARY KEY (run_id, seq)
+   );
+
+   CREATE TABLE run_checkpoint (
+     run_id   TEXT COLLATE "C" PRIMARY KEY REFERENCES run (id) ON DELETE CASCADE,
+     snapshot JSON NOT NULL
+   );
+
+   CREATE TABLE process (owner TEXT PRIMARY KEY, seen_at BIGINT NOT NULL);
+
+   CREATE TABLE permission_rule (
+     position BIGINT GENERATED ALWAYS AS IDENTITY,
+     id       TEXT PRIMARY KEY,
+     rule     JSON NOT NULL
+   );`,
+]
+
+/** Runs, their events, checkpoints, sessions, leases and saved approvals. Brings its tables up to date first. */
+export async function open(url: string): Promise<Store.Store> {
+  const sql = new SQL(url)
+  await Migrations.apply(sql, "run", STEPS)
+
+  return {
+    async create(input) {
+      const info = Store.initial(input)
+      await insertRun(sql, input, info)
+      return info
+    },
+    continueSession: (input, previousRunID, title) =>
+      sql.begin(async (tx) => {
+        const claimed: unknown[] = await tx`UPDATE session
+          SET last_run_id = ${input.id},
+              title = COALESCE(${title === undefined ? null : printable(title)}::text, title),
+              updated_at = clock_timestamp()
+          WHERE id = ${input.sessionID} AND last_run_id IS NOT DISTINCT FROM ${previousRunID}::text
+          RETURNING id`
+        if (!claimed.length) return undefined
+        const info = Store.initial(input)
+        await insertRun(tx, input, info)
+        return info
+      }),
+    append: (runID, input) => insertEvent(sql, runID, input),
+    finish: (runID, owner, outcome) =>
+      sql.begin(async (tx) => {
+        const rows: { owner: string; status: string; info: string }[] =
+          await tx`SELECT owner, status, info::text AS info FROM run WHERE id = ${runID} FOR UPDATE`
+        const row = rows[0]
+        if (!row) throw new Error(`Unknown run ${runID}`)
+        if (row.owner !== owner) return undefined
+        if (row.status !== "running") {
+          const last: EventRow[] = await tx`SELECT seq::int AS seq, time, data::text AS data FROM run_event
+            WHERE run_id = ${runID} AND type = 'run.finished' ORDER BY seq DESC LIMIT 1`
+          return last[0] && readEvent(runID, last[0])
+        }
+        const info = Store.finished(readInfo(row), outcome)
+        await tx`UPDATE run
+          SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(outcome.messages)}::text::json
+          WHERE id = ${runID}`
+        return insertEvent(tx, runID, Store.finishedEvent(outcome))
+      }),
+    async get(runID) {
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE id = ${runID}`
+      return rows[0] && readInfo(rows[0])
+    },
+    async list(limit = 50) {
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run ORDER BY id DESC LIMIT ${limit}`
+      return rows.map(readInfo)
+    },
+    async events(runID, after = 0) {
+      const rows: EventRow[] = await sql`SELECT seq::int AS seq, time, data::text AS data FROM run_event
+        WHERE run_id = ${runID} AND seq > ${after} ORDER BY run_event.seq`
+      return rows.map((row) => readEvent(runID, row))
+    },
+    async messages(runID) {
+      const rows: { messages: string | null }[] =
+        await sql`SELECT messages::text AS messages FROM run WHERE id = ${runID}`
+      return rows[0]?.messages ? (JSON.parse(rows[0].messages) as Model.Message[]) : undefined
+    },
+    async heartbeat(owner, at) {
+      await sql`INSERT INTO process (owner, seen_at) VALUES (${owner}, ${String(at)}::text::bigint)
+        ON CONFLICT (owner) DO UPDATE SET seen_at = EXCLUDED.seen_at`
+    },
+    async orphans(staleBefore) {
+      const rows: { runID: string; owner: string }[] = await sql`SELECT run.id AS "runID", run.owner FROM run
+        LEFT JOIN process ON process.owner = run.owner
+        WHERE run.status = 'running'
+          AND (process.seen_at IS NULL OR process.seen_at < ${String(staleBefore)}::text::bigint)
+        ORDER BY run.id`
+      return rows.map(({ runID, owner }) => ({ runID, owner }))
+    },
+    async adopt(runID, from, to) {
+      const rows: unknown[] =
+        await sql`UPDATE run SET owner = ${to} WHERE id = ${runID} AND owner = ${from} RETURNING id`
+      return rows.length === 1
+    },
+    async createSession(input) {
+      const rows: SessionRow[] = await sql`INSERT INTO session (id, agent_id, agent, title)
+        VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${printable(input.title)}) RETURNING *`
+      return readSession(rows[0]!)
+    },
+    async getSession(sessionID) {
+      const rows: SessionRow[] = await sql`SELECT * FROM session WHERE id = ${sessionID}`
+      return rows[0] && readSession(rows[0])
+    },
+    async listSessions(limit = 50) {
+      const rows: SessionRow[] = await sql`SELECT * FROM session ORDER BY updated_at DESC, id DESC LIMIT ${limit}`
+      return rows.map(readSession)
+    },
+    async runs(sessionID) {
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE session_id = ${sessionID} ORDER BY id`
+      return rows.map(readInfo)
+    },
+    async checkpoint(runID, snapshot) {
+      await sql`INSERT INTO run_checkpoint (run_id, snapshot) VALUES (${runID}, ${json(snapshot)}::text::json)
+        ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot`
+    },
+    async lastCheckpoint(runID) {
+      const rows: { snapshot: string }[] =
+        await sql`SELECT snapshot::text AS snapshot FROM run_checkpoint WHERE run_id = ${runID}`
+      return rows[0] && (JSON.parse(rows[0].snapshot) as Loop.Checkpoint)
+    },
+    async savedRules() {
+      const rows: { rule: string }[] = await sql`SELECT rule::text AS rule FROM permission_rule ORDER BY position`
+      return rows.map((row) => Permission.SavedRule.parse(JSON.parse(row.rule)))
+    },
+    async saveRule(rule) {
+      await sql`INSERT INTO permission_rule (id, rule) VALUES (${rule.id}, ${json(rule)}::text::json)
+        ON CONFLICT (id) DO UPDATE SET rule = EXCLUDED.rule`
+    },
+    async deleteRule(id) {
+      const rows: unknown[] = await sql`DELETE FROM permission_rule WHERE id = ${id} RETURNING id`
+      return rows.length > 0
+    },
+    close: () => sql.close(),
+  }
+}
+
+async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
+  await sql`INSERT INTO run (id, owner, session_id, status, info)
+    VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json)`
+}
+
+/** Takes the next `seq` and stores the event in one statement; the run's row lock makes other writers wait. */
+async function insertEvent(sql: SQL, runID: string, input: Event.Input): Promise<Event.Info> {
+  const time = new Date().toISOString()
+  const rows: { seq: number }[] = await sql`WITH next AS (
+      UPDATE run SET last_seq = last_seq + 1 WHERE id = ${runID} RETURNING last_seq
+    )
+    INSERT INTO run_event (run_id, seq, type, time, data)
+    SELECT ${runID}::text, next.last_seq, ${input.type}::text, ${time}::text, ${json(input)}::text::json FROM next
+    RETURNING run_event.seq::int AS seq`
+  if (!rows[0]) throw new Error(`Unknown run ${runID}`)
+  return { ...input, runID, seq: rows[0].seq, time } as Event.Info
+}
+
+/** Sent as text and cast in SQL, so the driver never guesses a type: it would send a list as a PostgreSQL array. */
+function json(value: unknown) {
+  return JSON.stringify(value)
+}
+
+/** TEXT cannot hold a NUL, and a title comes from whatever the task says. */
+function printable(text: string) {
+  return text.replaceAll("\0", "")
+}
+
+function readInfo(row: InfoRow) {
+  return Run.Info.parse(JSON.parse(row.info))
+}
+
+function readEvent(runID: string, row: EventRow) {
+  return Event.Info.parse({ ...JSON.parse(row.data), runID, seq: row.seq, time: row.time })
+}
+
+function readSession(row: SessionRow) {
+  return Session.Info.parse({
+    id: row.id,
+    agentID: row.agent_id,
+    agent: row.agent,
+    title: row.title,
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+    lastRunID: row.last_run_id,
+  })
+}
+
+interface InfoRow {
+  info: string
+}
+
+interface EventRow {
+  seq: number
+  time: string
+  data: string
+}
+
+interface SessionRow {
+  id: string
+  agent_id: string
+  agent: string
+  title: string
+  created_at: Date | string
+  updated_at: Date | string
+  last_run_id: string | null
+}

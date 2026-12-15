@@ -57,12 +57,12 @@ describe("Engine", () => {
       "run.finished",
     ])
     expect(ctx.events.map((event) => event.seq)).toEqual([1, 2, 3, 4, 5, 6])
-    expect(ctx.engine.store.get(result.runID)).toMatchObject({ status: "completed", usage: { total: 30 } })
+    expect(await ctx.engine.store.get(result.runID)).toMatchObject({ status: "completed", usage: { total: 30 } })
   })
 
   test("start returns at once; subscribe replays, then follows live", async () => {
     const ctx = setup([write, { text: "Written." }])
-    const info = ctx.engine.start({ task: "write" })
+    const info = await ctx.engine.start({ task: "write" })
     expect(info.status).toBe("running")
 
     const seen: Event.Streamed[] = []
@@ -79,7 +79,7 @@ describe("Engine", () => {
 
     // A late subscriber gets the whole stored run, from any point.
     const late: string[] = []
-    ctx.engine.subscribe(info.id, 4, (event) => late.push(event.type))
+    await ctx.engine.subscribe(info.id, 4, (event) => late.push(event.type))
     expect(late.at(-1)).toBe("run.finished")
     expect(late).not.toContain("run.started")
   })
@@ -103,10 +103,10 @@ describe("Engine", () => {
 
   test("cancel while waiting for approval ends the run as aborted", async () => {
     const ctx = setup([write])
-    const info = ctx.engine.start({ task: "write" })
+    const info = await ctx.engine.start({ task: "write" })
     ctx.engine.subscribe(info.id, 0, (event) => event.type === "permission.asked" && ctx.engine.cancel(info.id))
     await new Promise<void>((resolve) => ctx.engine.subscribeAll((event) => event.type === "run.finished" && resolve()))
-    expect(ctx.engine.store.get(info.id)?.status).toBe("aborted")
+    expect((await ctx.engine.store.get(info.id))?.status).toBe("aborted")
     expect(ctx.engine.permission.list()).toEqual([])
   })
 
@@ -124,9 +124,9 @@ describe("Engine", () => {
     expect(failing.events.some((event) => event.type === "run.failed")).toBe(true)
   })
 
-  test("recover closes runs whose process died", () => {
+  test("recover closes runs whose process died", async () => {
     const store = Store.memory()
-    store.create({
+    await store.create({
       id: "run_dead",
       task: "t",
       agentID: "assistant",
@@ -135,9 +135,9 @@ describe("Engine", () => {
       owner: "proc_dead",
     })
     const ctx = setup([], { store })
-    expect(ctx.engine.recover()).toEqual({ resumed: [], interrupted: ["run_dead"] })
-    expect(store.get("run_dead")?.status).toBe("interrupted")
-    expect(store.events("run_dead").at(-1)).toMatchObject({ type: "run.finished", status: "interrupted" })
+    expect(await ctx.engine.recover()).toEqual({ resumed: [], interrupted: ["run_dead"] })
+    expect((await store.get("run_dead"))?.status).toBe("interrupted")
+    expect((await store.events("run_dead")).at(-1)).toMatchObject({ type: "run.finished", status: "interrupted" })
   })
 
   test("the agent's budget reaches the loop", async () => {
@@ -165,8 +165,8 @@ describe("Engine", () => {
       const ctx = setup([finish, finish])
       const parent = await ctx.engine.run({ task: "a" })
       const child = await ctx.engine.run({ task: "b", parentRunID: parent.runID })
-      expect(ctx.engine.store.get(parent.runID)).toMatchObject({ agent: "assistant", parentRunID: null })
-      expect(ctx.engine.store.get(child.runID)).toMatchObject({ agent: "assistant", parentRunID: parent.runID })
+      expect(await ctx.engine.store.get(parent.runID)).toMatchObject({ agent: "assistant", parentRunID: null })
+      expect(await ctx.engine.store.get(child.runID)).toMatchObject({ agent: "assistant", parentRunID: parent.runID })
     })
 
     test("run.started names the agent that ran", async () => {
@@ -175,10 +175,10 @@ describe("Engine", () => {
       expect(ctx.events[0]).toMatchObject({ type: "run.started", agent: "reader" })
     })
 
-    test("an unknown agent is a clear error and starts nothing", () => {
+    test("an unknown agent is a clear error and starts nothing", async () => {
       const ctx = setup([])
-      expect(() => ctx.engine.start({ task: "x", agentID: "nobody" })).toThrow("Unknown agent 'nobody'")
-      expect(ctx.engine.store.list()).toEqual([])
+      await expect(ctx.engine.start({ task: "x", agentID: "nobody" })).rejects.toThrow("Unknown agent 'nobody'")
+      expect(await ctx.engine.store.list()).toEqual([])
     })
 
     test("an agent sees only its tools; the others are unknown to the model", async () => {
@@ -234,7 +234,7 @@ describe("Engine", () => {
         ctx.engine.permission.reply(event.request.id, "always", undefined, true)
       })
       await ctx.engine.run({ task: "write", agentID: "assistant" })
-      expect(ctx.engine.store.savedRules()).toMatchObject([
+      expect(await ctx.engine.store.savedRules()).toMatchObject([
         { agentID: "assistant", tool: "write_file", pattern: "r.md" },
       ])
       await ctx.engine.run({ task: "write", agentID: "assistant" })

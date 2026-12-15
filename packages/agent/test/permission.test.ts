@@ -102,14 +102,42 @@ describe("Permission gate", () => {
     expect(published.map((event) => event.type)).toEqual(["permission.asked", "permission.replied"])
   })
 
-  test("always allows the tool for the rest of that run only", async () => {
+  test("always allows the approved resources for the rest of that run only", async () => {
     const ctx = gate()
     const first = ctx.gate.ask(input)
+    await Bun.sleep(0)
     ctx.gate.reply(ctx.gate.list()[0]!.id, "always")
     await first
     expect(await ctx.gate.ask(input)).toEqual({ allowed: true })
     void ctx.gate.ask({ ...input, runID: "run_2" })
+    await Bun.sleep(0)
     expect(ctx.gate.list("run_2")).toHaveLength(1)
+  })
+
+  test("always does not cover a resource that was not approved", async () => {
+    const ctx = gate()
+    const first = ctx.gate.ask({ ...input, resources: ["a.md", "b.md"] })
+    await Bun.sleep(0)
+    ctx.gate.reply(ctx.gate.list()[0]!.id, "always")
+    await first
+    expect(await ctx.gate.ask({ ...input, callID: "c2", resources: ["b.md"] })).toEqual({ allowed: true })
+    const other = ctx.gate.ask({ ...input, callID: "c3", resources: ["secret.md"] })
+    await Bun.sleep(0)
+    expect(ctx.gate.list()).toHaveLength(1)
+    const mixed = ctx.gate.ask({ ...input, callID: "c4", resources: ["a.md", "secret.md"] })
+    await Bun.sleep(0)
+    expect(ctx.gate.list()).toHaveLength(2)
+    ctx.gate.release("run_1")
+    await Promise.all([other, mixed])
+  })
+
+  test("always for a call with no resources covers the tool", async () => {
+    const ctx = gate()
+    const first = ctx.gate.ask({ ...input, resources: [] })
+    await Bun.sleep(0)
+    ctx.gate.reply(ctx.gate.list()[0]!.id, "always")
+    await first
+    expect(await ctx.gate.ask({ ...input, callID: "c2", resources: [] })).toEqual({ allowed: true })
   })
 
   test("no reply in time counts as rejected, and says so", async () => {
@@ -121,6 +149,7 @@ describe("Permission gate", () => {
   test("releasing a run rejects what it was waiting for", async () => {
     const ctx = gate()
     const decision = ctx.gate.ask(input)
+    await Bun.sleep(0)
     ctx.gate.release("run_1")
     expect(await decision).toEqual({ allowed: false, reason: "rejected" })
     expect(ctx.gate.list()).toEqual([])
@@ -129,6 +158,7 @@ describe("Permission gate", () => {
   test("a rejection carries the user's message into the event and the decision", async () => {
     const ctx = gate()
     const decision = ctx.gate.ask(input)
+    await Bun.sleep(0)
     ctx.gate.reply(ctx.gate.list()[0]!.id, "reject", "use report.md instead")
     expect(await decision).toEqual({ allowed: false, reason: "rejected", message: "use report.md instead" })
     expect(ctx.published.at(-1)).toMatchObject({
@@ -141,6 +171,7 @@ describe("Permission gate", () => {
   test("a message with once or always is ignored", async () => {
     const ctx = gate()
     const decision = ctx.gate.ask(input)
+    await Bun.sleep(0)
     ctx.gate.reply(ctx.gate.list()[0]!.id, "once", "ignored")
     expect(await decision).toEqual({ allowed: true })
     expect(ctx.published.at(-1)).not.toHaveProperty("message")
@@ -149,6 +180,7 @@ describe("Permission gate", () => {
   test("a rejection without a message has none", async () => {
     const ctx = gate()
     const decision = ctx.gate.ask(input)
+    await Bun.sleep(0)
     ctx.gate.reply(ctx.gate.list()[0]!.id, "reject")
     expect(await decision).toEqual({ allowed: false, reason: "rejected" })
     expect(ctx.published.at(-1)).not.toHaveProperty("message")
@@ -162,7 +194,7 @@ describe("Permission gate", () => {
         ruleset: { write_file: "ask" },
         timeoutMs: 60_000,
         publish: (_, event) => published.push(event),
-        saved: { list: () => rules, add: (rule) => void rules.push(rule) },
+        saved: { list: async () => rules, add: async (rule) => void rules.push(rule) },
       })
       return { rules, published, base, gate: base.scoped({ write_file: "ask" }, "a") }
     }
@@ -172,6 +204,7 @@ describe("Permission gate", () => {
       reply: "always" | "once" = "always",
     ) => {
       const decision = ctx.gate.ask({ ...input, resources: ["a.md", "b.md"] })
+      await Bun.sleep(0)
       ctx.base.reply(ctx.base.list()[0]!.id, reply, undefined, remember)
       return decision
     }
@@ -190,6 +223,7 @@ describe("Permission gate", () => {
       const ctx = withSaved()
       const bare = { ...input, resources: [] }
       const first = ctx.gate.ask(bare)
+      await Bun.sleep(0)
       ctx.base.reply(ctx.base.list()[0]!.id, "always", undefined, true)
       await first
       expect(ctx.rules.map((rule) => rule.pattern)).toEqual(["*"])
@@ -205,6 +239,7 @@ describe("Permission gate", () => {
       expect(plain.rules).toEqual([])
       await answer(ctx, true, "once")
       const rejected = ctx.gate.ask(input)
+      await Bun.sleep(0)
       ctx.base.reply(ctx.base.list()[0]!.id, "reject", undefined, true)
       await rejected
       expect(ctx.rules).toEqual([])
@@ -215,10 +250,12 @@ describe("Permission gate", () => {
       const ctx = withSaved()
       const locked = ctx.base.scoped({ write_file: "ask" }, "a", ["write_file"])
       const first = locked.ask(input)
+      await Bun.sleep(0)
       ctx.base.reply(ctx.base.list()[0]!.id, "always", undefined, true)
       expect(await first).toEqual({ allowed: true })
       expect(ctx.rules).toEqual([])
       void locked.ask(input)
+      await Bun.sleep(0)
       expect(ctx.base.list("run_1")).toHaveLength(1)
     })
 
@@ -228,6 +265,7 @@ describe("Permission gate", () => {
       expect(await ctx.gate.ask({ ...input, runID: "run_2", resources: ["a.md"] })).toEqual({ allowed: true })
       const other = ctx.base.scoped({ write_file: "ask" }, "b")
       void other.ask({ ...input, runID: "run_3", resources: ["a.md"] })
+      await Bun.sleep(0)
       expect(ctx.base.list("run_3")).toHaveLength(1)
     })
 

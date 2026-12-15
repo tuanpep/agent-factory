@@ -1,14 +1,15 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "agent-playground",
-  "description": "Agent playground: a generic agent engine with a server and a web client",
+  "description": "Agent playground: a generic agent engine with a server, a chat site and a builder site",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "turbo run dev",
     "dev:server": "bun run --cwd apps/server dev",
-    "dev:web": "bun run --cwd apps/web dev",
+    "dev:chat": "bun run --cwd apps/chat dev",
+    "dev:studio": "bun run --cwd apps/studio dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",

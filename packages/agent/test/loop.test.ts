@@ -93,7 +93,7 @@ describe("Loop", () => {
       { repeats: 4, action: "stopped" },
     ])
     expect(ctx.scripted.requests[2]!.messages.at(-1)).toMatchObject({ role: "user" })
-    expect(ctx.engine.store.get(result.runID)?.status).toBe("looped")
+    expect((await ctx.engine.store.get(result.runID))?.status).toBe("looped")
   })
 
   test("changing the calls resets the count", async () => {
@@ -206,7 +206,7 @@ describe("Loop", () => {
         tool("after", async () => "ran"),
       ],
     )
-    const info = ctx.engine.start({ task: "t" })
+    const info = await ctx.engine.start({ task: "t" })
     ctx.engine.subscribe(
       info.id,
       0,
@@ -214,10 +214,10 @@ describe("Loop", () => {
         event.type === "tool.called" && event.tool === "hang" && queueMicrotask(() => ctx.engine.cancel(info.id)),
     )
     await new Promise<void>((resolve) => ctx.engine.subscribeAll((event) => event.type === "run.finished" && resolve()))
-    const messages = ctx.engine.store.messages(info.id)!
+    const messages = (await ctx.engine.store.messages(info.id))!
     expect(messages.filter((message) => message.role === "tool")).toHaveLength(2)
     expect(messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Cancelled") })
-    expect(ctx.engine.store.get(info.id)?.status).toBe("aborted")
+    expect((await ctx.engine.store.get(info.id))?.status).toBe("aborted")
   })
 
   test("publishes model.retried with the current step", async () => {

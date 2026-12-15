@@ -18,6 +18,10 @@ test("reads plain formats as they are", async () => {
 })
 
 test("refuses files it cannot read, and files without text", async () => {
-  await expect(Extract.text(new Uint8Array([0, 1, 2, 3, 4]), "blob.bin")).rejects.toThrow("Cannot read text from 'blob.bin'")
-  await expect(Extract.text(new TextEncoder().encode("  \n "), "empty.txt")).rejects.toThrow("No text found in 'empty.txt'")
+  await expect(Extract.text(new Uint8Array([0, 1, 2, 3, 4]), "blob.bin")).rejects.toThrow(
+    "Cannot read text from 'blob.bin'",
+  )
+  await expect(Extract.text(new TextEncoder().encode("  \n "), "empty.txt")).rejects.toThrow(
+    "No text found in 'empty.txt'",
+  )
 })

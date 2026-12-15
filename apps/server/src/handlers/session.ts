@@ -8,21 +8,21 @@ import { Http } from "../http"
 export function sessionHandlers(app: Builder.Info) {
   const engine = app.engine
   return new Hono()
-    .get(Api.routes.session.list.path, () => Http.json(engine.listSessions()))
+    .get(Api.routes.session.list.path, async () => Http.json(await engine.listSessions()))
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)
       if ("response" in input) return input.response
       try {
-        return Http.json(engine.createSession(input.data), 201)
+        return Http.json(await engine.createSession(input.data), 201)
       } catch (cause) {
         if (cause instanceof Engine.UnknownError) return Http.error("bad_request", cause.message)
         throw cause
       }
     })
-    .get(Api.routes.session.get.path, (c) => {
-      const session = engine.getSession(c.req.param("sessionID"))
+    .get(Api.routes.session.get.path, async (c) => {
+      const session = await engine.getSession(c.req.param("sessionID"))
       return session
-        ? Http.json({ session, runs: engine.sessionRuns(session.id) })
+        ? Http.json({ session, runs: await engine.sessionRuns(session.id) })
         : Http.error("not_found", "No session with that ID")
     })
 }

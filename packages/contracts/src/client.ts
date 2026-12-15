@@ -13,7 +13,7 @@ import type { Session } from "./session"
 import { Sse } from "./sse"
 
 export interface Options {
-  /** Server origin. Empty means the current site, which is how the web app reaches it through Next. */
+  /** Server origin. Empty means the current site, which is how the sites reach it through Next. */
   baseUrl?: string
   fetch?: typeof fetch
 }
@@ -88,6 +88,7 @@ export function create(options: Options = {}) {
           Api.routes.agent.update.response,
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
+      specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
     },
 
     catalog: {

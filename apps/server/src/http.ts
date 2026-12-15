@@ -3,7 +3,13 @@ export * as Http from "./http"
 import type { ErrorBody } from "@xone/contracts/error"
 import type { z } from "zod"
 
-const STATUS: Record<ErrorBody.Code, number> = { bad_request: 400, not_found: 404, upstream: 502, internal: 500 }
+const STATUS: Record<ErrorBody.Code, number> = {
+  bad_request: 400,
+  forbidden: 403,
+  not_found: 404,
+  upstream: 502,
+  internal: 500,
+}
 
 export function json(body: unknown, status = 200) {
   return Response.json(body, { status })

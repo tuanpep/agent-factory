@@ -70,7 +70,10 @@ export type SkillSpec = z.infer<typeof SkillSpec>
 export const PromptSpec = z.object({ body: z.string().min(1) })
 export type PromptSpec = z.infer<typeof PromptSpec>
 
-/** Values of `env`, `args` and `headers` hold secrets as `${env:NAME}`, filled from the server's environment. */
+/**
+ * Starts a local command, so only `xone.json` (`mcp`) can define one. Stored items may still hold one from before the
+ * API refused them; those are never started.
+ */
 export const Stdio = z.object({
   type: z.literal("stdio"),
   command: z.string().min(1),
@@ -79,24 +82,39 @@ export const Stdio = z.object({
 })
 export type Stdio = z.infer<typeof Stdio>
 
+/** `${env:NAME}` in a header value is filled from the server's environment when `xone.json` allows NAME. */
+export const ENV_REFERENCE = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
+
 export const Http = z.object({
   type: z.literal("http"),
-  url: z.url(),
+  url: z.url().refine((url) => !url.includes("${env:"), "The URL cannot use ${env:NAME}; put secrets in headers"),
   headers: z.record(z.string(), z.string()).default({}),
 })
 export type Http = z.infer<typeof Http>
 
-export const McpSpec = z.object({
-  /**
-   * Tools are named `<prefix>_<tool>` and policies key on those names, so the prefix cannot change after creation.
-   * No `_`, so the name splits back into prefix and tool.
-   */
-  prefix: z
-    .string()
-    .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
-    .max(24),
-  transport: z.discriminatedUnion("type", [Stdio, Http]),
+/** What the API takes: a stdio server is refused with a message instead of "invalid input". */
+const StdioRefused = z.looseObject({ type: z.literal("stdio") }).transform((_, ctx) => {
+  ctx.addIssue({
+    code: "custom",
+    message: "Stdio MCP servers cannot be added through the API; define them in xone.json (mcp)",
+  })
+  return z.NEVER
 })
+
+const prefix = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(24)
+
+/**
+ * Tools are named `<prefix>_<tool>` and policies key on those names, so the prefix cannot change after creation. No
+ * `_`, so the name splits back into prefix and tool.
+ */
+export const McpInputSpec = z.object({ prefix, transport: z.discriminatedUnion("type", [Http, StdioRefused]) })
+export type McpInputSpec = z.infer<typeof McpInputSpec>
+
+/** A stored server: may be a stdio one saved before the API refused them. */
+export const McpSpec = z.object({ prefix, transport: z.discriminatedUnion("type", [Stdio, Http]) })
 export type McpSpec = z.infer<typeof McpSpec>
 
 const fields = { name: Name, category: Category, description: z.string().default("") }
@@ -105,7 +123,7 @@ const stamps = { createdAt: z.string(), updatedAt: z.string() }
 const inputs = {
   policy: z.object({ kind: z.literal("policy"), ...fields, spec: PolicySpec }),
   skill: z.object({ kind: z.literal("skill"), ...fields, spec: SkillInputSpec }),
-  mcp: z.object({ kind: z.literal("mcp"), ...fields, spec: McpSpec }),
+  mcp: z.object({ kind: z.literal("mcp"), ...fields, spec: McpInputSpec }),
   prompt: z.object({ kind: z.literal("prompt"), ...fields, spec: PromptSpec }),
 }
 
@@ -116,7 +134,7 @@ export type Input = z.infer<typeof Input>
 export const Item = z.discriminatedUnion("kind", [
   inputs.policy.extend({ id: Id.Policy, ...stamps }),
   inputs.skill.extend({ id: Id.Skill, ...stamps, spec: SkillSpec }),
-  inputs.mcp.extend({ id: Id.McpServer, ...stamps }),
+  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec }),
   inputs.prompt.extend({ id: Id.Prompt, ...stamps }),
 ])
 export type Item = z.infer<typeof Item>

@@ -9,7 +9,7 @@ parsing and framing.
 - Depends on `zod` only. Imports no other `@xone/*` package.
 - After changing `src/config.ts`, run `bun run generate` here. It rewrites `config.schema.json`, which editors use for
   `xone.json`. Commit the result.
-- Adding an event type to `src/event.ts` requires handling it in `apps/web/modules/agent/lib/run-state.ts`. Name
+- Adding an event type to `src/event.ts` requires handling it in `apps/chat/modules/agent/lib/run-state.ts`. Name
   it `<domain>.<fact>`.
 - A new route goes in `src/api.ts` first. The server handler and the client method read it from there.
 - Schemas are the source of types: `export type Info = z.infer<typeof Info>`.

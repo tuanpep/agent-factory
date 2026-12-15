@@ -20,11 +20,12 @@ export interface Options {
   ruleset: PermissionContract.Ruleset
   /** After this long without a reply, an `ask` counts as rejected. */
   timeoutMs: number
-  publish: (runID: string, input: Event.Input) => void
+  /** Awaited, so the record of a decision is stored before the decision takes effect. */
+  publish: (runID: string, input: Event.Input) => unknown
   /** Approvals that outlive a run. Without it, `remember` is ignored. */
   saved?: {
-    list(): PermissionContract.SavedRule[]
-    add(rule: PermissionContract.SavedRule): void
+    list(): Promise<PermissionContract.SavedRule[]>
+    add(rule: PermissionContract.SavedRule): Promise<void>
   }
 }
 
@@ -40,24 +41,33 @@ export function create(options: Options): Gate {
       settle: (reply: PermissionContract.Reply, timedOut: boolean, message?: string, remember?: boolean) => void
     }
   >()
-  // `always` replies, per run: run ID -> tool names allowed for the rest of that run.
-  const always = new Map<string, Set<string>>()
+  // `always` replies, per run: run ID -> tool name -> the resources approved for the rest of that run. A tool whose
+  // approved call touched nothing has an empty set.
+  const always = new Map<string, Map<string, Set<string>>>()
+  /** A call is covered when every resource it touches was approved; one with no resources, when the tool was. */
+  const granted = (input: AskInput) => {
+    const approved = always.get(input.runID)?.get(input.tool)
+    return approved !== undefined && input.resources.every((resource) => approved.has(resource))
+  }
 
   async function ask(
     input: AskInput,
     ruleset: PermissionContract.Ruleset,
     agentID: string | null,
     noRemember: string[] = [],
+    signal?: AbortSignal,
   ): Promise<Decision> {
     const action = PermissionPolicy.evaluateSaved(
       ruleset,
-      options.saved?.list() ?? [],
+      (await options.saved?.list()) ?? [],
       agentID,
       input.tool,
       input.resources,
     )
     if (action === "deny") return { allowed: false, reason: "denied" }
-    if (action === "allow" || always.get(input.runID)?.has(input.tool)) return { allowed: true }
+    if (action === "allow" || granted(input)) return { allowed: true }
+    // Cancelled while the rules were read: `release` has run already and would not find this request.
+    if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
     const request = { id: Identifier.ascending("per"), ...input }
     // Register before publishing: a listener may reply synchronously, inside publish.
@@ -81,54 +91,63 @@ export function create(options: Options): Gate {
       }
       pending.set(request.id, { request, settle })
     })
-    options.publish(input.runID, { type: "permission.asked", request })
+    try {
+      await options.publish(input.runID, { type: "permission.asked", request })
+    } catch (cause) {
+      // Nobody was asked, so nobody will answer: drop the request and its timer.
+      pending.get(request.id)?.settle("reject", false)
+      throw cause
+    }
     const answered = await answer
     // A locked tool asks every time: its `always` neither saves a rule nor covers the rest of the run.
     const locked = noRemember.includes(input.tool)
     const { remember, ...result } = locked ? { ...answered, remember: false } : answered
-    options.publish(input.runID, {
+    await options.publish(input.runID, {
       type: "permission.replied",
       requestID: request.id,
       callID: input.callID,
       ...result,
       ...(remember ? { remembered: true } : {}),
     })
-    if (remember) save(input, agentID)
-    if (result.reply === "always" && !locked)
-      always.set(input.runID, (always.get(input.runID) ?? new Set()).add(input.tool))
+    if (remember) await save(input, agentID)
+    if (result.reply === "always" && !locked) {
+      const tools = always.get(input.runID) ?? new Map<string, Set<string>>()
+      const approved = tools.get(input.tool) ?? new Set<string>()
+      input.resources.forEach((resource) => approved.add(resource))
+      always.set(input.runID, tools.set(input.tool, approved))
+    }
     return result.reply === "reject"
       ? { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
       : { allowed: true }
   }
 
   /** One rule per resource the call touched, or one for the whole tool when it touched none. */
-  function save(input: AskInput, agentID: string | null) {
-    const existing = options.saved?.list() ?? []
+  async function save(input: AskInput, agentID: string | null) {
+    const existing = (await options.saved?.list()) ?? []
     const patterns = input.resources.length ? [...new Set(input.resources)] : ["*"]
-    patterns
-      .filter(
-        (pattern) =>
-          !existing.some((rule) => rule.agentID === agentID && rule.tool === input.tool && rule.pattern === pattern),
-      )
-      .forEach((pattern) =>
-        options.saved?.add({
-          id: Identifier.ascending("rul"),
-          agentID,
-          tool: input.tool,
-          pattern,
-          action: "allow",
-          createdAt: new Date().toISOString(),
-        }),
-      )
+    const missing = patterns.filter(
+      (pattern) =>
+        !existing.some((rule) => rule.agentID === agentID && rule.tool === input.tool && rule.pattern === pattern),
+    )
+    for (const pattern of missing) {
+      await options.saved?.add({
+        id: Identifier.ascending("rul"),
+        agentID,
+        tool: input.tool,
+        pattern,
+        action: "allow",
+        createdAt: new Date().toISOString(),
+      })
+    }
   }
 
   const gate: Gate = {
-    ask: (input) => ask(input, options.ruleset, null),
+    ask: (input, signal) => ask(input, options.ruleset, null, [], signal),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
     scoped: (ruleset, agentID, noRemember) => ({
       ...gate,
-      ask: (input) => ask(input, ruleset, agentID ?? null, noRemember),
+      ask: (input, signal) => ask(input, ruleset, agentID ?? null, noRemember, signal),
     }),
 
     /** Returns false when no request with that ID is waiting. */
@@ -154,10 +173,12 @@ export function create(options: Options): Gate {
 }
 
 export interface Gate {
-  ask(input: AskInput): Promise<Decision>
+  /** `signal` is the run's: once aborted, nobody is asked any more. */
+  ask(input: AskInput, signal?: AbortSignal): Promise<Decision>
   /**
    * A gate that shares this one's pending requests and `always` grants but decides by `ruleset`. An `always` reply
-   * for a tool in `noRemember` counts as `once`.
+   * covers the rest of the run only for the resources the request named: a later call is covered when every resource
+   * it touches was approved. An `always` reply for a tool in `noRemember` counts as `once`.
    */
   scoped(ruleset: PermissionContract.Ruleset, agentID?: string, noRemember?: string[]): Gate
   /**

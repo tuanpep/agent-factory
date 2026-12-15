@@ -1,26 +1,50 @@
 import { describe, expect, test } from "bun:test"
+import { SQL } from "bun"
 
 import { Store } from "../src/store"
-import { SqliteStore } from "../src/store/sqlite"
+import { Migrations } from "../src/store/migrations"
+import { PostgresStore } from "../src/store/postgres"
+import { tmpDatabase, url } from "./lib/postgres"
 
-const adapters = { memory: () => Store.memory(), sqlite: () => SqliteStore.open(":memory:") }
+if (!url) console.log("Skipping the PostgreSQL run store tests: XONE_TEST_DATABASE_URL is not set")
+
+/** An empty store of each kind, closed and gone after the test. */
+const adapters = {
+  memory: async () => {
+    const store = Store.memory()
+    return { store, [Symbol.asyncDispose]: () => store.close() }
+  },
+  postgres: async () => {
+    const database = await tmpDatabase()
+    const store = await PostgresStore.open(database.url)
+    return {
+      store,
+      [Symbol.asyncDispose]: async () => {
+        await store.close()
+        await database[Symbol.asyncDispose]()
+      },
+    }
+  },
+}
 
 // One suite, run against every adapter: the port's contract, not an implementation.
 for (const [name, make] of Object.entries(adapters)) {
-  describe(`Store (${name})`, () => {
-    test("numbers events per run and replays after a seq", () => {
-      const store = make()
-      store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
-      store.append("run_a", { type: "run.started", task: "t", agent: "a", model: "m" })
-      store.append("run_a", { type: "run.failed", message: "x" })
-      expect(store.events("run_a").map((event) => event.seq)).toEqual([1, 2])
-      expect(store.events("run_a", 1).map((event) => event.type)).toEqual(["run.failed"])
+  describe.skipIf(name === "postgres" && !url)(`Store (${name})`, () => {
+    test("numbers events per run and replays after a seq", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      await store.append("run_a", { type: "run.started", task: "t", agent: "a", model: "m" })
+      await store.append("run_a", { type: "run.failed", message: "x" })
+      expect((await store.events("run_a")).map((event) => event.seq)).toEqual([1, 2])
+      expect((await store.events("run_a", 1)).map((event) => event.type)).toEqual(["run.failed"])
     })
 
-    test("finish records the outcome and the messages", () => {
-      const store = make()
-      store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
-      store.finish("run_a", {
+    test("finish records the outcome and the messages", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      await store.finish("run_a", "proc_1", {
         status: "completed",
         answer: "done",
         steps: 2,
@@ -29,14 +53,15 @@ for (const [name, make] of Object.entries(adapters)) {
         usage: { input: 1, output: 2, total: 3 },
         messages: [{ role: "user", content: "t" }],
       })
-      expect(store.get("run_a")).toMatchObject({ status: "completed", answer: "done", steps: 2 })
-      expect(store.messages("run_a")).toEqual([{ role: "user", content: "t" }])
+      expect(await store.get("run_a")).toMatchObject({ status: "completed", answer: "done", steps: 2 })
+      expect(await store.messages("run_a")).toEqual([{ role: "user", content: "t" }])
     })
 
-    test("records the agent and the parent run", () => {
-      const store = make()
-      store.create({ id: "run_a", task: "t", agentID: "planner", agent: "planner", model: "m", owner: "proc_1" })
-      store.create({
+    test("records the agent and the parent run", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "planner", agent: "planner", model: "m", owner: "proc_1" })
+      await store.create({
         id: "run_b",
         task: "t",
         agentID: "worker",
@@ -45,66 +70,70 @@ for (const [name, make] of Object.entries(adapters)) {
         owner: "proc_1",
         parentRunID: "run_a",
       })
-      expect(store.get("run_a")).toMatchObject({ agent: "planner", parentRunID: null })
-      expect(store.get("run_b")).toMatchObject({ agent: "worker", parentRunID: "run_a" })
-      expect(store.list().map((run) => run.agent)).toEqual(["worker", "planner"])
+      expect(await store.get("run_a")).toMatchObject({ agent: "planner", parentRunID: null })
+      expect(await store.get("run_b")).toMatchObject({ agent: "worker", parentRunID: "run_a" })
+      expect((await store.list()).map((run) => run.agent)).toEqual(["worker", "planner"])
     })
 
     test("sessions: create, list newest first, touch, and their runs oldest first", async () => {
-      const store = make()
-      const a = store.createSession({ id: "session_a", agentID: "x", agent: "x", title: "A" })
+      await using made = await make()
+      const store = made.store
+      const a = await store.createSession({ id: "session_a", agentID: "x", agent: "x", title: "A" })
       expect(a).toMatchObject({ id: "session_a", agent: "x", title: "A", lastRunID: null })
       await Bun.sleep(5)
-      store.createSession({ id: "session_b", agentID: "x", agent: "x", title: "B" })
-      expect(store.listSessions().map((session) => session.id)).toEqual(["session_b", "session_a"])
+      await store.createSession({ id: "session_b", agentID: "x", agent: "x", title: "B" })
+      expect((await store.listSessions()).map((session) => session.id)).toEqual(["session_b", "session_a"])
 
-      store.create({
-        id: "run_1",
-        task: "t",
-        agentID: "x",
-        agent: "x",
-        model: "m",
-        owner: "proc_1",
-        sessionID: "session_a",
-      })
-      store.create({ id: "run_2", task: "t", agentID: "x", agent: "x", model: "m", owner: "proc_1" })
-      store.create({
-        id: "run_3",
-        task: "t",
-        agentID: "x",
-        agent: "x",
-        model: "m",
-        owner: "proc_1",
-        sessionID: "session_a",
-      })
-      expect(store.get("run_2")?.sessionID).toBeNull()
-      expect(store.runs("session_a").map((run) => run.id)).toEqual(["run_1", "run_3"])
-
+      const run = (id: string) => ({ id, task: "t", agentID: "x", agent: "x", model: "m", owner: "proc_1" })
+      const inA = (id: string) => ({ ...run(id), sessionID: "session_a" })
       await Bun.sleep(5)
-      store.touchSession("session_a", "run_3", "Renamed")
-      expect(store.getSession("session_a")).toMatchObject({ lastRunID: "run_3", title: "Renamed" })
-      store.touchSession("session_a", "run_3")
-      expect(store.getSession("session_a")?.title).toBe("Renamed")
-      expect(store.listSessions().map((session) => session.id)).toEqual(["session_a", "session_b"])
-      expect(store.getSession("session_none")).toBeUndefined()
+      expect(await store.continueSession(inA("run_1"), null, "Renamed")).toMatchObject({ sessionID: "session_a" })
+      await store.create(run("run_2"))
+      expect((await store.get("run_2"))?.sessionID).toBeNull()
+      expect(await store.getSession("session_a")).toMatchObject({ lastRunID: "run_1", title: "Renamed" })
+      expect((await store.listSessions()).map((session) => session.id)).toEqual(["session_a", "session_b"])
+
+      // Two requests saw run_1 as the last run: only one continues from it, and the other leaves nothing behind.
+      const both = await Promise.all([
+        store.continueSession(inA("run_3"), "run_1"),
+        store.continueSession(inA("run_4"), "run_1"),
+      ])
+      const won = both.filter((info) => info !== undefined)
+      expect(won).toHaveLength(1)
+      expect((await store.runs("session_a")).map((info) => info.id)).toEqual(["run_1", won[0]!.id])
+      expect(await store.getSession("session_a")).toMatchObject({ lastRunID: won[0]!.id, title: "Renamed" })
+      expect(await store.getSession("session_none")).toBeUndefined()
     })
 
-    test("keeps the latest checkpoint and hands a run to a new owner", () => {
-      const store = make()
-      store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
-      expect(store.lastCheckpoint("run_a")).toBeUndefined()
+    test("keeps the latest checkpoint and hands a run to a new owner", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      expect(await store.lastCheckpoint("run_a")).toBeUndefined()
       const snapshot = { messages: [{ role: "user" as const, content: "t" }], steps: 1, toolCalls: 0, toolErrors: 0 }
-      store.checkpoint("run_a", { ...snapshot, usage: { input: 1, output: 1, total: 2 } })
-      store.checkpoint("run_a", { ...snapshot, steps: 2, usage: { input: 2, output: 2, total: 4 } })
-      expect(store.lastCheckpoint("run_a")).toMatchObject({ steps: 2, usage: { total: 4 } })
-      store.heartbeat("proc_7", 1000)
-      store.adopt("run_a", "proc_7")
-      expect(store.orphans(500)).toEqual([])
-      expect(store.orphans(1500)).toEqual(["run_a"])
+      await store.checkpoint("run_a", { ...snapshot, usage: { input: 1, output: 1, total: 2 } })
+      await store.checkpoint("run_a", { ...snapshot, steps: 2, usage: { input: 2, output: 2, total: 4 } })
+      expect(await store.lastCheckpoint("run_a")).toMatchObject({ steps: 2, usage: { total: 4 } })
+      await store.heartbeat("proc_7", 1000)
+      expect(await store.adopt("run_a", "proc_1", "proc_7")).toBe(true)
+      expect(await store.orphans(500)).toEqual([])
+      expect(await store.orphans(1500)).toEqual([{ runID: "run_a", owner: "proc_7" }])
     })
 
-    test("keeps saved rules until they are deleted", () => {
-      const store = make()
+    test("adopt takes a run only from the owner the caller saw", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      expect(await store.adopt("run_a", "proc_1", "proc_2")).toBe(true)
+      // A second process that found the same orphan still believes proc_1 owns it.
+      expect(await store.adopt("run_a", "proc_1", "proc_3")).toBe(false)
+      expect(await store.orphans(1)).toEqual([{ runID: "run_a", owner: "proc_2" }])
+      expect(await store.adopt("run_none", "proc_1", "proc_3")).toBe(false)
+    })
+
+    test("keeps saved rules until they are deleted", async () => {
+      await using made = await make()
+      const store = made.store
       const rule = {
         id: "rul_1",
         agentID: "a",
@@ -113,27 +142,28 @@ for (const [name, make] of Object.entries(adapters)) {
         action: "allow" as const,
         createdAt: "2026-01-01T00:00:00.000Z",
       }
-      expect(store.savedRules()).toEqual([])
-      store.saveRule(rule)
-      store.saveRule({ ...rule, id: "rul_2", agentID: null, pattern: "x.md" })
-      expect(store.savedRules()).toEqual([rule, { ...rule, id: "rul_2", agentID: null, pattern: "x.md" }])
-      expect(store.deleteRule("rul_1")).toBe(true)
-      expect(store.deleteRule("rul_1")).toBe(false)
-      expect(store.savedRules().map((saved) => saved.id)).toEqual(["rul_2"])
+      expect(await store.savedRules()).toEqual([])
+      await store.saveRule(rule)
+      await store.saveRule({ ...rule, id: "rul_2", agentID: null, pattern: "x.md" })
+      expect(await store.savedRules()).toEqual([rule, { ...rule, id: "rul_2", agentID: null, pattern: "x.md" }])
+      expect(await store.deleteRule("rul_1")).toBe(true)
+      expect(await store.deleteRule("rul_1")).toBe(false)
+      expect((await store.savedRules()).map((saved) => saved.id)).toEqual(["rul_2"])
     })
 
-    test("lists newest first and finds running runs whose owner's lease is stale or missing", () => {
-      const store = make()
-      const run = (id: string, owner: string) =>
-        store.create({ id, task: id, agentID: "a", agent: "a", model: "m", owner })
-      run("run_a", "proc_1")
-      run("run_b", "proc_2")
-      run("run_c", "proc_3")
-      run("run_d", "proc_1")
-      store.heartbeat("proc_1", 100)
-      store.heartbeat("proc_2", 100)
-      store.heartbeat("proc_2", 900)
-      store.finish("run_d", {
+    test("lists newest first and finds running runs whose owner's lease is stale or missing", async () => {
+      await using made = await make()
+      const store = made.store
+      const run = async (id: string, owner: string) =>
+        await store.create({ id, task: id, agentID: "a", agent: "a", model: "m", owner })
+      await run("run_a", "proc_1")
+      await run("run_b", "proc_2")
+      await run("run_c", "proc_3")
+      await run("run_d", "proc_1")
+      await store.heartbeat("proc_1", 100)
+      await store.heartbeat("proc_2", 100)
+      await store.heartbeat("proc_2", 900)
+      await store.finish("run_d", "proc_1", {
         status: "completed",
         answer: "",
         steps: 1,
@@ -142,9 +172,102 @@ for (const [name, make] of Object.entries(adapters)) {
         usage: { input: 0, output: 0, total: 0 },
         messages: [],
       })
-      expect(store.list().map((info) => info.id)).toEqual(["run_d", "run_c", "run_b", "run_a"])
+      expect((await store.list()).map((info) => info.id)).toEqual(["run_d", "run_c", "run_b", "run_a"])
       // proc_1 is stale, proc_2 renewed, proc_3 never took a lease; a finished run is never an orphan.
-      expect(store.orphans(500)).toEqual(["run_a", "run_c"])
+      expect((await store.orphans(500)).map((orphan) => orphan.runID)).toEqual(["run_a", "run_c"])
+    })
+
+    test("concurrent appends get one seq each, with no gap", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      await Promise.all(
+        Array.from({ length: 20 }, (_, index) => store.append("run_a", { type: "run.failed", message: `${index}` })),
+      )
+      expect((await store.events("run_a")).map((event) => event.seq)).toEqual(
+        Array.from({ length: 20 }, (_, index) => index + 1),
+      )
+      await expect(store.append("run_none", { type: "run.failed", message: "x" })).rejects.toThrow("Unknown run")
+    })
+
+    test("finish happens once, and only for the run's owner", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      const outcome: Store.Outcome = {
+        status: "completed",
+        answer: "done",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0 },
+        messages: [],
+      }
+      expect(await store.finish("run_a", "proc_2", outcome)).toBeUndefined()
+      expect((await store.get("run_a"))?.status).toBe("running")
+      const first = await store.finish("run_a", "proc_1", outcome)
+      expect(first).toMatchObject({ type: "run.finished", seq: 1, answer: "done" })
+      expect(await store.finish("run_a", "proc_1", { ...outcome, answer: "again" })).toEqual(first!)
+      expect(await store.events("run_a")).toEqual([first!])
+    })
+
+    test("keeps any text a model or tool can produce", async () => {
+      await using made = await make()
+      const store = made.store
+      const odd = "nul \0, lone surrogate \ud800, quote ' \" \\ and tiếng Việt"
+      await store.create({ id: "run_a", task: odd, agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      await store.append("run_a", { type: "run.failed", message: odd })
+      const messages = [{ role: "user" as const, content: odd }]
+      const usage = { input: 0, output: 0, total: 0 }
+      await store.checkpoint("run_a", { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage })
+      await store.finish("run_a", "proc_1", {
+        status: "failed",
+        answer: odd,
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage,
+        messages,
+      })
+      expect(await store.get("run_a")).toMatchObject({ task: odd, answer: odd })
+      expect((await store.events("run_a"))[0]).toMatchObject({ message: odd })
+      expect(await store.messages("run_a")).toEqual(messages)
+      expect((await store.lastCheckpoint("run_a"))?.messages).toEqual(messages)
+      await store.createSession({ id: "session_a", agentID: "a", agent: "a", title: odd })
+      expect((await store.getSession("session_a"))?.title).toContain("tiếng Việt")
     })
   })
 }
+
+describe.skipIf(!url)("Migrations", () => {
+  test("each step runs once, servers starting together included, and a newer database is refused", async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    const steps = ["CREATE TABLE a (id INT); INSERT INTO a VALUES (1);", "INSERT INTO a VALUES (2);"]
+    await Migrations.apply(sql, "x", steps.slice(0, 1))
+    await Promise.all([Migrations.apply(sql, "x", steps), Migrations.apply(sql, "x", steps)])
+    const rows: { id: number }[] = await sql`SELECT id FROM a ORDER BY id`
+    expect(rows.map((row) => row.id)).toEqual([1, 2])
+    await expect(Migrations.apply(sql, "x", steps.slice(0, 1))).rejects.toThrow("newer than this server")
+    await sql.close()
+  })
+
+  test("a failing step leaves nothing behind", async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    const failed = await Migrations.apply(sql, "x", ["CREATE TABLE a (id INT);", "SELECT nope;"]).catch(() => "failed")
+    expect(failed).toBe("failed")
+    await Migrations.apply(sql, "x", ["CREATE TABLE a (id INT);"])
+    await sql.close()
+  })
+
+  test("reopening a store keeps its data", async () => {
+    await using database = await tmpDatabase()
+    const first = await PostgresStore.open(database.url)
+    await first.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+    await first.close()
+    const second = await PostgresStore.open(database.url)
+    expect((await second.list()).map((run) => run.id)).toEqual(["run_a"])
+    await second.close()
+  })
+})

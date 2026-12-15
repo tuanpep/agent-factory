@@ -44,7 +44,7 @@ function finished(engine: Engine.Engine, runID: string) {
 describe("sessions", () => {
   test("a follow-up run starts from the previous run's conversation", async () => {
     const ctx = setup([{ text: "Four." }, { text: "Eight." }])
-    const session = ctx.engine.createSession()
+    const session = await ctx.engine.createSession()
     expect(session).toMatchObject({ agent: "assistant", title: Engine.DEFAULT_TITLE, lastRunID: null })
 
     const first = await ctx.engine.run({ task: "What is 2+2?", sessionID: session.id })
@@ -53,54 +53,54 @@ describe("sessions", () => {
     const request = ctx.scripted.requests[1]!.messages
     expect(request.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"])
     expect(request.map((message) => message.content)).toEqual(["You help.", "What is 2+2?", "Four.", "Double it"])
-    expect(ctx.engine.getSession(session.id)).toMatchObject({ lastRunID: second.runID })
-    expect(ctx.engine.sessionRuns(session.id).map((run) => run.id)).toEqual([first.runID, second.runID])
-    expect(ctx.engine.store.get(second.runID)).toMatchObject({ sessionID: session.id })
+    expect(await ctx.engine.getSession(session.id)).toMatchObject({ lastRunID: second.runID })
+    expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.runID, second.runID])
+    expect(await ctx.engine.store.get(second.runID)).toMatchObject({ sessionID: session.id })
   })
 
   test("the first task names a session that has the default title, cut to 80 characters", async () => {
     const ctx = setup([{ text: "ok" }, { text: "ok" }])
-    const session = ctx.engine.createSession()
+    const session = await ctx.engine.createSession()
     await ctx.engine.run({ task: `${"word ".repeat(30)}\nend`, sessionID: session.id })
-    const title = ctx.engine.getSession(session.id)!.title
+    const title = (await ctx.engine.getSession(session.id))!.title
     expect(title).toHaveLength(80)
     expect(title.startsWith("word word")).toBe(true)
 
     await ctx.engine.run({ task: "second", sessionID: session.id })
-    expect(ctx.engine.getSession(session.id)!.title).toBe(title)
+    expect((await ctx.engine.getSession(session.id))!.title).toBe(title)
 
-    const named = ctx.engine.createSession({ title: "Mine" })
+    const named = await ctx.engine.createSession({ title: "Mine" })
     expect(named.title).toBe("Mine")
   })
 
-  test("a session keeps its agent; naming another is an error", () => {
+  test("a session keeps its agent; naming another is an error", async () => {
     const ctx = setup([])
-    const session = ctx.engine.createSession({ agentID: "other" })
-    expect(() => ctx.engine.start({ task: "t", sessionID: session.id, agentID: "assistant" })).toThrow(
+    const session = await ctx.engine.createSession({ agentID: "other" })
+    await expect(ctx.engine.start({ task: "t", sessionID: session.id, agentID: "assistant" })).rejects.toThrow(
       Engine.ConflictError,
     )
-    expect(ctx.engine.start({ task: "t", sessionID: session.id, agentID: "other" }).agent).toBe("other")
-    expect(() => ctx.engine.createSession({ agentID: "nope" })).toThrow(Engine.UnknownError)
-    expect(() => ctx.engine.start({ task: "t", sessionID: "session_missing" })).toThrow(Engine.UnknownError)
+    expect((await ctx.engine.start({ task: "t", sessionID: session.id, agentID: "other" })).agent).toBe("other")
+    await expect(ctx.engine.createSession({ agentID: "nope" })).rejects.toThrow(Engine.UnknownError)
+    await expect(ctx.engine.start({ task: "t", sessionID: "session_missing" })).rejects.toThrow(Engine.UnknownError)
   })
 
   test("a session's run starts only after the previous one finished", async () => {
     const ctx = setup([{ text: "one" }, { text: "two" }])
-    const session = ctx.engine.createSession()
-    const first = ctx.engine.start({ task: "a", sessionID: session.id })
-    expect(() => ctx.engine.start({ task: "b", sessionID: session.id })).toThrow("wait for the previous run")
+    const session = await ctx.engine.createSession()
+    const first = await ctx.engine.start({ task: "a", sessionID: session.id })
+    await expect(ctx.engine.start({ task: "b", sessionID: session.id })).rejects.toThrow("wait for the previous run")
     await finished(ctx.engine, first.id)
-    expect(ctx.engine.start({ task: "b", sessionID: session.id }).sessionID).toBe(session.id)
+    expect((await ctx.engine.start({ task: "b", sessionID: session.id })).sessionID).toBe(session.id)
   })
 
   test("listSessions is newest first", async () => {
     const ctx = setup([{ text: "ok" }])
-    const a = ctx.engine.createSession({ title: "a" })
-    const b = ctx.engine.createSession({ title: "b" })
-    expect(ctx.engine.listSessions().map((session) => session.id)).toEqual([b.id, a.id])
+    const a = await ctx.engine.createSession({ title: "a" })
+    const b = await ctx.engine.createSession({ title: "b" })
+    expect((await ctx.engine.listSessions()).map((session) => session.id)).toEqual([b.id, a.id])
     await Bun.sleep(5)
     await ctx.engine.run({ task: "x", sessionID: a.id })
-    expect(ctx.engine.listSessions().map((session) => session.id)).toEqual([a.id, b.id])
+    expect((await ctx.engine.listSessions()).map((session) => session.id)).toEqual([a.id, b.id])
   })
 })
 
@@ -122,7 +122,7 @@ describe("ephemeral events", () => {
     expect(seen.filter((event) => event.type === "text.delta")).toEqual([
       { runID: result.runID, type: "text.delta", step: 1, delta: "Hello" },
     ])
-    expect(ctx.engine.store.events(result.runID).map((event) => String(event.type))).not.toContain("text.delta")
+    expect((await ctx.engine.store.events(result.runID)).map((event) => String(event.type))).not.toContain("text.delta")
   })
 })
 
@@ -134,8 +134,8 @@ describe("recover", () => {
   ]
   const checkpoint = { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage: { input: 10, output: 5, total: 15 } }
 
-  function orphan(store: Store.Store, withCheckpoint: boolean) {
-    store.create({
+  async function orphan(store: Store.Store, withCheckpoint: boolean) {
+    await store.create({
       id: "run_dead",
       task: "Add things",
       agentID: "assistant",
@@ -143,14 +143,14 @@ describe("recover", () => {
       model: "scripted",
       owner: "proc_dead",
     })
-    store.append("run_dead", { type: "run.started", task: "Add things", agent: "assistant", model: "scripted" })
-    if (withCheckpoint) store.checkpoint("run_dead", checkpoint)
+    await store.append("run_dead", { type: "run.started", task: "Add things", agent: "assistant", model: "scripted" })
+    if (withCheckpoint) await store.checkpoint("run_dead", checkpoint)
   }
 
   test("with resume, an orphan with a checkpoint continues from it", async () => {
     const scripted = ScriptedModel.create([{ text: "All done." }])
     const store = Store.memory()
-    orphan(store, true)
+    await orphan(store, true)
     const engine = Engine.create({
       model: scripted.model,
       agents: Agent.registry([assistant]),
@@ -159,25 +159,25 @@ describe("recover", () => {
       permissionTimeoutMs: 60_000,
       owner: "proc_new",
     })
-    expect(engine.recover({ resume: true })).toEqual({ resumed: ["run_dead"], interrupted: [] })
+    expect(await engine.recover({ resume: true })).toEqual({ resumed: ["run_dead"], interrupted: [] })
     expect(engine.isActive("run_dead")).toBe(true)
 
     const done = await finished(engine, "run_dead")
     expect(done).toMatchObject({ status: "completed", answer: "All done.", steps: 2 })
     expect(scripted.requests[0]!.messages.slice(0, 3)).toEqual(messages)
-    expect(store.orphans(Date.now())).toEqual([])
-    expect(store.get("run_dead")).toMatchObject({ status: "completed" })
+    expect(await store.orphans(Date.now())).toEqual([])
+    expect(await store.get("run_dead")).toMatchObject({ status: "completed" })
     // The loop does not announce the run a second time; it records the resume instead.
-    expect(store.events("run_dead").filter((event) => event.type === "run.started")).toHaveLength(1)
-    expect(store.events("run_dead").find((event) => event.type === "run.resumed")).toMatchObject({
+    expect((await store.events("run_dead")).filter((event) => event.type === "run.started")).toHaveLength(1)
+    expect((await store.events("run_dead")).find((event) => event.type === "run.resumed")).toMatchObject({
       fromStep: 1,
       interruptedCalls: [],
     })
   })
 
-  test("with resume, an orphan without a checkpoint is interrupted", () => {
+  test("with resume, an orphan without a checkpoint is interrupted", async () => {
     const store = Store.memory()
-    orphan(store, false)
+    await orphan(store, false)
     const ctx = setup([])
     const engine = Engine.create({
       model: ctx.scripted.model,
@@ -186,13 +186,13 @@ describe("recover", () => {
       ruleset: { "*": "allow" },
       permissionTimeoutMs: 60_000,
     })
-    expect(engine.recover({ resume: true })).toEqual({ resumed: [], interrupted: ["run_dead"] })
-    expect(store.get("run_dead")?.status).toBe("interrupted")
+    expect(await engine.recover({ resume: true })).toEqual({ resumed: [], interrupted: ["run_dead"] })
+    expect((await store.get("run_dead"))?.status).toBe("interrupted")
   })
 
-  test("without resume, a checkpoint does not keep the run alive", () => {
+  test("without resume, a checkpoint does not keep the run alive", async () => {
     const store = Store.memory()
-    orphan(store, true)
+    await orphan(store, true)
     const ctx = setup([])
     const engine = Engine.create({
       model: ctx.scripted.model,
@@ -201,16 +201,16 @@ describe("recover", () => {
       ruleset: { "*": "allow" },
       permissionTimeoutMs: 60_000,
     })
-    expect(engine.recover().interrupted).toEqual(["run_dead"])
-    expect(store.messages("run_dead")).toEqual(messages)
+    expect((await engine.recover()).interrupted).toEqual(["run_dead"])
+    expect(await store.messages("run_dead")).toEqual(messages)
   })
 
-  test("a run is not resumed again once it has been resumed maxResumes times", () => {
+  test("a run is not resumed again once it has been resumed maxResumes times", async () => {
     const store = Store.memory()
-    orphan(store, true)
-    Array.from({ length: 3 }, () =>
-      store.append("run_dead", { type: "run.resumed", fromStep: 1, interruptedCalls: [] }),
-    )
+    await orphan(store, true)
+    for (let resumes = 0; resumes < 3; resumes++) {
+      await store.append("run_dead", { type: "run.resumed", fromStep: 1, interruptedCalls: [] })
+    }
     const engine = Engine.create({
       model: ScriptedModel.create([]).model,
       agents: Agent.registry([assistant]),
@@ -219,15 +219,54 @@ describe("recover", () => {
       permissionTimeoutMs: 60_000,
       maxResumes: 3,
     })
-    expect(engine.recover({ resume: true })).toEqual({ resumed: [], interrupted: ["run_dead"] })
-    expect(store.get("run_dead")).toMatchObject({ status: "interrupted", answer: expect.stringContaining("4 times") })
+    expect(await engine.recover({ resume: true })).toEqual({ resumed: [], interrupted: ["run_dead"] })
+    expect(await store.get("run_dead")).toMatchObject({
+      status: "interrupted",
+      answer: expect.stringContaining("4 times"),
+    })
   })
 
-  test("a live lease keeps another process's runs; once it expires they are recovered", () => {
+  test("a process that lost the race for an orphan leaves it alone", async () => {
+    const scripted = ScriptedModel.create([{ text: "All done." }])
+    const store = Store.memory()
+    await orphan(store, true)
+    const engine = (owner: string, view: Store.Store) =>
+      Engine.create({
+        model: scripted.model,
+        agents: Agent.registry([assistant]),
+        store: view,
+        ruleset: { "*": "allow" },
+        permissionTimeoutMs: 60_000,
+        owner,
+      })
+    // Both processes list the orphan before either takes it, so the second works from a list that is out of date.
+    const listed = await store.orphans(Date.now())
+    const stale = { ...store, orphans: async () => listed }
+    const first = engine("proc_first", store)
+    const second = engine("proc_second", stale)
+    expect(await first.recover({ resume: true })).toEqual({ resumed: ["run_dead"], interrupted: [] })
+    expect(await second.recover({ resume: true })).toEqual({ resumed: [], interrupted: [] })
+    expect(second.isActive("run_dead")).toBe(false)
+    expect(await store.orphans(Infinity)).toEqual([{ runID: "run_dead", owner: "proc_first" }])
+    await finished(first, "run_dead")
+    expect((await store.get("run_dead"))?.status).toBe("completed")
+    expect((await store.events("run_dead")).filter((event) => event.type === "run.resumed")).toHaveLength(1)
+    // Not even closing: the run stays whatever the winner made of it.
+    expect(await second.recover()).toEqual({ resumed: [], interrupted: [] })
+  })
+
+  test("a live lease keeps another process's runs; once it expires they are recovered", async () => {
     const store = Store.memory()
     let clock = 1_000_000
-    store.create({ id: "run_live", task: "t", agentID: "assistant", agent: "assistant", model: "m", owner: "proc_a" })
-    store.heartbeat("proc_a", clock)
+    await store.create({
+      id: "run_live",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_a",
+    })
+    await store.heartbeat("proc_a", clock)
     const engine = Engine.create({
       model: ScriptedModel.create([]).model,
       agents: Agent.registry([assistant]),
@@ -239,11 +278,11 @@ describe("recover", () => {
       now: () => clock,
     })
     clock += 20_000
-    expect(engine.recover()).toEqual({ resumed: [], interrupted: [] })
+    expect(await engine.recover()).toEqual({ resumed: [], interrupted: [] })
     clock += 20_000
-    expect(engine.recover()).toEqual({ resumed: [], interrupted: ["run_live"] })
+    expect(await engine.recover()).toEqual({ resumed: [], interrupted: ["run_live"] })
     // The engine's own lease is renewed by recover, so its runs are never taken for orphans.
-    expect(store.orphans(clock - 30_000)).toEqual([])
+    expect(await store.orphans(clock - 30_000)).toEqual([])
   })
 
   test("a crash mid-step resumes with the finished results and interrupts only the running call", async () => {
@@ -275,7 +314,7 @@ describe("recover", () => {
       permissionTimeoutMs: 60_000,
       owner: "proc_dying",
     })
-    const info = dying.start({ task: "Write and wait" })
+    const info = await dying.start({ task: "Write and wait" })
     await new Promise<void>((resolve) =>
       dying.subscribe(info.id, 0, (event) => {
         if (event.type === "tool.called" && event.tool === "wait") resolve()
@@ -295,7 +334,7 @@ describe("recover", () => {
       owner: "proc_next",
       now: () => Date.now() + 60_000,
     })
-    expect(engine.recover({ resume: true })).toEqual({ resumed: [info.id], interrupted: [] })
+    expect(await engine.recover({ resume: true })).toEqual({ resumed: [info.id], interrupted: [] })
     const done = await finished(engine, info.id)
 
     expect(done).toMatchObject({ status: "completed", answer: "Done.", steps: 2, toolCalls: 2, toolErrors: 1 })
@@ -307,7 +346,7 @@ describe("recover", () => {
       { role: "tool", callID: "call_1_0", content: "ok" },
       { role: "tool", callID: "call_1_1", content: Loop.INTERRUPTED },
     ])
-    const events = store.events(info.id)
+    const events = await store.events(info.id)
     expect(events.find((event) => event.type === "run.resumed")).toMatchObject({
       fromStep: 1,
       interruptedCalls: ["call_1_1"],

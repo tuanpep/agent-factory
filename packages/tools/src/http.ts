@@ -52,7 +52,7 @@ export function tools(options: Options = {}) {
         const response = await follow(url, context.signal, 0)
         if (!response.ok)
           throw new Tool.Error(`Request failed with status ${response.status} ${response.statusText}`.trim())
-        return cut(await response.text(), maxBytes)
+        return readCapped(response, maxBytes)
       },
     }),
   ]
@@ -85,12 +85,29 @@ function parse(value: string) {
   return URL.canParse(value) ? new URL(value) : undefined
 }
 
-function cut(text: string, maxBytes: number) {
-  const bytes = Buffer.from(text)
-  if (bytes.length <= maxBytes) return text
+/**
+ * Reads at most `maxBytes` of the body and cancels the rest, so a huge or endless response never sits in memory. The
+ * total size is unknown once it stops reading, so the note says only that more was left.
+ */
+async function readCapped(response: Response, maxBytes: number) {
+  const reader = response.body?.getReader()
+  if (!reader) return ""
+  const chunks: Uint8Array[] = []
+  const read = async (total: number): Promise<number> => {
+    if (total > maxBytes) return total
+    const next = await reader.read()
+    if (next.done) return total
+    chunks.push(next.value)
+    return read(total + next.value.length)
+  }
+  const total = await read(0)
+  // Past the limit the rest is never read, so the connection is dropped instead of drained.
+  if (total > maxBytes) await reader.cancel().catch(() => undefined)
+  const bytes = Buffer.concat(chunks)
+  if (total <= maxBytes) return bytes.toString("utf8")
   // Step back to the start of a character, so a multi-byte character is never split.
   const end = boundary(bytes, maxBytes)
-  return `${bytes.subarray(0, end).toString("utf8")}\n[Cut: showing ${end} of ${bytes.length} bytes]`
+  return `${bytes.subarray(0, end).toString("utf8")}\n[Cut: showing the first ${end} bytes; the rest was not read]`
 }
 
 /** The largest index at or below `at` that starts a UTF-8 character (continuation bytes are 10xxxxxx). */

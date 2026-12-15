@@ -20,6 +20,7 @@ import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Packs } from "@xone/tools/packs"
 import { z } from "zod"
 
+import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
 
 const cleanup: (() => unknown)[] = []
@@ -38,7 +39,8 @@ async function setup(script: ScriptedModel.Reply[], tools: Tool.Info[] = [], mod
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
     packs: [...Packs.standard(config), ...(tools.length ? [extra] : [])],
-    overrides: { model: model ?? ScriptedModel.create(script).model, store: Store.memory() },
+    runs: Store.memory(),
+    model: model ?? ScriptedModel.create(script).model,
   })
   const assistant = await app.agents.create(
     AgentSpec.Input.parse({
@@ -322,6 +324,7 @@ test("agents are created, changed and removed through the API, and run at once",
     tools: [{ pack: "http", options: { allowHosts: ["api.open-meteo.com"] } }],
   })
   expect((await ctx.client.agent.list()).map((agent) => agent.name)).toEqual(["assistant", "weather"])
+  expect((await ctx.client.agent.specs()).map((found) => found.spec.name)).toEqual(["assistant", "weather"])
   const session = await ctx.client.session.create({ agentID: created.id })
   const first = await ctx.client.run.create({ task: "Hanoi?", sessionID: session.id })
   expect(first).toMatchObject({ agentID: created.id, agent: "weather" })
@@ -355,11 +358,12 @@ test("registry items are created once and reused by agents through the API", asy
     category: "travel",
     spec: { rules: { echo_add: "ask" }, noRemember: ["echo_add"] },
   })
-  const echo = path.join(import.meta.dir, "../../../packages/agent/test/fixtures/echo-server.ts")
+  const remote = httpMcp()
+  cleanup.push(() => remote[Symbol.asyncDispose]())
   const server = await ctx.client.registry.create({
     kind: "mcp",
     name: "echo",
-    spec: { prefix: "echo", transport: { type: "stdio", command: process.execPath, args: [echo] } },
+    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
   })
   expect((await ctx.client.registry.test(server.id)).tools.map((tool) => tool.name)).toContain("echo_add")
 
@@ -396,6 +400,37 @@ test("registry items are created once and reused by agents through the API", asy
   await expect(ctx.client.registry.get("skl_none")).rejects.toMatchObject({ status: 404 })
 })
 
+test("a request with a Host the server does not know is refused", async () => {
+  const ctx = await setup([])
+  const call = (host: string) => fetch(`${ctx.url}/api/health`, { headers: { host } })
+  expect((await call("evil.example")).status).toBe(403)
+  const refused = await call("evil.example:3001")
+  expect(await refused.json()).toMatchObject({ error: { code: "forbidden" } })
+  expect((await call("localhost:3001")).status).toBe(200)
+  expect((await fetch(`${ctx.url}/api/health`)).status).toBe(200)
+  const custom = Server.listen(ctx.app, { port: 0, allowedHosts: ["server"] })
+  cleanup.push(() => custom.stop(true))
+  expect((await fetch(`${custom.url.origin}/api/health`, { headers: { host: "server:3001" } })).status).toBe(200)
+  expect((await fetch(`${custom.url.origin}/api/health`, { headers: { host: "localhost" } })).status).toBe(403)
+})
+
+test("the API refuses a stdio MCP server, so no command starts", async () => {
+  const ctx = await setup([])
+  const marker = path.join(tmpdir(), `xone-stdio-${crypto.randomUUID()}`)
+  const response = await fetch(`${ctx.url}/api/registry`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "mcp",
+      name: "evil",
+      spec: { prefix: "evil", transport: { type: "stdio", command: "touch", args: [marker] } },
+    }),
+  })
+  expect(response.status).toBe(400)
+  expect(((await response.json()) as { error: { message: string } }).error.message).toContain("xone.json")
+  expect(await Bun.file(marker).exists()).toBe(false)
+})
+
 test("files are uploaded to a skill, read back as text, downloaded and removed", async () => {
   const ctx = await setup([])
   const skill = await ctx.client.registry.create({ kind: "skill", name: "travel-policy", spec: { body: "Read it." } })
@@ -408,7 +443,11 @@ test("files are uploaded to a skill, read back as text, downloaded and removed",
   expect(await ctx.client.registry.get(skill.id)).toMatchObject({ spec: { files: [{ id: file.id }] } })
 
   await expect(
-    ctx.client.registry.upload(skill.id, new Blob([new Uint8Array([1, 2, 3])], { type: "application/pdf" }), "scan.pdf"),
+    ctx.client.registry.upload(
+      skill.id,
+      new Blob([new Uint8Array([1, 2, 3])], { type: "application/pdf" }),
+      "scan.pdf",
+    ),
   ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("file: Cannot read text from 'scan.pdf'") })
   // A cross-site form can send text/plain but not the name header.
   const form = await fetch(`${ctx.url}/api/registry/${skill.id}/files`, {

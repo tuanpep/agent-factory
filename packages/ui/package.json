@@ -1,0 +1,66 @@
+{
+  "name": "@xone/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "What both sites share: theme, language and appearance settings, and the page shell.",
+  "exports": {
+    "./components/*": "./src/components/*.tsx",
+    "./theme/*": "./src/theme/*.ts",
+    "./appearance/*": "./src/appearance/*.ts",
+    "./i18n/*": "./src/i18n/*.ts",
+    "./messages/*": "./src/messages/*",
+    "./testing/render": "./src/testing/render.tsx",
+    "./testing/setup": "./src/testing/setup.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "stylelint": "stylelint \"**/*.{css,scss}\" --allow-empty-input",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "bun run format:check && bun run lint && bun run stylelint && bun run typecheck && bun run test"
+  },
+  "dependencies": {
+    "@ant-design/colors": "^8.0.1",
+    "@ant-design/fast-color": "^3.0.1",
+    "@tabler/icons-react": "^3.55.0",
+    "nextjs-toploader": "^3.9.17"
+  },
+  "peerDependencies": {
+    "@mantine/core": "^9.8.3",
+    "@mantine/hooks": "^9.8.3",
+    "next": "^16.5.1",
+    "next-intl": "^4.16.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@mantine/core": "^9.8.3",
+    "@mantine/hooks": "^9.8.3",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.3.0",
+    "eslint": "^10.16.0",
+    "eslint-config-next": "^16.5.1",
+    "eslint-config-prettier": "^10.1.9",
+    "jsdom": "^31.0.1",
+    "next": "^16.5.1",
+    "next-intl": "^4.16.2",
+    "postcss": "^8.5.34",
+    "prettier": "^3.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "stylelint": "^18.1.0",
+    "stylelint-config-standard-scss": "^18.0.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vite-tsconfig-paths": "^6.1.1",
+    "vitest": "^5.1.2"
+  }
+}

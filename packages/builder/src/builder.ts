@@ -4,7 +4,9 @@ import type { Agent } from "@xone/agent/agent"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Host } from "@xone/agent/host"
+import type { Model } from "@xone/agent/model"
 import type { Pack } from "@xone/agent/pack"
+import type { Store } from "@xone/agent/store"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Catalog } from "@xone/contracts/catalog"
 import { Id } from "@xone/contracts/id"
@@ -19,15 +21,20 @@ import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
 
 export interface Options {
+  /** Runs, their events and sessions. The caller opens every store and closes it. */
+  runs: Store.Store
   agents: AgentStore.Store
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
   packs: Pack.Info[]
-  /** Fills `${env:NAME}` in MCP server settings. The app passes `process.env`; this package never reads it. */
+  /**
+   * Fills `${env:NAME}` in MCP server header values, for the names in `registry.allowEnv` of xone.json. The app passes
+   * `process.env`; this package never reads it.
+   */
   env?: Record<string, string | undefined>
-  /** A model or run store in place of the configured ones, for tests. */
-  overrides?: Host.Overrides
+  /** In place of the model the config names, for tests. */
+  model?: Model.Info
 }
 
 type FieldError = AgentSpecContract.FieldError
@@ -47,6 +54,8 @@ export interface Upload {
 export interface Info extends Host.Info {
   agents: {
     get(id: string): AgentSpecContract.Detail | undefined
+    /** Every stored agent, broken ones included, by name. */
+    list(): AgentSpecContract.Detail[]
     create(input: AgentSpecContract.Input): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(id: string, input: AgentSpecContract.Input): Promise<Saved | undefined>
@@ -87,7 +96,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const specs = new Map((await options.agents.list()).map((spec) => [spec.id, spec]))
   const items = new Map((await options.registry.list()).map((item) => [item.id, item]))
   const state = { ceiling: await options.registry.ceiling() }
-  const mcp = McpServers.pool(options.env ?? {})
+  const mcp = McpServers.pool(options.env ?? {}, config.info.registry.allowEnv)
   await Promise.all(mcpItems().map((item) => mcp.start(item)))
   const compiled = new Map<string, Agent.Info>()
   const broken = new Map<string, FieldError[]>()
@@ -103,7 +112,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return primary.find((agent) => agent.name === config.info.defaultAgent) ?? primary[0]
     },
   }
-  const host = Host.create(config, registry, options.overrides)
+  const host = Host.create(config, registry, { store: options.runs, model: options.model })
 
   return {
     ...host,
@@ -112,6 +121,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const spec = specs.get(id)
         return spec && { spec, errors: broken.get(id) ?? [] }
       },
+      list: () =>
+        [...specs.values()]
+          .map((spec) => ({ spec, errors: broken.get(spec.id) ?? [] }))
+          .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
       create: (input) => serialize(() => save({ ...input, id: Id.agent() }, options.agents.create)),
       update: (id, input) =>
         serialize(async () => (specs.has(id) ? save({ ...input, id }, options.agents.update) : undefined)),
@@ -154,7 +167,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           await options.registry.remove(id)
           items.delete(id)
           if (item.kind === "mcp") await mcp.close(id)
-          if (item.kind === "skill") await options.files.remove(item.spec.files.flatMap((file) => keys(item.id, file.id)))
+          if (item.kind === "skill")
+            await options.files.remove(item.spec.files.flatMap((file) => keys(item.id, file.id)))
           refresh()
           return true
         }),
@@ -217,7 +231,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const skill = items.get(id)
           if (skill?.kind !== "skill" || !fileOf(id, fileID)) return false
-          await replaceItem({ ...skill, spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) } })
+          await replaceItem({
+            ...skill,
+            spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
+          })
           await options.files.remove(keys(id, fileID))
           return true
         }),
@@ -285,13 +302,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
       if (others.some((item) => item.kind === "mcp" && item.spec.prefix === input.spec.prefix))
         return fail(["spec", "prefix"], `Another MCP server uses the prefix '${input.spec.prefix}'`)
+      const [name] = McpServers.refused(input.spec.transport, config.info.registry.allowEnv)
+      if (name)
+        return fail(
+          ["spec", "transport", "headers"],
+          `Environment variable ${name} is not allowed; list it in xone.json registry.allowEnv`,
+        )
     }
     const now = new Date().toISOString()
     // The input passed its schema at the boundary, and the ID is made for its kind, so this is an item.
     const item = {
       ...input,
       // Files change only through uploads, so a skill keeps the ones it has.
-      ...(input.kind === "skill" ? { spec: { ...input.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } } : {}),
+      ...(input.kind === "skill"
+        ? { spec: { ...input.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
+        : {}),
       id: previous?.id ?? Id.create(input.kind),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,

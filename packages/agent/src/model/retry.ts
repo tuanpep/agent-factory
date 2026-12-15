@@ -50,7 +50,7 @@ export function wrap(model: Model.Info, options: Options): Model.Info {
       const error = result.error
       if (!(error instanceof Model.Error) || attempt > options.attempts || !retryable(error) || locked()) throw error
       const delayMs = delay(error, attempt)
-      request.onRetry?.({ attempt, delayMs, reason: error.reason, message: error.message })
+      await request.onRetry?.({ attempt, delayMs, reason: error.reason, message: error.message })
       await sleep(delayMs, request.signal)
     }
   }

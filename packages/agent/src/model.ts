@@ -40,8 +40,8 @@ export interface Request {
   messages: Message[]
   tools?: ToolDefinition[]
   signal?: AbortSignal
-  /** Called by a retrying adapter before each retry. Plain adapters ignore it. */
-  onRetry?: (retry: Retry) => void
+  /** Called, and awaited, by a retrying adapter before each retry. Plain adapters ignore it. */
+  onRetry?: (retry: Retry) => unknown
 }
 
 export interface Response {

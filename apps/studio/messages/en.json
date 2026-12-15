@@ -1,0 +1,123 @@
+{
+  "App": {
+    "name": "Xone Studio",
+    "description": "Build agents and the parts they share."
+  },
+  "Shell": {
+    "nav": {
+      "agents": "Agents",
+      "registry": "Registry",
+      "ceiling": "Ceiling"
+    }
+  },
+  "Common": {
+    "save": "Save",
+    "saved": "Saved",
+    "saveFailed": "Could not save",
+    "loading": "Loading",
+    "loadFailed": "Could not load",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "confirmDelete": "Delete {name}? This cannot be undone."
+  },
+  "Rules": {
+    "tool": "Tool (* for all)",
+    "pattern": "Pattern (empty for all)",
+    "action": "Action",
+    "allow": "Allow",
+    "ask": "Ask",
+    "deny": "Deny",
+    "add": "Add rule",
+    "remove": "Remove rule"
+  },
+  "Agents": {
+    "title": "Agents",
+    "new": "New agent",
+    "empty": "No agents yet.",
+    "name": "Name",
+    "description": "Description",
+    "category": "Category",
+    "mode": "Mode",
+    "modes": {
+      "primary": "Takes tasks",
+      "subagent": "Subagent only",
+      "all": "Both"
+    },
+    "status": "Status",
+    "ready": "Ready",
+    "broken": "Cannot run",
+    "cannotRun": "This agent cannot run",
+    "prompts": "Prompt blocks",
+    "prompt": "Prompt",
+    "tools": "Tools",
+    "addTool": "Add tools",
+    "packs": "Tool packs",
+    "mcpServers": "MCP servers",
+    "mcpServer": "MCP: {name}",
+    "removeTool": "Remove {name}",
+    "onlyTools": "Only these tools",
+    "allTools": "All tools",
+    "options": "Options (JSON)",
+    "invalidJson": "Enter a JSON object.",
+    "skills": "Skills",
+    "subagents": "Subagents",
+    "policies": "Policies",
+    "rules": "Own rules",
+    "ruleIssues": {
+      "tool": "Every rule needs a tool.",
+      "duplicate": "Two rules cover the same tool and pattern."
+    },
+    "maxSteps": "Step limit",
+    "maxTokens": "Token budget",
+    "default": "Default"
+  },
+  "Registry": {
+    "title": "Registry",
+    "kinds": {
+      "policy": "Policies",
+      "skill": "Skills",
+      "mcp": "MCP servers",
+      "prompt": "Prompt blocks"
+    },
+    "new": {
+      "policy": "New policy",
+      "skill": "New skill",
+      "mcp": "New MCP server",
+      "prompt": "New prompt block"
+    },
+    "empty": "Nothing here yet.",
+    "name": "Name",
+    "description": "Description",
+    "skillDescriptionHint": "Tells the model when to use this skill.",
+    "category": "Category",
+    "allCategories": "All categories",
+    "usedBy": "In use, so it cannot be deleted. Saving changes these too.",
+    "isCeiling": "The ceiling for every agent",
+    "promptBody": "Text",
+    "skillBody": "Instructions",
+    "skillBodyHint": "The model loads these on demand.",
+    "rules": "Rules",
+    "ruleIssues": {
+      "tool": "Every rule needs a tool.",
+      "duplicate": "Two rules cover the same tool and pattern."
+    },
+    "noRemember": "Always ask again",
+    "noRememberHint": "Tools whose approval is never saved.",
+    "prefix": "Tool name prefix",
+    "headers": "Headers",
+    "secretHint": "NAME=value, one per line. $'{'env:NAME'}' works only for names in xone.json registry.allowEnv.",
+    "test": "Test connection",
+    "toolCount": "{count} tools",
+    "files": "Files",
+    "upload": "Upload file",
+    "fileSize": "{kb} KB",
+    "viewText": "View text of {name}",
+    "removeFile": "Remove {name}"
+  },
+  "Ceiling": {
+    "title": "Permission ceiling",
+    "policy": "Ceiling policy",
+    "hint": "No agent can be looser than this.",
+    "fromConfig": "The rules in xone.json"
+  }
+}

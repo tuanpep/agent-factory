@@ -1,6 +1,7 @@
 # Design: agent builder, database and layers
 
-Status: design, nothing built. Details the Storage section and the "Changes to the codebase, by package" section of
+Status: the run store is on PostgreSQL with an asynchronous `Store` port and versioned migrations; SQLite is gone and
+there is no importer for an old `.xone/xone.db`. The rest is design. Details the Storage section and the "Changes to the codebase, by package" section of
 `agent-builder.md`. Checked against the code on 2026-12-14.
 
 ## Summary

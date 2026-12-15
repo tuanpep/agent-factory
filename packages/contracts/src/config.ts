@@ -49,6 +49,11 @@ export const Info = z.object({
       ]),
     )
     .default({}),
+  /**
+   * Registry items (MCP servers) may fill `${env:NAME}` in header values from the server's environment, but only for
+   * the names listed here. Empty: none. Never list a name that holds a secret the item's author should not see used.
+   */
+  registry: z.object({ allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]) }).prefault({}),
   /** Runs whose process died, found by an expired lease. */
   recovery: z
     .object({

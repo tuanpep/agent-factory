@@ -1,11 +1,12 @@
 # syntax=docker/dockerfile:1
 #
-# One Dockerfile, two images. Build them through docker-compose.yml, or alone:
+# One Dockerfile, three images. Build them through docker-compose.yml, or alone:
 #   docker build --target server -t xone-server .
-#   docker build --target web -t xone-web --build-arg XONE_SERVER_URL=http://server:3001 .
+#   docker build --target site -t xone-chat --build-arg APP=chat .
+#   docker build --target site -t xone-studio --build-arg APP=studio .
 #
 # Workspace packages ship TypeScript source, so the server image runs `bun src/main.ts` with no build step.
-# The web image is a Next.js standalone build run by Node.
+# The site images are Next.js standalone builds run by Node.
 
 ARG BUN_VERSION=1.4.5
 ARG NODE_VERSION=24
@@ -38,43 +39,45 @@ ENV NODE_ENV=production \
   XONE_HOST=0.0.0.0
 COPY --from=server-deps /app ./
 COPY . .
-# Source stays root-owned and read-only. The agent writes only to the run database (.xone) and the workspace.
-RUN mkdir -p .xone workspace && chown -R bun:bun .xone workspace
+# Source stays root-owned and read-only. The agent writes only to the workspace.
+RUN mkdir -p workspace && chown -R bun:bun workspace
 USER bun
 EXPOSE 3001
-VOLUME ["/app/.xone"]
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.XONE_PORT ?? 3001) + '/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["bun", "apps/server/src/main.ts"]
 
 # ---------------------------------------------------------------------------------------------------------------
-# web-build: Next.js needs Node to build; Bun installs the workspace.
-FROM node:${NODE_VERSION}-slim AS web-build
+# site-build: one of the Next.js sites, `APP=chat` or `APP=studio`. Next.js needs Node to build; Bun installs.
+FROM node:${NODE_VERSION}-slim AS site-build
+ARG APP
 COPY --from=manifests /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY --from=manifests /manifests ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
-  bun install --frozen-lockfile --filter @xone/web
+  bun install --frozen-lockfile --filter @xone/${APP}
 COPY . .
 # The /api/* rewrite to the agent server is fixed at build time, so its URL is a build argument.
 ARG XONE_SERVER_URL=http://server:3001
 ENV NEXT_OUTPUT=standalone \
   NEXT_TELEMETRY_DISABLED=1 \
   XONE_SERVER_URL=${XONE_SERVER_URL}
-RUN cd apps/web && node_modules/.bin/next build
+RUN cd apps/${APP} && node_modules/.bin/next build
 
 # ---------------------------------------------------------------------------------------------------------------
-# web: the standalone Next.js server on :3000.
-FROM node:${NODE_VERSION}-slim AS web
+# site: the standalone Next.js server. Compose publishes chat on :3000 and studio on :3002.
+FROM node:${NODE_VERSION}-slim AS site
+ARG APP
 WORKDIR /app
 ENV NODE_ENV=production \
   NEXT_TELEMETRY_DISABLED=1 \
   HOSTNAME=0.0.0.0 \
-  PORT=3000
-COPY --from=web-build --chown=node:node /app/apps/web/.next/standalone ./
-COPY --from=web-build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
+  PORT=3000 \
+  APP=${APP}
+COPY --from=site-build --chown=node:node /app/apps/${APP}/.next/standalone ./
+COPY --from=site-build --chown=node:node /app/apps/${APP}/.next/static ./apps/${APP}/.next/static
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:' + process.env.PORT + '/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-CMD ["node", "apps/web/server.js"]
+CMD ["sh", "-c", "exec node apps/$APP/server.js"]

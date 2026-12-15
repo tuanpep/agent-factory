@@ -12,6 +12,44 @@
         "typescript": "catalog:",
       },
     },
+    "apps/chat": {
+      "name": "@xone/chat",
+      "version": "0.0.0",
+      "dependencies": {
+        "@mantine/core": "^9.8.3",
+        "@mantine/hooks": "^9.8.3",
+        "@t3-oss/env-nextjs": "^0.13.11",
+        "@tabler/icons-react": "^3.55.0",
+        "@xone/contracts": "workspace:*",
+        "@xone/ui": "workspace:*",
+        "next": "^16.5.1",
+        "next-intl": "^4.16.2",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@next/bundle-analyzer": "^16.5.1",
+        "@playwright/test": "^1.65.2",
+        "@types/node": "^26.6.11",
+        "@types/react": "^19",
+        "@types/react-dom": "^19",
+        "cross-env": "^10.1.0",
+        "eslint": "^10.16.0",
+        "eslint-config-next": "^16.5.1",
+        "eslint-config-prettier": "^10.1.9",
+        "postcss": "^8.5.34",
+        "postcss-preset-mantine": "^1.18.0",
+        "postcss-simple-vars": "^7.0.1",
+        "prettier": "^3.10.1",
+        "stylelint": "^18.1.0",
+        "stylelint-config-standard-scss": "^18.0.0",
+        "typescript": "^6.0.3",
+        "vite": "^8.4.1",
+        "vite-tsconfig-paths": "^6.1.1",
+        "vitest": "^5.1.2",
+      },
+    },
     "apps/server": {
       "name": "@xone/server",
       "version": "0.1.0",
@@ -29,39 +67,30 @@
         "typescript": "catalog:",
       },
     },
-    "apps/web": {
-      "name": "@xone/web",
+    "apps/studio": {
+      "name": "@xone/studio",
       "version": "0.0.0",
       "dependencies": {
-        "@ant-design/colors": "^8.0.1",
-        "@ant-design/fast-color": "^3.0.1",
         "@mantine/core": "^9.8.3",
         "@mantine/hooks": "^9.8.3",
         "@t3-oss/env-nextjs": "^0.13.11",
         "@tabler/icons-react": "^3.55.0",
         "@xone/contracts": "workspace:*",
+        "@xone/ui": "workspace:*",
         "next": "^16.5.1",
         "next-intl": "^4.16.2",
-        "nextjs-toploader": "^3.9.17",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "zod": "catalog:",
       },
       "devDependencies": {
-        "@next/bundle-analyzer": "^16.5.1",
-        "@playwright/test": "^1.65.2",
-        "@testing-library/dom": "^10.4.2",
-        "@testing-library/jest-dom": "^8.0.0",
-        "@testing-library/react": "^16.3.3",
         "@types/node": "^26.6.11",
         "@types/react": "^19",
         "@types/react-dom": "^19",
-        "@vitejs/plugin-react": "^6.3.0",
         "cross-env": "^10.1.0",
         "eslint": "^10.16.0",
         "eslint-config-next": "^16.5.1",
         "eslint-config-prettier": "^10.1.9",
-        "jsdom": "^31.0.1",
         "postcss": "^8.5.34",
         "postcss-preset-mantine": "^1.18.0",
         "postcss-simple-vars": "^7.0.1",
@@ -130,6 +159,51 @@
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
+      },
+    },
+    "packages/ui": {
+      "name": "@xone/ui",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ant-design/colors": "^8.0.1",
+        "@ant-design/fast-color": "^3.0.1",
+        "@tabler/icons-react": "^3.55.0",
+        "nextjs-toploader": "^3.9.17",
+      },
+      "devDependencies": {
+        "@mantine/core": "^9.8.3",
+        "@mantine/hooks": "^9.8.3",
+        "@testing-library/dom": "^10.4.2",
+        "@testing-library/jest-dom": "^8.0.0",
+        "@testing-library/react": "^16.3.3",
+        "@types/node": "^26.6.11",
+        "@types/react": "^19",
+        "@types/react-dom": "^19",
+        "@vitejs/plugin-react": "^6.3.0",
+        "eslint": "^10.16.0",
+        "eslint-config-next": "^16.5.1",
+        "eslint-config-prettier": "^10.1.9",
+        "jsdom": "^31.0.1",
+        "next": "^16.5.1",
+        "next-intl": "^4.16.2",
+        "postcss": "^8.5.34",
+        "prettier": "^3.10.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "stylelint": "^18.1.0",
+        "stylelint-config-standard-scss": "^18.0.0",
+        "typescript": "^6.0.3",
+        "vite": "^8.4.1",
+        "vite-tsconfig-paths": "^6.1.1",
+        "vitest": "^5.1.2",
+      },
+      "peerDependencies": {
+        "@mantine/core": "^9.8.3",
+        "@mantine/hooks": "^9.8.3",
+        "next": "^16.5.1",
+        "next-intl": "^4.16.2",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
       },
     },
   },
@@ -692,13 +766,17 @@
 
     "@xone/builder": ["@xone/builder@workspace:packages/builder"],
 
+    "@xone/chat": ["@xone/chat@workspace:apps/chat"],
+
     "@xone/contracts": ["@xone/contracts@workspace:packages/contracts"],
 
     "@xone/server": ["@xone/server@workspace:apps/server"],
 
+    "@xone/studio": ["@xone/studio@workspace:apps/studio"],
+
     "@xone/tools": ["@xone/tools@workspace:packages/tools"],
 
-    "@xone/web": ["@xone/web@workspace:apps/web"],
+    "@xone/ui": ["@xone/ui@workspace:packages/ui"],
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 
@@ -1644,9 +1722,17 @@
 
     "@typescript-eslint/typescript-estree/semver": ["semver@7.8.6", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="],
 
-    "@xone/web/prettier": ["prettier@3.10.3", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA=="],
+    "@xone/chat/prettier": ["prettier@3.10.3", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA=="],
 
-    "@xone/web/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+    "@xone/chat/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@xone/studio/prettier": ["prettier@3.10.3", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA=="],
+
+    "@xone/studio/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@xone/ui/prettier": ["prettier@3.10.3", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA=="],
+
+    "@xone/ui/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "body-parser/content-type": ["content-type@2.1.0", "", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
 

@@ -30,6 +30,7 @@ export function agentHandlers(app: Builder.Info) {
       if (removed === false) return missing()
       return removed === true ? Http.empty() : invalid(removed.errors)
     })
+    .get(Api.routes.agent.specs.path, () => Http.json(app.agents.list()))
     .get(Api.routes.catalog.packs.path, () => Http.json(app.packs()))
 }
 

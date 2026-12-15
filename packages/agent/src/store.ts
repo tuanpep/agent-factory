@@ -36,41 +36,61 @@ export interface Outcome {
 }
 
 /**
- * The run store port. Synchronous on purpose: appending and notifying listeners happen in one tick,
- * so a reader that replays and then subscribes can never miss or repeat an event.
+ * The run store port. An event is stored before anyone hears of it; the engine keeps each run's appends in order and
+ * reads a run's past between them, so a reader that replays and then follows never misses or repeats an event.
  */
 export interface Store {
-  create(input: CreateInput): Run.Info
+  create(input: CreateInput): Promise<Run.Info>
+  /**
+   * Creates a run that continues a session and makes it the session's last run, in one step. Undefined, creating
+   * nothing, when the session's last run is no longer `previousRunID`: someone else continued it first. A `title`
+   * replaces the session's.
+   */
+  continueSession(
+    input: CreateInput & { sessionID: string },
+    previousRunID: string | null,
+    title?: string,
+  ): Promise<Run.Info | undefined>
   /** Stamps the event with the next `seq` and the time, and stores it. */
-  append(runID: string, input: Event.Input): Event.Info
-  finish(runID: string, outcome: Outcome): void
-  get(runID: string): Run.Info | undefined
+  append(runID: string, input: Event.Input): Promise<Event.Info>
+  /**
+   * Records the outcome and appends `run.finished`, in one step. Finishing a finished run changes nothing and answers
+   * with the event it already has, so a caller may retry. Undefined when `owner` does not own the run: another
+   * process took it over.
+   */
+  finish(runID: string, owner: string, outcome: Outcome): Promise<Event.Info | undefined>
+  get(runID: string): Promise<Run.Info | undefined>
   /** Newest first. */
-  list(limit?: number): Run.Info[]
-  events(runID: string, after?: number): Event.Info[]
-  messages(runID: string): Model.Message[] | undefined
+  list(limit?: number): Promise<Run.Info[]>
+  events(runID: string, after?: number): Promise<Event.Info[]>
+  messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
-  heartbeat(owner: string, at: number): void
-  /** Runs still marked running whose owner last renewed its lease before `staleBefore`, or never did. */
-  orphans(staleBefore: number): string[]
-  /** Re-marks a run as owned by another process, when a restart takes over an orphan. */
-  adopt(runID: string, owner: string): void
-  createSession(input: { id: string; agentID: string; agent: string; title: string }): Session.Info
-  getSession(sessionID: string): Session.Info | undefined
+  heartbeat(owner: string, at: number): Promise<void>
+  /**
+   * Runs still marked running whose owner last renewed its lease before `staleBefore`, or never did. Each comes with
+   * that owner, read together: `adopt` needs the one that was stale, not whoever owns the run by then.
+   */
+  orphans(staleBefore: number): Promise<{ runID: string; owner: string }[]>
+  /**
+   * Takes over an orphan: compare-and-swap. The run becomes `to`'s only if `from` still owns it, so when two
+   * processes find the same orphan only one wins. Returns whether this call took it.
+   */
+  adopt(runID: string, from: string, to: string): Promise<boolean>
+  createSession(input: { id: string; agentID: string; agent: string; title: string }): Promise<Session.Info>
+  getSession(sessionID: string): Promise<Session.Info | undefined>
   /** Newest first, by last update. */
-  listSessions(limit?: number): Session.Info[]
-  /** Points the session at its newest run and bumps `updatedAt`. A `title` replaces the current one. */
-  touchSession(sessionID: string, lastRunID: string, title?: string): void
+  listSessions(limit?: number): Promise<Session.Info[]>
   /** A session's runs, oldest first. */
-  runs(sessionID: string): Run.Info[]
+  runs(sessionID: string): Promise<Run.Info[]>
   /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
-  checkpoint(runID: string, snapshot: Loop.Checkpoint): void
-  lastCheckpoint(runID: string): Loop.Checkpoint | undefined
+  checkpoint(runID: string, snapshot: Loop.Checkpoint): Promise<void>
+  lastCheckpoint(runID: string): Promise<Loop.Checkpoint | undefined>
   /** Approvals kept beyond a run, oldest first. */
-  savedRules(): Permission.SavedRule[]
-  saveRule(rule: Permission.SavedRule): void
+  savedRules(): Promise<Permission.SavedRule[]>
+  saveRule(rule: Permission.SavedRule): Promise<void>
   /** Returns false when no rule has that ID. */
-  deleteRule(id: string): boolean
+  deleteRule(id: string): Promise<boolean>
+  close(): Promise<void>
 }
 
 /** In-memory adapter: tests and evals, when nothing should be kept. */
@@ -87,61 +107,78 @@ export function memory(): Store {
     if (!found) throw new Error(`Unknown run ${runID}`)
     return found
   }
+  const insert = (input: CreateInput) => {
+    const info = initial(input)
+    runs.set(input.id, { info, owner: input.owner, events: [] })
+    return info
+  }
+  const push = (runID: string, input: Event.Input) => {
+    const events = entry(runID).events
+    const event = { ...input, runID, seq: events.length + 1, time: new Date().toISOString() } as Event.Info
+    events.push(event)
+    return event
+  }
 
   return {
-    create(input) {
-      const info = initial(input)
-      runs.set(input.id, { info, owner: input.owner, events: [] })
-      return info
+    create: async (input) => insert(input),
+    async continueSession(input, previousRunID, title) {
+      const found = sessions.get(input.sessionID)
+      if (!found || found.lastRunID !== previousRunID) return undefined
+      sessions.set(found.id, {
+        ...found,
+        title: title ?? found.title,
+        lastRunID: input.id,
+        updatedAt: new Date().toISOString(),
+      })
+      return insert(input)
     },
-    append(runID, input) {
+    append: async (runID, input) => push(runID, input),
+    async finish(runID, owner, outcome) {
       const run = entry(runID)
-      const event = { ...input, runID, seq: run.events.length + 1, time: new Date().toISOString() } as Event.Info
-      run.events.push(event)
-      return event
-    },
-    finish(runID, outcome) {
-      const run = entry(runID)
+      if (run.owner !== owner) return undefined
+      if (run.info.status !== "running") return run.events.findLast((event) => event.type === "run.finished")
       run.info = finished(run.info, outcome)
       run.messages = outcome.messages
+      return push(runID, finishedEvent(outcome))
     },
-    get: (runID) => runs.get(runID)?.info,
-    list: (limit = 50) =>
+    get: async (runID) => runs.get(runID)?.info,
+    list: async (limit = 50) =>
       [...runs.values()]
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
-    events: (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
-    messages: (runID) => runs.get(runID)?.messages,
-    heartbeat: (owner, at) => void leases.set(owner, at),
-    orphans: (staleBefore) =>
+    events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
+    messages: async (runID) => runs.get(runID)?.messages,
+    heartbeat: async (owner, at) => void leases.set(owner, at),
+    orphans: async (staleBefore) =>
       [...runs.values()]
         .filter((run) => run.info.status === "running" && (leases.get(run.owner) ?? -Infinity) < staleBefore)
-        .map((run) => run.info.id),
-    adopt: (runID, owner) => void (entry(runID).owner = owner),
-    createSession(input) {
+        .map((run) => ({ runID: run.info.id, owner: run.owner })),
+    async adopt(runID, from, to) {
+      const run = runs.get(runID)
+      if (!run || run.owner !== from) return false
+      run.owner = to
+      return true
+    },
+    async createSession(input) {
       const now = new Date().toISOString()
       const info = { ...input, createdAt: now, updatedAt: now, lastRunID: null }
       sessions.set(input.id, info)
       return info
     },
-    getSession: (sessionID) => sessions.get(sessionID),
-    listSessions: (limit = 50) =>
+    getSession: async (sessionID) => sessions.get(sessionID),
+    listSessions: async (limit = 50) =>
       [...sessions.values()]
         .reverse()
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, limit),
-    touchSession(sessionID, lastRunID, title) {
-      const found = sessions.get(sessionID)
-      if (!found) throw new Error(`Unknown session ${sessionID}`)
-      sessions.set(sessionID, { ...found, title: title ?? found.title, lastRunID, updatedAt: new Date().toISOString() })
-    },
-    runs: (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
-    checkpoint: (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),
-    lastCheckpoint: (runID) => runs.get(runID)?.checkpoint,
-    savedRules: () => [...rules.values()],
-    saveRule: (rule) => void rules.set(rule.id, rule),
-    deleteRule: (id) => rules.delete(id),
+    runs: async (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
+    checkpoint: async (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),
+    lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
+    savedRules: async () => [...rules.values()],
+    saveRule: async (rule) => void rules.set(rule.id, rule),
+    deleteRule: async (id) => rules.delete(id),
+    close: async () => {},
   }
 }
 
@@ -170,6 +207,19 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     ...info,
     status: outcome.status,
     finishedAt: new Date().toISOString(),
+    answer: outcome.answer,
+    steps: outcome.steps,
+    toolCalls: outcome.toolCalls,
+    toolErrors: outcome.toolErrors,
+    usage: outcome.usage,
+  }
+}
+
+/** The last event of a run, from its outcome. */
+export function finishedEvent(outcome: Outcome): Event.Input {
+  return {
+    type: "run.finished",
+    status: outcome.status,
     answer: outcome.answer,
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,

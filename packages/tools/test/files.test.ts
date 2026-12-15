@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { realpathSync } from "node:fs"
+import { mkdir, symlink } from "node:fs/promises"
+import path from "node:path"
 
 import { Files } from "../src/files"
 import { Notes } from "../src/notes"
@@ -15,6 +18,32 @@ describe("workspace sandbox", () => {
     expect(() => Workspace.resolve(dir, "a/../../b")).toThrow("outside the workspace")
     expect(() => Workspace.resolve(dir, ".")).toThrow("outside the workspace")
     expect(Workspace.resolve(dir, "report.md")).toEndWith("report.md")
+  })
+
+  test("resolve refuses a symbolic link that leaves the workspace", async () => {
+    await using project = await tmpWorkspace()
+    await using outside = await tmpWorkspace()
+    const dir = project.workspaceDir
+    await symlink(outside.workspaceDir, path.join(dir, "folder"))
+    await symlink(path.join(outside.workspaceDir, "expenses.csv"), path.join(dir, "file.csv"))
+    await symlink(path.join(outside.workspaceDir, "new.txt"), path.join(dir, "dangling.txt"))
+    for (const name of ["folder", "folder/expenses.csv", "folder/new.txt", "file.csv", "dangling.txt"])
+      expect(() => Workspace.resolve(dir, name)).toThrow("outside the workspace")
+
+    const tools = Files.tools(project)
+    expect((await call(tools, "read_file", { filename: "file.csv" })).output).toContain("outside the workspace")
+    const written = await call(tools, "write_file", { filename: "dangling.txt", content: "x" })
+    expect(written.output).toContain("outside the workspace")
+    expect(await Bun.file(path.join(outside.workspaceDir, "new.txt")).exists()).toBe(false)
+  })
+
+  test("resolve allows links that stay inside, and new files under them", async () => {
+    await using project = await tmpWorkspace()
+    const dir = project.workspaceDir
+    await mkdir(path.join(dir, "real"))
+    await symlink(path.join(dir, "real"), path.join(dir, "alias"))
+    expect(Workspace.resolve(dir, "alias/new.md")).toBe(path.join(realpathSync(dir), "real", "new.md"))
+    expect(Workspace.resolve(dir, "a/b.md")).toBe(path.join(realpathSync(dir), "a", "b.md"))
   })
 
   test("list shows visible files only, sorted", async () => {

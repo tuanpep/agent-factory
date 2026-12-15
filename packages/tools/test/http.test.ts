@@ -3,13 +3,20 @@ import { describe, expect, test } from "bun:test"
 import { Http } from "../src/http"
 import { call } from "./lib/project"
 
-function serve() {
+function serve(onCancel: () => void = () => undefined) {
   return Bun.serve({
     port: 0,
     fetch(request) {
       const path = new URL(request.url).pathname
       if (path === "/missing") return new Response("nope", { status: 404 })
       if (path === "/big") return new Response("a".repeat(100))
+      if (path === "/endless")
+        return new Response(
+          new ReadableStream({
+            pull: (controller) => controller.enqueue(new TextEncoder().encode("x".repeat(64 * 1024))),
+            cancel: onCancel,
+          }),
+        )
       if (path === "/accent") return new Response("aé")
       if (path === "/hop") return Response.redirect(`${new URL(request.url).origin}/page`, 302)
       if (path === "/away") return Response.redirect("http://forbidden.example/secret", 302)
@@ -31,13 +38,21 @@ describe("http_fetch", () => {
   test("cuts the response to maxBytes and says so", async () => {
     await using server = serve()
     const outcome = await call(Http.tools({ allowHosts, maxBytes: 10 }), "http_fetch", { url: `${server.url}big` })
-    expect(outcome.output).toBe(`${"a".repeat(10)}\n[Cut: showing 10 of 100 bytes]`)
+    expect(outcome.output).toBe(`${"a".repeat(10)}\n[Cut: showing the first 10 bytes; the rest was not read]`)
   })
+
+  test("stops reading an endless body at maxBytes and cancels it", async () => {
+    const cancelled = Promise.withResolvers<void>()
+    await using server = serve(() => cancelled.resolve())
+    const outcome = await call(Http.tools({ allowHosts, maxBytes: 100 }), "http_fetch", { url: `${server.url}endless` })
+    expect(outcome.output).toBe(`${"x".repeat(100)}\n[Cut: showing the first 100 bytes; the rest was not read]`)
+    await cancelled.promise
+  }, 5000)
 
   test("never cuts a multi-byte character in half", async () => {
     await using server = serve()
     const outcome = await call(Http.tools({ allowHosts, maxBytes: 2 }), "http_fetch", { url: `${server.url}accent` })
-    expect(outcome.output).toBe("a\n[Cut: showing 1 of 3 bytes]")
+    expect(outcome.output).toBe("a\n[Cut: showing the first 1 bytes; the rest was not read]")
   })
 
   test("follows redirects, checking every hop against the allowlist", async () => {

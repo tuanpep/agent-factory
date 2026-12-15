@@ -1,0 +1,30 @@
+import { mergeMessages, messageKeys } from "@xone/ui/i18n/messages";
+import sharedEn from "@xone/ui/messages/en.json";
+import sharedVi from "@xone/ui/messages/vi.json";
+import { createTranslator } from "next-intl";
+import { expect, it } from "vitest";
+
+import en from "./en.json";
+import vi from "./vi.json";
+
+it("keeps both message catalogs aligned", () => {
+  expect(messageKeys(vi).sort()).toEqual(messageKeys(en).sort());
+});
+
+it.each([
+  ["en", mergeMessages(sharedEn, en)],
+  ["vi", mergeMessages(sharedVi, vi)],
+])("parses every %s message", (locale, messages) => {
+  const failed: string[] = [];
+  const t = createTranslator({
+    locale,
+    messages: messages as Record<string, unknown>,
+    onError: (error) => failed.push(error.message),
+  });
+  const format = t as unknown as (key: string, values: object) => string;
+  messageKeys(messages).forEach((key) =>
+    format(key, { name: "x", count: 1, kb: 1 }),
+  );
+  expect(failed).toEqual([]);
+  expect(format("Registry.secretHint", {})).toContain("${env:");
+});

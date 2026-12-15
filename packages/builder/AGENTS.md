@@ -11,7 +11,8 @@ compiles the stored agents into a live registry, and wires the engine to it. Any
 - Only `agent-store/postgres.ts` and `registry-store/postgres.ts` build SQL. A new adapter joins the store contract
   tests.
 - An item in use (by an agent, or as the ceiling) cannot be deleted. An MCP server must connect before it is stored;
-  `${env:NAME}` in its settings is filled from `env`, so secrets never reach the store.
+  `${env:NAME}` in header values is filled from `env`, only for names in `xone.json` `registry.allowEnv` (never in a URL),
+  so secrets never reach the store. The registry never starts a command: a stored stdio server is recorded as an error.
 - Every write compiles first: a definition that cannot run is refused and stored nowhere.
 
 ## Tests

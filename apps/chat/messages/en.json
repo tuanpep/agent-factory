@@ -1,0 +1,86 @@
+{
+  "App": {
+    "name": "Xone Chat",
+    "description": "General agent: reads and writes files in a workspace, with approvals."
+  },
+  "Shell": {
+    "nav": {
+      "agent": "Agent"
+    }
+  },
+  "Agent": {
+    "title": "Agent",
+    "runs": "Agent runs",
+    "clear": "Clear",
+    "empty": "Give the agent a task",
+    "task": "Task",
+    "taskPlaceholder": "Summarize the files in the workspace…",
+    "run": "Run",
+    "stop": "Stop",
+    "step": "Step {step}",
+    "compacted": "Compacted {count} older messages",
+    "resumed": "Resumed after a restart, from step {step}",
+    "approve": "Approve",
+    "reject": "Reject",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "approvalPrompt": "The agent wants to run {tool} on {resources}. Allow it?",
+    "duration": "{ms} ms",
+    "errorTitle": "Run failed",
+    "stats": "{steps} steps · {tools} tool calls · {errors} errors · {tokens} tokens",
+    "status": {
+      "running": "Running",
+      "completed": "Completed",
+      "max_steps": "Step limit reached",
+      "looped": "Stopped: repeating itself",
+      "aborted": "Stopped",
+      "failed": "Failed",
+      "interrupted": "Interrupted",
+      "budget_exceeded": "Stopped: budget exceeded"
+    },
+    "starters": {
+      "files": "List the files in the workspace and summarize each one.",
+      "write": "Write a short to-do list for today to todo.md.",
+      "time": "What is the date and time right now?"
+    },
+    "retried": "Model call failed ({reason}); retrying (attempt {attempt})",
+    "loopNudged": "Repeated the same tool calls {repeats} times; asked to change approach",
+    "loopStopped": "Repeated the same tool calls {repeats} times; run stopped",
+    "feedbackPlaceholder": "Tell the agent why (optional)",
+    "feedbackLabel": "Feedback",
+    "approveAlways": "Allow for this run",
+    "rememberForAgent": "Remember for this agent",
+    "savedApprovals": "Saved approvals",
+    "noSavedApprovals": "No saved approvals",
+    "savedApproval": "{agent}: {tool} on {pattern}",
+    "anyAgent": "Any agent",
+    "allResources": "everything",
+    "forget": "Forget",
+    "timedOut": "No answer in time",
+    "you": "You",
+    "waiting": "Needs approval",
+    "working": "Working…",
+    "activity": "{count, plural, one {# step} other {# steps}}",
+    "arguments": "Arguments",
+    "output": "Result",
+    "approvalTitle": "Approval needed",
+    "toolState": {
+      "running": "Running",
+      "waiting": "Waiting for approval",
+      "done": "Done",
+      "error": "Error",
+      "rejected": "Rejected"
+    },
+    "agent": "Agent",
+    "session": "Session",
+    "noSession": "No session",
+    "newSession": "New session",
+    "openRun": "Open run",
+    "budgetExceeded": "Budget exceeded: {used} of {max} {limit}",
+    "budgetLimit": {
+      "tokens": "tokens"
+    },
+    "subagentRunning": "Delegated to {agent}",
+    "subagentFinished": "{agent} finished: {status} · {tokens} tokens"
+  }
+}

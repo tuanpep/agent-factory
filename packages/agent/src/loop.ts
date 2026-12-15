@@ -34,11 +34,12 @@ export interface Options {
   history?: Model.Message[]
   /** Continue an interrupted run from its last checkpoint instead of starting from the task. */
   resume?: Checkpoint
-  /** Called after every step with what is needed to resume. */
-  checkpoint?: (snapshot: Checkpoint) => void
+  /** Called, and awaited, with what is needed to resume: after the reply, each tool result and each step. */
+  checkpoint?: (snapshot: Checkpoint) => unknown
   /** Live-only events (text deltas). Never stored. */
   publishEphemeral?: (input: Event.EphemeralInput) => void
-  publish: (input: Event.Input) => void
+  /** Awaited, so nothing happens before the record of what led to it is stored. */
+  publish: (input: Event.Input) => unknown
   signal?: AbortSignal
 }
 
@@ -65,7 +66,7 @@ export const NOT_RUN = "Not run: the previous run ended before this call was ans
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
   const state: State = options.resume
-    ? resume(options, options.resume)
+    ? await resume(options, options.resume)
     : {
         messages: [
           { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
@@ -79,7 +80,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       }
   const memory: Memory = { repeats: 0 }
   if (!options.resume) {
-    options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
+    await options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
   }
   const end = (status: Run.Status, answer: string): Store.Outcome => ({ status, answer, ...state })
 
@@ -87,7 +88,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
     state.steps++
     const outcome = await step(options, state, memory)
-    if (outcome.kind !== "failed") options.checkpoint?.(snapshot(state))
+    if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
     if (outcome.kind === "done") return end("completed", lastText(state.messages))
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
@@ -98,7 +99,8 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       )
     }
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
-    options.publish({ type: "run.failed", message: outcome.message })
+    // The store may be what failed. The outcome still reaches the caller, which records it once the store is back.
+    await Promise.resolve(options.publish({ type: "run.failed", message: outcome.message })).catch(() => undefined)
     return end("failed", `The run failed: ${outcome.message}`)
   }
   return end(
@@ -136,11 +138,15 @@ function unanswered(messages: Model.Message[]): Model.ToolCall[] {
  * tool result, so only the calls that were running or waiting for approval at the crash lack a result. Each one is
  * answered with `INTERRUPTED` and reported, so the trace does not show it running forever.
  */
-function resume(options: Options, checkpoint: Checkpoint): State {
+async function resume(options: Options, checkpoint: Checkpoint): Promise<State> {
   const calls = unanswered(checkpoint.messages)
-  options.publish({ type: "run.resumed", fromStep: checkpoint.steps, interruptedCalls: calls.map((call) => call.id) })
-  calls.forEach((call) =>
-    options.publish({
+  await options.publish({
+    type: "run.resumed",
+    fromStep: checkpoint.steps,
+    interruptedCalls: calls.map((call) => call.id),
+  })
+  for (const call of calls) {
+    await options.publish({
       type: "tool.finished",
       step: checkpoint.steps,
       callID: call.id,
@@ -148,8 +154,8 @@ function resume(options: Options, checkpoint: Checkpoint): State {
       output: INTERRUPTED,
       isError: true,
       durationMs: 0,
-    }),
-  )
+    })
+  }
   return {
     messages: [...structuredClone(checkpoint.messages), ...interrupted(checkpoint.messages)],
     usage: checkpoint.usage,
@@ -196,20 +202,20 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   // The budget only stops more work: a final answer always completes the run.
   if (calls.length === 0) return { kind: "done" }
   // A crash from here on resumes with this reply instead of asking the model again.
-  options.checkpoint?.(snapshot(state))
-  const exceeded = overBudget(options, state)
+  await options.checkpoint?.(snapshot(state))
+  const exceeded = await overBudget(options, state)
   if (exceeded) return exceeded
   await answerCalls(options, state, calls)
   return guard(options, state, memory, calls)
 }
 
 /** Ends the run when a limit in `options.budget` is passed. */
-function overBudget(options: Options, state: State): StepOutcome | undefined {
+async function overBudget(options: Options, state: State): Promise<StepOutcome | undefined> {
   const budget = options.budget
   if (!budget) return undefined
   const tokens = state.usage.total
   if (budget.maxTokens !== undefined && tokens > budget.maxTokens) {
-    options.publish({
+    await options.publish({
       type: "budget.exceeded",
       step: state.steps,
       limit: "tokens",
@@ -238,7 +244,7 @@ async function generate(options: Options, state: State, memory: Memory) {
     if (compacted) {
       state.messages = compacted.messages
       memory.measured = undefined
-      options.publish({ type: "context.compacted", removedMessages: compacted.removed })
+      await options.publish({ type: "context.compacted", removedMessages: compacted.removed })
     }
   }
 
@@ -262,7 +268,7 @@ async function generate(options: Options, state: State, memory: Memory) {
   }
   // Push the reply back unchanged, toolCalls included: the API rejects a tool result without its call.
   state.messages.push(response.message)
-  options.publish({
+  await options.publish({
     type: "step.finished",
     step: state.steps,
     text: response.message.content,
@@ -285,7 +291,7 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
   for (const call of calls) {
     if (options.signal?.aborted) {
       await flush()
-      await finish(options, state, cancelled(options, state.steps, call))
+      await finish(options, state, await cancelled(options, state.steps, call))
       continue
     }
     const approved = await begin(options, state.steps, call)
@@ -317,7 +323,7 @@ function start(approved: Approved): Running {
 
 /** Publishes `tool.called`, parses, asks permission, and starts the tool unless it was refused. */
 async function begin(options: Options, step: number, call: Model.ToolCall): Promise<Approved> {
-  options.publish({
+  await options.publish({
     type: "tool.called",
     step,
     callID: call.id,
@@ -327,13 +333,16 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
   const refused = (outcome: Tool.Outcome): Approved => ({ call, run: () => Promise.resolve(outcome), parallel: false })
   const prepared = options.tools.prepare(call.name, call.arguments)
   if ("error" in prepared) return refused(Tool.failure(prepared.error))
-  const decision = await options.permission.ask({
-    runID: options.runID,
-    callID: call.id,
-    tool: prepared.tool.name,
-    resources: prepared.resources,
-    arguments: call.arguments,
-  })
+  const decision = await options.permission.ask(
+    {
+      runID: options.runID,
+      callID: call.id,
+      tool: prepared.tool.name,
+      resources: prepared.resources,
+      arguments: call.arguments,
+    },
+    options.signal,
+  )
   if (!decision.allowed && decision.reason === "denied") {
     return refused(
       Tool.failure(
@@ -356,8 +365,8 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
   return { call, run, parallel: prepared.tool.readOnly === true }
 }
 
-function cancelled(options: Options, step: number, call: Model.ToolCall): Running {
-  options.publish({
+async function cancelled(options: Options, step: number, call: Model.ToolCall): Promise<Running> {
+  await options.publish({
     type: "tool.called",
     step,
     callID: call.id,
@@ -377,7 +386,7 @@ async function finish(options: Options, state: State, running: Running) {
   const outcome = options.toolOutputMaxChars
     ? { ...settled, output: Tool.truncate(settled.output, options.toolOutputMaxChars) }
     : settled
-  options.publish({
+  await options.publish({
     type: "tool.finished",
     step: state.steps,
     callID: running.call.id,
@@ -390,22 +399,22 @@ async function finish(options: Options, state: State, running: Running) {
   if (outcome.isError) state.toolErrors++
   state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
   // A crash after this keeps the result: the call does not run again on resume.
-  options.checkpoint?.(snapshot(state))
+  await options.checkpoint?.(snapshot(state))
 }
 
 /** Counts identical steps in a row: a nudge at the limit, a stop at twice the limit. */
-function guard(options: Options, state: State, memory: Memory, calls: Model.ToolCall[]): StepOutcome {
+async function guard(options: Options, state: State, memory: Memory, calls: Model.ToolCall[]): Promise<StepOutcome> {
   if (!options.repeatLimit) return { kind: "continue" }
   const signature = signatureOf(calls)
   memory.repeats = signature === memory.signature ? memory.repeats + 1 : 1
   memory.signature = signature
 
   if (memory.repeats >= options.repeatLimit * 2) {
-    options.publish({ type: "loop.detected", step: state.steps, repeats: memory.repeats, action: "stopped" })
+    await options.publish({ type: "loop.detected", step: state.steps, repeats: memory.repeats, action: "stopped" })
     return { kind: "looped" }
   }
   if (memory.repeats === options.repeatLimit) {
-    options.publish({ type: "loop.detected", step: state.steps, repeats: memory.repeats, action: "nudged" })
+    await options.publish({ type: "loop.detected", step: state.steps, repeats: memory.repeats, action: "nudged" })
     state.messages.push({
       role: "user",
       content: `You have made the same tool calls ${memory.repeats} times in a row with the same arguments. Change your approach, or give your final answer now.`,

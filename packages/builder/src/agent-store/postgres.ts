@@ -1,25 +1,27 @@
 export * as PostgresAgentStore from "./postgres"
 
+import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { SQL } from "bun"
 
 import type { AgentStore } from "../agent-store"
 
-/** Connects, creates the table if it is missing, and returns the store. */
-export async function open(url: string): Promise<AgentStore.Store> {
-  const sql = new SQL(url)
-  // The lock keeps two servers starting together from racing on CREATE TABLE.
-  await sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('xone.migrate'))`
-    await tx`CREATE TABLE IF NOT EXISTS agent (
+/** The first step predates versions, so it may find its tables in place. */
+const STEPS = [
+  `CREATE TABLE IF NOT EXISTS agent (
       id         TEXT PRIMARY KEY,
       name       TEXT NOT NULL,
       spec       JSONB NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )`
-    await tx`CREATE UNIQUE INDEX IF NOT EXISTS agent_name ON agent (lower(name))`
-  })
+    );
+  CREATE UNIQUE INDEX IF NOT EXISTS agent_name ON agent (lower(name));`,
+]
+
+/** Connects, brings the tables up to date, and returns the store. */
+export async function open(url: string): Promise<AgentStore.Store> {
+  const sql = new SQL(url)
+  await Migrations.apply(sql, "agent", STEPS)
 
   return {
     async list() {

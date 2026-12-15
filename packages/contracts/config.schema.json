@@ -169,6 +169,20 @@
         ]
       }
     },
+    "registry": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "allowEnv": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        }
+      }
+    },
     "recovery": {
       "default": {},
       "type": "object",

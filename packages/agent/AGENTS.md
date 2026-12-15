@@ -23,8 +23,11 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - Cancel must release pending permissions (`permission.release(runID)`), or the loop waits on a reply that never
   comes. Release also drops that run's `always` grants.
 - A timed-out `ask` counts as rejected and publishes `permission.replied` with `timedOut: true`.
-- The store is synchronous on purpose. Append and notify happen in one tick, so replay followed by subscribe cannot
-  miss or repeat an event. Keep it synchronous in every adapter.
+- The store is asynchronous, and order comes from the engine: everything that appends to a run, or starts following it,
+  goes through that run's `Queue`. Never append or notify outside it. Work inside it must not wait for the same queue.
+- `publish`, `checkpoint` and `permission.ask` are awaited. State read before an `await` may be stale after it: take what
+  a child inherits before storing it, check the abort signal after reading rules, and let the store settle races
+  (`adopt`, `continueSession` and `finish` are compare-and-swap).
 - Events are stored first, then pushed. Never push an event that was not stored.
 - New store adapters must pass the contract suite in `test/store.test.ts`.
 
@@ -32,21 +35,24 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 
 | Module                 | Owns                                                                                                                                                |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host.ts`              | `Host.create(config, registry, overrides)`: the engine wired to the config's model (with retries), the SQLite store and the policy.                 |
+| `host.ts`              | `Host.create(config, registry, { store, model? })`: the engine wired to the config's model (with retries), the given store and the policy.          |
 | `config.ts`            | `Config.load({ env, directory? })`: `xone.json` (walking up, or `$XONE_CONFIG`) plus the env the app passes, into `Config.Resolved`.                |
 | `agent.ts`             | `Agent.define` (prompt, tool instances, rules, limits, `budget`, `subagents` by ID) and `Agent.registry` (by ID).                                   |
 | `agent-spec.ts`        | `AgentSpec.compile`: a stored definition to an `Agent.Info`, or field errors. `pack.ts`: tool packs with option schemas.                            |
 | `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                |
 | `tool/mcp.ts`          | `McpTools.connect`, `connectAll`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                               |
+| `tool/skill.ts`        | `SkillTool`: the `skill` tool that loads a skill's instructions and pages through its attached files' text.                                         |
 | `model.ts`             | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.         |
 | `model/openai.ts`      | Adapter for any OpenAI-compatible provider. Maps SDK errors to `Model.Error`.                                                                       |
 | `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.               |
 | `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                        |
 | `tool.ts`              | `Tool.define`, `Tool.registry` (`prepare`, `execute`, `definitions`), `Tool.Error`, `Tool.truncate`.                                                |
-| `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run, timeout, saved approvals.                                          |
+| `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run and resource, timeout, saved approvals.                             |
 | `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                       |
 | `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                               |
-| `store/sqlite.ts`      | `bun:sqlite` adapter, WAL mode, safe to share between processes. No migrations: delete `.xone/xone.db` after a schema change.                       |
+| `store/postgres.ts`    | `Bun.SQL` adapter. Text from models and tools is `JSON`, not `JSONB`, which refuses NUL characters.                                                 |
+| `store/migrations.ts`  | `Migrations.apply(sql, scope, steps)`: runs each SQL step once per database. The builder's stores use it too.                                       |
+| `queue.ts`             | `Queue.create`: one task at a time per key. Keeps a run's events in order.                                                                          |
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                           |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`. |
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                         |
@@ -54,8 +60,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 
 ## Run lifecycle in the engine
 
-- `start` creates the run with the engine's `owner` ID (a `proc_` ID unless given) and returns `Run.Info` at once.
-  The loop continues in the process. `Engine.create` takes the owner's lease in the store; `heartbeat()` renews it.
+- `start` stores the run with the engine's `owner` ID (a `proc_` ID unless given) and resolves to its `Run.Info`. The loop
+  continues in the process. `start` takes the owner's lease first; `heartbeat()` renews it.
+- An outcome the store could not take is kept, the run stays live, and the next `recover` records it.
 - `subscribe` replays stored events after `after`, then follows live ones until `run.finished`.
 - `recover({ resume })` renews the lease, then finds runs still `running` whose owner's lease is older than
   `leaseMs`. With `resume`, a run that has a checkpoint is adopted and continued; `maxSteps` counts its earlier steps.
@@ -65,6 +72,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   `run.resumed` and a `tool.finished` with `INTERRUPTED` for each call that had no result yet.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time.
+- `always` covers the rest of the run only for the resources the request named (a later call needs every resource it
+  touches approved); a call with no resources is covered by any `always` for its tool.
 - Saved approvals: `always` with `remember` stores an allow rule per agent and resource. A saved rule only lifts
   `ask` to `allow`; it never overrides `deny`.
 - Ephemeral events (`text.delta`) go to listeners only. They are never stored and have no `seq`.

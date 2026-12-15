@@ -8,15 +8,18 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 - Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder` and `@xone/tools`.
 - `src/main.ts` is the only place that loads config, connects MCP servers, opens the agent store, creates the builder, calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
-  `recovery.leaseSeconds / 3`, which also renews this process's lease.
+  `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a
+  slow sweep cannot let it lapse.
   `Server.listen(app, { port, hostname?, log? })` takes everything it needs as arguments, so tests can pass
   port 0. `main.ts` binds `XONE_HOST` (default `127.0.0.1`; containers set `0.0.0.0`).
 - Each handler file returns a `Hono` sub-app that `server.ts` mounts. Handlers get the raw `Request` from
   `c.req.raw` and return bare `Response`s built by `Http`.
 - Handlers read paths and schemas from `Api.routes`. Never write a path string or a body schema in a handler.
-- Middleware lives in `server.ts`: `requestId` (copied onto the response, since bare Responses drop earlier headers),
+- Middleware lives in `server.ts`: first a `Host` check (`XONE_ALLOWED_HOSTS`, passed to `Server.listen` as
+  `allowedHosts`; 403 `forbidden`, a defence against DNS rebinding; behind a proxy the site's rewrite sends the
+  server's own name, so containers add it, e.g. `server`), then `requestId` (copied onto the response, since bare Responses drop earlier headers),
   `secureHeaders`, `bodyLimit` (1 MiB, answers 413 with a `bad_request` body; responses and SSE are not limited) and
-  `logger` (only when `log` is set). No CORS: the web app proxies same-origin. `notFound` and `onError` use
+  `logger` (only when `log` is set). No CORS: the sites proxy same-origin. `notFound` and `onError` use
   `Http.error`.
 - Validate a JSON body once with `Http.body`, which also refuses bodies not sent as `application/json` (another
   site could post `text/plain` without a preflight). Return errors with `Http.error(code, message)`. Do not build error
@@ -32,17 +35,19 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 ## Modules
 
-| Module                   | Owns                                                              |
-| ------------------------ | ----------------------------------------------------------------- |
-| `main.ts`                | Startup: config, stores, recover orphaned runs, listen.           |
-| `server.ts`              | `Server.create` (Hono app, middleware, 404, 500) and `listen`.    |
-| `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body`.             |
-| `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal. |
-| `handlers/agent.ts`      | Agent create, read, update, delete, and the tool pack catalog.    |
-| `handlers/health.ts`     | `GET /api/health`.                                                |
-| `handlers/run.ts`        | List, create, get, events, cancel.                                |
-| `handlers/session.ts`    | List, create, get with its runs.                                  |
-| `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.          |
+| Module                   | Owns                                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `main.ts`                | Startup: config, stores, recover orphaned runs, listen.                                                             |
+| `server.ts`              | `Server.create` (Hono app, middleware, 404, 500) and `listen`.                                                      |
+| `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body`.                                                               |
+| `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                   |
+| `handlers/agent.ts`      | Agent create, read, update, delete, and the tool pack catalog.                                                      |
+| `handlers/health.ts`     | `GET /api/health`.                                                                                                  |
+| `handlers/registry.ts`   | Registry items (policies, skills, MCP servers, prompts), usage, test, categories, skill files, the ceiling setting. |
+| `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                    |
+| `handlers/run.ts`        | List, create, get, events, cancel.                                                                                  |
+| `handlers/session.ts`    | List, create, get with its runs.                                                                                    |
+| `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                            |
 
 ## Run
 

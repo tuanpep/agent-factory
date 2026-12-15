@@ -1,6 +1,7 @@
 export * as Server from "./server"
 
 import type { Builder } from "@xone/builder/builder"
+import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -26,10 +27,19 @@ const limit = (maxSize: number) =>
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
-/** The HTTP app, without a socket. */
-export function create(app: Builder.Info, options: { log?: boolean } = {}) {
+/**
+ * The HTTP app, without a socket. A request whose `Host` is not in `allowedHosts` is refused before anything else
+ * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
+ */
+export function create(app: Builder.Info, options: { log?: boolean; allowedHosts?: readonly string[] } = {}) {
+  const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   return (
     new Hono()
+      .use(async (c, next) =>
+        Hosts.allowed(c.req.header("host"), allowedHosts)
+          ? next()
+          : Http.error("forbidden", "Host is not allowed. Add it to XONE_ALLOWED_HOSTS."),
+      )
       .use(requestId())
       // Handlers return bare Responses, which drop headers set before `next`, so the id is copied on the way out.
       .use(async (c, next) => {
@@ -54,12 +64,15 @@ export function create(app: Builder.Info, options: { log?: boolean } = {}) {
 }
 
 /** Serves the app. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
-export function listen(app: Builder.Info, options: { port: number; hostname?: string; log?: boolean }) {
+export function listen(
+  app: Builder.Info,
+  options: { port: number; hostname?: string; log?: boolean; allowedHosts?: readonly string[] },
+) {
   return Bun.serve({
     port: options.port,
     hostname: options.hostname,
     // Event streams stay open for as long as a run takes, including while a person decides.
     idleTimeout: 0,
-    fetch: create(app, { log: options.log }).fetch,
+    fetch: create(app, { log: options.log, allowedHosts: options.allowedHosts }).fetch,
   })
 }

@@ -50,7 +50,8 @@ export function registryHandlers(app: Builder.Info) {
       const header = c.req.header(Api.FILE_NAME_HEADER)
       const decoded = header === undefined ? undefined : safeDecode(header)
       const name = decoded?.split(/[\\/]/).at(-1)?.trim()
-      if (!name) return Http.error("bad_request", `Give the file name, URI-encoded, in the ${Api.FILE_NAME_HEADER} header`)
+      if (!name)
+        return Http.error("bad_request", `Give the file name, URI-encoded, in the ${Api.FILE_NAME_HEADER} header`)
       const contentType = c.req.header("content-type") ?? "application/octet-stream"
       if (contentType.startsWith("multipart/form-data"))
         return Http.error("bad_request", "Send the file itself as the body, not a form")

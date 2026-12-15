@@ -1,7 +1,8 @@
 import OfficeParser from "officeparser"
 
 /** The policy every generated document holds. */
-export const POLICY = "# Travel policy\n\nEconomy under 6 hours.\n\n| Route | Cap |\n|---|---|\n| Domestic | 3000000 VND |\n"
+export const POLICY =
+  "# Travel policy\n\nEconomy under 6 hours.\n\n| Route | Cap |\n|---|---|\n| Domestic | 3000000 VND |\n"
 
 export type Format = "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "pdf" | "html" | "epub"
 

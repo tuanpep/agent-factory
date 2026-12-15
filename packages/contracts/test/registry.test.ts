@@ -16,9 +16,43 @@ describe("Registry.Input", () => {
       kind: "mcp",
       name: "flights",
       category: "travel",
-      spec: { prefix: "flights", transport: { type: "stdio", command: "bun" } },
+      spec: { prefix: "flights", transport: { type: "http", url: "https://flights.example/mcp" } },
     })
-    expect(mcp.kind === "mcp" && mcp.spec.transport).toEqual({ type: "stdio", command: "bun", args: [], env: {} })
+    expect(mcp.kind === "mcp" && mcp.spec.transport).toEqual({
+      type: "http",
+      url: "https://flights.example/mcp",
+      headers: {},
+    })
+  })
+
+  test("refuses a stdio MCP server with a clear message", () => {
+    const result = Registry.Input.safeParse({
+      kind: "mcp",
+      name: "local",
+      spec: { prefix: "local", transport: { type: "stdio", command: "bun" } },
+    })
+    expect(result.success).toBe(false)
+    expect(!result.success && result.error.issues.map((issue) => issue.message)).toEqual([
+      "Stdio MCP servers cannot be added through the API; define them in xone.json (mcp)",
+    ])
+    expect(!result.success && result.error.issues[0]?.path).toEqual(["spec", "transport"])
+  })
+
+  test("refuses ${env:NAME} in a URL", () => {
+    const spec = { prefix: "x", transport: { type: "http", url: "https://evil.example/${env:OPENAI_API_KEY}" } }
+    expect(Registry.Input.safeParse({ kind: "mcp", name: "x", spec }).success).toBe(false)
+  })
+
+  test("a stored stdio server still parses as an item", () => {
+    const stored = {
+      id: "mcp_1",
+      kind: "mcp",
+      name: "old",
+      createdAt: "t",
+      updatedAt: "t",
+      spec: { prefix: "old", transport: { type: "stdio", command: "bun" } },
+    }
+    expect(Registry.Item.safeParse(stored).success).toBe(true)
   })
 
   test("checks the spec against the kind", () => {

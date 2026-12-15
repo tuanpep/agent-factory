@@ -9,9 +9,9 @@ export function permissionHandlers(app: Builder.Info) {
   const store = app.engine.store
   return new Hono()
     .get(Api.routes.permission.list.path, () => Http.json(permission.list()))
-    .get(Api.routes.permission.rules.path, () => Http.json(store.savedRules()))
-    .delete(Api.routes.permission.forget.path, (c) =>
-      store.deleteRule(c.req.param("ruleID"))
+    .get(Api.routes.permission.rules.path, async () => Http.json(await store.savedRules()))
+    .delete(Api.routes.permission.forget.path, async (c) =>
+      (await store.deleteRule(c.req.param("ruleID")))
         ? Http.empty()
         : Http.error("not_found", "No saved approval with that ID"),
     )

@@ -1,0 +1,42 @@
+{
+  "App": {
+    "language": "Ngôn ngữ",
+    "languageError": "Không thể đổi ngôn ngữ. Vui lòng thử lại.",
+    "skipToContent": "Chuyển đến nội dung chính"
+  },
+  "Status": {
+    "notFound": "Không tìm thấy trang",
+    "error": "Đã xảy ra lỗi",
+    "retry": "Thử lại",
+    "home": "Về trang chủ"
+  },
+  "Shell": {
+    "navigation": "Điều hướng",
+    "openNavigation": "Mở điều hướng",
+    "closeNavigation": "Đóng điều hướng",
+    "collapseNavigation": "Thu gọn điều hướng",
+    "expandNavigation": "Mở rộng điều hướng",
+    "settings": "Cài đặt",
+    "closeSettings": "Đóng cài đặt"
+  },
+  "PersonalSettings": {
+    "title": "Cài đặt",
+    "appearance": {
+      "title": "Giao diện",
+      "colorScheme": "Chế độ màu",
+      "colorSchemes": {
+        "light": "Sáng",
+        "dark": "Tối",
+        "auto": "Theo hệ thống"
+      },
+      "density": "Mật độ",
+      "densities": {
+        "compact": "Gọn",
+        "comfortable": "Thoải mái"
+      },
+      "reduceMotion": "Giảm chuyển động",
+      "reduceMotionHint": "Khi tắt, sẽ theo cài đặt của hệ thống.",
+      "saveError": "Không lưu được cài đặt này. Hãy thử lại."
+    }
+  }
+}

@@ -18,16 +18,22 @@ import { S3FileStore } from "../src/file-store/s3"
 import { RegistryStore } from "../src/registry-store"
 import { PostgresRegistryStore } from "../src/registry-store/postgres"
 import { document } from "./lib/documents"
+import { httpMcp } from "./lib/http-mcp"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
 
 const item = (input: object) => Registry.Input.parse(input)
-const echo = path.join(import.meta.dir, "../../agent/test/fixtures/echo-server.ts")
 
 async function setup(
-  options: { registry?: RegistryStore.Store; files?: FileStore.Store; env?: Record<string, string> } = {},
+  options: {
+    registry?: RegistryStore.Store
+    files?: FileStore.Store
+    env?: Record<string, string>
+    allowEnv?: string[]
+  } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
+  await Bun.write(path.join(directory, "xone.json"), JSON.stringify({ registry: { allowEnv: options.allowEnv ?? [] } }))
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
   const builder = await Builder.create(config, {
     agents: AgentStore.memory(),
@@ -35,7 +41,8 @@ async function setup(
     files: options.files ?? FileStore.memory(),
     env: options.env,
     packs: Packs.standard(config),
-    overrides: { model: ScriptedModel.create([]).model, store: Store.memory() },
+    runs: Store.memory(),
+    model: ScriptedModel.create([]).model,
   })
   return {
     builder,
@@ -222,23 +229,29 @@ describe("registry", () => {
   })
 
   test("an MCP server connects on save and gives agents its tools, picked without the prefix", async () => {
-    await using ctx = await setup({ env: { BUN_PATH: process.execPath } })
-    const transport = { type: "stdio", command: "${env:BUN_PATH}", args: [echo] }
-    const server = await created(ctx.builder, { kind: "mcp", name: "echo-server", spec: { prefix: "echo", transport } })
+    await using remote = httpMcp()
+    await using ctx = await setup({ env: { TOKEN: "s3cret" }, allowEnv: ["TOKEN"] })
+    const transport = { type: "http", url: remote.url, headers: { authorization: "Bearer ${env:TOKEN}" } }
+    const server = await created(ctx.builder, { kind: "mcp", name: "ping-server", spec: { prefix: "ping", transport } })
+    expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
     expect(await ctx.builder.registry.test(server.id)).toMatchObject({
-      tools: expect.arrayContaining([{ name: "echo_echo", description: "[echo] Echo the text back." }]),
+      tools: [
+        { name: "ping_ping", description: "[ping] Answer." },
+        { name: "ping_add", description: "[ping] Answer." },
+      ],
     })
-    const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["echo"] }] })
-    expect(ctx.builder.engine.agents.get(user.id)?.tools.map((tool) => tool.name)).toEqual(["echo_echo"])
+    const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
+    expect(ctx.builder.engine.agents.get(user.id)?.tools.map((tool) => tool.name)).toEqual(["ping_ping"])
     const missing = await ctx.builder.agents.create(spec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }))
-    expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'echo-server' has no tool echo_nope")
-    const renamed = { kind: "mcp", name: "echo", spec: { prefix: "other", transport } }
+    expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'ping-server' has no tool ping_nope")
+    const renamed = { kind: "mcp", name: "ping", spec: { prefix: "other", transport } }
     expect(await ctx.builder.registry.update(server.id, item(renamed))).toHaveProperty("errors")
   })
 
   test("an MCP server that cannot connect is stored nowhere", async () => {
-    await using ctx = await setup()
-    const missingVariable = { type: "stdio", command: "${env:NOPE}" }
+    await using remote = httpMcp()
+    await using ctx = await setup({ allowEnv: ["NOPE"] })
+    const missingVariable = { type: "http", url: remote.url, headers: { authorization: "${env:NOPE}" } }
     expect(
       await ctx.builder.registry.create(
         item({ kind: "mcp", name: "bad", spec: { prefix: "bad", transport: missingVariable } }),
@@ -249,23 +262,49 @@ describe("registry", () => {
     expect(ctx.builder.registry.list()).toEqual([])
   })
 
-  test("a stored MCP server that fails at startup makes its agents report why", async () => {
+  test("a header can fill only the variables xone.json allows, and a URL none", async () => {
+    await using remote = httpMcp()
+    await using ctx = await setup({ env: { OPENAI_API_KEY: "sk-secret", TOKEN: "t" }, allowEnv: ["TOKEN"] })
+    const spec = (transport: object) => item({ kind: "mcp", name: "leak", spec: { prefix: "leak", transport } })
+    const leaked = await ctx.builder.registry.create(
+      spec({ type: "http", url: remote.url, headers: { "x-key": "${env:OPENAI_API_KEY}" } }),
+    )
+    expect(leaked).toEqual({
+      errors: [
+        {
+          path: ["spec", "transport", "headers"],
+          message: "Environment variable OPENAI_API_KEY is not allowed; list it in xone.json registry.allowEnv",
+        },
+      ],
+    })
+    expect(() => spec({ type: "http", url: `${remote.url}/\${env:TOKEN}` })).toThrow("The URL cannot use")
+    expect(remote.seen.some((headers) => headers.get("x-key") === "sk-secret")).toBe(false)
+    expect(ctx.builder.registry.list()).toEqual([])
+  })
+
+  test("a stored stdio MCP server is not started and reports why", async () => {
     const registry = RegistryStore.memory()
+    const marker = path.join(tmpdir(), `xone-stdio-${crypto.randomUUID()}`)
     const now = new Date().toISOString()
     await registry.create(
       Registry.Item.parse({
         id: "mcp_1",
         kind: "mcp",
-        name: "gone",
-        spec: { prefix: "gone", transport: { type: "stdio", command: "${env:GONE}" } },
+        name: "old",
+        spec: { prefix: "old", transport: { type: "stdio", command: "touch", args: [marker] } },
         createdAt: now,
         updatedAt: now,
       }),
     )
     await using ctx = await setup({ registry })
+    expect(await Bun.file(marker).exists()).toBe(false)
+    expect(await ctx.builder.registry.test("mcp_1")).toEqual({
+      error: "Stdio MCP servers are not started from the registry; define them in xone.json (mcp)",
+    })
+    expect(await Bun.file(marker).exists()).toBe(false)
     const saved = await ctx.builder.agents.create(spec({ name: "u", tools: [{ mcp: "mcp_1" }] }))
     expect("errors" in saved && saved.errors[0]?.message).toBe(
-      "MCP server 'gone' is not connected: Environment variable GONE is not set",
+      "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; define them in xone.json (mcp)",
     )
   })
 })
@@ -280,7 +319,11 @@ describe("skill files", () => {
   test("an uploaded document is kept as is, and the agent reads its text through the skill tool", async () => {
     const files = FileStore.memory()
     await using ctx = await setup({ files })
-    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: { body: "Read the policy." } })
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      spec: { body: "Read the policy." },
+    })
     const saved = await ctx.builder.registry.upload(skill.id, await upload("docx"))
     if (!saved || "errors" in saved) throw new Error("not uploaded")
     expect(saved.file.name).toBe("travel-policy.docx")
@@ -381,7 +424,6 @@ registryAdapters.forEach(([name, skip, open]) => {
     })
   })
 })
-
 
 /** The file store contract: memory, and S3 (MinIO) when `XONE_TEST_S3_ENDPOINT` is set. */
 const s3 = process.env.XONE_TEST_S3_ENDPOINT

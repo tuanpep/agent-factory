@@ -19,7 +19,9 @@ export function open(options: Options): FileStore.Store {
     },
     async get(key) {
       const file = s3.file(key)
-      return (await file.exists()) ? new Blob([await file.arrayBuffer()], { type: (await file.stat()).type }) : undefined
+      return (await file.exists())
+        ? new Blob([await file.arrayBuffer()], { type: (await file.stat()).type })
+        : undefined
     },
     async remove(keys) {
       await Promise.all(keys.map((key) => s3.delete(key)))

@@ -27,6 +27,8 @@ export const routes = {
     get: { method: "GET", path: "/api/agents/:agentID", response: AgentSpec.Detail },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
+    /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
+    specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
   },
   catalog: {
     packs: { method: "GET", path: "/api/catalog/packs", response: z.array(Catalog.Pack) },
