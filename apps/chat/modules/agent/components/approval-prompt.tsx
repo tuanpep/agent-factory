@@ -3,6 +3,7 @@
 import {
   Button,
   Checkbox,
+  Code,
   Group,
   Paper,
   Stack,
@@ -15,16 +16,21 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { errorMessage } from "../lib/format";
+import { prettyJson } from "../lib/format";
 import type { OnReply } from "../lib/reply";
 
 /** Asks the user to allow one tool call. The run waits until they answer. */
 export function ApprovalPrompt({
   tool,
+  agentName,
   request,
+  arguments: args,
   onReply,
 }: {
   tool: string;
+  agentName: string;
   request: Permission.Request;
+  arguments: string;
   onReply: OnReply;
 }) {
   const t = useTranslations("Agent");
@@ -32,6 +38,9 @@ export function ApprovalPrompt({
   const [feedback, setFeedback] = useState("");
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasWildcard = request.resources.some((resource) =>
+    /[?*]/.test(resource),
+  );
 
   async function reply(value: Permission.Reply) {
     setSending(value);
@@ -42,34 +51,15 @@ export function ApprovalPrompt({
       request.id,
       value,
       message || undefined,
-      value === "always" && remember ? true : undefined,
+      value === "always" && remember && !hasWildcard ? true : undefined,
     ).catch((cause: unknown) => {
       setError(errorMessage(cause));
       setSending(null);
     });
   }
 
-  const choices = [
-    { value: "once", label: t("approve"), icon: IconCheck, variant: "filled" },
-    {
-      value: "always",
-      label: t("approveAlways"),
-      icon: IconChecks,
-      variant: "default",
-    },
-    {
-      value: "reject",
-      label: t("reject"),
-      icon: IconX,
-      variant: "default",
-      color: "red",
-    },
-  ] as const;
-
   return (
     <Paper
-      mx="sm"
-      mb="sm"
       p="sm"
       bg="var(--mantine-color-orange-light)"
       withBorder={false}
@@ -77,43 +67,89 @@ export function ApprovalPrompt({
       aria-label={t("approvalTitle")}
     >
       <Stack gap="xs">
-        <Text size="sm">
+        <Text size="sm" fw={600}>
+          {t("approvalTitle")} · {agentName}
+        </Text>
+        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
           {t("approvalPrompt", {
             tool,
-            resources: request.resources.join(", "),
+            resources: request.resources.join(", ") || t("approvalNoResources"),
           })}
         </Text>
-        <TextInput
-          size="xs"
-          aria-label={t("feedbackLabel")}
-          placeholder={t("feedbackPlaceholder")}
-          maxLength={2000}
-          value={feedback}
-          onChange={(event) => setFeedback(event.currentTarget.value)}
-          disabled={sending !== null}
-        />
-        <Group gap="xs">
-          {choices.map(({ value, label, icon: ChoiceIcon, ...style }) => (
-            <Button
-              key={value}
-              size="xs"
-              {...style}
-              leftSection={<ChoiceIcon size={14} aria-hidden />}
-              loading={sending === value}
-              disabled={sending !== null && sending !== value}
-              onClick={() => reply(value)}
+        {args.trim() !== "{}" && (
+          <Stack gap={4}>
+            <Text size="xs" fw={500}>
+              {t("arguments")}
+            </Text>
+            <Code
+              block
+              mah="9rem"
+              tabIndex={0}
+              aria-label={t("arguments")}
+              style={{ overflow: "auto" }}
             >
-              {label}
-            </Button>
-          ))}
+              {prettyJson(args)}
+            </Code>
+          </Stack>
+        )}
+        <Group gap="xs">
+          <Button
+            size="xs"
+            leftSection={<IconCheck size={14} aria-hidden />}
+            loading={sending === "once"}
+            disabled={sending !== null && sending !== "once"}
+            onClick={() => void reply("once")}
+          >
+            {t("approve")}
+          </Button>
+          <Button
+            size="xs"
+            variant="default"
+            color="red"
+            leftSection={<IconX size={14} aria-hidden />}
+            loading={sending === "reject"}
+            disabled={sending !== null && sending !== "reject"}
+            onClick={() => void reply("reject")}
+          >
+            {t("reject")}
+          </Button>
         </Group>
-        <Checkbox
-          size="xs"
-          label={t("rememberForAgent")}
-          checked={remember}
-          onChange={(event) => setRemember(event.currentTarget.checked)}
-          disabled={sending !== null}
-        />
+        <details>
+          <summary>{t("approvalOptions")}</summary>
+          <Stack gap="xs" mt="xs">
+            <TextInput
+              size="xs"
+              aria-label={t("feedbackLabel")}
+              placeholder={t("feedbackPlaceholder")}
+              maxLength={2000}
+              value={feedback}
+              onChange={(event) => setFeedback(event.currentTarget.value)}
+              disabled={sending !== null}
+            />
+            <Text size="xs">{t("approvalScope")}</Text>
+            {request.resources.length === 0 && (
+              <Text size="xs">{t("savedToolScope")}</Text>
+            )}
+            {hasWildcard && <Text size="xs">{t("savedPatternScope")}</Text>}
+            <Checkbox
+              size="xs"
+              label={t("savedApprovalScope", { agent: agentName })}
+              checked={remember}
+              onChange={(event) => setRemember(event.currentTarget.checked)}
+              disabled={sending !== null || hasWildcard}
+            />
+            <Button
+              size="xs"
+              variant="default"
+              leftSection={<IconChecks size={14} aria-hidden />}
+              loading={sending === "always"}
+              disabled={sending !== null && sending !== "always"}
+              onClick={() => void reply("always")}
+            >
+              {t("approveAlways")}
+            </Button>
+          </Stack>
+        </details>
         {error && (
           <Text size="xs" c="red" role="alert">
             {error}

@@ -10,7 +10,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
   `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a
   slow sweep cannot let it lapse.
-  `Server.listen(app, { port, hostname?, log? })` takes everything it needs as arguments, so tests can pass
+  `Server.compose` binds one artifact service to the standard files pack and run HTTP handlers. `Server.listen(app,
+  { port, hostname?, log? })` takes everything it needs as arguments, so tests can pass
   port 0. `main.ts` binds `XONE_HOST` (default `127.0.0.1`; containers set `0.0.0.0`).
 - Each handler file returns a `Hono` sub-app that `server.ts` mounts. Handlers get the raw `Request` from
   `c.req.raw` and return bare `Response`s built by `Http`.
@@ -37,7 +38,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 | Module                   | Owns                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `main.ts`                | Startup: config, stores, recover orphaned runs, listen.                                                             |
+| `main.ts`                | Startup: config, atomic PostgreSQL schema upgrades, stores, recover orphaned runs, listen.                          |
 | `server.ts`              | `Server.create` (Hono app, middleware, 404, 500) and `listen`.                                                      |
 | `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body`.                                                               |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                   |
@@ -45,7 +46,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `handlers/health.ts`     | `GET /api/health`.                                                                                                  |
 | `handlers/registry.ts`   | Registry items (policies, skills, MCP servers, prompts), usage, test, categories, skill files, the ceiling setting. |
 | `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                    |
-| `handlers/run.ts`        | List, create, get, events, cancel.                                                                                  |
+| `handlers/run.ts`        | List, create, get, events, cancel, and run-scoped artifact listings and downloads.                                   |
 | `handlers/session.ts`    | List, create, get with its runs.                                                                                    |
 | `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                            |
 

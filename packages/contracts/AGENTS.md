@@ -20,6 +20,7 @@ parsing and framing.
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`.       |
 | `run.ts`         | `Run.Info`, `Run.Status`, `Run.CreateInput`.                                                                   |
+| `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                   |
 | `session.ts`     | `Session.Info`, `Session.CreateInput`.                                                                         |
 | `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.               |
 | `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                           |

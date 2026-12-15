@@ -11,6 +11,7 @@ export interface Call {
   /** The delegating run. */
   runID: string
   callID: string
+  step: number
   /** The chosen agent's ID. The model picks by name. */
   agentID: string
   prompt: string
@@ -57,6 +58,7 @@ export function create(options: Options): Tool.Info {
       options.delegate({
         runID: context.runID,
         callID: context.callID,
+        step: context.step,
         agentID: options.agents.find((agent) => agent.name === input.agent)!.id,
         prompt: input.prompt,
         signal: context.signal,

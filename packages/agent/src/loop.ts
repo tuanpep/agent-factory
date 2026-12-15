@@ -360,6 +360,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     options.tools.execute(prepared, {
       runID: options.runID,
       callID: call.id,
+      step,
       signal: options.signal,
     })
   return { call, run, parallel: prepared.tool.readOnly === true }

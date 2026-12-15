@@ -1,67 +1,166 @@
 import { expect, test } from "@playwright/test";
 
 import { en } from "./messages";
-import { lightColors, rgb } from "./colors";
-
-const primary = rgb(lightColors.colorPrimary);
+import { contrast } from "./colors";
 
 test.beforeEach(async ({ context, baseURL }) => {
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
 });
 
-test("uses 32px controls with the brand primary", async ({ page }) => {
-  await page.goto("/");
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`keeps text and the send action readable in ${colorScheme} mode`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.route("**/api/agents", (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: "agent_1",
+            name: "Assistant",
+            description: "Helps with everyday work.",
+            mode: "primary",
+            model: "test",
+            tools: [],
+          },
+        ],
+      }),
+    );
+    await page.route(/\/api\/(runs|sessions)$/, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto("/");
 
-  const task = page.getByRole("textbox", { name: en.Agent.task });
-  await task.fill(en.Agent.starters.files);
-  await task.focus();
-  await expect(task).toHaveCSS("border-color", primary);
+    await expect(
+      page.getByRole("combobox", { name: en.Agent.agent }),
+    ).toBeVisible();
+    const task = page.getByRole("textbox", { name: en.Agent.task });
+    await task.fill("List the workspace files");
+    const run = page.getByRole("button", { name: en.Agent.run });
+    await expect(run).toBeEnabled();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-mantine-color-scheme",
+      colorScheme,
+    );
+    const sendContrast = () =>
+      run
+        .evaluate((element) => {
+          const style = getComputedStyle(element);
+          return { ink: style.color, surface: style.backgroundColor };
+        })
+        .then(({ ink, surface }) => contrast(ink, surface));
+    const body = await page.locator("body").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        ink: style.color,
+        muted: style.getPropertyValue("--mantine-color-dimmed"),
+        surface: style.backgroundColor,
+      };
+    });
+    await expect.poll(sendContrast).toBeGreaterThanOrEqual(4.5);
+    await run.hover();
+    await expect.poll(sendContrast).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(body.ink, body.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(body.muted, body.surface)).toBeGreaterThanOrEqual(4.5);
+    const agent = page.getByRole("button", {
+      name: "Assistant",
+      pressed: true,
+    });
+    const description = await agent
+      .getByText("Helps with everyday work.")
+      .evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          ink: style.color,
+          surface: style.getPropertyValue("--chat-sidebar"),
+          selected: style.getPropertyValue("--chat-selected"),
+        };
+      });
+    for (const surface of [description.surface, description.selected])
+      expect(contrast(description.ink, surface)).toBeGreaterThanOrEqual(4.5);
+  });
+}
 
-  const run = page.getByRole("button", { name: en.Agent.run });
-  await expect(run).toHaveCSS("background-color", primary);
-  await expect(run).toHaveCSS("height", "32px");
-  await expect(run).toHaveCSS("border-radius", "6px");
-});
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the settings button has a visible keyboard focus outline in ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/");
 
-test("the compact language selector has a visible keyboard focus border", async ({
-  page,
-}) => {
-  await page.goto("/");
+    const selector = page.getByRole("button", {
+      name: en.Shell.settings,
+      exact: true,
+    });
+    await expect(selector).toBeVisible();
 
-  const selector = page.getByRole("combobox", { name: en.App.language });
-  await expect(selector).toBeEnabled();
-  await expect(selector).toHaveCSS("height", "24px");
+    // Reach the button with the keyboard rather than focusing it programmatically.
+    await expect(async () => {
+      await page.keyboard.press("Tab");
+      await expect(selector).toBeFocused({ timeout: 100 });
+    }).toPass({ timeout: 15_000 });
+    await expect(selector).toHaveCSS("outline-width", "2px");
+    await expect(selector).toHaveCSS("outline-style", "solid");
+    const focus = await selector.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        outline: style.outlineColor,
+        surface: style.getPropertyValue("--chat-sidebar"),
+      };
+    });
+    expect(contrast(focus.outline, focus.surface)).toBeGreaterThanOrEqual(3);
+  });
+}
 
-  // Reach the selector with the keyboard rather than focusing it programmatically.
-  for (
-    let i = 0;
-    i < 10 &&
-    !(await selector.evaluate((element) => element === document.activeElement));
-    i++
-  ) {
-    await page.keyboard.press("Tab");
-  }
-  await expect(selector).toBeFocused();
-  await expect(selector).toHaveCSS("border-color", primary);
-  await expect(selector).not.toHaveCSS("border-width", "0px");
-  await expect(selector).not.toHaveCSS("border-style", "none");
-});
-
-test("marks the current page with a neutral fill and brand bar", async ({
+test("marks the current page with a neutral fill and bold label", async ({
   page,
 }) => {
   await page.goto("/");
   const current = page.getByRole("link", {
-    name: en.Shell.nav.agent,
+    name: en.Agent.newChat,
     exact: true,
   });
   await expect(current).toHaveAttribute("aria-current", "page");
-  await expect(current).toHaveCSS(
-    "background-color",
-    rgb(lightColors.colorFillSelected),
-  );
-  const bar = await current.evaluate(
-    (element) => getComputedStyle(element, "::before").backgroundColor,
-  );
-  expect(bar).toBe(primary);
+  await expect(current).toHaveCSS("font-weight", "600");
+});
+
+test("run history and saved approvals open from the footer menu", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const menu = page.getByRole("button", { name: en.Shell.settings });
+  await expect(async () => {
+    await menu.click({ timeout: 2000 });
+    await expect(
+      page.getByRole("menuitem", { name: en.Agent.runHistory }),
+    ).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await expect(
+    page.getByRole("menuitem", { name: en.Agent.savedApprovals }),
+  ).toBeVisible();
+  await page.getByRole("menuitem", { name: en.Agent.runHistory }).click();
+  await expect(page).toHaveURL(/view=runs/);
+});
+
+test("the sidebar collapses, stays collapsed after a reload, and expands", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const navigation = page.getByRole("navigation", {
+    name: en.Agent.historyLabel,
+  });
+  const collapse = page.getByRole("button", {
+    name: en.Shell.collapseNavigation,
+  });
+  await expect(navigation).toBeVisible();
+  await expect(async () => {
+    await collapse.click({ timeout: 2000 });
+    await expect(navigation).not.toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await page.reload();
+  const expand = page.getByRole("button", { name: en.Shell.expandNavigation });
+  await expect(expand).toBeVisible();
+  await expect(navigation).not.toBeVisible();
+  await expand.click();
+  await expect(navigation).toBeVisible();
 });

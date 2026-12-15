@@ -69,7 +69,29 @@
     },
     "maxSteps": "Giới hạn số bước",
     "maxTokens": "Giới hạn token",
-    "default": "Mặc định"
+    "default": "Mặc định",
+    "effective": {
+      "title": "Cấu hình có hiệu lực",
+      "savedOnly": "Dựa trên cấu hình agent đã lưu, không bao gồm các thay đổi chưa lưu.",
+      "model": "Mô hình: {name}",
+      "steps": "Giới hạn số bước: {value, number} ({source})",
+      "runTokens": "Ngân sách token mỗi lượt chạy: {value, number} ({source})",
+      "noRunBudget": "Ngân sách token mỗi lượt chạy: chưa đặt",
+      "completionTokens": "Giới hạn token đầu ra mỗi lần gọi mô hình: {value, number} ({source})",
+      "agent": "Agent đã lưu",
+      "server": "Cài đặt máy chủ",
+      "tools": "Công cụ khả dụng: {names}",
+      "promptComponents": "Các thành phần prompt theo thứ tự",
+      "block": "Khối prompt: {name}",
+      "agentPrompt": "Prompt của agent",
+      "skills": "Tóm tắt các kỹ năng khả dụng",
+      "policies": "Nguồn chính sách theo thứ tự: {names}",
+      "ownRules": "Quy tắc riêng của agent",
+      "ceiling": "Chính sách giới hạn quyền: {name}",
+      "registryCeiling": "Chính sách trong danh mục: {name}",
+      "permissionNote": "Các nguồn này không cho biết một lần gọi công cụ cụ thể có được phép hay không.",
+      "none": "Không có"
+    }
   },
   "Registry": {
     "title": "Thư viện",

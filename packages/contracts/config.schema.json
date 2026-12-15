@@ -84,6 +84,10 @@
       "default": "workspace",
       "type": "string"
     },
+    "artifactWrites": {
+      "default": false,
+      "type": "boolean"
+    },
     "permission": {
       "default": {
         "*": "allow",

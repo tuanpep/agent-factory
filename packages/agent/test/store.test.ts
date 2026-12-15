@@ -244,21 +244,64 @@ describe.skipIf(!url)("Migrations", () => {
     await using database = await tmpDatabase()
     const sql = new SQL(database.url)
     const steps = ["CREATE TABLE a (id INT); INSERT INTO a VALUES (1);", "INSERT INTO a VALUES (2);"]
-    await Migrations.apply(sql, "x", steps.slice(0, 1))
-    await Promise.all([Migrations.apply(sql, "x", steps), Migrations.apply(sql, "x", steps)])
+    const initial = [{ scope: "x", steps: steps.slice(0, 1) }]
+    const upgrade = [{ scope: "x", steps }]
+    await Migrations.applyAll(sql, initial)
+    await Promise.all([Migrations.applyAll(sql, upgrade), Migrations.applyAll(sql, upgrade)])
     const rows: { id: number }[] = await sql`SELECT id FROM a ORDER BY id`
     expect(rows.map((row) => row.id)).toEqual([1, 2])
-    await expect(Migrations.apply(sql, "x", steps.slice(0, 1))).rejects.toThrow("newer than this server")
+    await expect(Migrations.applyAll(sql, initial)).rejects.toThrow("newer than this server")
     await sql.close()
   })
 
   test("a failing step leaves nothing behind", async () => {
     await using database = await tmpDatabase()
     const sql = new SQL(database.url)
-    const failed = await Migrations.apply(sql, "x", ["CREATE TABLE a (id INT);", "SELECT nope;"]).catch(() => "failed")
+    const failed = await Migrations.applyAll(sql, [
+      { scope: "x", steps: ["CREATE TABLE a (id INT);", "SELECT nope;"] },
+    ]).catch(() => "failed")
     expect(failed).toBe("failed")
-    await Migrations.apply(sql, "x", ["CREATE TABLE a (id INT);"])
+    await Migrations.applyAll(sql, [{ scope: "x", steps: ["CREATE TABLE a (id INT);"] }])
     await sql.close()
+  })
+
+  test("a newer later scope prevents changes to an earlier scope", async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    try {
+      await Migrations.applyAll(sql, [
+        { scope: "run", steps: ["CREATE TABLE history (id INT);"] },
+        { scope: "registry", steps: ["SELECT 1;", "SELECT 2;"] },
+      ])
+      await expect(
+        Migrations.applyAll(sql, [
+          { scope: "run", steps: ["CREATE TABLE history (id INT);", "INSERT INTO history VALUES (1);"] },
+          { scope: "registry", steps: ["SELECT 1;"] },
+        ]),
+      ).rejects.toThrow("'registry' is at version 2")
+      expect(await sql`SELECT id FROM history`).toEqual([])
+      expect(await sql`SELECT version FROM schema_migration WHERE scope = 'run'`).toEqual([{ version: 1 }])
+    } finally {
+      await sql.close()
+    }
+  })
+
+  test("a failing later scope rolls back the earlier scope", async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    try {
+      await expect(
+        Migrations.applyAll(sql, [
+          { scope: "run", steps: ["CREATE TABLE history (id INT);"] },
+          { scope: "registry", steps: ["SELECT * FROM nonexistent;"] },
+        ]),
+      ).rejects.toThrow("nonexistent")
+      expect(await sql`SELECT to_regclass('history') AS table_name, to_regclass('schema_migration') AS ledger`).toEqual(
+        [{ table_name: null, ledger: null }],
+      )
+    } finally {
+      await sql.close()
+    }
   })
 
   test("reopening a store keeps its data", async () => {

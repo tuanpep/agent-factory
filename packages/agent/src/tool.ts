@@ -8,6 +8,8 @@ import type { Model } from "./model"
 export interface Context {
   runID: string
   callID: string
+  /** Model reply number; a provider can reuse a call ID in a later reply. */
+  step: number
   signal?: AbortSignal
 }
 

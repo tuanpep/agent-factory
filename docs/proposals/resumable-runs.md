@@ -1,22 +1,20 @@
 # Resumable runs
 
-Status: implemented (all four gaps), then moved from SQLite to PostgreSQL; the SQLite notes below are history. Scope: `packages/agent` (loop, engine, store), `packages/contracts` (one event, one config key),
-`apps/chat` (fold), `apps/server` (startup).
+Status: implemented, then moved from SQLite to PostgreSQL. This proposal records the original recovery design;
+see the [README](../../README.md#how-a-run-flows) for current behavior.
 
 ## What exists
 
-Resume is already built, and it is on by default (`RESUME_ORPHANED_RUNS` in `apps/server/src/main.ts`).
+Resume is on by default; set `recovery.resume` in `xone.json` to change it.
 
-- The loop saves a `Loop.Checkpoint` after every step that does not fail (messages, counters, usage). It is one row per
-  run, overwritten each time.
+- The loop stores the latest `Loop.Checkpoint` (messages, counters, usage) in one row per run.
 - At startup, `Engine.recover({ resume: true })` finds runs still marked `running` whose owner's lease has expired (see gap 1: ownership was a pid at first).
   If an orphan has a checkpoint and is not a subagent run, it is adopted and continued. Every other orphan is closed
   as `interrupted`.
 - The resumed run keeps its step count, so `maxSteps` still covers the whole run. Clients reconnect with `?after=` and
   follow the same run ID.
 
-The README still says a dead process means `interrupted`. That is only true for runs with no checkpoint and for
-subagent runs.
+See the [README](../../README.md#how-a-run-flows) for the current conditions under which a run is interrupted.
 
 ## Gaps
 
@@ -46,9 +44,8 @@ PIDs are also reused outside containers, just less often.
   that have no owner row.
 - `recover` no longer takes `isAlive`. Tests pass a clock instead.
 
-This also allows more than one server process on a shared SQLite file, which the store comment already allows. It is
-a schema change. SQLite has no migrations, so delete `.xone/xone.db`, as documented. Both stores join the existing
-contract suite with a lease test.
+This was a schema change for the former SQLite store. The current deployment uses PostgreSQL and does not import
+SQLite databases.
 
 ### 2. A crash mid-step repeats work
 

@@ -1,17 +1,12 @@
 "use client";
 
-import {
-  ActionIcon,
-  Collapse,
-  Group,
-  Stack,
-  Text,
-  UnstyledButton,
-} from "@mantine/core";
+import { ActionIcon, Alert, Loader, Group, Stack, Text } from "@mantine/core";
 import type { Permission } from "@xone/contracts/permission";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import { errorMessage } from "../lib/format";
 
 /** Approvals kept beyond a run. Loaded when opened, so they are current. */
 export function SavedApprovals({
@@ -26,64 +21,77 @@ export function SavedApprovals({
   onForget: (ruleID: string) => Promise<void>;
 }) {
   const t = useTranslations("Agent");
-  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  function toggle() {
-    if (!open) void onOpen();
-    setOpen(!open);
+  useEffect(() => {
+    void onOpen()
+      .catch((cause: unknown) => setError(errorMessage(cause)))
+      .finally(() => setLoading(false));
+  }, [onOpen]);
+
+  async function forget(id: string) {
+    setPending(id);
+    setError(null);
+    await onForget(id).catch((cause: unknown) => setError(errorMessage(cause)));
+    setPending(null);
   }
 
   return (
     <Stack gap="xs">
-      <UnstyledButton onClick={toggle} aria-expanded={open}>
-        <Text size="sm" c="dimmed">
-          {t("savedApprovals")}
-        </Text>
-      </UnstyledButton>
-      <Collapse expanded={open}>
-        {rules.length === 0 ? (
+      {error && <Alert color="red">{error}</Alert>}
+      {loading ? (
+        <Group role="status">
+          <Loader size="xs" aria-hidden />
+          <Text size="sm">{t("loadingChat")}</Text>
+        </Group>
+      ) : rules.length === 0 ? (
+        !error && (
           <Text size="sm" c="dimmed">
             {t("noSavedApprovals")}
           </Text>
-        ) : (
-          <Stack
-            gap="xs"
-            component="ul"
-            m={0}
-            p={0}
-            style={{ listStyle: "none" }}
-          >
-            {rules.map((rule) => (
-              <Group
-                key={rule.id}
-                component="li"
-                justify="space-between"
-                wrap="nowrap"
+        )
+      ) : (
+        <Stack
+          gap="xs"
+          component="ul"
+          m={0}
+          p={0}
+          style={{ listStyle: "none" }}
+        >
+          {rules.map((rule) => (
+            <Group
+              key={rule.id}
+              component="li"
+              justify="space-between"
+              wrap="nowrap"
+            >
+              <Text size="sm">
+                {t("savedApproval", {
+                  agent:
+                    rule.agentID === null
+                      ? t("anyAgent")
+                      : agentName(rule.agentID),
+                  tool: rule.tool,
+                  pattern:
+                    rule.pattern === "*" ? t("allResources") : rule.pattern,
+                })}
+              </Text>
+              <ActionIcon
+                variant="subtle"
+                color="red"
+                aria-label={t("forget")}
+                loading={pending === rule.id}
+                disabled={pending !== null}
+                onClick={() => void forget(rule.id)}
               >
-                <Text size="sm">
-                  {t("savedApproval", {
-                    agent:
-                      rule.agentID === null
-                        ? t("anyAgent")
-                        : agentName(rule.agentID),
-                    tool: rule.tool,
-                    pattern:
-                      rule.pattern === "*" ? t("allResources") : rule.pattern,
-                  })}
-                </Text>
-                <ActionIcon
-                  variant="subtle"
-                  color="red"
-                  aria-label={t("forget")}
-                  onClick={() => void onForget(rule.id)}
-                >
-                  <IconTrash size={16} aria-hidden />
-                </ActionIcon>
-              </Group>
-            ))}
-          </Stack>
-        )}
-      </Collapse>
+                <IconTrash size={16} aria-hidden />
+              </ActionIcon>
+            </Group>
+          ))}
+        </Stack>
+      )}
     </Stack>
   );
 }

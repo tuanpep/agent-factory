@@ -19,7 +19,7 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 | Module         | Owns                                                                                                                                                                       |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `workspace.ts` | `Workspace.resolve` (sandbox: no `..`, no absolute paths, symlinks resolved) and `Workspace.list`.                                                                         |
-| `files.ts`     | `Files.tools({ workspaceDir })`: `list_files`, `read_file`, `write_file`.                                                                                                  |
+| `files.ts`     | `Files.tools({ workspaceDir, artifacts })`: lists and reads local inputs and current-run artifacts. `write_file` saves artifacts through the injected port, never to disk. |
 | `notes.ts`     | `Notes.tools({ workspaceDir })`: `save_note`, `read_notes` (`notes.md` in the workspace).                                                                                  |
 | `time.ts`      | `Time.tools()`: `get_current_time`.                                                                                                                                        |
 | `egress.ts`    | `Egress.check(url, allowHosts?)`: refuses internal addresses (DNS-resolved), `Egress.blocked(ip)`, `Egress.matches(pattern, host)`.                                        |

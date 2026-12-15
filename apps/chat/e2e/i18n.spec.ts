@@ -1,13 +1,16 @@
 import { expect, test } from "@playwright/test";
 
+import { en, vi } from "./messages";
+import { chooseEnglish } from "./settings";
+
 test("persists locale in cookie after reload", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("combobox", { name: "Ngôn ngữ" }).selectOption("en");
-  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await chooseEnglish(page, vi);
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue(
-    "en",
-  );
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(
+    page.getByRole("link", { name: en.Agent.newChat, exact: true }),
+  ).toBeVisible();
 });
 
 test("unsupported cookie falls back to Vietnamese", async ({

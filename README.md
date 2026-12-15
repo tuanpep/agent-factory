@@ -28,14 +28,48 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
 
 - Secrets come from `.env` through `env_file`; they never enter an image. `xone.json` is baked into the server image,
   so rebuild after changing it.
-- `./workspace` is mounted into the server, so receipts you add and reports the agent writes are on your disk.
+- `./workspace` is mounted into the server for local inputs and saved notes. Generated files do not go there.
 - Runs, agents and the registry live in the `xone-pg` volume, skill files in `xone-files`.
   `docker compose down -v` deletes both.
 - PostgreSQL is published on `127.0.0.1:5433` (`XONE_DB_PORT`) so `bun run dev` can use it.
 - MinIO is published on `127.0.0.1:9000` (`XONE_S3_PORT`), its console on :9001 (`XONE_S3_CONSOLE_PORT`). If you move
   the API port, set `XONE_S3_ENDPOINT` to match for `bun run dev`.
 - On Docker Desktop with WSL, turn on WSL integration for your distro, or mounting `./workspace` fails.
+
+### Enable generated files in Chat
+
+`write_file` is disabled by default. Set `"artifactWrites": true` in `xone.json`. For local development, restart
+the server. For Compose, rebuild and recreate it with `docker compose up -d --build server`; `xone.json` is baked
+into the image, so a restart alone won't apply changes. The server indexes generated files in PostgreSQL and
+stores their bytes in the existing private MinIO bucket. In Chat, download a file from the run that created it.
+For a child run, open its activity details. Existing workspace files are not moved.
+
+Set `"artifactWrites": false` and apply it the same way to stop new writes without removing access to saved artifacts. Keep the
+bucket private and the apps local or behind trusted access: the API checks run IDs, not caller ownership.
+Ready files are retained indefinitely by default. Agree on retention and quotas before wider deployment; don't
+expire objects independently of the index. Server `artifact` logs report stored bytes, failed writes, abandoned
+pending age, cleanup failures and missing objects without logging filenames or contents. The existing tool-call
+transcript still contains generated text.
 - Change the host ports with `XONE_CHAT_PORT`, `XONE_STUDIO_PORT` and `XONE_SERVER_PORT`.
+
+## Upgrading PostgreSQL storage
+
+Stop all old server processes before migrating and keep them stopped. Do not roll out old and new servers against the
+same database: an old process can write rules in the wrong order. Back up the PostgreSQL database (including agents,
+registry, and any existing run history) before starting the new server. To roll back, stop the new servers and restore
+that backup before restarting the old version. Save any data written since the upgrade before restoring the backup.
+
+The server does not import SQLite run history. Keep any old SQLite files if you still need that history.
+
+### Review stored permission order
+
+When upgrading PostgreSQL, startup checks all store schema versions before applying changes in one transaction.
+Agent and registry policies now retain the order in which patterns are saved. The upgrade preserves the order currently
+stored in PostgreSQL, but cannot recover the author order that `JSONB` discarded. If you need to review policies in
+Studio, set `recovery.resume` to `false` in `xone.json` for the first startup and keep Chat and other clients offline.
+This closes orphaned runs as interrupted instead of resuming them under unreviewed policies. Review agent rules and
+registry policies (including the ceiling) against a trusted copy, re-save them in the intended order, and verify the
+overlapping patterns: the last match wins. Restore your recovery setting before reopening access.
 
 ## Layout
 
@@ -139,8 +173,8 @@ Lifecycle rules:
   checkpoint yet, when it is a subagent run, when `recovery.resume` is off, or when it was already resumed
   `recovery.maxResumes` times.
 - Runs, events, sessions, checkpoints and saved approvals are stored in PostgreSQL, next to agents and the registry. The
-  server brings the tables up to date when it starts (`schema_migration` records what ran). It refuses to start on a
-  database newer than itself.
+  server brings all store tables up to date in one transaction at startup (`schema_migration` records what ran). It
+  refuses to start on a database with a newer store schema.
 - If the database fails during a run, that run ends as `failed`. An outcome that could not be stored is stored by the
   next recovery sweep.
 
@@ -156,13 +190,15 @@ field is the agent's name at the time, for display.
 | `GET /api/agents`                              | What clients may know about each runnable agent.                                                            |
 | `GET /api/agent-specs`                         | Every stored agent with its errors, those that cannot run included.                                         |
 | `POST /api/agents`                             | Create an agent. Body `AgentSpec.Input`. Answers `201`.                                                     |
-| `GET /api/agents/:agentID`                     | `{ spec, errors }`: the stored definition and why it cannot run, if it cannot.                              |
+| `GET /api/agents/:agentID`                     | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.  |
 | `PUT /api/agents/:agentID`                     | Replace an agent.                                                                                           |
 | `DELETE /api/agents/:agentID`                  | Remove an agent. Refused while another delegates to it.                                                     |
 | `GET /api/catalog/packs`                       | Tool packs and their option schemas.                                                                        |
 | `GET /api/runs`                                | Runs, newest first.                                                                                         |
 | `POST /api/runs`                               | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                  |
 | `GET /api/runs/:runID`                         | One run.                                                                                                    |
+| `GET /api/runs/:runID/artifacts`                | Ready artifact metadata for one run.                                                                        |
+| `GET /api/runs/:runID/artifacts/:artifactID/download` | Private file download as an attachment.                                                                |
 | `GET /api/runs/:runID/events`                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                      |
 | `POST /api/runs/:runID/cancel`                 | Cancel a running run.                                                                                       |
 | `GET /api/sessions`                            | Sessions, newest first.                                                                                     |

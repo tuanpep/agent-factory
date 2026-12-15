@@ -69,7 +69,29 @@
     },
     "maxSteps": "Step limit",
     "maxTokens": "Token budget",
-    "default": "Default"
+    "default": "Default",
+    "effective": {
+      "title": "Effective configuration",
+      "savedOnly": "Resolved from the saved agent. Unsaved edits are not included.",
+      "model": "Model: {name}",
+      "steps": "Step limit: {value, number} ({source})",
+      "runTokens": "Run token budget: {value, number} ({source})",
+      "noRunBudget": "Run token budget: not set",
+      "completionTokens": "Completion token limit per model call: {value, number} ({source})",
+      "agent": "Saved agent",
+      "server": "Server settings",
+      "tools": "Resolved tools: {names}",
+      "promptComponents": "Prompt components, in order",
+      "block": "Prompt block: {name}",
+      "agentPrompt": "Agent prompt",
+      "skills": "Available skills summary",
+      "policies": "Policy sources, in order: {names}",
+      "ownRules": "Agent’s own rules",
+      "ceiling": "Policy ceiling: {name}",
+      "registryCeiling": "Registry policy: {name}",
+      "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
+      "none": "None"
+    }
   },
   "Registry": {
     "title": "Registry",

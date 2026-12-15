@@ -1,3 +1,4 @@
+import { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -5,11 +6,15 @@ import path from "node:path"
 
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
+import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
+import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
 import { Packs } from "@xone/tools/packs"
 
+import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
 import { PostgresAgentStore } from "../src/agent-store/postgres"
 import { Builder } from "../src/builder"
@@ -27,22 +32,24 @@ const item = (input: object) => Registry.Input.parse(input)
 async function setup(
   options: {
     registry?: RegistryStore.Store
+    agents?: AgentStore.Store
     files?: FileStore.Store
     env?: Record<string, string>
     allowEnv?: string[]
+    configuredModel?: boolean
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
   await Bun.write(path.join(directory, "xone.json"), JSON.stringify({ registry: { allowEnv: options.allowEnv ?? [] } }))
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
   const builder = await Builder.create(config, {
-    agents: AgentStore.memory(),
+    agents: options.agents ?? AgentStore.memory(),
     registry: options.registry ?? RegistryStore.memory(),
     files: options.files ?? FileStore.memory(),
     env: options.env,
     packs: Packs.standard(config),
     runs: Store.memory(),
-    model: ScriptedModel.create([]).model,
+    model: options.configuredModel ? undefined : ScriptedModel.create([]).model,
   })
   return {
     builder,
@@ -87,6 +94,58 @@ test("a bad definition is refused field by field and stored nowhere", async () =
     "tools.1.tools",
   ])
   expect(ctx.builder.engine.summaries()).toEqual([])
+})
+
+test("effective configuration omits broken specs and separates the configured completion limit from run budget", async () => {
+  const agents = AgentStore.memory()
+  const broken = AgentSpec.Info.parse({ id: "agt_broken", name: "broken", tools: [{ pack: "missing" }] })
+  await agents.create(broken)
+  await using ctx = await setup({ agents, configuredModel: true })
+  expect(ctx.builder.agents.get(broken.id)).toEqual({
+    spec: broken,
+    errors: [{ path: ["tools", 0, "pack"], message: "Unknown tool pack 'missing'" }],
+  })
+  const ready = await agent(ctx.builder, { name: "ready", prompt: "  " })
+  expect(ctx.builder.agents.get(ready.id)?.effective).toEqual({
+    model: ctx.config.model,
+    maxSteps: { value: ctx.config.info.maxSteps, source: "server" },
+    runTokenBudget: { source: "unset" },
+    completionTokenLimit: { value: ctx.config.info.maxTokens, source: "server" },
+    tools: [],
+    promptComponents: [],
+    policies: [],
+    ownRules: false,
+    ceiling: { source: "server" },
+  })
+})
+
+test("agent detail keeps the previous spec and preview until the store accepts an update", async () => {
+  const store = AgentStore.memory()
+  const writing = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await using ctx = await setup({
+    agents: {
+      ...store,
+      async update(spec) {
+        writing.resolve()
+        await release.promise
+        await store.update(spec)
+      },
+    },
+  })
+  const saved = await agent(ctx.builder, { name: "before", limits: { maxSteps: 2 } })
+  const before = ctx.builder.agents.get(saved.id)
+  const pending = ctx.builder.agents.update(saved.id, spec({ name: "after", limits: { maxSteps: 5 } }))
+  await writing.promise
+  const during = ctx.builder.agents.get(saved.id)
+  release.resolve()
+  await pending
+
+  expect(during).toEqual(before)
+  expect(ctx.builder.agents.get(saved.id)).toMatchObject({
+    spec: { name: "after", limits: { maxSteps: 5 } },
+    effective: { maxSteps: { value: 5, source: "agent" } },
+  })
 })
 
 test("an agent cannot be looser than the policy ceiling", async () => {
@@ -138,10 +197,15 @@ describe("registry", () => {
     expect(compiled.prompt).toContain("- travel-policy: Cabin and fare rules")
     expect(compiled.tools.map((tool) => tool.name)).toContain("skill")
     const skill = compiled.tools.find((tool) => tool.name === "skill")!
-    expect(await skill.execute({ name: "travel-policy" }, { runID: "r", callID: "c" })).toBe("Economy under 6 hours.")
+    expect(await skill.execute({ name: "travel-policy" }, { runID: "r", callID: "c", step: 1 })).toBe("Economy under 6 hours.")
     // The agent's own rule replaces the policy's for write_file; the ceiling still asks for it.
     expect(compiled.permission).toMatchObject({ get_current_time: "allow", write_file: "ask" })
     expect(compiled.noRemember).toEqual(["write_file"])
+    expect(ctx.builder.agents.get(booker.id)?.effective).toMatchObject({
+      promptComponents: [{ kind: "block", id: voice.id, name: "voice" }, { kind: "agent" }, { kind: "skills" }],
+      policies: ["approvals"],
+      ownRules: true,
+    })
   })
 
   test("an edit reaches every agent using the item; a used item cannot be deleted", async () => {
@@ -149,8 +213,11 @@ describe("registry", () => {
     const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Be brief." } })
     const a = await agent(ctx.builder, { name: "a", prompts: [voice.id] })
     const b = await agent(ctx.builder, { name: "b", prompts: [voice.id] })
-    await ctx.builder.registry.update(voice.id, item({ kind: "prompt", name: "voice", spec: { body: "Be kind." } }))
+    await ctx.builder.registry.update(voice.id, item({ kind: "prompt", name: "tone", spec: { body: "Be kind." } }))
     expect([a, b].map((spec) => ctx.builder.engine.agents.get(spec.id)?.prompt)).toEqual(["Be kind.", "Be kind."])
+    expect(ctx.builder.agents.get(a.id)?.effective?.promptComponents).toEqual([
+      { kind: "block", id: voice.id, name: "tone" },
+    ])
     expect(ctx.builder.registry.usage(voice.id)).toEqual({
       agents: [
         { id: a.id, name: "a" },
@@ -221,11 +288,13 @@ describe("registry", () => {
     const capped = ctx.builder.engine.agents.get(open.id)!
     expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow", write_file: "ask" })
     expect(capped.noRemember).toEqual(["save_note"])
+    expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "registry", name: "strict" })
     expect(ctx.builder.registry.usage(strict.id)?.ceiling).toBe(true)
     expect(await ctx.builder.registry.remove(strict.id)).toHaveProperty("errors")
     expect(await ctx.builder.ceiling.set({ policyID: "pol_none" })).toHaveProperty("errors")
     await ctx.builder.ceiling.set({ policyID: null })
     expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
+    expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "server" })
   })
 
   test("an MCP server connects on save and gives agents its tools, picked without the prefix", async () => {
@@ -242,10 +311,56 @@ describe("registry", () => {
     })
     const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
     expect(ctx.builder.engine.agents.get(user.id)?.tools.map((tool) => tool.name)).toEqual(["ping_ping"])
+    const effective = ctx.builder.agents.get(user.id)?.effective
+    expect(effective?.tools).toEqual(["ping_ping"])
+    for (const privateValue of [remote.url, "s3cret", "${env:TOKEN}", "authorization"]) {
+      expect(JSON.stringify(effective)).not.toContain(privateValue)
+    }
     const missing = await ctx.builder.agents.create(spec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }))
     expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'ping-server' has no tool ping_nope")
     const renamed = { kind: "mcp", name: "ping", spec: { prefix: "other", transport } }
     expect(await ctx.builder.registry.update(server.id, item(renamed))).toHaveProperty("errors")
+  })
+
+  test("agent detail is isolated when a registry edit breaks another agent's subagent", async () => {
+    await using remote = httpMcp()
+    using withoutTools = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (request.method !== "POST") return new Response(null, { status: 405 })
+        const message = await request.clone().json()
+        return message.method === "tools/list"
+          ? Response.json({ jsonrpc: "2.0", id: message.id, result: { tools: [] } })
+          : fetch(new Request(remote.url, request))
+      },
+    })
+    await using ctx = await setup()
+    const server = (url: string) => ({
+      kind: "mcp",
+      name: "server",
+      spec: { prefix: "test", transport: { type: "http", url } },
+    })
+    const mcp = await created(ctx.builder, server(remote.url))
+    const child = await agent(ctx.builder, {
+      name: "child",
+      mode: "subagent",
+      tools: [{ mcp: mcp.id, tools: ["ping"] }],
+    })
+    const parent = await agent(ctx.builder, { name: "parent", subagents: [child.id] })
+    const unrelated = await agent(ctx.builder, { name: "unrelated" })
+    expect(ctx.builder.agents.get(parent.id)?.effective?.tools).toEqual(["task"])
+    const before = ctx.builder.agents.get(unrelated.id)
+
+    expect(await ctx.builder.registry.update(mcp.id, item(server(`${withoutTools.url.origin}/mcp`)))).toHaveProperty(
+      "item",
+    )
+    expect(ctx.builder.agents.get(child.id)?.errors).toMatchObject([{ path: ["tools", 0, "tools"] }])
+    expect(ctx.builder.agents.get(unrelated.id)).toEqual(before)
+    expect(ctx.builder.agents.get(parent.id)).toEqual({
+      spec: parent,
+      errors: [{ path: ["subagents", 0], message: "Subagent 'child' cannot run" }],
+    })
   })
 
   test("an MCP server that cannot connect is stored nowhere", async () => {
@@ -336,7 +451,7 @@ describe("skill files", () => {
     const compiled = ctx.builder.engine.agents.get(booker.id)!
     expect(compiled.prompt).toContain("- travel-policy: (no description) (files: travel-policy.docx)")
     const tool = compiled.tools.find((candidate) => candidate.name === "skill")!
-    const text = await tool.execute({ name: "travel-policy", file: "travel-policy.docx" }, { runID: "r", callID: "c" })
+    const text = await tool.execute({ name: "travel-policy", file: "travel-policy.docx" }, { runID: "r", callID: "c", step: 1 })
     expect(text).toContain("3000000 VND")
 
     // Editing the skill keeps its files; removing the skill removes them from the store.
@@ -423,6 +538,119 @@ registryAdapters.forEach(([name, skip, open]) => {
       await store.close()
     })
   })
+})
+
+test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their order intact", async () => {
+  await using database = await tmpDatabase()
+  const sql = new SQL(database.url)
+  const plans = [PostgresAgentStore.migration, PostgresRegistryStore.migration]
+  const rules: Permission.Ruleset = { write_file: { "report*.md": "deny", "*": "allow" } }
+  const spec = AgentSpec.Info.parse({ id: "agt_legacy", name: "legacy", prompt: "Legacy prompt", permission: rules })
+  const now = new Date().toISOString()
+  const policy = Registry.Item.parse({
+    id: "pol_legacy",
+    kind: "policy",
+    name: "legacy",
+    category: "legacy",
+    spec: { rules },
+    createdAt: now,
+    updatedAt: now,
+  })
+  if (policy.kind !== "policy") throw new Error("Expected a policy")
+  const agents = PostgresAgentStore.connect(sql)
+  const registry = PostgresRegistryStore.connect(sql)
+  const versions = () =>
+    sql`SELECT scope, max(version)::int AS version FROM schema_migration GROUP BY scope ORDER BY scope`
+  const types = () => sql`SELECT pg_typeof(agent.spec)::text AS agent, pg_typeof(registry_item.item)::text AS registry
+    FROM agent CROSS JOIN registry_item`
+  const read = async () => {
+    const [[agent], [item], ceiling] = await Promise.all([agents.list(), registry.list(), registry.ceiling()])
+    if (!agent || item?.kind !== "policy") throw new Error("Expected the saved agent and policy")
+    const decisions = [agent.permission, item.spec.rules].map((rules) =>
+      PermissionPolicy.evaluate(rules, "write_file", "report.md"),
+    )
+    return { agent, item, ceiling, decisions }
+  }
+
+  try {
+    await Migrations.applyAll(
+      sql,
+      plans.map(({ scope, steps }) => ({ scope, steps: steps.slice(0, 1) })),
+    )
+    await sql`INSERT INTO agent (id, name, spec) VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::jsonb)`
+    await sql`INSERT INTO registry_item (id, kind, name, category, item)
+      VALUES (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb)`
+    await registry.setCeiling(policy.id)
+    expect(await versions()).toEqual([
+      { scope: "agent", version: 1 },
+      { scope: "registry", version: 1 },
+    ])
+    expect(await types()).toEqual([{ agent: "jsonb", registry: "jsonb" }])
+    // JSONB has already put the broad match first; upgrading must preserve the decision, not author order.
+    const before = await read()
+    expect(before).toEqual({ agent: spec, item: policy, ceiling: policy.id, decisions: ["deny", "deny"] })
+
+    await Migrations.applyAll(sql, plans)
+    expect(await versions()).toEqual(plans.map(({ scope, steps }) => ({ scope, version: steps.length })))
+    expect(await types()).toEqual([{ agent: "json", registry: "json" }])
+    expect(await read()).toEqual(before)
+  } finally {
+    await sql.close()
+  }
+})
+
+test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match order intact", async () => {
+  const suffix = crypto.randomUUID().replaceAll("-", "")
+  const agentID = `agt_${suffix}`
+  const policyID = `pol_${suffix}`
+  const broadLast: Permission.Ruleset = { write_file: { "report*.md": "deny", "*": "allow" } }
+  const narrowLast: Permission.Ruleset = { write_file: { "*": "allow", "report*.md": "deny" } }
+  const now = new Date().toISOString()
+  const spec = AgentSpec.Info.parse({ id: agentID, name: agentID, permission: broadLast })
+  const policy = Registry.Item.parse({
+    id: policyID,
+    kind: "policy",
+    name: policyID,
+    spec: { rules: broadLast },
+    createdAt: now,
+    updatedAt: now,
+  })
+  if (policy.kind !== "policy") throw new Error("Expected a policy")
+  const withStores = async (use: (agents: AgentStore.Store, registry: RegistryStore.Store) => Promise<void>) => {
+    const agents = await PostgresAgentStore.open(url!)
+    const registry = await PostgresRegistryStore.open(url!)
+    try {
+      await use(agents, registry)
+    } finally {
+      await Promise.all([agents.close(), registry.close()])
+    }
+  }
+  const expectOrder = (expected: Permission.Action) =>
+    withStores(async (agents, registry) => {
+      const agent = (await agents.list()).find((agent) => agent.id === agentID)
+      const item = (await registry.list()).find((item) => item.id === policyID)
+      if (!agent || item?.kind !== "policy") throw new Error("Expected the saved agent and policy")
+      const decisions = [agent.permission, item.spec.rules].map((rules) =>
+        PermissionPolicy.evaluate(rules, "write_file", "report.md"),
+      )
+      expect(decisions).toEqual([expected, expected])
+    })
+  try {
+    await withStores(async (agents, registry) => {
+      await agents.create(spec)
+      await registry.create(policy)
+    })
+    await expectOrder("allow")
+    await withStores(async (agents, registry) => {
+      await agents.update({ ...spec, permission: narrowLast })
+      await registry.update({ ...policy, spec: { ...policy.spec, rules: narrowLast } })
+    })
+    await expectOrder("deny")
+  } finally {
+    await withStores(async (agents, registry) => {
+      await Promise.all([agents.remove(agentID), registry.remove(policyID)])
+    })
+  }
 })
 
 /** The file store contract: memory, and S3 (MinIO) when `XONE_TEST_S3_ENDPOINT` is set. */

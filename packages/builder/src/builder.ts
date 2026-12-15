@@ -7,6 +7,7 @@ import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import type { Pack } from "@xone/agent/pack"
 import type { Store } from "@xone/agent/store"
+import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Catalog } from "@xone/contracts/catalog"
 import { Id } from "@xone/contracts/id"
@@ -53,7 +54,7 @@ export interface Upload {
 /** The engine wired to agents that are managed here: stored, compiled, and served from a live registry. */
 export interface Info extends Host.Info {
   agents: {
-    get(id: string): AgentSpecContract.Detail | undefined
+    get(id: string): (AgentSpecContract.Detail & { effective?: AgentContract.Effective }) | undefined
     /** Every stored agent, broken ones included, by name. */
     list(): AgentSpecContract.Detail[]
     create(input: AgentSpecContract.Input): Promise<Saved>
@@ -98,15 +99,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const state = { ceiling: await options.registry.ceiling() }
   const mcp = McpServers.pool(options.env ?? {}, config.info.registry.allowEnv)
   await Promise.all(mcpItems().map((item) => mcp.start(item)))
-  const compiled = new Map<string, Agent.Info>()
+  const compiled = new Map<string, Exclude<ReturnType<typeof compile>, { errors: FieldError[] }>>()
   const broken = new Map<string, FieldError[]>()
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
   refresh()
 
   const registry: Agent.Registry = {
-    get: (id) => compiled.get(id),
-    list: () => [...specs.keys()].flatMap((id) => compiled.get(id) ?? []),
+    get: (id) => compiled.get(id)?.agent,
+    list: () => [...specs.keys()].flatMap((id) => compiled.get(id)?.agent ?? []),
     default() {
       const primary = registry.list().filter((agent) => agent.mode !== "subagent")
       return primary.find((agent) => agent.name === config.info.defaultAgent) ?? primary[0]
@@ -119,7 +120,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
     agents: {
       get(id) {
         const spec = specs.get(id)
-        return spec && { spec, errors: broken.get(id) ?? [] }
+        if (!spec) return undefined
+        const result = compiled.get(id)
+        if (!result) return { spec, errors: broken.get(id) ?? [] }
+        const { agent, sources, ceilingSource } = result
+        const errors = spec.subagents.flatMap((id, index) =>
+          compiled.has(id)
+            ? []
+            : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }],
+        )
+        if (errors.length) return { spec, errors }
+        const budget = agent.budget?.maxTokens
+        return {
+          spec,
+          errors: [],
+          effective: {
+            ...sources,
+            model: host.engine.model.id,
+            tools: host.engine.toolNames(agent),
+            runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
+            // The configured completion limit is applied by Host's model, not by an injected model.
+            ...(options.model ? {} : { completionTokenLimit: { value: config.info.maxTokens, source: "server" } }),
+            ceiling: ceilingSource,
+          },
+        }
       },
       list: () =>
         [...specs.values()]
@@ -269,19 +293,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const result = compile(spec)
     if ("errors" in result) return result
     // Agents that delegate to this one must still compile, for example after its mode changes.
-    const previous = specs.get(spec.id)
-    specs.set(spec.id, spec)
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
-    const failed = dependents.find((other) => "errors" in compile(other))
-    if (failed) {
-      if (previous) specs.set(spec.id, previous)
-      return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
-    }
-    await write(spec).catch((cause: unknown) => {
-      if (previous) specs.set(spec.id, previous)
-      else specs.delete(spec.id)
-      throw cause
-    })
+    const failed = dependents.find((other) => "errors" in compile(other, spec))
+    if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
+    await write(spec)
+    specs.set(spec.id, spec)
     refresh()
     return { spec }
   }
@@ -334,12 +350,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return { item }
   }
 
-  function compile(spec: AgentSpecContract.Info) {
-    return AgentSpec.compile(
+  function compile(spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) {
+    const { source: ceilingSource, ...defaults } = ceiling()
+    const result = AgentSpec.compile(
       spec,
       {
         pack: (name) => options.packs.find((pack) => pack.name === name),
-        agent: (id) => specs.get(id),
+        agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
         item: (id) => items.get(id),
         mcp: (id) => mcp.get(id),
         readFile: async (skillID, fileID) => {
@@ -348,8 +365,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return blob.text()
         },
       },
-      { maxSteps: config.info.maxSteps, ...ceiling() },
+      { maxSteps: config.info.maxSteps, ...defaults },
     )
+    return "errors" in result ? result : { ...result, ceilingSource }
   }
 
   /**
@@ -357,13 +375,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * key of xone.json's `permission`, which the engine layers under each agent: otherwise a key only xone.json sets
    * would decide calls the ceiling leaves to its `*`.
    */
-  function ceiling(): { policy: Permission.Ruleset; noRemember: string[] } {
+  function ceiling(): { policy: Permission.Ruleset; noRemember: string[]; source: AgentContract.Effective["ceiling"] } {
     const chosen = state.ceiling ? items.get(state.ceiling) : undefined
-    if (chosen?.kind !== "policy") return { policy: config.info.permission, noRemember: [] }
+    if (chosen?.kind !== "policy")
+      return { policy: config.info.permission, noRemember: [], source: { source: "server" } }
     const rules = chosen.spec.rules
     const fallback = rules["*"] ?? "ask"
     const covered = Object.fromEntries(Object.keys(config.info.permission).map((key) => [key, rules[key] ?? fallback]))
-    return { policy: { ...covered, ...rules, "*": fallback }, noRemember: chosen.spec.noRemember }
+    return {
+      policy: { ...covered, ...rules, "*": fallback },
+      noRemember: chosen.spec.noRemember,
+      source: { source: "registry", name: chosen.name },
+    }
   }
 
   /** Recompiles everything: a rename or an item edit changes what agents see. */
@@ -373,7 +396,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     specs.forEach((spec) => {
       const result = compile(spec)
       if ("errors" in result) return void broken.set(spec.id, result.errors)
-      compiled.set(spec.id, result.agent)
+      compiled.set(spec.id, result)
     })
   }
 

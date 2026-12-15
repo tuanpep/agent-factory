@@ -16,5 +16,5 @@ export async function call(tools: Tool.Info[], name: string, args: object) {
   const registry = Tool.registry(tools)
   const prepared = registry.prepare(name, JSON.stringify(args))
   if ("error" in prepared) return Tool.failure(prepared.error)
-  return registry.execute(prepared, { runID: "run_1", callID: "c1" })
+  return registry.execute(prepared, { runID: "run_1", callID: "c1", step: 1 })
 }

@@ -1,74 +1,97 @@
 "use client";
 
-import { ActionIcon, Card, Group, Textarea, Tooltip } from "@mantine/core";
+import { ActionIcon, Box, Card, Group, Text, Textarea } from "@mantine/core";
 import { IconArrowUp } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import type { Agent } from "@xone/contracts/agent";
 
-import classes from "./agent.module.css";
+import { AgentPicker } from "./agent-picker";
+import classes from "./workspace.module.css";
 
-/** The task box, pinned to the bottom of the page. Enter sends; Shift+Enter adds a line. */
 export function TaskComposer({
+  agentChoice,
+  draft,
+  onDraftChange,
   onSubmit,
+  busy,
+  disabled = false,
+  isSending,
+  error,
 }: {
-  onSubmit: (task: string) => void;
+  agentChoice?: {
+    agents: Agent.Summary[];
+    selected: string;
+    onChange: (id: string) => void;
+    locked: boolean;
+  };
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  onSubmit: (task: string) => Promise<void>;
+  busy: boolean;
+  disabled?: boolean;
+  isSending: boolean;
+  error?: string | null;
 }) {
   const t = useTranslations("Agent");
-  const [draft, setDraft] = useState("");
   const task = draft.trim();
+  const cannotSend = busy || isSending || disabled;
 
   function submit() {
-    if (!task) return;
-    setDraft("");
-    onSubmit(task);
+    if (!task || cannotSend) return;
+    void onSubmit(task);
   }
 
   return (
-    <Card
-      component="form"
-      className={classes.composer}
-      p="xs"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      <Group gap="xs" align="end" wrap="nowrap">
+    <Box>
+      {agentChoice && <AgentPicker {...agentChoice} />}
+      <Card withBorder p="xs" radius="lg" className={classes.composer}>
         <Textarea
+          classNames={{ input: classes["composer-input"] }}
           aria-label={t("task")}
           placeholder={t("taskPlaceholder")}
           variant="unstyled"
-          px="xs"
           autosize
           minRows={1}
-          maxRows={8}
-          flex={1}
+          maxRows={6}
+          size="md"
           value={draft}
-          onChange={(event) => setDraft(event.currentTarget.value)}
+          readOnly={isSending}
+          onChange={(event) => onDraftChange(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
               !event.shiftKey &&
-              !event.nativeEvent.isComposing
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
             ) {
               event.preventDefault();
               submit();
             }
           }}
         />
-        <Tooltip label={t("run")}>
+        <Group justify="flex-end">
           <ActionIcon
-            type="submit"
+            type="button"
             variant="filled"
             size="lg"
-            radius="xl"
-            disabled={!task}
-            aria-label={t("run")}
+            aria-label={isSending ? t("sending") : t("run")}
+            disabled={!task || cannotSend}
+            onClick={submit}
           >
             <IconArrowUp size={18} aria-hidden />
           </ActionIcon>
-        </Tooltip>
-      </Group>
-    </Card>
+        </Group>
+      </Card>
+      {busy && !isSending && (
+        <Text size="xs" c="dimmed" px="xs" mt="xs">
+          {t("finishBeforeSend")}
+        </Text>
+      )}
+      {error && (
+        <Text size="sm" c="red" px="xs" mt="xs" role="alert">
+          {t("sendErrorTitle")}: {error}
+        </Text>
+      )}
+    </Box>
   );
 }

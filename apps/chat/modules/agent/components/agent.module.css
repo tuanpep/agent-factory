@@ -1,29 +1,113 @@
-/* Agent and user text. About 75 characters a line keeps long answers easy to follow. */
 .text {
-  max-width: 75ch;
+  max-width: 68ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.composer {
-  position: sticky;
-  inset-block-end: var(--mantine-spacing-md);
-  z-index: 1;
-  box-shadow: var(--mantine-shadow-md);
+.answer {
+  max-width: 68ch;
+  font-size: var(--chat-reading-size);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+
+  pre {
+    white-space: pre-wrap;
+  }
+
+  /* Marks where streaming text continues. */
+  &[data-streaming] > :last-child:not(.code, .answer-table)::after {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 1em;
+    margin-inline-start: 0.25em;
+    border-radius: 2px;
+    background: currentcolor;
+    vertical-align: text-bottom;
+    opacity: 0.5;
+  }
 }
 
-.starter {
-  display: block;
-  height: 100%;
-  padding: var(--mantine-spacing-sm);
-  border: 1px solid var(--mantine-color-default-border);
+.code {
+  margin-block: var(--mantine-spacing-md);
+  border: 1px solid var(--chat-line);
   border-radius: var(--mantine-radius-md);
-  text-align: start;
-  transition: border-color var(--antd-motion-duration-mid)
-    var(--antd-motion-ease);
+  overflow: hidden;
+
+  pre {
+    margin: 0;
+    border-radius: 0;
+  }
+}
+
+.code-header {
+  padding: 2px 4px 2px var(--mantine-spacing-sm);
+  border-bottom: 1px solid var(--chat-line);
+}
+
+.answer-table {
+  overflow-x: auto;
+}
+
+.answer-author {
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  transition: opacity var(--chat-motion);
+}
+
+/* A touch screen has no hover, so it always shows them. */
+@media (hover: hover) {
+  .actions:not([data-pinned]) {
+    opacity: 0;
+  }
+
+  .message:is(:hover, :focus-within) .actions {
+    opacity: 1;
+  }
+}
+
+.steps-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 1.75rem;
+  color: var(--mantine-color-dimmed);
 
   &:hover {
-    border-color: var(--mantine-primary-color-filled);
+    color: var(--mantine-color-text);
+  }
+}
+
+.steps {
+  margin-block: 4px;
+  margin-inline-start: 7px;
+  padding-inline-start: var(--mantine-spacing-sm);
+  border-inline-start: 1px solid var(--chat-line);
+}
+
+.chevron {
+  flex: none;
+  transition: transform var(--chat-motion);
+
+  &[data-open] {
+    transform: rotate(90deg);
+  }
+}
+
+.artifact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  max-width: 100%;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border: 1px solid var(--chat-line);
+  border-radius: var(--mantine-radius-md);
+
+  &:hover {
+    background: var(--chat-hover);
   }
 }
 
@@ -34,14 +118,10 @@
   border-radius: var(--mantine-radius-md);
 
   &:hover {
-    background-color: var(--antd-control-item-bg-hover);
+    background-color: var(--chat-hover);
   }
 }
 
-.answer {
-  background-color: var(--antd-color-bg-layout);
-}
-
-.waiting {
-  box-shadow: 0 0 0 1px var(--mantine-color-orange-filled);
+.prompt {
+  background: var(--chat-prompt);
 }

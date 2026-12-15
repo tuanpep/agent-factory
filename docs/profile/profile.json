@@ -1,0 +1,14 @@
+{
+  "formatVersion": 1,
+  "profiledAt": "2026-12-15",
+  "commit": "61d758dfb8cb7bdc9ca277a06b7691e2db5c3bb9",
+  "uncommittedChanges": false,
+  "focus": null,
+  "notExamined": [
+    "Secret files and actual deployment configuration",
+    "Live model, MCP, PostgreSQL and object-storage behavior",
+    "Full UI, dependency and security audits",
+    "Application test execution and backup/restore drills",
+    "External issue tracker, business records and stakeholder interviews"
+  ]
+}

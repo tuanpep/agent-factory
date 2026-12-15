@@ -2,6 +2,8 @@ export * as Api from "./api"
 
 import { z } from "zod"
 
+import { Artifact } from "./artifact"
+
 import { Agent } from "./agent"
 import { AgentSpec } from "./agent-spec"
 import { Catalog } from "./catalog"
@@ -24,7 +26,11 @@ export const routes = {
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
     create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
-    get: { method: "GET", path: "/api/agents/:agentID", response: AgentSpec.Detail },
+    get: {
+      method: "GET",
+      path: "/api/agents/:agentID",
+      response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
+    },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
@@ -70,6 +76,8 @@ export const routes = {
     list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
     create: { method: "POST", path: "/api/runs", body: Run.CreateInput, response: Run.Info },
     get: { method: "GET", path: "/api/runs/:runID", response: Run.Info },
+    artifacts: { method: "GET", path: "/api/runs/:runID/artifacts", response: z.array(Artifact.Info) },
+    download: { method: "GET", path: "/api/runs/:runID/artifacts/:artifactID/download" },
     /** Replays stored events after `?after=<seq>` (or Last-Event-ID), then follows live ones until the run finishes. */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },

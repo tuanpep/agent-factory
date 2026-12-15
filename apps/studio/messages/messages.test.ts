@@ -23,7 +23,14 @@ it.each([
   });
   const format = t as unknown as (key: string, values: object) => string;
   messageKeys(messages).forEach((key) =>
-    format(key, { name: "x", count: 1, kb: 1 }),
+    format(key, {
+      name: "x",
+      count: 1,
+      kb: 1,
+      value: 1,
+      source: "server",
+      names: "x, y",
+    }),
   );
   expect(failed).toEqual([]);
   expect(format("Registry.secretHint", {})).toContain("${env:");

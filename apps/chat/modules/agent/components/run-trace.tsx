@@ -1,135 +1,105 @@
 "use client";
 
-import { Divider, Group, Stack, Text } from "@mantine/core";
+import { Group, Stack, Text } from "@mantine/core";
 import {
   IconArrowsMinimize,
-  IconPlayerPlay,
-  IconCoin,
   IconBulb,
+  IconCoin,
+  IconPlayerPlay,
   IconRefresh,
   IconRepeat,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import type { TraceItem } from "../lib/run-state";
-import type { OnReply } from "../lib/reply";
+import type { ToolItem, TraceItem } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { ToolCallItem } from "./tool-call-item";
 
-/** The agent's steps in order: its plans, tool calls and context compactions. */
+/** The agent's steps in order, with every call's arguments and result. */
 export function RunTrace({
   trace,
-  onReply,
   onOpen,
 }: {
   trace: TraceItem[];
   onOpen: (runID: string) => Promise<void>;
-  onReply: OnReply;
 }) {
-  const t = useTranslations("Agent");
-
   return (
     <Stack gap="xs">
-      {trace.map((item, index) => {
-        if (item.kind === "thought")
-          return (
-            <Group
-              key={`thought-${index}`}
-              gap="xs"
-              align="start"
-              wrap="nowrap"
-            >
-              <IconBulb
-                size={16}
-                aria-label={t("step", { step: item.step })}
-                color="var(--mantine-color-dimmed)"
-                style={{ flex: "none", marginTop: 2 }}
-              />
-              <Text size="sm" c="dimmed" className={classes.text}>
-                {item.text}
-              </Text>
-            </Group>
-          );
-        if (item.kind === "compacted")
-          return (
-            <Divider
-              key={`compacted-${index}`}
-              variant="dashed"
-              label={
-                <Group gap={4}>
-                  <IconArrowsMinimize size={12} aria-hidden />
-                  {t("compacted", { count: item.removedMessages })}
-                </Group>
-              }
-            />
-          );
-        if (item.kind === "resumed")
-          return (
-            <Divider
-              key={`resumed-${index}`}
-              variant="dashed"
-              label={
-                <Group gap={4}>
-                  <IconPlayerPlay size={12} aria-hidden />
-                  {t("resumed", { step: item.step })}
-                </Group>
-              }
-            />
-          );
-        if (item.kind === "retried")
-          return (
-            <Group key={`retried-${index}`} gap="xs" wrap="nowrap">
-              <IconRefresh
-                size={14}
-                aria-hidden
-                color="var(--mantine-color-orange-filled)"
-              />
-              <Text size="xs" c="dimmed" title={item.message}>
-                {t("retried", { reason: item.reason, attempt: item.attempt })}
-              </Text>
-            </Group>
-          );
-        if (item.kind === "loop")
-          return (
-            <Group key={`loop-${index}`} gap="xs" wrap="nowrap">
-              <IconRepeat
-                size={14}
-                aria-hidden
-                color="var(--mantine-color-orange-filled)"
-              />
-              <Text size="xs" c="dimmed">
-                {t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
-                  repeats: item.repeats,
-                })}
-              </Text>
-            </Group>
-          );
-        if (item.kind === "budget")
-          return (
-            <Group key={`budget-${index}`} gap="xs" wrap="nowrap">
-              <IconCoin
-                size={14}
-                aria-hidden
-                color="var(--mantine-color-red-filled)"
-              />
-              <Text size="xs" c="dimmed">
-                {t("budgetExceeded", {
-                  limit: t(`budgetLimit.${item.limit}`),
-                  used: item.used,
-                  max: item.max,
-                })}
-              </Text>
-            </Group>
-          );
-        return (
+      {trace.map((item, index) =>
+        item.kind === "tool" ? (
           <ToolCallItem
-            key={item.callID}
+            key={`${item.step}:${item.callID}`}
             item={item}
-            onReply={onReply}
             onOpen={onOpen}
           />
-        );
-      })}
+        ) : (
+          <TraceNote key={`${item.kind}-${index}`} item={item} />
+        ),
+      )}
     </Stack>
   );
+}
+
+type Note = Exclude<TraceItem, ToolItem>;
+
+const noteIcon: Record<Note["kind"], typeof IconBulb> = {
+  thought: IconBulb,
+  compacted: IconArrowsMinimize,
+  resumed: IconPlayerPlay,
+  retried: IconRefresh,
+  loop: IconRepeat,
+  budget: IconCoin,
+};
+
+const noteColor: Partial<Record<Note["kind"], string>> = {
+  retried: "var(--mantine-color-orange-text)",
+  loop: "var(--mantine-color-orange-text)",
+  budget: "var(--mantine-color-red-text)",
+};
+
+/** A plan the agent wrote, or something that happened to the run. */
+export function TraceNote({ item }: { item: Note }) {
+  const t = useTranslations("Agent");
+  const Icon = noteIcon[item.kind];
+  return (
+    <Group gap="xs" align="start" wrap="nowrap">
+      <Icon
+        size={16}
+        aria-hidden
+        color={noteColor[item.kind] ?? "var(--mantine-color-dimmed)"}
+        style={{ flex: "none", marginTop: 2 }}
+      />
+      <Text
+        size="sm"
+        c="dimmed"
+        className={classes.text}
+        title={item.kind === "retried" ? item.message : undefined}
+      >
+        {text()}
+      </Text>
+    </Group>
+  );
+
+  function text() {
+    switch (item.kind) {
+      case "thought":
+        return item.text;
+      case "compacted":
+        return t("compacted", { count: item.removedMessages });
+      case "resumed":
+        return t("resumed", { step: item.step });
+      case "retried":
+        return t("retried", { reason: item.reason, attempt: item.attempt });
+      case "loop":
+        return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
+          repeats: item.repeats,
+        });
+      case "budget":
+        return t("budgetExceeded", {
+          limit: t(`budgetLimit.${item.limit}`),
+          used: item.used,
+          max: item.max,
+        });
+    }
+  }
 }

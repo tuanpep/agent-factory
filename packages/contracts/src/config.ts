@@ -34,6 +34,8 @@ export const Info = z.object({
     .prefault({}),
   /** The only folder file tools may touch, relative to xone.json. */
   workspace: z.string().default("workspace"),
+  /** Save generated files to private object storage. Off still allows reading existing artifacts. */
+  artifactWrites: z.boolean().default(false),
   permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
   /** MCP servers whose tools join the tool pool, named `<server>_<tool>`. */
   mcp: z

@@ -14,9 +14,10 @@ import {
   Text,
   TextInput,
   Textarea,
+  Title,
 } from "@mantine/core";
-import type { AgentSpec } from "@xone/contracts/agent-spec";
 import { Agent } from "@xone/contracts/agent";
+import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Catalog } from "@xone/contracts/catalog";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
@@ -41,7 +42,7 @@ export function AgentEditor({
   onSaved,
 }: {
   /** Undefined while creating. */
-  detail?: AgentSpec.Detail;
+  detail?: Awaited<ReturnType<typeof client.agent.get>>;
   packs: Catalog.Pack[];
   items: Registry.Summary[];
   agents: AgentSpec.Detail[];
@@ -139,6 +140,9 @@ export function AgentEditor({
               ))}
             </List>
           </Alert>
+        )}
+        {detail?.effective && (
+          <EffectiveConfiguration effective={detail.effective} />
         )}
 
         <TextInput
@@ -239,5 +243,93 @@ export function AgentEditor({
         </Group>
       </Stack>
     </form>
+  );
+}
+
+function EffectiveConfiguration({ effective }: { effective: Agent.Effective }) {
+  const t = useTranslations("Agents.effective");
+  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling } = effective;
+  // The compiler preserves repeated references; count occurrences per block, not positions in the list.
+  const occurrences = new Map<string, number>();
+  const promptComponents = effective.promptComponents.map((part) => {
+    if (part.kind !== "block") {
+      return {
+        key: part.kind,
+        label: t(part.kind === "agent" ? "agentPrompt" : "skills"),
+      };
+    }
+    const occurrence = (occurrences.get(part.id) ?? 0) + 1;
+    occurrences.set(part.id, occurrence);
+    return {
+      key: `${part.id}:${occurrence}`,
+      label: t("block", { name: part.name }),
+    };
+  });
+  return (
+    <section aria-labelledby="effective-configuration">
+      <Stack gap="xs" style={{ overflowWrap: "anywhere" }}>
+        <Title id="effective-configuration" order={2} size="h4">
+          {t("title")}
+        </Title>
+        <Text size="sm" c="dimmed">
+          {t("savedOnly")}
+        </Text>
+        <Text size="sm">{t("model", { name: effective.model })}</Text>
+        <Text size="sm">
+          {t("steps", { value: maxSteps.value, source: t(maxSteps.source) })}
+        </Text>
+        <Text size="sm">
+          {runTokenBudget.source === "agent"
+            ? t("runTokens", {
+                value: runTokenBudget.value,
+                source: t("agent"),
+              })
+            : t("noRunBudget")}
+        </Text>
+        {completionTokenLimit && (
+          <Text size="sm">
+            {t("completionTokens", {
+              value: completionTokenLimit.value,
+              source: t(completionTokenLimit.source),
+            })}
+          </Text>
+        )}
+        <Text size="sm">
+          {t("tools", { names: effective.tools.join(", ") || t("none") })}
+        </Text>
+        <Text size="sm" fw={500}>
+          {t("promptComponents")}
+        </Text>
+        {promptComponents.length ? (
+          <List size="sm" type="ordered">
+            {promptComponents.map(({ key, label }) => (
+              <List.Item key={key}>{label}</List.Item>
+            ))}
+          </List>
+        ) : (
+          <Text size="sm">{t("none")}</Text>
+        )}
+        <Text size="sm">
+          {t("policies", {
+            names:
+              [
+                ...effective.policies,
+                ...(effective.ownRules ? [t("ownRules")] : []),
+              ].join(", ") || t("none"),
+          })}
+        </Text>
+        <Text size="sm">
+          {t("ceiling", {
+            name:
+              ceiling.source === "registry"
+                ? t("registryCeiling", { name: ceiling.name })
+                : t("server"),
+          })}
+        </Text>
+        <Text size="sm" c="dimmed">
+          {t("permissionNote")}
+        </Text>
+      </Stack>
+    </section>
   );
 }

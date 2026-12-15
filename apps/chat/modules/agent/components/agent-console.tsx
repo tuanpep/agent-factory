@@ -1,126 +1,421 @@
 "use client";
 
-import { Alert, Button, Stack } from "@mantine/core";
-import { IconEraser } from "@tabler/icons-react";
+import {
+  ActionIcon,
+  Alert,
+  Anchor,
+  Box,
+  Button,
+  Drawer,
+  Group,
+  Modal,
+  Stack,
+  Text,
+  Title,
+  VisuallyHidden,
+} from "@mantine/core";
+import { useLocalStorage, useMediaQuery } from "@mantine/hooks";
+import {
+  IconArrowLeft,
+  IconLayoutSidebar,
+  IconLayoutSidebarLeftCollapse,
+  IconX,
+} from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useState, type ReactNode } from "react";
 
-import { PageHeader } from "@xone/ui/components/page-header";
-
+import { errorMessage } from "../lib/format";
+import { pendingApprovals } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
-import { RunCard } from "./run-card";
+import { useChatDraft } from "../lib/use-chat-draft";
+import { ConversationHistory } from "./conversation-history";
+import { ChatThread, delegatedRuns } from "./chat-thread";
+import { IconAction } from "./icon-action";
+import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
-import { RunToolbar } from "./run-toolbar";
-import { StarterTasks } from "./starter-tasks";
 import { TaskComposer } from "./task-composer";
+import classes from "./workspace.module.css";
 
-/** Give the agent a task and watch each step as it happens. */
-export function AgentConsole() {
+type Overlay = "history" | "settings" | "permissions" | null;
+
+export function AgentConsole({ settings }: { settings: ReactNode }) {
   const t = useTranslations("Agent");
-  const {
-    runs: all,
-    error,
-    agents,
-    agentName,
-    agent,
-    setAgent,
-    sessions,
-    sessionID,
-    createSession,
-    selectSession,
-    open,
-    start,
-    cancel,
-    reply,
-    rules,
-    loadRules,
-    forget,
-    clear,
-  } = useAgentRuns();
-  const focus = useRef<string | null>(null);
-  const [shown, setShown] = useState<string | null>(null);
-  // Inside a session only its runs show; a subagent run opened from a trace stays visible.
-  const runs = sessionID
-    ? all.filter((run) => run.sessionID === sessionID || run.runID === shown)
-    : all;
-  const count = runs.length;
+  const shell = useTranslations("Shell");
+  const app = useTranslations("App");
+  const search = useSearchParams();
+  const history = search.get("view") === "runs";
+  const sessionID = history ? null : search.get("chat");
+  const state = useAgentRuns(sessionID, history);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [activity, setActivity] = useState<{
+    key: string;
+    ids: string[];
+    error?: string;
+  } | null>(null);
+  const [collapsed, setCollapsed] = useLocalStorage({
+    key: "chat-nav-collapsed",
+    defaultValue: false,
+  });
+  const wide = useMediaQuery("(min-width: 75em)");
+  const desktop = useMediaQuery("(min-width: 48em)");
 
-  // Bring a run opened from a trace into view once its card is on the page.
-  useEffect(() => {
-    const card =
-      focus.current && document.getElementById(`run-${focus.current}`);
-    if (!card) return;
-    card.scrollIntoView({ block: "center" });
-    focus.current = null;
-  }, [count]);
+  const key = history ? "runs" : (sessionID ?? "new");
+  const session = state.sessions.find((item) => item.id === sessionID);
+  const agent =
+    state.agents.find((item) => item.id === chosen) ?? state.agents[0];
+  const startingChat = !history && sessionID === null;
+  const title = history ? t("runHistory") : (session?.title ?? t("newChat"));
+  const byID = new Map(state.runs.map((run) => [run.runID, run]));
+  const turns = state.runs
+    .filter((run) =>
+      history
+        ? !run.parentRunID && !run.sessionID
+        : sessionID !== null && run.sessionID === sessionID,
+    )
+    .sort((a, b) => a.runID.localeCompare(b.runID));
+  const approvalSessions = new Set<string>();
+  for (const run of state.runs) {
+    if (
+      run.sessionID &&
+      (pendingApprovals(run) || delegatedRuns(run, byID).some(pendingApprovals))
+    ) {
+      approvalSessions.add(run.sessionID);
+    }
+  }
+  const busy = turns.some((run) => run.status === "running");
+  // A chat with no messages yet puts the composer mid-page.
+  const home =
+    !history &&
+    turns.length === 0 &&
+    !state.conversationLoading &&
+    !state.conversationError &&
+    (startingChat || !!session);
+  const activityIDs = activity?.key === key ? activity.ids : [];
+  const inspected = byID.get(activityIDs.at(-1) ?? "");
 
-  async function openRun(runID: string) {
-    focus.current = runID;
-    setShown(runID);
-    await open(runID);
-    // Already on the page: no new card will trigger the effect.
-    document
-      .getElementById(`run-${runID}`)
-      ?.scrollIntoView({ block: "center" });
+  function navigate(href: string) {
+    setOverlay(null);
+    setActivity(null);
+    const url = new URL(href, window.location.href);
+    if (url.href !== window.location.href) {
+      noteNavigation();
+      window.history.pushState(null, "", url);
+    }
   }
 
-  return (
-    <Stack gap="md" maw={880} mx="auto">
-      <PageHeader
-        title={t("title")}
-        actions={
-          <Button
-            variant="subtle"
-            color="gray"
-            leftSection={<IconEraser size={16} aria-hidden />}
-            onClick={clear}
-            disabled={runs.every((run) => run.status === "running")}
+  const {
+    draft,
+    currentIssue,
+    checkError,
+    checking,
+    sendingKey,
+    setDraft,
+    send,
+    checkSend,
+    enableSend,
+    noteNavigation,
+    restoring,
+  } = useChatDraft({
+    key,
+    sessionID,
+    agent: startingChat ? agent : undefined,
+    busy,
+    state,
+    navigate,
+  });
+
+  async function openChild(runID: string) {
+    if (!activity || activity.ids.includes(runID)) return;
+    try {
+      await state.open(runID);
+      setActivity((current) =>
+        current === activity ? { key, ids: [...current.ids, runID] } : current,
+      );
+    } catch (cause) {
+      setActivity((current) =>
+        current === activity
+          ? { ...current, error: errorMessage(cause) }
+          : current,
+      );
+    }
+  }
+
+  const navigation = (
+    <ConversationHistory
+      agents={state.agents}
+      selectedAgentID={startingChat ? agent?.id : undefined}
+      agentSelectionLocked={sendingKey !== null}
+      onChooseAgent={(id) => {
+        setChosen(id);
+        navigate("/");
+      }}
+      sessions={state.sessions}
+      sessionID={sessionID}
+      history={history}
+      approvalSessions={approvalSessions}
+      onNavigate={navigate}
+      onSettings={() => setOverlay("settings")}
+      onPermissions={() => setOverlay("permissions")}
+    />
+  );
+  const activityContent = inspected && (
+    <Stack gap="sm">
+      {activityIDs.length > 1 && (
+        <Group gap="xs" wrap="nowrap">
+          <IconAction
+            label={t("parentActivity")}
+            onClick={() => setActivity({ key, ids: activityIDs.slice(0, -1) })}
           >
-            {t("clear")}
-          </Button>
-        }
-      />
-
-      <RunToolbar
-        agents={agents}
-        agent={agent}
-        onAgent={setAgent}
-        sessions={sessions}
-        sessionID={sessionID}
-        onSession={(id) => void selectSession(id)}
-        onNewSession={() => void createSession()}
-      />
-
-      <Stack gap="md" role="log" aria-live="polite" aria-label={t("runs")}>
-        {count === 0 ? (
-          <StarterTasks onPick={start} />
-        ) : (
-          runs.map((run) => (
-            <RunCard
-              key={run.runID}
-              run={run}
-              onReply={reply}
-              onOpen={openRun}
-              onCancel={() => cancel(run.runID)}
-            />
-          ))
-        )}
-      </Stack>
-
-      {error && (
-        <Alert color="red" title={t("errorTitle")}>
-          {error}
-        </Alert>
+            <IconArrowLeft size={16} aria-hidden />
+          </IconAction>
+          <Text size="sm" fw={600} truncate>
+            {inspected.agent}
+          </Text>
+        </Group>
       )}
-
-      <SavedApprovals
-        rules={rules}
-        agentName={agentName}
-        onOpen={loadRules}
-        onForget={forget}
+      {activity?.error && <Alert color="red">{activity.error}</Alert>}
+      <RunDetails
+        key={inspected.runID}
+        run={inspected}
+        onOpen={openChild}
+        onRetryArtifacts={() => state.refreshArtifacts(inspected.runID)}
       />
-
-      <TaskComposer onSubmit={start} />
     </Stack>
+  );
+
+  return (
+    <Box
+      className={`${classes.workspace} ${collapsed ? "" : classes["with-sidebar"]}`}
+    >
+      <Anchor href="#main-content" size="sm" className={classes["skip-link"]}>
+        {app("skipToContent")}
+      </Anchor>
+      {!collapsed && (
+        <Box
+          component="aside"
+          className={classes.sidebar}
+          display={{ base: "none", sm: "flex" }}
+        >
+          <Group
+            className={classes.brand}
+            justify="space-between"
+            wrap="nowrap"
+          >
+            <Text fw={600}>{app("name")}</Text>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="lg"
+              aria-label={shell("collapseNavigation")}
+              onClick={() => setCollapsed(true)}
+            >
+              <IconLayoutSidebarLeftCollapse size={18} aria-hidden />
+            </ActionIcon>
+          </Group>
+          {navigation}
+        </Box>
+      )}
+      <Box
+        className={`${classes["workspace-body"]} ${inspected ? classes["with-activity"] : ""}`}
+      >
+        <Box
+          component="main"
+          id="main-content"
+          tabIndex={-1}
+          className={`${classes.chat} ${home ? classes.home : ""}`}
+        >
+          <Group className={classes["chat-header"]} gap="xs" wrap="nowrap">
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="lg"
+              hiddenFrom="sm"
+              aria-label={shell("openNavigation")}
+              aria-haspopup="dialog"
+              aria-expanded={overlay === "history"}
+              onClick={() => setOverlay("history")}
+            >
+              <IconLayoutSidebar size={18} aria-hidden />
+            </ActionIcon>
+            {collapsed && (
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="lg"
+                visibleFrom="sm"
+                aria-label={shell("expandNavigation")}
+                onClick={() => setCollapsed(false)}
+              >
+                <IconLayoutSidebar size={18} aria-hidden />
+              </ActionIcon>
+            )}
+            {startingChat ? (
+              <VisuallyHidden component="h1">{title}</VisuallyHidden>
+            ) : (
+              <Group gap="xs" wrap="nowrap" miw={0}>
+                <Title order={1} size="sm" fw={600} lineClamp={1}>
+                  {title}
+                </Title>
+                {session && (
+                  <Text size="xs" c="dimmed" truncate flex="none" maw="40%">
+                    {session.agent}
+                  </Text>
+                )}
+              </Group>
+            )}
+          </Group>
+
+          <ChatThread
+            threadKey={key}
+            history={history}
+            state={state}
+            turns={turns}
+            session={session}
+            byID={byID}
+            onOpenActivity={(id) => {
+              setActivity({ key, ids: [id] });
+            }}
+          />
+
+          {!history && (
+            <Box className={classes.footer}>
+              {currentIssue?.kind === "uncertain" && (
+                <Alert color="orange" title={t("sendUncertain")} mb="xs">
+                  <Text size="sm">
+                    {checkError ??
+                      (currentIssue.checked
+                        ? t("checkSendUnconfirmed")
+                        : t(
+                            sessionID
+                              ? "checkConversationHint"
+                              : "checkHistoryHint",
+                          ))}
+                  </Text>
+                  <Button
+                    variant="subtle"
+                    size="compact-sm"
+                    loading={checking}
+                    onClick={() => void checkSend()}
+                  >
+                    {t("checkSend")}
+                  </Button>
+                  {currentIssue.checked && (
+                    <Button
+                      variant="subtle"
+                      color="orange"
+                      size="compact-sm"
+                      onClick={enableSend}
+                    >
+                      {t("enableSend")}
+                    </Button>
+                  )}
+                </Alert>
+              )}
+              <TaskComposer
+                agentChoice={
+                  startingChat && agent
+                    ? {
+                        agents: state.agents,
+                        selected: agent.id,
+                        onChange: setChosen,
+                        locked: sendingKey !== null,
+                      }
+                    : undefined
+                }
+                draft={draft}
+                onDraftChange={setDraft}
+                onSubmit={send}
+                busy={busy}
+                isSending={sendingKey === key}
+                disabled={
+                  (sendingKey !== null && sendingKey !== key) ||
+                  restoring ||
+                  state.conversationLoading ||
+                  !!state.conversationError ||
+                  currentIssue?.kind === "uncertain" ||
+                  (!sessionID && !agent)
+                }
+                error={
+                  currentIssue?.kind === "rejected"
+                    ? currentIssue.message
+                    : null
+                }
+              />
+            </Box>
+          )}
+        </Box>
+
+        {inspected && wide && (
+          <Box
+            component="aside"
+            className={classes.activity}
+            aria-label={t("activityLabel")}
+          >
+            <Group justify="space-between" mb="sm">
+              <Title order={2} size="h5">
+                {t("activityLabel")}
+              </Title>
+              <ActionIcon
+                variant="subtle"
+                aria-label={t("closeActivity")}
+                onClick={() => setActivity(null)}
+              >
+                <IconX size={16} aria-hidden />
+              </ActionIcon>
+            </Group>
+            {activityContent}
+          </Box>
+        )}
+      </Box>
+      <Drawer
+        opened={overlay === "history" && !desktop}
+        onClose={() => setOverlay(null)}
+        title={t("historyLabel")}
+        closeButtonProps={{ "aria-label": shell("closeNavigation") }}
+        styles={{
+          content: { display: "flex", flexDirection: "column" },
+          body: { display: "flex", flex: 1, minHeight: 0, padding: 0 },
+        }}
+      >
+        {navigation}
+      </Drawer>
+      <Drawer
+        opened={!!inspected && !wide}
+        onClose={() => setActivity(null)}
+        position="right"
+        title={t("activityLabel")}
+        closeButtonProps={{ "aria-label": t("closeActivity") }}
+      >
+        {activityContent}
+      </Drawer>
+      <Modal
+        opened={overlay === "settings"}
+        onClose={() => setOverlay(null)}
+        title={shell("settings")}
+        size="54rem"
+        centered
+        fullScreen={!desktop}
+        closeButtonProps={{ "aria-label": shell("closeSettings") }}
+      >
+        {settings}
+      </Modal>
+      <Modal
+        opened={overlay === "permissions"}
+        onClose={() => setOverlay(null)}
+        title={t("savedApprovals")}
+        centered
+      >
+        {overlay === "permissions" && (
+          <SavedApprovals
+            rules={state.rules}
+            agentName={state.agentName}
+            onOpen={state.loadRules}
+            onForget={state.forget}
+          />
+        )}
+      </Modal>
+    </Box>
   );
 }

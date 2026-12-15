@@ -6,7 +6,7 @@ import { Tool } from "../src/tool"
 
 const fixture = path.join(import.meta.dir, "fixtures", "echo-server.ts")
 const echo = { command: process.execPath, args: [fixture] }
-const context = { runID: "r", callID: "c" }
+const context = { runID: "r", callID: "c", step: 1 }
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {

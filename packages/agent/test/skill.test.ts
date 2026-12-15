@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 
 import { SkillTool } from "../src/tool/skill"
 
-const context = { runID: "r", callID: "c" }
+const context = { runID: "r", callID: "c", step: 1 }
 const long = "x".repeat(SkillTool.PAGE_CHARS + 10)
 const tool = SkillTool.create([
   {

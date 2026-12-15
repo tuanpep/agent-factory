@@ -2,24 +2,14 @@ import "@mantine/core/styles.layer.css";
 import "../antd.css";
 
 import { ColorSchemeScript, mantineHtmlProps } from "@mantine/core";
-import type { Metadata } from "next";
 import { NextIntlClientProvider } from "next-intl";
-import { getLocale, getMessages, getTranslations } from "next-intl/server";
+import { getLocale, getMessages } from "next-intl/server";
 import { Suspense, type ReactNode } from "react";
 
 import { getAppearance } from "../appearance/request";
 import { AppProviders } from "./providers";
 
-/** Page title and description from the app's `App` messages. */
-export async function generateRootMetadata(): Promise<Metadata> {
-  const t = await getTranslations("App");
-  const name = t("name");
-
-  return {
-    title: { default: name, template: `%s | ${name}` },
-    description: t("description"),
-  };
-}
+export { generateRootMetadata } from "./root-metadata";
 
 export function RootDocument({ children }: { children: ReactNode }) {
   return (

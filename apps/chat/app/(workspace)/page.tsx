@@ -1,5 +1,7 @@
+import { AppSettings } from "@xone/ui/components/app-settings";
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
+import { Suspense } from "react";
 
 import { AgentConsole } from "@/modules/agent/components/agent-console";
 
@@ -9,5 +11,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function Page() {
-  return <AgentConsole />;
+  return (
+    <Suspense>
+      <AgentConsole settings={<AppSettings />} />
+    </Suspense>
+  );
 }

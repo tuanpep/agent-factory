@@ -8,170 +8,377 @@ import type { Session } from "@xone/contracts/session";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "./format";
-import { applyEvent, fromInfo, isStored, type RunView } from "./run-state";
+import {
+  applyEvent,
+  fromInfo,
+  isStored,
+  updateRunInfo,
+  type RunView,
+} from "./run-state";
 
-/** Same origin: Next.js forwards /api/* to the agent server, so the browser never holds a key. */
 const client = Client.create();
-const HISTORY = 10;
 const RETRY_MS = 1000;
 
-/**
- * Runs live on the server. This page lists recent ones and follows each until it finishes, resuming
- * from the last event seen if the connection drops. Leaving the page stops listening, not the run.
- */
-export function useAgentRuns() {
+export class SendUncertainError extends Error {
+  readonly name = "SendUncertainError";
+}
+
+export function useAgentRuns(sessionID: string | null, history: boolean) {
   const [runs, setRuns] = useState<RunView[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  /** Every agent, subagents included, so saved approvals can name theirs. */
   const [allAgents, setAllAgents] = useState<Agent.Summary[]>([]);
-  /** The chosen agent's ID. */
-  const [agent, setAgent] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session.Info[]>([]);
   const [rules, setRules] = useState<Permission.SavedRule[]>([]);
-  const [sessionID, setSessionID] = useState<string | null>(null);
-  const following = useRef(new Map<string, AbortController>());
-  const seq = useRef(new Map<string, number>());
-
-  const patch = useCallback(
-    (runID: string, update: (run: RunView) => RunView) => {
-      setRuns((current) =>
-        current.map((run) => (run.runID === runID ? update(run) : run)),
-      );
-    },
-    [],
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [conversation, setConversation] = useState<{
+    id: string;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [reconnecting, setReconnecting] = useState<ReadonlySet<string>>(
+    new Set(),
   );
+  const following = useRef(new Map<string, AbortController>());
+  const artifactRequests = useRef(
+    new Map<string, { controller: AbortController; dirty: boolean }>(),
+  );
+  const seq = useRef(new Map<string, number>());
+  const finishedRuns = useRef(new Set<string>());
+  const discovering = useRef(new Set<string>());
+  const mounted = useRef(false);
+  const workspaceVersion = useRef(0);
+  const sessionListVersion = useRef(0);
+  const conversationVersion = useRef(0);
+  const discover = useRef<(id: string) => void>(() => undefined);
+
+  const refreshArtifacts = useCallback(async (runID: string) => {
+    if (!mounted.current) return;
+    const requests = artifactRequests.current;
+    const active = requests.get(runID);
+    if (active) {
+      active.dirty = true;
+      return;
+    }
+    const request = { controller: new AbortController(), dirty: false };
+    const signal = request.controller.signal;
+    requests.set(runID, request);
+    try {
+      do {
+        request.dirty = false;
+        const artifacts = await client.run
+          .artifacts(
+            runID,
+            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          )
+          .catch(() => undefined);
+        if (signal.aborted || !mounted.current) return;
+        setRuns((current) =>
+          current.map((run) => {
+            if (run.runID !== runID) return run;
+            return artifacts
+              ? { ...run, artifacts, artifactListFailed: false }
+              : { ...run, artifactListFailed: true };
+          }),
+        );
+      } while (request.dirty);
+    } finally {
+      if (requests.get(runID) === request) requests.delete(runID);
+    }
+  }, []);
+
+  const markReconnecting = useCallback((id: string, value: boolean) => {
+    if (!mounted.current) return;
+    setReconnecting((current) => {
+      if (current.has(id) === value) return current;
+      const next = new Set(current);
+      if (value) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   const follow = useCallback(
     async (runID: string) => {
-      if (following.current.has(runID)) return;
+      if (
+        !mounted.current ||
+        following.current.has(runID) ||
+        finishedRuns.current.has(runID)
+      )
+        return;
       const controller = new AbortController();
       following.current.set(runID, controller);
-      const state = { finished: false };
-      while (!state.finished && !controller.signal.aborted) {
+      let finished = false;
+      while (!finished && !controller.signal.aborted) {
         await client.run
           .events(runID, {
             after: seq.current.get(runID) ?? 0,
             signal: controller.signal,
             onEvent(event) {
-              // Live-only events (text.delta) have no seq and must not move the resume point.
-              if (isStored(event)) seq.current.set(runID, event.seq);
-              if (event.type === "run.finished") state.finished = true;
-              patch(runID, (run) => applyEvent(run, event));
+              if (controller.signal.aborted) return;
+              markReconnecting(runID, false);
+              if (isStored(event)) {
+                if (event.seq <= (seq.current.get(runID) ?? 0)) return;
+                seq.current.set(runID, event.seq);
+              }
+              if (event.type === "run.finished") {
+                finished = true;
+                finishedRuns.current.add(runID);
+              }
+              if (
+                event.type === "run.finished" ||
+                (event.type === "tool.finished" && event.tool === "write_file")
+              )
+                void refreshArtifacts(runID);
+              setRuns((current) =>
+                current.map((run) =>
+                  run.runID === runID ? applyEvent(run, event) : run,
+                ),
+              );
+              if (event.type === "subagent.started")
+                discover.current(event.childRunID);
             },
           })
           .catch(() => undefined);
-        // The stream ended without run.finished: the connection dropped. Resume from the last seq.
-        if (!state.finished && !controller.signal.aborted)
-          await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+        if (!finished && !controller.signal.aborted) {
+          markReconnecting(runID, true);
+          await waitToRetry(controller.signal);
+          if (!controller.signal.aborted) void refreshArtifacts(runID);
+        }
       }
-      following.current.delete(runID);
+      if (following.current.get(runID) === controller)
+        following.current.delete(runID);
+      markReconnecting(runID, false);
     },
-    [patch],
+    [markReconnecting, refreshArtifacts],
   );
 
   const show = useCallback(
     (infos: Run.Info[]) => {
-      setRuns((current) => [
-        ...current,
-        ...infos
-          .filter((info) => !current.some((run) => run.runID === info.id))
-          .map(fromInfo),
-      ]);
-      infos.forEach((info) => void follow(info.id));
+      if (!mounted.current) return;
+      const incoming = new Map(infos.map((info) => [info.id, info]));
+      setRuns((current) => {
+        const remaining = new Map(incoming);
+        return [
+          ...current.map((run) => {
+            const info = remaining.get(run.runID);
+            remaining.delete(run.runID);
+            return info ? updateRunInfo(run, info) : run;
+          }),
+          ...Array.from(remaining.values(), fromInfo),
+        ];
+      });
+      infos.forEach((info) => {
+        void refreshArtifacts(info.id);
+        void follow(info.id);
+      });
     },
-    [follow],
+    [follow, refreshArtifacts],
   );
 
   useEffect(() => {
-    const listening = following.current;
-    client.run
-      .list()
-      .then((infos) => show(infos.slice(0, HISTORY).reverse()))
-      .catch((cause: unknown) => setError(errorMessage(cause)));
-    client.agent
-      .list()
-      .then((list) => {
-        setAllAgents(list);
-        const first = list.find((item) => item.mode !== "subagent");
-        setAgent((current) => current ?? first?.id ?? null);
-      })
-      .catch((cause: unknown) => setError(errorMessage(cause)));
-    client.session
-      .list()
-      .then(setSessions)
-      .catch((cause: unknown) => setError(errorMessage(cause)));
-    return () => listening.forEach((controller) => controller.abort());
+    const pending = discovering.current;
+    const lifecycle = new AbortController();
+    discover.current = (id) => {
+      if (
+        pending.has(id) ||
+        following.current.has(id) ||
+        finishedRuns.current.has(id)
+      )
+        return;
+      pending.add(id);
+      void discoverRun(id);
+    };
+
+    async function discoverRun(id: string) {
+      try {
+        while (
+          !lifecycle.signal.aborted &&
+          !following.current.has(id) &&
+          !finishedRuns.current.has(id)
+        ) {
+          const info = await client.run.get(id).catch(() => undefined);
+          if (lifecycle.signal.aborted) return;
+          if (info) {
+            show([info]);
+            return;
+          }
+          await waitToRetry(lifecycle.signal);
+        }
+      } finally {
+        pending.delete(id);
+      }
+    }
+
+    return () => {
+      lifecycle.abort();
+      discover.current = () => undefined;
+    };
   }, [show]);
 
-  const refreshSessions = useCallback(
-    () =>
-      client.session
+  const refreshSessions = useCallback(async () => {
+    const version = ++sessionListVersion.current;
+    const found = await client.session.list();
+    if (mounted.current && version === sessionListVersion.current)
+      setSessions(found);
+  }, []);
+
+  const loadWorkspace = useCallback(async () => {
+    const version = ++workspaceVersion.current;
+    const current = () =>
+      mounted.current && version === workspaceVersion.current;
+    const report = (cause: unknown) => {
+      if (current()) setError(errorMessage(cause));
+    };
+    await Promise.all([
+      client.agent
         .list()
-        .then(setSessions)
-        .catch((cause: unknown) => setError(errorMessage(cause))),
-    [],
-  );
+        .then((agents) => {
+          if (current()) setAllAgents(agents);
+        })
+        .catch(report)
+        .finally(() => {
+          if (current()) setLoading(false);
+        }),
+      client.run
+        .list()
+        .then((infos) => {
+          if (current())
+            show(
+              infos
+                .filter(
+                  (info) => !info.parentRunID && info.status === "running",
+                )
+                .reverse(),
+            );
+        })
+        .catch(report),
+      refreshSessions().catch(report),
+    ]);
+  }, [show, refreshSessions]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const infos = await client.run.list();
+      if (!mounted.current) return;
+      show(
+        infos.filter((info) => !info.parentRunID && !info.sessionID).reverse(),
+      );
+      setHistoryLoaded(true);
+    } catch (cause) {
+      if (mounted.current) setHistoryError(errorMessage(cause));
+    }
+  }, [show]);
+
+  const loadConversation = useCallback(async () => {
+    const version = ++conversationVersion.current;
+    if (!sessionID) return;
+    let message: string | null = null;
+    try {
+      const found = await client.session.get(sessionID);
+      if (mounted.current && version === conversationVersion.current) {
+        setSessions((current) =>
+          current.some((item) => item.id === sessionID)
+            ? current
+            : [found.session, ...current],
+        );
+        show(found.runs);
+      }
+      return found;
+    } catch (cause) {
+      message = errorMessage(cause);
+    } finally {
+      if (mounted.current && version === conversationVersion.current)
+        setConversation({
+          id: sessionID,
+          loading: false,
+          error: message,
+        });
+    }
+  }, [sessionID, show]);
+
+  const invalidateConversation = useCallback(() => {
+    conversationVersion.current++;
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    const cancelLoad = scheduleLoad(loadWorkspace);
+    const listening = following.current;
+    const requests = artifactRequests.current;
+    return () => {
+      mounted.current = false;
+      cancelLoad();
+      listening.forEach((controller) => controller.abort());
+      listening.clear();
+      requests.forEach(({ controller }) => controller.abort());
+      requests.clear();
+    };
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    const cancelLoad = scheduleLoad(loadConversation);
+    return () => {
+      cancelLoad();
+      invalidateConversation();
+    };
+  }, [loadConversation, invalidateConversation]);
+
+  useEffect(() => {
+    if (history && !historyLoaded) return scheduleLoad(loadHistory);
+  }, [history, historyLoaded, loadHistory]);
 
   const start = useCallback(
-    async (task: string) => {
-      setError(null);
-      await client.run
-        .create(
-          sessionID
-            ? { task, sessionID }
-            : { task, ...(agent ? { agentID: agent } : {}) },
+    async (
+      task: string,
+      agentID: string | null,
+      onSessionCreated: (id: string) => void,
+    ) => {
+      const session =
+        sessionID ??
+        (
+          await client.session
+            .create(agentID ? { agentID } : {})
+            .catch((cause: unknown) => {
+              if (
+                cause instanceof Client.Error &&
+                cause.status < 500 &&
+                cause.status !== 408
+              )
+                throw cause;
+              throw new SendUncertainError(errorMessage(cause));
+            })
+        ).id;
+      if (!sessionID) {
+        onSessionCreated(session);
+        void refreshSessions().catch(() => undefined);
+      }
+      try {
+        const info = await client.run.create({ task, sessionID: session });
+        show([info]);
+        void refreshSessions().catch(() => undefined);
+      } catch (cause) {
+        if (
+          cause instanceof Client.Error &&
+          cause.status < 500 &&
+          cause.status !== 408
         )
-        .then((info) => {
-          show([info]);
-          if (sessionID) void refreshSessions();
-        })
-        .catch((cause: unknown) => setError(errorMessage(cause)));
+          throw cause;
+        throw new SendUncertainError(errorMessage(cause));
+      }
     },
-    [show, agent, sessionID, refreshSessions],
+    [sessionID, show, refreshSessions],
   );
 
-  /** Shows a run that is not on the page yet, such as a subagent's. */
   const open = useCallback(
     async (runID: string) => {
-      await client.run
-        .get(runID)
-        .then((info) => show([info]))
-        .catch((cause: unknown) => setError(errorMessage(cause)));
+      const info = await client.run.get(runID);
+      show([info]);
     },
     [show],
   );
-
-  /** Starts an empty session with the chosen agent and selects it. */
-  const createSession = useCallback(async () => {
-    setError(null);
-    await client.session
-      .create(agent ? { agentID: agent } : {})
-      .then((session) => {
-        setSessions((current) => [session, ...current]);
-        setSessionID(session.id);
-      })
-      .catch((cause: unknown) => setError(errorMessage(cause)));
-  }, [agent]);
-
-  /** Selects a session and loads its runs; `null` leaves sessions. */
-  const selectSession = useCallback(
-    async (id: string | null) => {
-      setSessionID(id);
-      if (!id) return;
-      await client.session
-        .get(id)
-        .then((found) => show(found.runs))
-        .catch((cause: unknown) => setError(errorMessage(cause)));
-    },
-    [show],
-  );
-
-  const cancel = useCallback(async (runID: string) => {
-    setError(null);
-    await client.run
-      .cancel(runID)
-      .catch((cause: unknown) => setError(errorMessage(cause)));
-  }, []);
+  const cancel = useCallback((runID: string) => client.run.cancel(runID), []);
   const reply = useCallback(
     (
       requestID: string,
@@ -181,53 +388,84 @@ export function useAgentRuns() {
     ) => client.permission.reply(requestID, value, message, remember),
     [],
   );
-  const loadRules = useCallback(
-    () =>
-      client.permission
-        .rules()
-        .then(setRules)
-        .catch((cause: unknown) => setError(errorMessage(cause))),
-    [],
-  );
+  const loadRules = useCallback(async () => {
+    setRules(await client.permission.rules());
+  }, []);
   const forget = useCallback(
     async (ruleID: string) => {
-      await client.permission
-        .forget(ruleID)
-        .catch((cause: unknown) => setError(errorMessage(cause)));
+      await client.permission.forget(ruleID);
       await loadRules();
     },
     [loadRules],
   );
-  /** An agent's current name; the ID when it no longer exists. */
   const agentName = useCallback(
     (id: string) => allAgents.find((item) => item.id === id)?.name ?? id,
     [allAgents],
   );
-  /** Hides finished runs from this page; they stay stored on the server. */
-  const clear = useCallback(
-    () =>
-      setRuns((current) => current.filter((run) => run.status === "running")),
-    [],
-  );
 
   return {
     runs,
-    error,
+    sessions,
     agents: allAgents.filter((item) => item.mode !== "subagent"),
     agentName,
-    agent,
-    setAgent,
-    sessions,
-    sessionID,
-    createSession,
-    selectSession,
-    open,
+    loading,
+    error,
+    historyError,
+    historyLoading: history && !historyLoaded && !historyError,
+    reloadHistory: () => {
+      setHistoryError(null);
+      return loadHistory();
+    },
+    conversationLoading:
+      sessionID !== null &&
+      (conversation?.id !== sessionID || conversation.loading),
+    conversationError:
+      conversation?.id === sessionID ? conversation?.error : null,
+    reload: () => {
+      setLoading(true);
+      setError(null);
+      return loadWorkspace();
+    },
+    reloadConversation: () => {
+      if (sessionID)
+        setConversation({ id: sessionID, loading: true, error: null });
+      return loadConversation();
+    },
+    refreshSessions,
+    refreshArtifacts,
     start,
     cancel,
     reply,
     rules,
     loadRules,
     forget,
-    clear,
+    open,
+    reconnecting,
   };
+}
+
+// Don't start a request for an effect that is torn down before the current task ends.
+function scheduleLoad(load: () => Promise<unknown>) {
+  let canceled = false;
+  queueMicrotask(() => {
+    if (!canceled) void load();
+  });
+  return () => {
+    canceled = true;
+  };
+}
+
+function waitToRetry(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const abort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, RETRY_MS);
+    signal.addEventListener("abort", abort, { once: true });
+  });
 }

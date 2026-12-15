@@ -1,12 +1,13 @@
 import { Api } from "@xone/contracts/api"
 import { Engine } from "@xone/agent/engine"
+import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
 
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 
-export function runHandlers(app: Builder.Info) {
+export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
   return (
     new Hono()
@@ -31,6 +32,34 @@ export function runHandlers(app: Builder.Info) {
         const info = await engine.store.get(c.req.param("runID"))
         return info ? Http.json(info) : Http.error("not_found", "No run with that ID")
       })
+      .get(Api.routes.run.artifacts.path, async (c) => {
+        const runID = c.req.param("runID")
+        if (!(await engine.store.get(runID))) return Http.error("not_found", "No run with that ID")
+        return artifactResponse(async () => {
+          const response = Http.json(await artifacts.list(runID, c.req.raw.signal))
+          response.headers.set("Cache-Control", "no-store")
+          return response
+        })
+      })
+      .get(Api.routes.run.download.path, (c) =>
+        artifactResponse(async () => {
+          const { runID, artifactID } = c.req.param()
+          const file = await artifacts.download(runID, artifactID, c.req.raw.signal)
+          if (!file) return Http.error("not_found", "No ready artifact with that ID in this run")
+          const filename = encodeURIComponent(file.info.filename).replace(
+            /[!'()*]/g,
+            (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+          )
+          return new Response(file.blob, {
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "Content-Disposition": `attachment; filename*=UTF-8''${filename}`,
+              "X-Content-Type-Options": "nosniff",
+              "Cache-Control": "no-store",
+            },
+          })
+        }),
+      )
       /** Replays stored events after `after` (or Last-Event-ID), follows live ones, and ends with run.finished. */
       .get(Api.routes.run.events.path, async (c) => {
         const runID = c.req.param("runID")
@@ -61,4 +90,11 @@ export function runHandlers(app: Builder.Info) {
     await ended.promise
     unsubscribe()
   }
+}
+
+async function artifactResponse(make: () => Promise<Response>) {
+  return make().catch((cause: unknown) => {
+    if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)
+    throw cause
+  })
 }

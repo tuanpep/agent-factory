@@ -1,0 +1,10 @@
+# Operations
+
+- The root scripts expose local development, build, lint/typecheck and tests. The documented local setup uses PostgreSQL and MinIO; Compose also builds and runs the three application containers and publishes their ports on loopback. [confirmed: package.json:8-18; README.md:6-15; docker-compose.yml:57-120]
+- The server opens its stores and runs recovery before listening; lease renewal has a separate timer from recovery sweeps. Compose uses health checks and a startup bucket-initialization service. [confirmed: apps/server/src/main.ts:16-67; apps/server/src/lease.ts:10-15; docker-compose.yml:17-55]
+- Compose persists database and object data in named volumes and mounts the local workspace separately; removing the volumes deletes their data. Site server URLs are supplied at build time, and changing the configuration baked into the server image requires a rebuild. [confirmed: docker-compose.yml:72-126; README.md:24-33; docker-compose.yml:125-127]
+- Database migrations are applied at startup by scope, in a transaction protected by an advisory lock; older server code refuses a database with a newer schema. A rollback plan must account for schema compatibility, not just image tags. [confirmed: apps/server/src/main.ts:21-26; packages/agent/src/store/migrations.ts:5-32]
+- The service adds request IDs and can log requests; recovery logs failed sweeps and resumed or interrupted runs. [confirmed: apps/server/src/server.ts:43-61; apps/server/src/main.ts:48-56]
+- Sharing the database between replicas does not route live streams, cancellation or approval replies to the process that owns the run. Verify routing before using more than one server process. [confirmed: apps/server/src/handlers/run.ts:35-62; packages/agent/src/engine.ts:398-429; packages/agent/src/permission.ts:153-170]
+- Production environments, deployment and rollback practice, alerting, backup and restore targets, and incident support are unverified. [unknown: Q-005 Q-006]
+- No dependencies were installed, services started, or application checks run for this profile; the review was static. [confirmed: run project-profile read-only survey, 2026-12-15]

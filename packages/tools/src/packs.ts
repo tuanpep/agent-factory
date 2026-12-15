@@ -9,11 +9,11 @@ import { Notes } from "./notes"
 import { Time } from "./time"
 
 /** The standard tools as packs an agent can be given. Folders are the operator's, options are the agent's. */
-export function standard(options: { workspaceDir: string }): Pack.Info[] {
+export function standard(options: Files.Options): Pack.Info[] {
   return [
     Pack.define({
       name: "files",
-      description: "List, read and write files in the workspace.",
+      description: "Read local inputs and save downloadable artifacts for the current run.",
       options: z.strictObject({}),
       tools: () => Files.tools(options),
     }),

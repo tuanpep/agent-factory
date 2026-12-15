@@ -33,7 +33,7 @@ describe("workspace sandbox", () => {
     const tools = Files.tools(project)
     expect((await call(tools, "read_file", { filename: "file.csv" })).output).toContain("outside the workspace")
     const written = await call(tools, "write_file", { filename: "dangling.txt", content: "x" })
-    expect(written.output).toContain("outside the workspace")
+    expect(written.output).toContain("Artifact writes are disabled")
     expect(await Bun.file(path.join(outside.workspaceDir, "new.txt")).exists()).toBe(false)
   })
 
@@ -73,14 +73,51 @@ describe("file tools", () => {
   test("list_files reports an empty workspace", async () => {
     await using project = await tmpWorkspace()
     await Bun.file(`${project.workspaceDir}/expenses.csv`).delete()
-    expect((await call(Files.tools(project), "list_files", {})).output).toBe("The workspace is empty.")
+    expect(JSON.parse((await call(Files.tools(project), "list_files", {})).output)).toEqual({
+      localInputs: [],
+      runArtifacts: [],
+    })
   })
 
-  test("write then read round-trips", async () => {
+  test("disabled artifact writes never create or overwrite local files", async () => {
     await using project = await tmpWorkspace()
     const tools = Files.tools(project)
-    await call(tools, "write_file", { filename: "r.md", content: "# hi" })
-    expect((await call(tools, "read_file", { filename: "r.md" })).output).toBe("# hi")
+    for (const filename of ["r.md", "expenses.csv"]) {
+      const outcome = await call(tools, "write_file", { filename, content: "# hi" })
+      expect(outcome.isError).toBe(true)
+      expect(outcome.output).toContain("Artifact writes are disabled")
+    }
+    expect(await Bun.file(`${project.workspaceDir}/r.md`).exists()).toBe(false)
+    expect((await call(tools, "read_file", { filename: "expenses.csv" })).output).toContain("Hotel")
+  })
+
+  test("write_file refuses path separators, dot paths and control characters", async () => {
+    await using project = await tmpWorkspace()
+    for (const filename of [".", "..", "a/b", "a\\b", "a\r\nb", "a\u202eb"]) {
+      expect((await call(Files.tools(project), "write_file", { filename, content: "text" })).output).toContain(
+        "Use a plain filename",
+      )
+    }
+  })
+
+  test("read_file accepts exactly one selector and keeps its permission resource", async () => {
+    await using project = await tmpWorkspace()
+    const read = Files.tools(project)[1]!
+    expect(read.resources?.(read.input.parse({ filename: "expenses.csv" }))).toEqual(["expenses.csv"])
+    expect(read.resources?.(read.input.parse({ filename: null, artifactID: "art_test" }))).toEqual(["art_test"])
+    for (const selectors of [{}, { filename: null, artifactID: null }, { filename: "a", artifactID: "b" }]) {
+      expect(read.input.safeParse(selectors).success).toBe(false)
+    }
+  })
+
+  test("write_file accepts exactly 255 UTF-8 filename bytes and rejects 256", async () => {
+    await using project = await tmpWorkspace()
+    const filename = "界".repeat(85)
+    const tools = Files.tools(project)
+    expect((await call(tools, "write_file", { filename, content: "x" })).output).toContain("writes are disabled")
+    expect((await call(tools, "write_file", { filename: `${filename}a`, content: "x" })).output).toContain(
+      "255 UTF-8 bytes",
+    )
   })
 
   test("read_file cuts long files and says so", async () => {

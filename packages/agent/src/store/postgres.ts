@@ -62,11 +62,20 @@ const STEPS = [
    );`,
 ]
 
+export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
+
 /** Runs, their events, checkpoints, sessions, leases and saved approvals. Brings its tables up to date first. */
 export async function open(url: string): Promise<Store.Store> {
   const sql = new SQL(url)
-  await Migrations.apply(sql, "run", STEPS)
+  await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
+    await sql.close()
+    throw cause
+  })
+  return { ...connect(sql), close: () => sql.close() }
+}
 
+/** Borrows a migrated pool; the caller is responsible for closing it. */
+export function connect(sql: SQL): Store.Store {
   return {
     async create(input) {
       const info = Store.initial(input)
@@ -178,7 +187,7 @@ export async function open(url: string): Promise<Store.Store> {
       const rows: unknown[] = await sql`DELETE FROM permission_rule WHERE id = ${id} RETURNING id`
       return rows.length > 0
     },
-    close: () => sql.close(),
+    close: async () => {},
   }
 }
 

@@ -1,0 +1,200 @@
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.skip-link {
+  position: absolute;
+  inset-block-start: var(--mantine-spacing-xs);
+  inset-inline-start: var(--mantine-spacing-md);
+  z-index: 1;
+  padding: 4px 8px;
+  border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-body);
+  transform: translateY(-200%);
+
+  &:focus {
+    transform: translateY(0);
+  }
+}
+
+.sidebar {
+  flex-direction: column;
+  min-height: 0;
+  border-inline-end: 1px solid var(--chat-line);
+  background: var(--chat-sidebar);
+}
+
+.brand {
+  min-height: 3rem;
+  padding-inline: var(--mantine-spacing-md) var(--mantine-spacing-xs);
+}
+
+.history {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.nav-group {
+  padding: 0 var(--mantine-spacing-xs) var(--mantine-spacing-xs);
+}
+
+.history-list {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: var(--mantine-spacing-xs);
+}
+
+.nav-label {
+  padding: 0 var(--mantine-spacing-xs) 4px;
+}
+
+.nav-footer {
+  padding: var(--mantine-spacing-xs);
+  border-top: 1px solid var(--chat-line);
+}
+
+.nav-item {
+  border-radius: var(--mantine-radius-md);
+  padding: var(--chat-nav-padding) var(--mantine-spacing-xs);
+  overflow-wrap: anywhere;
+
+  &:hover {
+    background: var(--chat-hover);
+  }
+
+  &[data-active],
+  &[data-active]:hover {
+    background: var(--chat-selected);
+    color: var(--mantine-color-text);
+    font-weight: 600;
+  }
+}
+
+.waiting {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-orange-text);
+}
+
+.workspace-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat {
+  display: grid;
+  grid-template-rows: 3rem minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* A new chat: the composer sits mid-page, with the greeting above and prompts below. */
+.home {
+  grid-template-rows: 3rem minmax(0, 1fr) auto minmax(0, 1fr);
+
+  .thread {
+    justify-content: flex-end;
+    min-height: 100%;
+    padding-block: var(--mantine-spacing-md);
+  }
+}
+
+.chat-header {
+  min-width: 0;
+  padding-inline: var(--mantine-spacing-sm);
+}
+
+.scroll {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
+
+.transcript {
+  position: relative;
+  min-height: 0;
+}
+
+.jump {
+  position: absolute;
+  inset: auto 0 var(--mantine-spacing-xs);
+  pointer-events: none;
+}
+
+.jump button {
+  pointer-events: auto;
+}
+
+.thread,
+.footer {
+  width: min(100%, 48rem);
+  margin-inline: auto;
+  padding: var(--mantine-spacing-md);
+}
+
+.thread {
+  padding-block: clamp(1rem, 4vw, 2rem);
+}
+
+.welcome {
+  justify-content: center;
+  min-height: 100%;
+}
+
+.footer {
+  padding-top: var(--mantine-spacing-xs);
+  padding-bottom: max(var(--mantine-spacing-xs), env(safe-area-inset-bottom));
+}
+
+.composer {
+  border-color: var(--mantine-color-default-border);
+  background: var(--chat-surface);
+  box-shadow: var(--mantine-shadow-sm);
+
+  &:focus-within {
+    border-color: var(--chat-accent);
+  }
+}
+
+.composer-input {
+  max-height: max(2.5rem, 25dvh);
+  padding-inline: var(--mantine-spacing-xs);
+
+  /* The card shows focus. */
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.agent-picker {
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.activity {
+  overflow: auto;
+  padding: var(--mantine-spacing-md);
+  border-inline-start: 1px solid var(--chat-line);
+  background: var(--chat-surface);
+}
+
+@media (min-width: $mantine-breakpoint-sm) {
+  .with-sidebar {
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+}
+
+@media (min-width: $mantine-breakpoint-lg) {
+  .with-activity {
+    grid-template-columns: minmax(0, 1fr) minmax(19rem, 26rem);
+  }
+}

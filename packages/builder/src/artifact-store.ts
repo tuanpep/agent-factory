@@ -1,0 +1,110 @@
+export * as ArtifactStore from "./artifact-store"
+
+import type { Artifact } from "@xone/contracts/artifact"
+
+export interface Reservation {
+  id: string
+  runID: string
+  step: number
+  callID: string
+  filename: string
+  mediaType: string
+  sizeBytes: number
+  digest: string
+}
+
+type Status = "pending" | "ready" | "abandoned"
+
+export interface Row extends Artifact.Info {
+  digest: string
+  status: Status
+  writable: boolean
+}
+
+export interface Store {
+  reserve(input: Reservation, expiresAt: number): Promise<Row>
+  ready(runID: string, id: string, expiresAt: number, signal?: AbortSignal): Promise<boolean>
+  list(runID: string): Promise<Artifact.Info[]>
+  get(runID: string, id: string): Promise<Artifact.Info | undefined>
+  abandon(graceMs: number): Promise<{ runID: string; id: string; ageMs: number }[]>
+  /** Claim durable tombstones for deletion, revisiting them even after a successful delete. */
+  due(recheckMs: number): Promise<{ runID: string; id: string }[]>
+}
+
+export const BATCH = 100
+
+/** In-memory adapter with an injectable database clock for lifecycle tests. */
+export function memory(now = Date.now): Store {
+  type Entry = {
+    info: Artifact.Info
+    runID: string
+    digest: string
+    status: Status
+    created: number
+    deadline: number
+    recheckAt: number
+  }
+  const executions = new Map<string, Entry>()
+  const ids = new Map<string, Entry>()
+
+  return {
+    async reserve(input, expiresAt) {
+      const { id, runID, step, callID, filename, mediaType, sizeBytes, digest } = input
+      const execution = JSON.stringify([runID, step, callID])
+      const created = now()
+      const entry = executions.get(execution) ?? {
+        info: { id, filename, mediaType, sizeBytes, createdAt: new Date(created).toISOString() },
+        runID,
+        digest,
+        status: "pending",
+        created,
+        deadline: expiresAt,
+        recheckAt: 0,
+      }
+      executions.set(execution, entry)
+      ids.set(entry.info.id, entry)
+      return { ...entry.info, digest: entry.digest, status: entry.status, writable: now() < entry.deadline }
+    },
+    async ready(runID, id, expiresAt, signal) {
+      const row = ids.get(id)
+      if (
+        signal?.aborted ||
+        !row ||
+        row.runID !== runID ||
+        row.status !== "pending" ||
+        now() >= Math.min(row.deadline, expiresAt)
+      )
+        return false
+      row.status = "ready"
+      return true
+    },
+    async list(runID) {
+      return [...ids.values()].filter((row) => row.runID === runID && row.status === "ready").map((row) => row.info)
+    },
+    async get(runID, id) {
+      const row = ids.get(id)
+      return row?.runID === runID && row.status === "ready" ? row.info : undefined
+    },
+    async abandon(graceMs) {
+      const time = now()
+      return [...ids.values()]
+        .filter((row) => row.status === "pending" && row.deadline + graceMs <= time)
+        .slice(0, BATCH)
+        .map((row) => {
+          row.status = "abandoned"
+          return { runID: row.runID, id: row.info.id, ageMs: time - row.created }
+        })
+    },
+    async due(recheckMs) {
+      const time = now()
+      return [...ids.values()]
+        .filter((row) => row.status === "abandoned" && row.recheckAt <= time)
+        .sort((a, b) => a.recheckAt - b.recheckAt)
+        .slice(0, BATCH)
+        .map((row) => {
+          row.recheckAt = time + recheckMs
+          return { runID: row.runID, id: row.info.id }
+        })
+    },
+  }
+}

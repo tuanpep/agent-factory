@@ -231,6 +231,95 @@ describe("new events", () => {
     });
   });
 
+  it("keeps child links, results and permission replies separate when steps reuse a call ID", () => {
+    const usage = { input: 1, output: 1, total: 2 };
+    const events: Event.Info[] = [1, 2].flatMap((step): Event.Info[] => {
+      const childRunID = `run_child_${step}`;
+      const requestID = `per_${step}`;
+      const seq = (step - 1) * 6;
+      const outcome = step === 1 ? "completed" : "failed";
+      return [
+        {
+          ...base,
+          seq: seq + 1,
+          type: "tool.called",
+          step,
+          callID: "c1",
+          tool: "task",
+          arguments: "{}",
+        },
+        {
+          ...base,
+          seq: seq + 2,
+          type: "permission.asked",
+          request: { ...request, id: requestID, tool: "task" },
+        },
+        {
+          ...base,
+          seq: seq + 3,
+          type: "permission.replied",
+          requestID,
+          callID: "c1",
+          reply: step === 1 ? "once" : "always",
+          timedOut: false,
+        },
+        {
+          ...base,
+          seq: seq + 4,
+          type: "subagent.started",
+          step,
+          callID: "c1",
+          childRunID,
+          agent: `writer_${step}`,
+        },
+        {
+          ...base,
+          seq: seq + 5,
+          type: "subagent.finished",
+          step,
+          callID: "c1",
+          childRunID,
+          status: outcome,
+          usage,
+        },
+        {
+          ...base,
+          seq: seq + 6,
+          type: "tool.finished",
+          step,
+          callID: "c1",
+          tool: "task",
+          output: outcome,
+          isError: step === 2,
+          durationMs: 5,
+        },
+      ];
+    });
+    const run = events.reduce(applyEvent, start);
+    expect(run.trace).toMatchObject([
+      {
+        step: 1,
+        permission: { state: "once" },
+        output: "completed",
+        subagent: {
+          childRunID: "run_child_1",
+          agent: "writer_1",
+          status: "completed",
+        },
+      },
+      {
+        step: 2,
+        permission: { state: "always" },
+        output: "failed",
+        subagent: {
+          childRunID: "run_child_2",
+          agent: "writer_2",
+          status: "failed",
+        },
+      },
+    ]);
+  });
+
   it("records budget.exceeded with the budget_exceeded status", () => {
     const events = [
       {
@@ -285,8 +374,44 @@ describe("new events", () => {
       finishReason: "stop",
       usage: null,
     });
-    expect(finished.typing).toBeNull();
+    expect(finished.typing).toEqual({ step: 1, text: "Hello" });
     expect(finished.lastSeq).toBe(1);
+    expect(
+      applyEvent(finished, {
+        ...base,
+        seq: 2,
+        type: "run.finished",
+        status: "completed",
+        answer: "Hello",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0 },
+      }),
+    ).toMatchObject({ typing: null, answer: "Hello" });
+    expect(
+      applyEvent(typed, {
+        ...base,
+        seq: 1,
+        type: "step.finished",
+        step: 1,
+        text: "Hello",
+        finishReason: "tool_calls",
+        usage: null,
+      }),
+    ).toMatchObject({ typing: null, trace: [{ kind: "thought" }] });
+    expect(
+      applyEvent(typed, {
+        ...base,
+        seq: 1,
+        type: "model.retried",
+        step: 1,
+        attempt: 1,
+        delayMs: 0,
+        reason: "timeout",
+        message: "",
+      }).typing,
+    ).toBeNull();
   });
 });
 
@@ -311,6 +436,65 @@ describe("toolState", () => {
     expect(toolState(tool(finished))).toBe("rejected");
     expect(pendingApprovals(finished)).toBe(0);
   });
+
+  it("leaves an imported approval unanswered and non-actionable when the run was interrupted", () => {
+    const asked = asking.reduce(applyEvent, start);
+    const finished = applyEvent(asked, {
+      ...base,
+      seq: 5,
+      type: "run.finished",
+      status: "interrupted",
+      answer: "The run was interrupted.",
+      steps: 1,
+      toolCalls: 1,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0 },
+    });
+
+    expect(pendingApprovals(asked)).toBe(1);
+    expect(pendingApprovals(finished)).toBe(0);
+    expect(tool(finished).permission).toEqual({ state: "unanswered", request });
+    expect(tool(finished).output).toBeUndefined();
+    expect(toolState(tool(finished))).toBe("interrupted");
+  });
+
+  it.each([false, true])(
+    "marks calls without a result as interrupted (approved: %s)",
+    (approved) => {
+      const called = asking
+        .slice(0, approved ? 4 : 3)
+        .reduce(applyEvent, start);
+      const running = approved
+        ? applyEvent(called, {
+            ...base,
+            seq: 5,
+            type: "permission.replied",
+            requestID: request.id,
+            callID: request.callID,
+            reply: "once",
+            timedOut: false,
+          })
+        : called;
+      expect(toolState(tool(running))).toBe("running");
+
+      const finished = applyEvent(running, {
+        ...base,
+        seq: running.lastSeq + 1,
+        type: "run.finished",
+        status: "interrupted",
+        answer: "The run was interrupted.",
+        steps: 1,
+        toolCalls: 1,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0 },
+      });
+      expect(toolState(tool(finished))).toBe("interrupted");
+      expect(tool(finished).permission).toEqual(tool(running).permission);
+      expect(tool(finished).output).toBeUndefined();
+      expect(tool(finished).isError).toBeUndefined();
+    },
+  );
+
   it("expires an approval the dead process asked for when the run resumes", () => {
     const asked = asking.reduce(applyEvent, start);
     const resumed = [

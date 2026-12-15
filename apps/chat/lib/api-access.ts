@@ -9,6 +9,8 @@ const allowed = [
   run.create,
   run.get,
   run.events,
+  run.artifacts,
+  run.download,
   run.cancel,
   session.list,
   session.create,

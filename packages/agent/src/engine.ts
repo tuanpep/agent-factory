@@ -98,8 +98,6 @@ export function create(options: Options) {
   const children = new Map<string, Set<string>>()
   const childUsage = new Map<string, TokenUsage.Info>()
   const rulesets = new Map<string, PermissionContract.Ruleset>()
-  // The step of each call that has been announced, per run, so `subagent.*` events can name it.
-  const callSteps = new Map<string, Map<string, number>>()
 
   function notify(event: Event.Streamed) {
     listeners.get(event.runID)?.forEach((listener) => listener(event))
@@ -112,9 +110,6 @@ export function create(options: Options) {
   }
 
   function publish(runID: string, input: Event.Input) {
-    if (input.type === "tool.called") {
-      callSteps.set(runID, (callSteps.get(runID) ?? new Map<string, number>()).set(input.callID, input.step))
-    }
     return queue(runID, async () => notify(await options.store.append(runID, input)))
   }
 
@@ -177,7 +172,6 @@ export function create(options: Options) {
         `Delegation is limited to ${maxDepth} levels and this run is at level ${depth}. Do the work yourself.`,
       )
     }
-    const step = callSteps.get(call.runID)?.get(call.callID) ?? 0
     const { info: child, done } = await begin({ task: call.prompt, agentID: call.agentID, parentRunID: call.runID })
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
@@ -185,7 +179,7 @@ export function create(options: Options) {
     call.signal?.addEventListener("abort", stop, { once: true })
     await publish(call.runID, {
       type: "subagent.started",
-      step,
+      step: call.step,
       callID: call.callID,
       childRunID: child.id,
       agent: child.agent,
@@ -198,7 +192,7 @@ export function create(options: Options) {
     childUsage.set(call.runID, TokenUsage.add(childUsage.get(call.runID) ?? TokenUsage.empty(), outcome.usage))
     await publish(call.runID, {
       type: "subagent.finished",
-      step,
+      step: call.step,
       callID: call.callID,
       childRunID: child.id,
       status: outcome.status,
@@ -348,7 +342,7 @@ export function create(options: Options) {
           ...outcome,
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
-        ;[depths, children, childUsage, rulesets, callSteps].forEach((map) => map.delete(info.id))
+        ;[depths, children, childUsage, rulesets].forEach((map) => map.delete(info.id))
         if (parent) children.get(parent.runID)?.delete(info.id)
         await close(info.id, total).catch((cause: unknown) => {
           console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)
@@ -372,6 +366,9 @@ export function create(options: Options) {
     listSessions: (limit?: number) => options.store.listSessions(limit),
     /** A session's runs, oldest first. */
     sessionRuns: (sessionID: string) => options.store.runs(sessionID),
+
+    /** Tool names for one agent whose direct subagents are available in the registry. */
+    toolNames: (agent: Agent.Info) => toolsFor(agent).names(),
 
     /** What clients may know about each agent. */
     summaries(): AgentContract.Summary[] {

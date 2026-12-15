@@ -7,19 +7,27 @@ import { Config } from "@xone/agent/config"
 import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { Migrations } from "@xone/agent/store/migrations"
+import { PostgresStore } from "@xone/agent/store/postgres"
 import type { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
+import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
 import { Pack } from "@xone/agent/pack"
 import { AgentStore } from "@xone/builder/agent-store"
-import { Builder } from "@xone/builder/builder"
+import { Artifacts } from "@xone/builder/artifacts"
+import { ArtifactStore } from "@xone/builder/artifact-store"
+import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
+import { S3FileStore } from "@xone/builder/file-store/s3"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Packs } from "@xone/tools/packs"
 import { z } from "zod"
+import { SQL } from "bun"
 
+import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
 
@@ -29,19 +37,28 @@ afterEach(async () => {
 })
 
 /** The real server on a free port, driven by the real client, with a scripted model. */
-async function setup(script: ScriptedModel.Reply[], tools: Tool.Info[] = [], model?: Model.Info) {
+async function setup(
+  script: ScriptedModel.Reply[],
+  tools: Tool.Info[] = [],
+  model?: Model.Info,
+  backing?: { runs: Store.Store; files: FileStore.Store; artifacts: ArtifactStore.Store },
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   await Bun.write(path.join(directory, "xone.json"), "{}")
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
   const extra = Pack.define({ name: "extra", description: "", options: z.strictObject({}), tools: () => tools })
-  const app = await Builder.create(config, {
+  const files = backing?.files ?? FileStore.memory()
+  const artifacts = Artifacts.create({ store: backing?.artifacts ?? ArtifactStore.memory(), files, writes: true })
+  const application = await Server.compose(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
-    files: FileStore.memory(),
-    packs: [...Packs.standard(config), ...(tools.length ? [extra] : [])],
-    runs: Store.memory(),
+    files,
+    artifacts,
+    packs: tools.length ? [extra] : [],
+    runs: backing?.runs ?? Store.memory(),
     model: model ?? ScriptedModel.create(script).model,
   })
+  const app = application.builder
   const assistant = await app.agents.create(
     AgentSpec.Input.parse({
       name: "assistant",
@@ -49,15 +66,18 @@ async function setup(script: ScriptedModel.Reply[], tools: Tool.Info[] = [], mod
     }),
   )
   if (!("spec" in assistant)) throw new Error("The test agent did not compile")
-  const server = Server.listen(app, { port: 0 })
+  const server = Server.listen(application, { port: 0 })
+  const stop = () => server.stop(true)
   cleanup.push(
-    () => server.stop(true),
+    stop,
     () => app.close(),
     () => rm(directory, { recursive: true, force: true }),
   )
   return {
     app,
+    application,
     config,
+    stop,
     assistantID: assistant.spec.id,
     url: server.url.origin,
     client: Client.create({ baseUrl: server.url.origin }),
@@ -93,6 +113,59 @@ test("health names the model", async () => {
   expect(await ctx.client.health()).toMatchObject({ ok: true, model: "scripted" })
 })
 
+const endpoint = process.env.XONE_TEST_S3_ENDPOINT
+const bucket = process.env.XONE_TEST_S3_BUCKET
+const accessKeyId = process.env.XONE_TEST_S3_ACCESS_KEY
+const secretAccessKey = process.env.XONE_TEST_S3_SECRET_KEY
+const s3 = endpoint && bucket && accessKeyId && secretAccessKey ? { endpoint, bucket, accessKeyId, secretAccessKey } : undefined
+
+test.skipIf(!url || !s3)("artifact HTTP: approved files persist across server restart, rejection creates nothing", async () => {
+  if (!s3) throw new Error("Missing fixture config")
+  await using database = await tmpDatabase()
+  await using sql = new SQL(database.url)
+  await Migrations.applyAll(sql, [PostgresStore.migration, PostgresArtifactStore.migration])
+  const files = S3FileStore.open(s3)
+  const filename = "résumé (draft).md"
+  const text = "# Résumé\r\n"
+  const write = (content: string) => ({ calls: [{ name: "write_file", arguments: { filename, content } }] })
+  const backing = { runs: PostgresStore.connect(sql), files, artifacts: PostgresArtifactStore.connect(sql) }
+  const before = await setup([write(text), write("second"), { text: "Done" }, write("rejected"), { text: "Done" }], [], undefined, backing)
+  const run = await before.client.run.create({ task: "write two files" })
+  await before.client.run.events(run.id, { onEvent(event) {
+    if (event.type === "permission.asked") void before.client.permission.reply(event.request.id, "once")
+  } })
+  const rejected = await before.client.run.create({ task: "reject this file" })
+  await before.client.run.events(rejected.id, { onEvent(event) {
+    if (event.type === "permission.asked") void before.client.permission.reply(event.request.id, "reject")
+  } })
+  expect(await sql`SELECT id FROM run_artifact WHERE run_id = ${rejected.id}`).toEqual([])
+  expect(await Bun.file(path.join(before.config.workspaceDir, filename)).exists()).toBe(false)
+  before.stop()
+
+  await using reopened = new SQL(database.url)
+  const rollback = Artifacts.create({ store: PostgresArtifactStore.connect(reopened), files, writes: false })
+  const server = Server.listen(await Server.compose(before.config, {
+    agents: AgentStore.memory(), registry: RegistryStore.memory(), files, artifacts: rollback,
+    runs: PostgresStore.connect(reopened),
+    model: ScriptedModel.create([]).model,
+  }), { port: 0 })
+  try {
+    const client = Client.create({ baseUrl: server.url.origin })
+    const items = await client.run.artifacts(run.id)
+    expect(items.map((item) => item.filename)).toEqual([filename, filename])
+    expect(new Set(items.map((item) => item.id)).size).toBe(2)
+    const first = await client.run.download(run.id, items[0]!.id)
+    expect(first.headers.get("Content-Disposition")).toBe("attachment; filename*=UTF-8''r%C3%A9sum%C3%A9%20%28draft%29.md")
+    expect(await first.text()).toBe(text)
+    expect(await (await client.run.download(run.id, items[1]!.id)).text()).toBe("second")
+    await expect(client.run.download(rejected.id, items[0]!.id)).rejects.toMatchObject({ status: 404 })
+    await files.remove(items.map(({ id }) => `artifacts/${run.id}/${id}`))
+    await expect(client.run.download(run.id, items[0]!.id)).rejects.toMatchObject({ status: 502 })
+  } finally {
+    server.stop(true)
+  }
+}, 15_000)
+
 test("a run starts at once, streams, and a permission reply lets the write happen", async () => {
   const ctx = await setup(writeScript())
   const run = await ctx.client.run.create({ task: "write a report" })
@@ -106,9 +179,42 @@ test("a run starts at once, streams, and a permission reply lets the write happe
     },
   })
   expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed", answer: "Done." })
-  expect(await Bun.file(`${ctx.config.workspaceDir}/r.md`).text()).toBe("# hi")
+  expect(await Bun.file(`${ctx.config.workspaceDir}/r.md`).exists()).toBe(false)
+  const [artifact] = await ctx.client.run.artifacts(run.id)
+  expect(artifact).toMatchObject({ filename: "r.md", sizeBytes: 4 })
+  const download = await ctx.client.run.download(run.id, artifact!.id)
+  expect(download.headers.get("Content-Disposition")).toBe("attachment; filename*=UTF-8''r.md")
+  expect(download.headers.get("Content-Type")).toBe("application/octet-stream")
+  expect(download.headers.get("X-Content-Type-Options")).toBe("nosniff")
+  expect(download.headers.get("Cache-Control")).toBe("no-store")
+  expect(await download.text()).toBe("# hi")
+  expect(JSON.parse(events.find((event) => event.type === "tool.finished")!.output)).toEqual({
+    id: artifact!.id,
+    filename: "r.md",
+  })
+  await expect(ctx.client.run.download("run_other", artifact!.id)).rejects.toMatchObject({ status: 404 })
   expect(await ctx.client.run.get(run.id)).toMatchObject({ status: "completed", steps: 2 })
   expect((await ctx.client.run.list()).map((item) => item.id)).toEqual([run.id])
+})
+
+test("artifact HTTP: tool reads and listings are isolated by run and survive a later model failure", async () => {
+  const ctx = await setup([writeScript()[0]!])
+  const first = await ctx.client.run.create({ task: "save a report and fail" })
+  const events = await follow(ctx.client, first.id, 0, (event) => {
+    if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "failed" })
+  const [artifact] = await ctx.client.run.artifacts(first.id)
+  const files = Packs.standard({ ...ctx.config, artifacts: ctx.application.artifacts })[0]!.tools({})
+  const read = files.find((tool) => tool.name === "read_file")!
+  const list = files.find((tool) => tool.name === "list_files")!
+  const selector = read.input.parse({ artifactID: artifact!.id, filename: null })
+  expect(await read.execute(selector, { runID: first.id, step: 1, callID: "read" })).toBe("# hi")
+  const another = { runID: "run_other", step: 1, callID: "read" }
+  await expect(read.execute(selector, another)).rejects.toThrow("No ready artifact")
+  await Bun.write(path.join(ctx.config.workspaceDir, "input.txt"), "local input")
+  expect(JSON.parse(await list.execute({}, another))).toEqual({ localInputs: ["input.txt"], runArtifacts: [] })
 })
 
 test("always with remember saves a rule that can be listed and forgotten", async () => {
@@ -148,6 +254,7 @@ test("a rejection with a message reaches the permission.replied event", async ()
     message: "write it to notes.md instead",
   })
   expect(await Bun.file(`${ctx.config.workspaceDir}/r.md`).exists()).toBe(false)
+  expect(await ctx.client.run.artifacts(run.id)).toEqual([])
 })
 
 test("closing the page does not stop the run; reconnecting resumes where it left off", async () => {
@@ -343,6 +450,51 @@ test("agents are created, changed and removed through the API, and run at once",
   await expect(ctx.client.agent.get(created.id)).rejects.toMatchObject({ status: 404 })
 })
 
+test("only agent detail adds the server-resolved saved configuration", async () => {
+  const ctx = await setup([])
+  const helper = await ctx.client.agent.create({ name: "helper", mode: "subagent" })
+  const prompt = await ctx.client.registry.create({ kind: "prompt", name: "voice", spec: { body: "private block" } })
+  const saved = await ctx.client.agent.create({
+    name: "preview",
+    prompt: "private prompt",
+    prompts: [prompt.id, prompt.id],
+    tools: [{ pack: "http", options: { allowHosts: ["private.example"] } }],
+    subagents: [helper.id],
+  })
+  const detailPath = Api.path(Api.routes.agent.get.path, { agentID: saved.id })
+  const detail = await ctx.client.agent.get(saved.id)
+  expect(detail).toHaveProperty("effective")
+  const effective = {
+    model: "scripted",
+    maxSteps: { value: ctx.config.info.maxSteps, source: "server" },
+    runTokenBudget: { source: "unset" },
+    tools: ["http_fetch", "task"],
+    promptComponents: [
+      { kind: "block", id: prompt.id, name: "voice" },
+      { kind: "block", id: prompt.id, name: "voice" },
+      { kind: "agent" },
+    ],
+    policies: [],
+    ownRules: false,
+    ceiling: { source: "server" },
+  }
+  expect(detail).toMatchObject({ effective })
+  // Check the wire shape too: the client schema could strip accidentally exposed data.
+  const raw = await fetch(`${ctx.url}${detailPath}`)
+  expect(await raw.json()).toEqual({ spec: saved, errors: [], effective })
+  for (const route of [Api.routes.agent.list, Api.routes.agent.specs]) {
+    const response = await fetch(`${ctx.url}${route.path}`)
+    const entries: Record<string, unknown>[] = await response.json()
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.every((entry) => !("effective" in entry))).toBe(true)
+  }
+
+  await ctx.client.agent.update(saved.id, { ...saved, limits: { maxSteps: 3, budget: { maxTokens: 500 } } })
+  expect(await ctx.client.agent.get(saved.id)).toMatchObject({
+    effective: { maxSteps: { value: 3, source: "agent" }, runTokenBudget: { value: 500, source: "agent" } },
+  })
+})
+
 test("registry items are created once and reused by agents through the API", async () => {
   const ctx = await setup([])
   const skill = await ctx.client.registry.create({
@@ -408,7 +560,7 @@ test("a request with a Host the server does not know is refused", async () => {
   expect(await refused.json()).toMatchObject({ error: { code: "forbidden" } })
   expect((await call("localhost:3001")).status).toBe(200)
   expect((await fetch(`${ctx.url}/api/health`)).status).toBe(200)
-  const custom = Server.listen(ctx.app, { port: 0, allowedHosts: ["server"] })
+  const custom = Server.listen(ctx.application, { port: 0, allowedHosts: ["server"] })
   cleanup.push(() => custom.stop(true))
   expect((await fetch(`${custom.url.origin}/api/health`, { headers: { host: "server:3001" } })).status).toBe(200)
   expect((await fetch(`${custom.url.origin}/api/health`, { headers: { host: "localhost" } })).status).toBe(403)

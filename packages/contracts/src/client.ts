@@ -141,6 +141,10 @@ export function create(options: Options = {}) {
       list: async () => read(await send(Api.routes.run.list), Api.routes.run.list.response),
       get: async (runID: string) =>
         read(await send(Api.routes.run.get, { params: { runID } }), Api.routes.run.get.response),
+      artifacts: async (runID: string, signal?: AbortSignal) =>
+        read(await send(Api.routes.run.artifacts, { params: { runID }, signal }), Api.routes.run.artifacts.response),
+      download: (runID: string, artifactID: string, signal?: AbortSignal) =>
+        send(Api.routes.run.download, { params: { runID, artifactID }, signal }),
       /** Starts a run on the server and returns at once. Follow it with `events`. */
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),

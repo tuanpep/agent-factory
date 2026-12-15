@@ -1,3 +1,4 @@
+import type { Artifact } from "@xone/contracts/artifact";
 import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
 import type { Run } from "@xone/contracts/run";
@@ -16,14 +17,22 @@ export type TraceItem =
       callID: string;
       tool: string;
       arguments: string;
-      /** Set while the call waits for a person; replaced by the reply. */
+      /** An ask can outlive its run without receiving a reply. */
       permission:
         | { state: "pending"; request: Permission.Request }
-        | { state: Permission.Reply; timedOut: boolean; message?: string }
+        | { state: "unanswered"; request: Permission.Request }
+        | {
+            state: Permission.Reply;
+            timedOut: boolean;
+            message?: string;
+            remembered?: true;
+          }
         | null;
       output?: string;
       isError?: boolean;
       durationMs?: number;
+      /** The run ended before a result arrived. */
+      interrupted?: true;
       /** Set when this call delegated to a subagent (the `task` tool). */
       subagent?: {
         childRunID: string;
@@ -62,9 +71,12 @@ export interface RunView {
   task: string;
   agent: string;
   sessionID: string | null;
+  parentRunID: string | null;
   /** The last event folded in: where to resume after a dropped connection. */
   lastSeq: number;
   trace: TraceItem[];
+  artifacts?: Artifact.Info[];
+  artifactListFailed?: boolean;
   answer: string | null;
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
   typing: { step: number; text: string } | null;
@@ -78,38 +90,60 @@ export interface RunView {
 
 /** An empty view for a stored run; its events fill it in. */
 export function fromInfo(info: Run.Info): RunView {
+  return updateRunInfo(
+    {
+      runID: info.id,
+      task: info.task,
+      agent: info.agent,
+      sessionID: info.sessionID,
+      parentRunID: info.parentRunID,
+      lastSeq: 0,
+      trace: [],
+      answer: null,
+      typing: null,
+      status: "running",
+      error: null,
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: null,
+    },
+    info,
+  );
+}
+
+export function updateRunInfo(run: RunView, info: Run.Info): RunView {
+  if (info.status === "running" || run.status !== "running") return run;
   return {
-    runID: info.id,
-    task: info.task,
-    agent: info.agent,
-    sessionID: info.sessionID,
-    lastSeq: 0,
-    trace: [],
-    answer: null,
+    ...run,
+    status: info.status,
+    answer: info.answer,
+    steps: info.steps,
+    toolCalls: info.toolCalls,
+    toolErrors: info.toolErrors,
+    usage: info.usage,
     typing: null,
-    status: "running",
-    error: null,
-    steps: 0,
-    toolCalls: 0,
-    toolErrors: 0,
-    usage: null,
   };
 }
 
 export type ToolItem = Extract<TraceItem, { kind: "tool" }>;
 
 /** Where one tool call stands. A rejection outranks the error result that follows it. */
-export type ToolState = "running" | "waiting" | "done" | "error" | "rejected";
+export type ToolState =
+  "running" | "waiting" | "interrupted" | "done" | "error" | "rejected";
 
 export function toolState(item: ToolItem): ToolState {
   if (item.permission?.state === "pending") return "waiting";
   if (item.permission?.state === "reject") return "rejected";
-  if (item.output === undefined) return "running";
+  if (item.output === undefined) {
+    return item.interrupted ? "interrupted" : "running";
+  }
   return item.isError ? "error" : "done";
 }
 
 /** How many tool calls in this run wait for a person to approve them. */
 export function pendingApprovals(run: RunView): number {
+  if (run.status !== "running") return 0;
   return run.trace.filter(
     (item) => item.kind === "tool" && item.permission?.state === "pending",
   ).length;
@@ -117,14 +151,16 @@ export function pendingApprovals(run: RunView): number {
 
 function patchTool(
   trace: TraceItem[],
-  callID: string,
-  patch: Partial<ToolItem>,
+  matches: (item: ToolItem) => boolean,
+  patch: (item: ToolItem) => Partial<ToolItem>,
 ): TraceItem[] {
   return trace.map((item) =>
-    item.kind === "tool" && item.callID === callID
-      ? { ...item, ...patch }
-      : item,
+    item.kind === "tool" && matches(item) ? { ...item, ...patch(item) } : item,
   );
+}
+
+function sameCall({ step, callID }: Pick<ToolItem, "step" | "callID">) {
+  return (item: ToolItem) => item.step === step && item.callID === callID;
 }
 
 /** Whether an event is stored (has a `seq`) rather than live-only. */
@@ -150,6 +186,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         trace: [
           ...next.trace.map((item) =>
             item.kind === "tool" &&
+            item.step === event.fromStep &&
             interrupted.has(item.callID) &&
             item.permission?.state === "pending"
               ? {
@@ -165,7 +202,8 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
     case "step.finished":
       return {
         ...next,
-        typing: null,
+        // An answer stays on screen until run.finished carries it.
+        typing: event.finishReason === "tool_calls" ? null : next.typing,
         steps: event.step,
         // Text beside tool calls is the model's plan. Text without them is the answer, which run.finished carries.
         trace:
@@ -184,6 +222,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
     case "tool.called":
       return {
         ...next,
+        typing: null,
         trace: [
           ...next.trace,
           {
@@ -196,32 +235,49 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           },
         ],
       };
-    case "permission.asked":
+    case "permission.asked": {
+      // The engine publishes an ask just after recording its call. Older events have no step.
+      const call = next.trace.findLast(
+        (item) => item.kind === "tool" && item.callID === event.request.callID,
+      );
+      if (!call) return next;
       return {
         ...next,
-        trace: patchTool(next.trace, event.request.callID, {
-          permission: { state: "pending", request: event.request },
-        }),
+        trace: patchTool(
+          next.trace,
+          (item) => item === call,
+          () => ({
+            permission: { state: "pending", request: event.request },
+          }),
+        ),
       };
+    }
     case "permission.replied":
       return {
         ...next,
-        trace: patchTool(next.trace, event.callID, {
-          permission: {
-            state: event.reply,
-            timedOut: event.timedOut,
-            ...(event.message ? { message: event.message } : {}),
-          },
-        }),
+        trace: patchTool(
+          next.trace,
+          (item) =>
+            item.permission?.state === "pending" &&
+            item.permission.request.id === event.requestID,
+          () => ({
+            permission: {
+              state: event.reply,
+              timedOut: event.timedOut,
+              ...(event.message ? { message: event.message } : {}),
+              ...(event.remembered ? { remembered: true } : {}),
+            },
+          }),
+        ),
       };
     case "tool.finished":
       return {
         ...next,
-        trace: patchTool(next.trace, event.callID, {
+        trace: patchTool(next.trace, sameCall(event), () => ({
           output: event.output,
           isError: event.isError,
           durationMs: event.durationMs,
-        }),
+        })),
       };
     case "context.compacted":
       return {
@@ -234,6 +290,8 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
     case "model.retried":
       return {
         ...next,
+        // The retry streams the step again from its start.
+        typing: null,
         trace: [
           ...next.trace,
           {
@@ -262,27 +320,22 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
     case "subagent.started":
       return {
         ...next,
-        trace: patchTool(next.trace, event.callID, {
+        trace: patchTool(next.trace, sameCall(event), () => ({
           subagent: { childRunID: event.childRunID, agent: event.agent },
-        }),
+        })),
       };
-    case "subagent.finished": {
-      const target = next.trace.find(
-        (item): item is ToolItem =>
-          item.kind === "tool" && item.callID === event.callID,
-      );
+    case "subagent.finished":
       return {
         ...next,
-        trace: patchTool(next.trace, event.callID, {
+        trace: patchTool(next.trace, sameCall(event), (item) => ({
           subagent: {
-            agent: target?.subagent?.agent ?? "",
+            agent: item.subagent?.agent ?? "",
             childRunID: event.childRunID,
             status: event.status,
             usage: event.usage,
           },
-        }),
+        })),
       };
-    }
     case "budget.exceeded":
       return {
         ...next,
@@ -302,6 +355,20 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
     case "run.finished":
       return {
         ...next,
+        trace: next.trace.map((item) => {
+          if (item.kind !== "tool") return item;
+          const { permission } = item;
+          if (item.output !== undefined && permission?.state !== "pending")
+            return item;
+          return {
+            ...item,
+            ...(item.output === undefined ? { interrupted: true } : {}),
+            permission:
+              permission?.state === "pending"
+                ? { state: "unanswered", request: permission.request }
+                : permission,
+          };
+        }),
         typing: null,
         status: event.status,
         answer: event.answer,

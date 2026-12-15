@@ -51,7 +51,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                       |
 | `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                               |
 | `store/postgres.ts`    | `Bun.SQL` adapter. Text from models and tools is `JSON`, not `JSONB`, which refuses NUL characters.                                                 |
-| `store/migrations.ts`  | `Migrations.apply(sql, scope, steps)`: runs each SQL step once per database. The builder's stores use it too.                                       |
+| `store/migrations.ts`  | `Migrations.applyAll(sql, plans)`: applies pending PostgreSQL schema steps for all supplied store scopes in one transaction.                         |
 | `queue.ts`             | `Queue.create`: one task at a time per key. Keeps a run's events in order.                                                                          |
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                           |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`. |

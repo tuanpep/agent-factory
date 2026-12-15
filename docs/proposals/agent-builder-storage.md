@@ -1,15 +1,13 @@
 # Design: agent builder, database and layers
 
-Status: the run store is on PostgreSQL with an asynchronous `Store` port and versioned migrations; SQLite is gone and
-there is no importer for an old `.xone/xone.db`. The rest is design. Details the Storage section and the "Changes to the codebase, by package" section of
-`agent-builder.md`. Checked against the code on 2026-12-14.
+The run store uses PostgreSQL with an asynchronous `Store` port and versioned migrations. For operational upgrade
+instructions, use the [README](../../README.md), not this proposal. The remaining sections describe the proposed Storage
+and "Changes to the codebase, by package" sections of `agent-builder.md`.
 
 ## Summary
 
-- **PostgreSQL only** (decided 2026-12-14). It is the database for runs and configuration and replaces the SQLite
-  file `.xone/xone.db`. There is no SQLite adapter: `store/sqlite.ts` is removed, and each store has exactly two
-  adapters, memory (tests and evals) and Postgres. `bun:sqlite` stays in one place only, the first-start import,
-  which reads an old `.xone/xone.db` once to carry its runs over.
+- **PostgreSQL only** (decided 2026-12-14). It stores runs and configuration and replaces the SQLite file
+  `.xone/xone.db`. The runtime store adapters are memory (tests and evals) and PostgreSQL.
 - **One shape for all configuration.** Every configurable thing (settings, agents, providers, MCP servers, HTTP tools,
   skills, instructions) is a **head row** in `config` plus **immutable versions** in `config_version`. Every write is
   grouped under a `config_change`. Agents add one table for their editable draft. Secrets get their own table, with
@@ -397,8 +395,8 @@ container, and later there may be more than one.
 
 The builder's migrations run after the run scope's, because they alter run tables.
 
-**From SQLite.** The first-start import (in `@xone/builder`, the only code that still imports `bun:sqlite`) runs
-when the Postgres database is empty:
+**Original proposal for a SQLite import (not supported).** The proposal called for a first-start import in
+`@xone/builder` when the PostgreSQL database is empty:
 
 1. Read `xone.json`, `.env` keys, `agents/*.md`, `skills/`, instruction files and the product's code agents, and
    write them as configuration (one change, source `first_start`).
@@ -540,7 +538,6 @@ loopback, link-local and private addresses unless allowed).
 | `registry.ts`              | The live `Agent.Registry`: compiled revisions cached by `(agentID, version, pins)`, dropped on change                                                  |
 | `builder.ts`               | `Builder.create({ sql, packs, templates, secretKey })` → `{ engine, admin }`. Replaces `Host.load`                                                     |
 | `admin/*.ts`               | Use cases per area (`agents`, `providers`, `mcp`, `secrets`, `tools`, `library`, `settings`, `tests`). Handlers call these and nothing else            |
-| `legacy-import.ts`         | First start: files, `.env` keys, code agents, and runs from the old SQLite file                                                                        |
 | `transfer.ts`              | Export to a folder or zip; import with a preview, applied as one change                                                                                |
 
 The registry's cache is per process. With one server, a write drops the cache entries it touches. If a second
@@ -659,7 +656,7 @@ holds secrets only as ciphertext; without `XONE_SECRET_KEY` they are lost, the r
 
 | Proposal                                                         | Here                                                   | Why                                                                         |
 | ---------------------------------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------- |
-| SQLite, `.xone/xone.db`                                          | PostgreSQL only; SQLite read once by the importer      | Decided; no second SQL adapter to keep in step                              |
+| SQLite, `.xone/xone.db`                                          | PostgreSQL only; no SQLite importer                    | No second SQL adapter to keep in step                                       |
 | Stores synchronous, so `Engine.start` and `Registry.get` stay so | Async store, per-run publish queue, buffered subscribe | A Postgres client is async; the queue keeps "stored, then pushed, in order" |
 | Run owner is a pid                                               | `instance` rows with a heartbeat                       | The server runs in a container; a pid check only works on one machine       |
 | Stores in `@xone/agent`                                          | Config stores in new `@xone/builder`                   | Test runs need `evals`, HTTP tools need `tools`; `agent` may import neither |

@@ -1,12 +1,22 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { prettyJson, summarizeArguments } from "./format";
+import { formatBytes, prettyJson, summarizeArguments } from "./format";
 
 describe("prettyJson", () => {
   it("indents JSON and leaves other text alone", () => {
     expect(prettyJson('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(prettyJson("not json")).toBe("not json");
+  });
+});
+
+describe("formatBytes", () => {
+  it("picks the unit that fits", () => {
+    expect([12, 1536, 5 * 1024 * 1024].map(formatBytes)).toEqual([
+      "12 B",
+      "1.5 KB",
+      "5.0 MB",
+    ]);
   });
 });
 

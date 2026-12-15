@@ -1,8 +1,11 @@
 export * as Server from "./server"
 
-import type { Builder } from "@xone/builder/builder"
+import type { Config } from "@xone/agent/config"
+import type { Artifacts } from "@xone/builder/artifacts"
+import { Builder } from "@xone/builder/builder"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
+import { Packs } from "@xone/tools/packs"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { logger } from "hono/logger"
@@ -27,11 +30,35 @@ const limit = (maxSize: number) =>
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
+type Application = { builder: Builder.Info; artifacts: Artifacts.Service }
+
+/** Use one artifact service for HTTP and the built-in files tools. */
+export async function compose(
+  config: Config.Resolved,
+  {
+    artifacts,
+    packs = [],
+    ...options
+  }: Omit<Builder.Options, "packs"> & {
+    artifacts: Artifacts.Service
+    packs?: Builder.Options["packs"]
+  },
+): Promise<Application> {
+  const builder = await Builder.create(config, {
+    ...options,
+    packs: [...Packs.standard({ workspaceDir: config.workspaceDir, artifacts }), ...packs],
+  })
+  return { builder, artifacts }
+}
+
 /**
  * The HTTP app, without a socket. A request whose `Host` is not in `allowedHosts` is refused before anything else
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
-export function create(app: Builder.Info, options: { log?: boolean; allowedHosts?: readonly string[] } = {}) {
+export function create(
+  { builder: app, artifacts }: Application,
+  options: { log?: boolean; allowedHosts?: readonly string[] } = {},
+) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   return (
     new Hono()
@@ -51,7 +78,7 @@ export function create(app: Builder.Info, options: { log?: boolean; allowedHosts
       .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? uploadLimit : jsonLimit)(c, next))
       .route("/", healthHandlers(app))
       .route("/", agentHandlers(app))
-      .route("/", runHandlers(app))
+      .route("/", runHandlers(app, artifacts))
       .route("/", sessionHandlers(app))
       .route("/", permissionHandlers(app))
       .route("/", registryHandlers(app))
@@ -65,7 +92,7 @@ export function create(app: Builder.Info, options: { log?: boolean; allowedHosts
 
 /** Serves the app. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
 export function listen(
-  app: Builder.Info,
+  app: Application,
   options: { port: number; hostname?: string; log?: boolean; allowedHosts?: readonly string[] },
 ) {
   return Bun.serve({

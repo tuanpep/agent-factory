@@ -1,5 +1,6 @@
 export * as AgentSpec from "./agent-spec"
 
+import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Permission } from "@xone/contracts/permission"
 import type { Registry } from "@xone/contracts/registry"
@@ -31,9 +32,11 @@ export interface Defaults {
   noRemember: string[]
 }
 
-export type Compiled = { agent: Agent.Info } | { errors: AgentSpecContract.FieldError[] }
+type Sources = Pick<AgentContract.Effective, "maxSteps" | "promptComponents" | "policies" | "ownRules">
+export type Compiled = { agent: Agent.Info; sources: Sources } | { errors: AgentSpecContract.FieldError[] }
 
 type Path = AgentSpecContract.FieldError["path"]
+type PromptPart = { text: string; label: Sources["promptComponents"][number] }
 
 /** Turns a stored agent definition into an engine agent, or says which fields are wrong. */
 export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults: Defaults): Compiled {
@@ -105,24 +108,33 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     {},
   )
   const noRemember = [...new Set([...defaults.noRemember, ...policies.flatMap((policy) => policy.spec.noRemember)])]
-  const prompt = [
-    ...prompts.map((block) => block.spec.body),
-    spec.prompt,
-    ...(loadable.length ? [SkillTool.prompt(loadable)] : []),
+  const parts: PromptPart[] = [
+    ...prompts.map((block): PromptPart => ({
+      text: block.spec.body,
+      label: { kind: "block", id: block.id, name: block.name },
+    })),
+    { text: spec.prompt, label: { kind: "agent" } },
   ]
-    .filter((part) => part.trim())
-    .join("\n\n")
+  if (loadable.length) parts.push({ text: SkillTool.prompt(loadable), label: { kind: "skills" } })
+  const included = parts.filter((part) => part.text.trim())
+  const maxSteps = spec.limits.maxSteps ?? defaults.maxSteps
   return {
+    sources: {
+      maxSteps: { value: maxSteps, source: spec.limits.maxSteps === undefined ? "server" : "agent" },
+      promptComponents: included.map((part) => part.label),
+      policies: policies.map((policy) => policy.name),
+      ownRules: Object.keys(spec.permission).length > 0,
+    },
     agent: Agent.define({
       id: spec.id,
       name: spec.name,
       description: spec.description,
-      prompt,
+      prompt: included.map((part) => part.text).join("\n\n"),
       tools: all,
       // With no rules of its own the agent gets the policy as is.
       permission: PermissionPolicy.strictest(defaults.policy, PermissionPolicy.merge(defaults.policy, own)),
       ...(noRemember.length ? { noRemember } : {}),
-      maxSteps: spec.limits.maxSteps ?? defaults.maxSteps,
+      maxSteps,
       budget: spec.limits.budget,
       mode: spec.mode,
       subagents,
