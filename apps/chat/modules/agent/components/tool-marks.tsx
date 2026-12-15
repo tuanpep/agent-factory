@@ -35,7 +35,7 @@ const icons: Record<string, typeof IconTool> = {
 
 /** The built-in tools have their own icon; any other tool gets the generic one. */
 export function ToolIcon({ tool }: { tool: string }) {
-  const Icon = icons[tool] ?? IconTool;
+  const Icon = Object.hasOwn(icons, tool) ? icons[tool] : IconTool;
   return (
     <Icon
       size={16}

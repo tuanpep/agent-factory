@@ -3,6 +3,7 @@ export * as Event from "./event"
 import { z } from "zod"
 
 import { Permission } from "./permission"
+import { Presentation } from "./presentation"
 import { Run } from "./run"
 import { TokenUsage } from "./token-usage"
 
@@ -114,6 +115,7 @@ export const Info = z.discriminatedUnion("type", [
     type: z.literal("run.finished"),
     status: Run.Status,
     answer: z.string(),
+    presentation: Presentation.Optional,
     steps: z.number().int(),
     toolCalls: z.number().int(),
     toolErrors: z.number().int(),

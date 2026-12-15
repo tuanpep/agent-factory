@@ -2,6 +2,8 @@ export * as Tool from "./tool"
 
 import type { z } from "zod"
 
+import { Presentation } from "@xone/contracts/presentation"
+
 import type { Model } from "./model"
 
 /** What the engine passes to every call. Product state (folders, clients) is closed over when the tool is made. */
@@ -23,7 +25,7 @@ export interface Info<Input = unknown> {
   input: z.ZodType<Input>
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
-  execute: (input: Input, context: Context) => Promise<string>
+  execute: (input: Input, context: Context) => Promise<Result>
   /** Never changes anything, so calls to it in one reply may run at the same time. */
   readOnly?: boolean
   /** The call fails with a timeout error if it has not settled by then. */
@@ -43,7 +45,10 @@ export function define<Input>(info: Info<Input>) {
 }
 
 export type Prepared = { tool: Info; input: unknown; resources: string[] }
-export type Outcome = { output: string; isError: boolean }
+/** Only local tools can attach a visual answer, always with nonempty, copyable fallback text. */
+export type Visual = { presentation: Presentation.Info; fallback: string }
+export type Result = string | ({ output: string } & (Visual | { presentation?: undefined }))
+export type Outcome = { output: string; isError: boolean; visual?: Visual }
 
 /** The tools an agent may call: their definitions for the model, and parse-then-run for the loop. */
 export interface Registry {
@@ -92,7 +97,13 @@ export function registry(tools: Info[]): Registry {
         ? AbortSignal.any([...(context.signal ? [context.signal] : []), timer.signal])
         : context.signal
       const run = tool.execute(prepared.input, { ...context, signal }).then(
-        (output): Outcome => ({ output, isError: false }),
+        (result): Outcome => {
+          if (typeof result === "string") return { output: result, isError: false }
+          const presentation = Presentation.Optional.parse(result.presentation)
+          const fallback = result.presentation ? result.fallback.trim() : ""
+          const visual = presentation && fallback ? { presentation, fallback } : undefined
+          return { output: result.output, isError: false, ...(visual && { visual }) }
+        },
         (cause: unknown): Outcome => {
           if (cause instanceof Error) return failure(cause.message)
           console.error(`[tool:${tool.name}]`, cause)

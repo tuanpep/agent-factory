@@ -10,12 +10,40 @@
   line-height: 1.7;
   overflow-wrap: anywhere;
 
+  :is(h1, h2, h3, h4, h5, h6) {
+    margin-block: 1em 0.375em;
+    font-size: 1em;
+    line-height: 1.4;
+  }
+
+  :is(h1, h2) {
+    font-size: 1.125em;
+  }
+
+  > :is(h1, h2, h3, h4, h5, h6):first-child {
+    margin-block-start: 0;
+  }
+
+  > :is(h1, h2, h3, h4, h5, h6):last-child {
+    margin-block-end: 0;
+  }
+
   pre {
     white-space: pre-wrap;
   }
 
-  /* Marks where streaming text continues. */
-  &[data-streaming] > :last-child:not(.code, .answer-table)::after {
+  /* Marks where streaming text continues: inside the last item of a list, where it adds no line of its own. */
+  &[data-streaming]
+    > :is(
+      :last-child:not(.code, .answer-table, ul, ol, blockquote),
+      :is(ul, ol):last-child > li:last-child:not(:has(> :is(ul, ol, p, div))),
+      :is(ul, ol):last-child > li:last-child > p:last-child,
+      :is(ul, ol):last-child
+        > li:last-child
+        > :is(ul, ol):last-child
+        > li:last-child:not(:has(> :is(ul, ol, p, div))),
+      blockquote:last-child > p:last-child
+    )::after {
     content: "";
     display: inline-block;
     width: 0.5em;
@@ -25,6 +53,29 @@
     background: currentcolor;
     vertical-align: text-bottom;
     opacity: 0.5;
+    animation: caret 1.2s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.stream-word {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: stream-word 160ms ease-out;
+  }
+}
+
+@keyframes stream-word {
+  from {
+    opacity: 0.55;
   }
 }
 
@@ -38,6 +89,12 @@
     margin: 0;
     border-radius: 0;
   }
+
+  pre code {
+    padding: 0;
+    background: none;
+    font-size: 0.8125rem;
+  }
 }
 
 .code-header {
@@ -46,6 +103,7 @@
 }
 
 .answer-table {
+  margin-block: var(--mantine-spacing-md);
   overflow-x: auto;
 }
 
@@ -54,6 +112,8 @@
 }
 
 .actions {
+  /* Lines the first icon up with the text above it. */
+  margin-inline: -6px;
   transition: opacity var(--chat-motion);
 }
 
@@ -123,5 +183,15 @@
 }
 
 .prompt {
+  max-width: 90%;
+  border-end-end-radius: var(--mantine-radius-sm);
   background: var(--chat-prompt);
+
+  .text {
+    max-width: none;
+  }
+
+  @media (min-width: $mantine-breakpoint-sm) {
+    max-width: 85%;
+  }
 }

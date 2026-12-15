@@ -13,7 +13,7 @@ import {
   darkColors,
   lightColors,
 } from "./antd-tokens";
-import { createAppTheme, cssVariablesResolver, theme } from "./theme";
+import { cssVariablesResolver, theme } from "./theme";
 import type { ColorScheme } from "./variant-colors";
 
 const resolved = mergeMantineTheme(DEFAULT_THEME, theme);
@@ -86,6 +86,9 @@ test("uses compact AI-console tokens", () => {
   expect(resolved.colors.red).toContain(ANTD_COLOR_ERROR);
   expect(resolved.colors.dark[8]).toBe(darkColors.colorBgContainer);
   expect(resolved.fontSizes.sm).toBe("14px");
+  expect(variables.variables["--antd-control-height"]).toBe("32px");
+  expect(variables.variables["--antd-control-height-sm"]).toBe("24px");
+  expect(variables.variables["--antd-control-height-lg"]).toBe("40px");
   expect(resolved.fontSizes.lg).toBe(`${antdScalars.fontSizeXL}px`);
   expect(resolved.radius.md).toBe(`${antdScalars.borderRadius}px`);
   expect(resolved.respectReducedMotion).toBe(true);
@@ -273,46 +276,13 @@ test("keeps input padding in error and success states", () => {
   );
 });
 
-describe("density", () => {
-  test.each([
-    ["compact", "14px", "32px", "24px"],
-    ["comfortable", "15px", "36px", "28px"],
-  ] as const)(
-    "%s sets type and control sizes",
-    (density, font, control, sm) => {
-      const densityTheme = mergeMantineTheme(
-        DEFAULT_THEME,
-        createAppTheme(density),
-      );
-      const vars = cssVariablesResolver(densityTheme).variables;
+test("sizes segmented items from the control height", () => {
+  const vars = theme.components?.SegmentedControl?.vars as (
+    theme: unknown,
+    props: Record<string, unknown>,
+  ) => { root: Record<string, string> };
 
-      expect(densityTheme.fontSizes.sm).toBe(font);
-      expect(vars["--antd-control-height"]).toBe(control);
-      expect(vars["--antd-control-height-sm"]).toBe(sm);
-    },
+  expect(vars(resolved, {}).root["--sc-padding-sm"]).toBe(
+    "calc((var(--antd-control-height) - 24px) / 2) 10px",
   );
-
-  test("sizes segmented items from the control height", () => {
-    const vars = theme.components?.SegmentedControl?.vars as (
-      theme: unknown,
-      props: Record<string, unknown>,
-    ) => { root: Record<string, string> };
-
-    expect(vars(resolved, {}).root["--sc-padding-sm"]).toBe(
-      "calc((var(--antd-control-height) - 24px) / 2) 10px",
-    );
-  });
-
-  test("keeps component overrides on size variables", () => {
-    const comfortable = mergeMantineTheme(
-      DEFAULT_THEME,
-      createAppTheme("comfortable"),
-    );
-
-    expect(comfortable.components.AppShell?.styles).toEqual(
-      resolved.components.AppShell?.styles,
-    );
-    expect(comfortable.other.density).toBe("comfortable");
-    expect(resolved.other.density).toBe("compact");
-  });
 });

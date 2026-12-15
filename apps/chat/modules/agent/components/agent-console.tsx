@@ -23,7 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { errorMessage } from "../lib/format";
 import { pendingApprovals } from "../lib/run-state";
@@ -32,12 +32,14 @@ import { useChatDraft } from "../lib/use-chat-draft";
 import { ConversationHistory } from "./conversation-history";
 import { ChatThread, delegatedRuns } from "./chat-thread";
 import { IconAction } from "./icon-action";
+import type { RunStop } from "./run-actions";
 import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
 import { TaskComposer } from "./task-composer";
 import classes from "./workspace.module.css";
 
 type Overlay = "history" | "settings" | "permissions" | null;
+type StopAttempt = { resumedAtSeq: number; error?: string };
 
 export function AgentConsole({ settings }: { settings: ReactNode }) {
   const t = useTranslations("Agent");
@@ -49,6 +51,10 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
   const state = useAgentRuns(sessionID, history);
   const [chosen, setChosen] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const [stopAttempts, setStopAttempts] = useState(
+    new Map<string, StopAttempt>(),
+  );
+  const stopRequests = useRef(new Map<string, StopAttempt>());
   const [activity, setActivity] = useState<{
     key: string;
     ids: string[];
@@ -84,7 +90,8 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       approvalSessions.add(run.sessionID);
     }
   }
-  const busy = turns.some((run) => run.status === "running");
+  const activeRun = turns.findLast((run) => run.status === "running");
+  const busy = !!activeRun;
   // A chat with no messages yet puts the composer mid-page.
   const home =
     !history &&
@@ -125,6 +132,35 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
     state,
     navigate,
   });
+
+  function stopControls(runID: string, showError: boolean): RunStop {
+    const resumedAtSeq = byID.get(runID)?.resumedAtSeq ?? 0;
+    const attempt = stopAttempts.get(runID);
+    const current = attempt?.resumedAtSeq === resumedAtSeq ? attempt : undefined;
+    return {
+      stopping: !!current && current.error === undefined,
+      error: showError ? (current?.error ?? null) : null,
+      onStop: () => void stop(runID, resumedAtSeq),
+    };
+  }
+
+  async function stop(runID: string, resumedAtSeq: number) {
+    if (stopRequests.current.get(runID)?.resumedAtSeq === resumedAtSeq) return;
+    const attempt = { resumedAtSeq };
+    stopRequests.current.set(runID, attempt);
+    setStopAttempts((current) => new Map(current).set(runID, attempt));
+    // Acknowledgment is not completion. A recovery event opens Stop for the new execution.
+    await state.cancel(runID).catch((cause: unknown) => {
+      if (stopRequests.current.get(runID) !== attempt) return;
+      stopRequests.current.delete(runID);
+      setStopAttempts((current) =>
+        new Map(current).set(runID, {
+          resumedAtSeq,
+          error: errorMessage(cause),
+        }),
+      );
+    });
+  }
 
   async function openChild(runID: string) {
     if (!activity || activity.ids.includes(runID)) return;
@@ -274,6 +310,9 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
             turns={turns}
             session={session}
             byID={byID}
+            stopFor={(runID) =>
+              stopControls(runID, history || runID !== activeRun?.runID)
+            }
             onOpenActivity={(id) => {
               setActivity({ key, ids: [id] });
             }}
@@ -327,7 +366,7 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
                 draft={draft}
                 onDraftChange={setDraft}
                 onSubmit={send}
-                busy={busy}
+                stop={activeRun && stopControls(activeRun.runID, true)}
                 isSending={sendingKey === key}
                 disabled={
                   (sendingKey !== null && sendingKey !== key) ||

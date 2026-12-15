@@ -4,7 +4,6 @@ import {
   Box,
   Collapse,
   Group,
-  Loader,
   Stack,
   Text,
   UnstyledButton,
@@ -18,7 +17,12 @@ import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
 import { summarizeArguments } from "../lib/format";
-import { toolState, type RunView, type ToolItem } from "../lib/run-state";
+import {
+  currentPlan,
+  toolState,
+  type RunView,
+  type ToolItem,
+} from "../lib/run-state";
 import classes from "./agent.module.css";
 import { TraceNote } from "./run-trace";
 import { DecisionMark, Duration, StateIcon, ToolIcon } from "./tool-marks";
@@ -30,10 +34,12 @@ export function RunSteps({ run }: { run: RunView }) {
   const t = useTranslations("Agent");
   const listID = useId();
   const [open, setOpen] = useState(false);
-  // A call still in progress shows in `RunProgress` or in its approval prompt.
-  const steps = run.trace.filter(
-    (item) =>
-      item.kind !== "tool" || !["running", "waiting"].includes(toolState(item)),
+  const plan = currentPlan(run);
+  // The current plan shows in the reply; a call in progress in `RunProgress` or in its approval prompt.
+  const steps = run.trace.filter((item) =>
+    item.kind === "tool"
+      ? !["running", "waiting"].includes(toolState(item))
+      : item !== plan,
   );
   if (steps.length === 0) return null;
 
@@ -102,6 +108,7 @@ export function RunSteps({ run }: { run: RunView }) {
 function CallStep({ item }: { item: ToolItem }) {
   const state = toolState(item);
   const permission = item.permission;
+  const target = summarizeArguments(item.arguments);
   return (
     <Box>
       <Group gap="xs" wrap="nowrap">
@@ -109,9 +116,11 @@ function CallStep({ item }: { item: ToolItem }) {
         <Text size="sm" flex="none" maw="50%" truncate>
           {item.tool}
         </Text>
-        <Text size="sm" c="dimmed" truncate miw={0}>
-          {summarizeArguments(item.arguments)}
-        </Text>
+        {target && (
+          <Text size="sm" c="dimmed" truncate miw={0}>
+            {target}
+          </Text>
+        )}
         <DecisionMark permission={permission} />
         {(state === "error" || state === "interrupted") && (
           <StateIcon state={state} />
@@ -124,36 +133,5 @@ function CallStep({ item }: { item: ToolItem }) {
         </Text>
       )}
     </Box>
-  );
-}
-
-/** What the run is doing now, unless an approval prompt or streaming text already shows it. */
-export function RunProgress({
-  run,
-  waiting,
-  reconnecting,
-}: {
-  run: RunView;
-  waiting: boolean;
-  reconnecting: boolean;
-}) {
-  const t = useTranslations("Agent");
-  if (run.status !== "running") return null;
-  if (!reconnecting && (waiting || run.typing)) return null;
-  const call = run.trace.findLast(
-    (item): item is ToolItem =>
-      item.kind === "tool" && toolState(item) === "running",
-  );
-  return (
-    <Group gap="xs" role="status" wrap="nowrap">
-      <Loader size="xs" type="dots" aria-hidden />
-      <Text size="sm" c="dimmed" truncate>
-        {reconnecting
-          ? t("reconnecting")
-          : call
-            ? t("runningTool", { tool: call.tool })
-            : t("working")}
-      </Text>
-    </Group>
   );
 }

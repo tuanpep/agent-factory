@@ -18,6 +18,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.
+- A trusted tool can supply a presentation and text fallback. The loop attaches it only when a single usable result
+  remains and the model selects it with the exact control reply; history and events record the fallback, not the control reply.
 - Permission: register the pending request before publishing `permission.asked`, because a listener may reply
   synchronously inside `publish`.
 - Cancel must release pending permissions (`permission.release(runID)`), or the loop waits on a reply that never

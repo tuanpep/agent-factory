@@ -1,6 +1,7 @@
 import type { Artifact } from "@xone/contracts/artifact";
 import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
+import type { Presentation } from "@xone/contracts/presentation";
 import type { Run } from "@xone/contracts/run";
 import type { TokenUsage } from "@xone/contracts/token-usage";
 
@@ -74,10 +75,15 @@ export interface RunView {
   parentRunID: string | null;
   /** The last event folded in: where to resume after a dropped connection. */
   lastSeq: number;
+  /** The event sequence that identifies the current server execution. */
+  resumedAtSeq: number;
+  /** When the current activity began, by the server's clock. */
+  since: string;
   trace: TraceItem[];
   artifacts?: Artifact.Info[];
   artifactListFailed?: boolean;
   answer: string | null;
+  presentation?: Presentation.Info;
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
   typing: { step: number; text: string } | null;
   status: Run.Status | "running";
@@ -98,6 +104,8 @@ export function fromInfo(info: Run.Info): RunView {
       sessionID: info.sessionID,
       parentRunID: info.parentRunID,
       lastSeq: 0,
+      resumedAtSeq: 0,
+      since: info.createdAt,
       trace: [],
       answer: null,
       typing: null,
@@ -118,6 +126,7 @@ export function updateRunInfo(run: RunView, info: Run.Info): RunView {
     ...run,
     status: info.status,
     answer: info.answer,
+    presentation: info.status === "completed" ? info.presentation : undefined,
     steps: info.steps,
     toolCalls: info.toolCalls,
     toolErrors: info.toolErrors,
@@ -139,6 +148,42 @@ export function toolState(item: ToolItem): ToolState {
     return item.interrupted ? "interrupted" : "running";
   }
   return item.isError ? "error" : "done";
+}
+
+export type Activity =
+  | { kind: "thinking" }
+  | { kind: "retrying"; attempt: number }
+  | { kind: "running"; calls: ToolItem[] }
+  | { kind: "waiting" }
+  | { kind: "responding" };
+
+/** What a run is doing now; null once it has ended. */
+export function currentActivity(run: RunView): Activity | null {
+  if (run.status !== "running") return null;
+  if (pendingApprovals(run) > 0) return { kind: "waiting" };
+  if (run.typing) return { kind: "responding" };
+  const calls = runningCalls(run.trace);
+  if (calls.length > 0) return { kind: "running", calls };
+  const last = run.trace.at(-1);
+  return last?.kind === "retried"
+    ? { kind: "retrying", attempt: last.attempt }
+    : { kind: "thinking" };
+}
+
+function runningCalls(trace: TraceItem[]) {
+  return trace.filter(
+    (item): item is ToolItem =>
+      item.kind === "tool" && toolState(item) === "running",
+  );
+}
+
+/** What the agent said it would do in the step in progress. It stays in the reply until the next step speaks. */
+export function currentPlan(run: RunView) {
+  if (run.status !== "running" || run.typing) return undefined;
+  return run.trace.findLast(
+    (item): item is Extract<TraceItem, { kind: "thought" }> =>
+      item.kind === "thought" && item.step === run.steps,
+  );
 }
 
 /** How many tool calls in this run wait for a person to approve them. */
@@ -174,7 +219,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
   if (!isStored(event)) return applyLive(run, event);
   // A replay after a reconnect may repeat events already folded in.
   if (event.seq <= run.lastSeq) return run;
-  const next = { ...run, lastSeq: event.seq };
+  const next = { ...run, lastSeq: event.seq, since: event.time };
   switch (event.type) {
     case "run.started":
       return next;
@@ -183,6 +228,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
       const interrupted = new Set(event.interruptedCalls);
       return {
         ...next,
+        resumedAtSeq: event.seq,
         trace: [
           ...next.trace.map((item) =>
             item.kind === "tool" &&
@@ -270,15 +316,19 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           }),
         ),
       };
-    case "tool.finished":
+    case "tool.finished": {
+      const trace = patchTool(next.trace, sameCall(event), () => ({
+        output: event.output,
+        isError: event.isError,
+        durationMs: event.durationMs,
+      }));
       return {
         ...next,
-        trace: patchTool(next.trace, sameCall(event), () => ({
-          output: event.output,
-          isError: event.isError,
-          durationMs: event.durationMs,
-        })),
+        // Calls that ran beside this one are still the same activity.
+        since: runningCalls(trace).length > 0 ? run.since : event.time,
+        trace,
       };
+    }
     case "context.compacted":
       return {
         ...next,
@@ -372,6 +422,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         typing: null,
         status: event.status,
         answer: event.answer,
+        presentation: event.status === "completed" ? event.presentation : undefined,
         steps: event.steps,
         toolCalls: event.toolCalls,
         toolErrors: event.toolErrors,

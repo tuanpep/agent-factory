@@ -4,7 +4,7 @@ import { z } from "zod"
 
 import { Identifier } from "./identifier"
 
-/** Prefix of every ID kind the builder stores. IDs come from `Identifier.ascending(prefix)`. */
+/** Prefix of every ID kind the server makes. Every ID is a prefixed UUIDv7 from `create(kind)`. */
 export const prefixes = {
   agent: "agt",
   policy: "pol",
@@ -12,12 +12,20 @@ export const prefixes = {
   mcp: "mcp",
   prompt: "prm",
   file: "fil",
+  run: "run",
+  session: "session",
+  permission: "per",
+  rule: "rul",
+  artifact: "art",
+  process: "proc",
 } as const
 export type Kind = keyof typeof prefixes
 
-/** IDs of one kind such as `agt_m4x2k9c0001a3f`: the prefix, `_`, then lowercase letters and digits. */
+const UUID_V7 = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+
+/** IDs of one kind: the prefix, `_`, then a lowercase UUIDv7. */
 function schema(prefix: string) {
-  return z.string().regex(new RegExp(`^${prefix}_[a-z0-9]+$`), `Expected an ID starting with ${prefix}_`)
+  return z.string().regex(new RegExp(`^${prefix}_${UUID_V7}$`), `Expected an ID starting with ${prefix}_`)
 }
 
 export const Agent = schema(prefixes.agent)

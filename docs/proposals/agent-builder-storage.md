@@ -46,7 +46,7 @@ Postgres adapter files build queries with it.
 2. **Migrations by scope.** Numbered migrations recorded in `migration(scope, version)`, run at startup inside a
    transaction that holds `pg_advisory_xact_lock`, so two servers starting together never migrate twice. Each
    package migrates its own scope (`run`, `config`).
-3. **Real types and real constraints.** `TEXT` IDs from `Identifier.ascending`, `TIMESTAMPTZ`, `JSONB` for bodies,
+3. **Real types and real constraints.** `TEXT` IDs from `Id.create` (prefixed UUIDv7), `TIMESTAMPTZ`, `JSONB` for bodies,
    `BYTEA` for ciphertext, `CHECK` for closed sets (easier to migrate than enum types), foreign keys wherever the
    owner of both tables knows both.
 4. **Typed columns for what is queried or constrained, `JSONB` for the body.** Bodies are the contracts shapes

@@ -17,7 +17,7 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
   return (
     <Box className={classes.code}>
       <Group justify="space-between" className={classes["code-header"]}>
-        <Text size="xs" c="dimmed" ff="monospace">
+        <Text span size="xs" c="dimmed" ff="monospace">
           {language}
         </Text>
         <CopyAction

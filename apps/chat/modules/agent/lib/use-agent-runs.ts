@@ -2,6 +2,7 @@
 
 import { Client } from "@xone/contracts/client";
 import type { Agent } from "@xone/contracts/agent";
+import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
 import type { Run } from "@xone/contracts/run";
 import type { Session } from "@xone/contracts/session";
@@ -109,19 +110,51 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         return;
       const controller = new AbortController();
       following.current.set(runID, controller);
+      let frame: number | undefined;
+      let pending: Event.Ephemeral[] = [];
+      // A stored event drains earlier text in the same update, never after it.
+      function flush(event?: Event.Info) {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = undefined;
+        const batch = pending;
+        pending = [];
+        if (controller.signal.aborted) return;
+        setRuns((current) =>
+          current.map((run) => {
+            if (run.runID !== runID) return run;
+            const streamed = batch.reduce(applyEvent, run);
+            return event ? applyEvent(streamed, event) : streamed;
+          }),
+        );
+      }
+      controller.signal.addEventListener(
+        "abort",
+        () => {
+          if (frame !== undefined) cancelAnimationFrame(frame);
+          pending = [];
+        },
+        { once: true },
+      );
       let finished = false;
       while (!finished && !controller.signal.aborted) {
+        let received = false;
         await client.run
           .events(runID, {
             after: seq.current.get(runID) ?? 0,
             signal: controller.signal,
             onEvent(event) {
               if (controller.signal.aborted) return;
-              markReconnecting(runID, false);
-              if (isStored(event)) {
-                if (event.seq <= (seq.current.get(runID) ?? 0)) return;
-                seq.current.set(runID, event.seq);
+              if (!received) {
+                received = true;
+                markReconnecting(runID, false);
               }
+              if (!isStored(event)) {
+                pending.push(event);
+                frame ??= requestAnimationFrame(() => flush());
+                return;
+              }
+              if (event.seq <= (seq.current.get(runID) ?? 0)) return;
+              seq.current.set(runID, event.seq);
               if (event.type === "run.finished") {
                 finished = true;
                 finishedRuns.current.add(runID);
@@ -131,11 +164,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
                 (event.type === "tool.finished" && event.tool === "write_file")
               )
                 void refreshArtifacts(runID);
-              setRuns((current) =>
-                current.map((run) =>
-                  run.runID === runID ? applyEvent(run, event) : run,
-                ),
-              );
+              flush(event);
               if (event.type === "subagent.started")
                 discover.current(event.childRunID);
             },

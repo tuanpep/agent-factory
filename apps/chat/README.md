@@ -14,8 +14,7 @@ server together.
 | `/?chat=<id>` | Reopen a conversation; send follow-ups to the same agent    |
 | `/?view=runs` | Inspect recent standalone runs without starting another one |
 
-Language, color mode, density and motion are set in the settings dialog, opened from the sidebar
-(`@xone/ui`).
+Language and color mode are set in the settings dialog, opened from the sidebar (`@xone/ui`).
 
 ## Configuration
 
@@ -41,9 +40,18 @@ original agent. Final replies render Markdown with Mantine Typography. Links mus
 images are not rendered. Tool approvals stay in the conversation, and Activity shows detailed events. Leaving a
 conversation does not stop its run.
 
+A reply streams in place. Above it, one line names the tools the agent used and opens into its steps; arguments and
+results are only in Activity. Below it, one status line stays for the whole run and names the current phase, with the time
+once it passes five seconds. The agent's plan for a step stays in the reply while its tools run. Actions are icons whose label is both tooltip and accessible name (`icon-action.tsx`).
+Approval buttons keep their text, because a misread icon there would run a tool.
+
 Layout references: [assistant-ui Thread](https://github.com/assistant-ui/assistant-ui/blob/main/apps/docs/content/docs/primitives/thread.mdx)
 separates the scrollable transcript from its composer. [Open WebUI](https://github.com/open-webui/open-webui/blob/main/src/lib/components/chat/MessageInput.svelte)
-keeps a growing input docked; Chat uses a compact autosizing Mantine textarea instead of a rich editor.
+keeps a growing input docked; Chat uses a compact autosizing Mantine textarea instead of a rich editor. The reply follows
+[LibreChat's tool group](https://github.com/danny-avila/LibreChat/blob/main/packages/chat/src/components/parts/ToolCallGroup.tsx)
+(tools named on one line) and Open WebUI's
+[action row](https://github.com/open-webui/open-webui/blob/main/src/lib/components/chat/Messages/ResponseMessage.svelte)
+(always shown on the latest reply, on hover for earlier ones).
 
 ## Scripts
 

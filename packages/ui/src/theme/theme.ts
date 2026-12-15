@@ -1,27 +1,11 @@
-import {
-  mergeThemeOverrides,
-  type CSSVariablesResolver,
-  type MantineThemeOverride,
-} from "@mantine/core";
+import { mergeThemeOverrides, type CSSVariablesResolver } from "@mantine/core";
 
-import {
-  antdColorVars,
-  antdComponentTokens,
-  type Density,
-} from "./antd-tokens";
+import { antdColorVars, antdComponentTokens } from "./antd-tokens";
 import { themeComponents } from "./components";
-import { densityTheme, themeTokens } from "./tokens";
+import { themeTokens } from "./tokens";
 import { antdSchemeVariables, readAntdScalars } from "./variant-colors";
 
-/** Compact theme; `createAppTheme` swaps the density. */
 export const theme = mergeThemeOverrides(themeTokens, themeComponents);
-
-const themes: Record<Density, MantineThemeOverride> = {
-  compact: theme,
-  comfortable: mergeThemeOverrides(theme, densityTheme("comfortable")),
-};
-
-export const createAppTheme = (density: Density) => themes[density];
 
 const { Button, Input, NavLink, Select, Tabs } = antdComponentTokens;
 const V = antdColorVars;

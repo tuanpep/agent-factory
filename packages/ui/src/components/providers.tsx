@@ -4,21 +4,14 @@ import { MantineProvider } from "@mantine/core";
 import NextTopLoader from "nextjs-toploader";
 import type { ReactNode } from "react";
 
-import type { Density } from "../appearance/config";
 import { ANTD_COLOR_PRIMARY } from "../theme/antd-tokens";
-import { createAppTheme, cssVariablesResolver } from "../theme/theme";
+import { cssVariablesResolver, theme } from "../theme/theme";
 
 /** Theme providers shared by the app and tests. */
-export function BaseProviders({
-  children,
-  density = "compact",
-}: {
-  children: ReactNode;
-  density?: Density;
-}) {
+export function BaseProviders({ children }: { children: ReactNode }) {
   return (
     <MantineProvider
-      theme={createAppTheme(density)}
+      theme={theme}
       cssVariablesResolver={cssVariablesResolver}
       defaultColorScheme="light"
     >
@@ -27,15 +20,9 @@ export function BaseProviders({
   );
 }
 
-export function AppProviders({
-  children,
-  density,
-}: {
-  children: ReactNode;
-  density: Density;
-}) {
+export function AppProviders({ children }: { children: ReactNode }) {
   return (
-    <BaseProviders density={density}>
+    <BaseProviders>
       <NextTopLoader
         color={ANTD_COLOR_PRIMARY}
         height={2}

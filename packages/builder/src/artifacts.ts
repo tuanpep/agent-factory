@@ -2,6 +2,7 @@ export * as Artifacts from "./artifacts"
 
 import { Tool } from "@xone/agent/tool"
 import type { Artifact } from "@xone/contracts/artifact"
+import { Id } from "@xone/contracts/id"
 import type { Files } from "@xone/tools/files"
 
 import type { ArtifactStore } from "./artifact-store"
@@ -75,7 +76,7 @@ export function create(options: {
       const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
       const bytes = new TextEncoder().encode(content)
       const request = {
-        id: `art_${crypto.randomUUID()}`,
+        id: Id.create("artifact"),
         runID,
         step,
         callID,

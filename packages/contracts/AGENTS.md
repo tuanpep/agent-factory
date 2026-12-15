@@ -34,9 +34,9 @@ parsing and framing.
 | `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`.                           |
 | `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows; aborting only stops listening.         |
 | `sse.ts`         | `Sse.encode`, `Sse.heartbeat`, `Sse.parser`.                                                                   |
-| `id.ts`          | `Id.Agent`, `Policy`, `Skill`, `McpServer`, `Prompt` (`agt_`, `pol_`, `skl_`, `mcp_`, `prm_`); `Id.create`.    |
+| `id.ts`          | `Id.create(kind)` makes every stored ID; `Id.prefixes` lists the kinds. Schemas accept nothing else.           |
 | `json-schema.ts` | `JsonSchema.Info`: any JSON Schema object.                                                                     |
-| `identifier.ts`  | `Identifier.ascending(prefix)`: sortable IDs such as `run_...`.                                                |
+| `identifier.ts`  | `Identifier.ascending(prefix)`: prefixed UUIDv7. Only `id.ts` calls it.                                        |
 
 `script/generate.ts` writes `config.schema.json`.
 

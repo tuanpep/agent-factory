@@ -209,11 +209,3 @@ body {
     transition: none;
   }
 }
-
-/* Personal setting: reduce motion regardless of the system setting. */
-:root[data-motion="reduce"] :is(*, ::before, ::after) {
-  transition-duration: 0s !important;
-  animation-duration: 0s !important;
-  animation-iteration-count: 1 !important;
-  scroll-behavior: auto !important;
-}

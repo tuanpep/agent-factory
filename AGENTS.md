@@ -21,6 +21,8 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   `apps/chat/modules/agent/lib/run-state.ts`.
 - The API has no login, so the server and both sites refuse any `Host` not in `XONE_ALLOWED_HOSTS` (default localhost,
   127.0.0.1, [::1]); only apps read that variable, and `Hosts` in `@xone/contracts/hosts` decides.
+- Every ID we make is a prefixed UUIDv7 from `Id.create(kind)`; a new kind adds its prefix to `Id.prefixes`.
+  They sort by creation, and lists rely on that.
 - Behavior settings go in `xone.json` (schema: `packages/contracts/src/config.ts`; run `bun run generate` in
   `packages/contracts` after changing it). Secrets go in `.env` only.
 

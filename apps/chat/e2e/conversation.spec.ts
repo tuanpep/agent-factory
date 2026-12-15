@@ -222,6 +222,202 @@ test.beforeEach(async ({ context, baseURL }) => {
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
 });
 
+for (const layout of ["desktop", "mobile"]) {
+  test(`conversation search filters by title and agent on ${layout}`, async ({
+    page,
+  }) => {
+    const mobile = layout === "mobile";
+    if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+    await fixture(page, "ok", [agent, researcher]);
+    await page.route("**/api/sessions", (route) =>
+      route.fulfill({ json: [session, researchSession] }),
+    );
+    await page.goto("/");
+    if (mobile) {
+      await page.getByRole("button", { name: en.Shell.openNavigation }).click();
+    }
+    const history = page.getByRole("navigation", {
+      name: en.Agent.historyLabel,
+    });
+    const search = history.getByRole("searchbox", {
+      name: en.Agent.searchConversations,
+    });
+    const first = history.getByRole("link", { name: session.title });
+    const second = history.getByRole("link", { name: researchSession.title });
+    await expect(first).toBeVisible();
+    await expect(second).toBeVisible();
+    await search.fill("  TEST CONV  ");
+    await expect(first).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await search.fill("rEsEaRcHeR");
+    await expect(first).toHaveCount(0);
+    await expect(second).toBeVisible();
+    await search.fill("missing");
+    await expect(history.getByRole("status")).toHaveText(
+      en.Agent.noMatchingConversations,
+    );
+    await expect(
+      history.getByRole("button", { name: researcher.name }),
+    ).toBeVisible();
+    await search.clear();
+    await expect(first).toBeVisible();
+    await expect(second).toBeVisible();
+    await second.click();
+    await expect(page).toHaveURL(/\?chat=session_2/);
+  });
+}
+
+test("composer Stop shares the request with the turn, retries failures, and preserves the draft", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const playback = await fixture(page);
+  let stops = 0;
+  let rejectFirst = () => {};
+  const first = new Promise<void>((resolve) => {
+    rejectFirst = resolve;
+  });
+  await page.route(`**/api/runs/${run.id}/cancel`, async (route) => {
+    expect(route.request().method()).toBe("POST");
+    if (++stops === 1) {
+      await first;
+      return route.fulfill({
+        status: 500,
+        json: { error: { code: "internal", message: "Stop failed" } },
+      });
+    }
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(
+    (url) => url.pathname === `/api/runs/${run.id}/events`,
+    (route) => {
+      if (stops < 2) return route.fallback();
+      const resumed: Event.Info = {
+        runID: run.id,
+        seq: 4,
+        time,
+        type: "run.resumed",
+        fromStep: 1,
+        interruptedCalls: ["call_1"],
+      };
+      const finished: Event.Info = {
+        runID: run.id,
+        seq: 5,
+        time,
+        type: "run.finished",
+        status: "aborted",
+        answer: "",
+        steps: 1,
+        toolCalls: 1,
+        toolErrors: 0,
+        usage,
+      };
+      const after = Number(
+        new URL(route.request().url()).searchParams.get("after"),
+      );
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: (stops === 2 ? [resumed] : [resumed, finished])
+          .filter((event) => event.seq > after)
+          .map((event) => Sse.encode("event", event, event.seq))
+          .join(""),
+      });
+    },
+  );
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("combobox", { name: en.Agent.agent }),
+  ).toBeVisible();
+  const task = page.getByRole("textbox", { name: en.Agent.task });
+  await task.fill(run.task);
+  await task.press("Enter");
+  await expect(page).toHaveURL(/\?chat=session_1/);
+  await expect(
+    page.getByRole("group", { name: en.Agent.approvalTitle }),
+  ).toBeVisible();
+  const transcript = page.getByRole("region", { name: en.Agent.transcript });
+  const composerButtons = page.locator("main button:not(article button)");
+  const stop = composerButtons.and(
+    page.getByRole("button", { name: en.Agent.stop, exact: true }),
+  );
+  const inlineStop = transcript.getByRole("button", {
+    name: en.Agent.stop,
+    exact: true,
+  });
+  const draft = "Line one\nLine two\nLine three\nLine four\nLine five";
+  await task.fill(draft);
+  await task.press("Enter");
+  await expect(task).toHaveValue(draft);
+  expect(stops).toBe(0);
+  expect(playback.submissions()).toBe(1);
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  try {
+    await stop.click();
+    await expect.poll(() => stops).toBe(1);
+    await expect(
+      transcript.getByRole("button", { name: en.Agent.stopping }),
+    ).toBeDisabled();
+    await expect(
+      composerButtons.and(
+        page.getByRole("button", { name: en.Agent.stopping }),
+      ),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: en.Shell.openNavigation }).click();
+    await page
+      .getByRole("dialog", { name: en.Agent.historyLabel })
+      .getByRole("link", { name: en.Agent.newChat })
+      .click();
+    await expect(stop).toHaveCount(0);
+    await page.goBack();
+    await expect(task).toHaveValue(draft);
+    await expect(
+      composerButtons.and(
+        page.getByRole("button", { name: en.Agent.stopping }),
+      ),
+    ).toBeDisabled();
+    expect(stops).toBe(1);
+  } finally {
+    rejectFirst();
+  }
+  await expect(page.getByText("Stop failed", { exact: true })).toBeVisible();
+  await expect(inlineStop).toBeEnabled();
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect.poll(() => stops).toBe(2);
+  await expect(stop).toBeEnabled();
+  await expect(inlineStop).toBeEnabled();
+  await stop.click();
+  await expect(
+    page.getByText(en.Agent.status.aborted, { exact: true }),
+  ).toBeVisible();
+  await expect(task).toHaveValue(draft);
+  await expect(
+    page.getByRole("button", { name: en.Agent.run, exact: true }),
+  ).toBeEnabled();
+  expect(stops).toBe(3);
+  expect(playback.submissions()).toBe(1);
+});
+
+test("standalone run history retains inline Stop", async ({ page }) => {
+  await fixture(page);
+  await page.route("**/api/runs", (route) =>
+    route.fulfill({ json: [{ ...run, sessionID: null }] }),
+  );
+  let stops = 0;
+  await page.route(`**/api/runs/${run.id}/cancel`, (route) => {
+    stops++;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/?view=runs");
+  const card = page.getByRole("article");
+  await card.getByRole("button", { name: en.Agent.stop, exact: true }).click();
+  await expect(
+    card.getByRole("button", { name: en.Agent.stopping }),
+  ).toBeDisabled();
+  await expect.poll(() => stops).toBe(1);
+});
+
 test("mobile catalog opens a new draft for the selected agent without changing the existing conversation", async ({
   page,
 }) => {
@@ -454,19 +650,117 @@ test("checks an ambiguous send without repeating the task", async ({
   await expect(page.getByText(en.Agent.sendUncertain)).toBeVisible();
   await expect(task).toHaveValue(run.task);
   await expect(
-    page.getByRole("button", { name: en.Agent.run, exact: true }),
-  ).toBeDisabled();
+    page
+      .getByRole("button", { name: en.Agent.run, exact: true })
+      .and(page.locator("button:enabled")),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: en.Agent.checkSend }).click();
   await expect(page.getByText(en.Agent.checkSendUnconfirmed)).toBeVisible();
   await expect(task).toHaveValue(run.task);
   await expect(
     page.getByRole("button", { name: en.Agent.run, exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("article").getByText(run.task, { exact: true }),
   ).toHaveCount(1);
   expect(playback.submissions()).toBe(1);
 });
+
+for (const width of [320, 1280]) {
+  test(`question and answer stay readable and aligned at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 568 });
+    const pasted = "long_identifier_".repeat(100);
+    const columns = Array.from({ length: 24 }, (_, i) => `Column ${i}`);
+    await fixture(page);
+    await page.route(`**/api/sessions/${session.id}`, (route) =>
+      route.fulfill({
+        json: {
+          session,
+          runs: [
+            {
+              ...run,
+              status: "completed",
+              finishedAt: time,
+              answer: "A short answer.",
+            },
+            {
+              ...run,
+              id: "run_2",
+              task: `Pasted text\n${pasted}`,
+              status: "completed",
+              finishedAt: time,
+              answer: [
+                "A reply with a wide table and code.",
+                "",
+                `| ${columns.join(" | ")} |`,
+                `| ${columns.map(() => "---").join(" | ")} |`,
+                `| ${columns.map(() => "Long cell value").join(" | ")} |`,
+                "",
+                `\`\`\`text\n${pasted}\n\`\`\``,
+              ].join("\n"),
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(`/?chat=${session.id}`);
+    const transcript = page.getByRole("region", { name: en.Agent.transcript });
+    const short = transcript.getByText(run.task, { exact: true });
+    const long = transcript.getByText(`Pasted text ${pasted}`, { exact: true });
+    const reply = transcript.getByText("A reply with a wide table and code.");
+    await expect(reply).toBeVisible();
+    await expect(long).toHaveCSS("white-space", "pre-wrap");
+    await expect(long).toHaveCSS("overflow-wrap", "anywhere");
+    const [compact, expanded, answer, composer] = await Promise.all([
+      short.evaluate((element) =>
+        element.parentElement?.getBoundingClientRect().toJSON(),
+      ),
+      long.evaluate((element) =>
+        element.parentElement?.getBoundingClientRect().toJSON(),
+      ),
+      reply.boundingBox(),
+      page.getByRole("textbox", { name: en.Agent.task }).boundingBox(),
+    ]);
+    if (!compact || !expanded || !answer || !composer)
+      throw new Error("Missing message geometry");
+    const column = expanded.right - answer.x;
+    expect(compact.width).toBeLessThan(column / 2);
+    expect(compact.right).toBeCloseTo(expanded.right, 0);
+    expect(expanded.width / column).toBeCloseTo(width === 320 ? 0.9 : 0.85, 2);
+    expect(expanded.height).toBeGreaterThan(compact.height);
+    expect(Math.abs(answer.x - composer.x)).toBeLessThan(20);
+    expect(await transcript.evaluate((element) => element.scrollWidth)).toBe(
+      await transcript.evaluate((element) => element.clientWidth),
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    const table = transcript.getByRole("table");
+    expect(
+      await table.evaluate((element) => {
+        const container = element.parentElement;
+        return !!container && container.scrollWidth > container.clientWidth;
+      }),
+    ).toBe(true);
+
+    const distanceFromBottom = () =>
+      transcript.evaluate(
+        (element) =>
+          element.scrollHeight - element.clientHeight - element.scrollTop,
+      );
+    await expect.poll(distanceFromBottom).toBeLessThan(2);
+    await transcript.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    const jump = page.getByRole("button", { name: en.Agent.jumpLatest });
+    await expect(jump).toBeVisible();
+    await jump.click();
+    await expect.poll(distanceFromBottom).toBeLessThan(2);
+    await expect(transcript).toBeFocused();
+  });
+}
 
 test("a completed answer stays available while Activity cannot load", async ({
   page,
@@ -525,9 +819,11 @@ test("a completed answer stays available while Activity cannot load", async ({
   });
   await page.goto(`/?chat=${session.id}`);
   const article = page.getByRole("article");
-  await expect(
-    article.getByRole("heading", { name: "Note written" }),
-  ).toBeVisible();
+  const heading = article.getByRole("heading", {
+    name: "Note written",
+    level: 2,
+  });
+  await expect(heading).toBeVisible();
   await expect(article.getByRole("listitem")).toHaveCount(2);
   await expect(
     article.getByRole("table").getByRole("cell", { name: /Review/ }),
@@ -554,8 +850,13 @@ test("a completed answer stays available while Activity cannot load", async ({
       leading: parseFloat(style.lineHeight),
     };
   });
-  expect(type.size).toBeGreaterThanOrEqual(16);
+  expect(type.size).toBe(15);
   expect(type.leading / type.size).toBeGreaterThanOrEqual(1.5);
+  expect(
+    await heading.evaluate((element) =>
+      parseFloat(getComputedStyle(element).fontSize),
+    ),
+  ).toBeLessThanOrEqual(type.size * 1.125);
   const composer = page.getByRole("textbox", { name: en.Agent.task });
   await composer.fill("A follow-up");
   await expect(

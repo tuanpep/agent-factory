@@ -2,7 +2,7 @@
  * Design tokens for the AI console. Ant Design token names (MIT) on Mantine,
  * with this project's own values: colors generated in `palette.ts` from the
  * brand seed, a 6px radius, a 4px spacing grid, and compact (14px text, 32px
- * controls) or comfortable (15px text, 36px controls) density. Line heights
+ * controls) sizing. Line heights
  * are generous (about 1.6 for body text) so long agent output stays easy to read.
  */
 import {
@@ -179,55 +179,29 @@ export const antdColorVars = Object.fromEntries(
   ]),
 ) as Record<SchemeColorKey, string>;
 
-export const densities = ["compact", "comfortable"] as const;
-export type Density = (typeof densities)[number];
-
-/**
- * Type scale and control heights per density. Compact is the default
- * (14px text, 32px controls); comfortable is one step larger.
- */
-export const densitySizes = {
-  compact: {
-    fontSize: 14,
-    fontSizeSM: 12,
-    fontSizeLG: 16,
-    /** Ant `fontSizeXL`: section titles. */
-    fontSizeXL: 18,
-    /** Ant `fontSizeHeading3`: page titles. */
-    fontSizeHeading3: 22,
-    /** Line boxes: 18, 22, 24, 26 and 30px. */
-    lineHeightSM: 18,
-    lineHeightBase: 22,
-    lineHeightLG: 24,
-    lineHeightXL: 26,
-    lineHeightHeading3: 30,
-    controlHeight: 32,
-    controlHeightSM: 24,
-    controlHeightLG: 40,
-  },
-  comfortable: {
-    fontSize: 15,
-    fontSizeSM: 13,
-    fontSizeLG: 17,
-    fontSizeXL: 20,
-    fontSizeHeading3: 24,
-    lineHeightSM: 20,
-    lineHeightBase: 24,
-    lineHeightLG: 26,
-    lineHeightXL: 28,
-    lineHeightHeading3: 32,
-    controlHeight: 36,
-    controlHeightSM: 28,
-    controlHeightLG: 44,
-  },
-} satisfies Record<Density, Record<string, number>>;
+const fontSize = 14;
+const lineHeightBase = 22;
 
 export const antdScalars = {
   ...lightColors,
-  ...densitySizes.compact,
+  fontSize,
+  fontSizeSM: 12,
+  fontSizeLG: 16,
+  /** Ant `fontSizeXL`: section titles. */
+  fontSizeXL: 18,
+  /** Ant `fontSizeHeading3`: page titles. */
+  fontSizeHeading3: 22,
+  /** Line boxes: 18, 22, 24, 26 and 30px. */
+  lineHeightSM: 18,
+  lineHeightBase,
+  lineHeightLG: 24,
+  lineHeightXL: 26,
+  lineHeightHeading3: 30,
+  controlHeight: 32,
+  controlHeightSM: 24,
+  controlHeightLG: 40,
   /** Line height of body text as a ratio. */
-  lineHeight:
-    densitySizes.compact.lineHeightBase / densitySizes.compact.fontSize,
+  lineHeight: lineHeightBase / fontSize,
   controlOutlineWidth: 2,
   borderRadius: 6,
   borderRadiusSM: 4,
@@ -247,7 +221,7 @@ export const antdScalars = {
 
 export type AntdScalars = typeof antdScalars;
 
-/** Sizes as CSS variables so density can change them without new overrides. */
+/** Shared size references for component styles. */
 export const antdSizeVars = {
   controlHeight: "var(--antd-control-height)",
   controlHeightSM: "var(--antd-control-height-sm)",

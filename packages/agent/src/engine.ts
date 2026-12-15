@@ -2,7 +2,7 @@ export * as Engine from "./engine"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { Event } from "@xone/contracts/event"
-import { Identifier } from "@xone/contracts/identifier"
+import { Id } from "@xone/contracts/id"
 import type { Run } from "@xone/contracts/run"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import type { Session } from "@xone/contracts/session"
@@ -80,9 +80,9 @@ export class UnknownError extends Error {
 export function create(options: Options) {
   const listeners = new Map<string, Set<Listener>>()
   const everyRun = new Set<Listener>()
-  const active = new Map<string, { controller: AbortController }>()
+  const active = new Map<string, { controller: AbortController; finishing?: true }>()
   const maxDepth = options.maxDepth ?? 2
-  const owner = options.owner ?? Identifier.ascending("proc")
+  const owner = options.owner ?? Id.create("process")
   const leaseMs = options.leaseMs ?? 30_000
   const maxResumes = options.maxResumes ?? 3
   const now = options.now ?? Date.now
@@ -115,6 +115,9 @@ export function create(options: Options) {
 
   /** Records the outcome, then tells listeners. The run stops being live in the same task as its last event. */
   function close(runID: string, outcome: Store.Outcome) {
+    // The outcome is final before the write starts, but subscribers still need to follow it.
+    const run = active.get(runID)
+    if (run) run.finishing = true
     return queue(runID, async () => {
       const event = await options.store.finish(runID, owner, outcome)
       active.delete(runID)
@@ -208,7 +211,7 @@ export function create(options: Options) {
     const agent = input.agentID === undefined ? options.agents.default() : options.agents.get(input.agentID)
     if (!agent) throw unknownAgent(input.agentID)
     return options.store.createSession({
-      id: Identifier.ascending("session"),
+      id: Id.create("session"),
       agentID: agent.id,
       agent: agent.name,
       title: input.title ?? DEFAULT_TITLE,
@@ -246,7 +249,7 @@ export function create(options: Options) {
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
     const run = {
-      id: Identifier.ascending("run"),
+      id: Id.create("run"),
       task: input.task,
       agentID: agent.id,
       agent: agent.name,
@@ -421,8 +424,9 @@ export function create(options: Options) {
 
     cancel(runID: string) {
       const run = active.get(runID)
-      run?.controller.abort()
-      return run !== undefined
+      if (!run || run.finishing) return false
+      run.controller.abort()
+      return true
     },
 
     /** Renews this engine's lease. Apps call it every few seconds, well within `leaseMs`. */

@@ -22,7 +22,9 @@ import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { RegistryStore } from "@xone/builder/registry-store"
+import { WeatherPack } from "@xone/builder/weather"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Presentation } from "@xone/contracts/presentation"
 import { Packs } from "@xone/tools/packs"
 import { z } from "zod"
 import { SQL } from "bun"
@@ -214,7 +216,9 @@ test("artifact HTTP: tool reads and listings are isolated by run and survive a l
   const another = { runID: "run_other", step: 1, callID: "read" }
   await expect(read.execute(selector, another)).rejects.toThrow("No ready artifact")
   await Bun.write(path.join(ctx.config.workspaceDir, "input.txt"), "local input")
-  expect(JSON.parse(await list.execute({}, another))).toEqual({ localInputs: ["input.txt"], runArtifacts: [] })
+  const listing = await list.execute({}, another)
+  if (typeof listing !== "string") throw new Error("Expected text from list_files")
+  expect(JSON.parse(listing)).toEqual({ localInputs: ["input.txt"], runArtifacts: [] })
 })
 
 test("always with remember saves a rule that can be listed and forgotten", async () => {
@@ -306,7 +310,7 @@ test("a run records the agent it ran, and an unknown agent is a 400", async () =
   const response = await fetch(`${ctx.url}/api/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ task: "hi", agentID: "agt_nobody" }),
+    body: JSON.stringify({ task: "hi", agentID: "agt_00000000-0000-7000-8000-000000000000" }),
   })
   expect(response.status).toBe(400)
   expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
@@ -349,11 +353,11 @@ test("session errors: unknown session is 404, agent mismatch and a running previ
   await expect(ctx.client.run.create({ task: "hi", sessionID: "session_missing" })).rejects.toMatchObject({
     status: 404,
   })
-  await expect(ctx.client.session.create({ agentID: "agt_nobody" })).rejects.toMatchObject({ status: 400 })
+  await expect(ctx.client.session.create({ agentID: "agt_00000000-0000-7000-8000-000000000000" })).rejects.toMatchObject({ status: 400 })
 
   const session = await ctx.client.session.create({})
   await expect(
-    ctx.client.run.create({ task: "hi", sessionID: session.id, agentID: "agt_other" }),
+    ctx.client.run.create({ task: "hi", sessionID: session.id, agentID: "agt_00000000-0000-7000-8000-000000000002" }),
   ).rejects.toMatchObject({
     status: 400,
   })
@@ -541,15 +545,15 @@ test("registry items are created once and reused by agents through the API", asy
     status: 400,
     message: "id: Used by: booker",
   })
-  await expect(ctx.client.agent.create({ name: "x", skills: ["skl_none"] })).rejects.toMatchObject({
+  await expect(ctx.client.agent.create({ name: "x", skills: ["skl_00000000-0000-7000-8000-000000000000"] })).rejects.toMatchObject({
     status: 400,
-    message: "skills.0: Unknown skill 'skl_none'",
+    message: "skills.0: Unknown skill 'skl_00000000-0000-7000-8000-000000000000'",
   })
 
   expect(await ctx.client.settings.ceiling()).toEqual({ policyID: null })
   expect(await ctx.client.settings.setCeiling({ policyID: policy.id })).toEqual({ policyID: policy.id })
   await expect(ctx.client.registry.remove(policy.id)).rejects.toMatchObject({ status: 400 })
-  await expect(ctx.client.registry.get("skl_none")).rejects.toMatchObject({ status: 404 })
+  await expect(ctx.client.registry.get("skl_00000000-0000-7000-8000-000000000000")).rejects.toMatchObject({ status: 404 })
 })
 
 test("a request with a Host the server does not know is refused", async () => {
@@ -619,6 +623,68 @@ test("tool packs are listed with their option schemas", async () => {
   const ctx = await setup([])
   const packs = await ctx.client.catalog.packs()
   expect(packs.find((pack) => pack.name === "http")).toMatchObject({ tools: ["http_fetch"] })
+  expect(packs.find((pack) => pack.name === "weather")).toMatchObject({ tools: ["weather_forecast"] })
+})
+
+test("the typed client replays a Weather card or the model's clarification after a successful lookup", async () => {
+  const send = Object.assign(
+    async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname === "/v1/search")
+        return Response.json({
+          results: [{ name: "Hanoi", country: "Vietnam", country_code: "VN", latitude: 21.03, longitude: 105.85 }],
+        })
+      expect(url.pathname).toBe("/v1/forecast")
+      expect(url.searchParams.get("longitude")).toBe("105.85")
+      return Response.json({
+        timezone: "Asia/Ho_Chi_Minh",
+        current_units: { time: "iso8601", temperature_2m: "°C", apparent_temperature: "°C", wind_speed_10m: "km/h" },
+        current: { time: "2026-12-15T09:15", temperature_2m: 27, apparent_temperature: null, wind_speed_10m: 0 },
+        daily_units: {
+          time: "iso8601",
+          temperature_2m_max: "°C",
+          temperature_2m_min: "°C",
+          precipitation_probability_max: "%",
+        },
+        daily: {
+          time: ["2026-12-15", "2026-12-16", "2026-12-17"],
+          temperature_2m_max: [29, 29, 30],
+          temperature_2m_min: [22, 22, 23],
+          precipitation_probability_max: [0, 5, 10],
+        },
+      })
+    },
+    { preconnect: fetch.preconnect },
+  )
+  const lookup = {
+    calls: [{ name: "weather_forecast", arguments: { city: "Hanoi", region: null, countryCode: "VN" } }],
+  }
+  const clarification = "Which day would you like more detail about?"
+  const { client, assistantID } = await setup(
+    [lookup, { text: Presentation.USE }, lookup, { text: clarification }],
+    WeatherPack.create(send).tools({}),
+  )
+  const session = await client.session.create({ agentID: assistantID })
+  const run = await client.run.create({ task: "Weather in Hanoi", sessionID: session.id })
+  expect(run.presentation).toBeUndefined()
+  const events = await follow(client, run.id, 0, (event) => event.type === "run.finished")
+  const stored = await client.run.get(run.id)
+  const { answer, presentation } = stored
+  expect(answer).toContain("Weather for Hanoi, Vietnam")
+  expect(presentation).toMatchObject({ library: "xone.weather", document: expect.stringContaining('"temperature":27') })
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", answer, presentation })
+  expect(JSON.stringify(events)).not.toContain(Presentation.USE)
+  const replay = await follow(client, run.id, 0, (event) => event.type === "run.finished")
+  expect(replay.at(-1)).toEqual(events.at(-1))
+
+  const other = await client.run.create({ task: "What about next week?", sessionID: session.id })
+  const plain = (await follow(client, other.id, 0, (event) => event.type === "run.finished")).at(-1)
+  expect(plain).toMatchObject({ type: "run.finished", answer: clarification })
+  expect(plain?.type === "run.finished" && plain.presentation).toBeUndefined()
+  expect(await client.run.get(other.id)).toMatchObject({ answer: clarification })
+  const restored = (await client.session.get(session.id)).runs.find((item) => item.id === other.id)
+  expect(restored).toMatchObject({ answer: clarification })
+  expect(restored?.presentation).toBeUndefined()
 })
 
 test("a body that is not sent as JSON is refused", async () => {

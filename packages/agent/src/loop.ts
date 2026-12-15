@@ -1,6 +1,7 @@
 export * as Loop from "./loop"
 
 import type { Event } from "@xone/contracts/event"
+import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
@@ -50,7 +51,11 @@ export interface Checkpoint {
   toolCalls: number
   toolErrors: number
   usage: TokenUsage.Info
+  visual?: Visual
 }
+
+/** A run may show a single result, never select an arbitrary winner among multiple results. */
+type Visual = ({ kind: "single"; tool: string } & Tool.Visual) | { kind: "withheld" }
 
 export const REJECTED = "The user rejected this action."
 export const INTERRUPTED =
@@ -82,14 +87,18 @@ export async function execute(options: Options): Promise<Store.Outcome> {
   if (!options.resume) {
     await options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
   }
-  const end = (status: Run.Status, answer: string): Store.Outcome => ({ status, answer, ...state })
+  const end = (status: Run.Status, answer: string, presentation?: Presentation.Info): Store.Outcome => {
+    const { visual, ...record } = state
+    return { status, answer, ...record, ...(presentation && { presentation }) }
+  }
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
     state.steps++
     const outcome = await step(options, state, memory)
     if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
-    if (outcome.kind === "done") return end("completed", lastText(state.messages))
+    if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
+    if (outcome.kind === "done") return end("completed", lastText(state.messages), outcome.presentation)
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
     if (outcome.kind === "looped") {
@@ -98,7 +107,6 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         `Stopped after the model repeated the same tool calls ${memory.repeats} times in a row. Try rephrasing the task or give more detail.`,
       )
     }
-    if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
     // The store may be what failed. The outcome still reaches the caller, which records it once the store is back.
     await Promise.resolve(options.publish({ type: "run.failed", message: outcome.message })).catch(() => undefined)
     return end("failed", `The run failed: ${outcome.message}`)
@@ -156,26 +164,21 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
       durationMs: 0,
     })
   }
+  const state = structuredClone(checkpoint)
+  for (const call of calls) selectVisual(state, call.name)
   return {
-    messages: [...structuredClone(checkpoint.messages), ...interrupted(checkpoint.messages)],
-    usage: checkpoint.usage,
-    steps: checkpoint.steps,
+    ...state,
+    messages: [...state.messages, ...interrupted(checkpoint.messages)],
     toolCalls: checkpoint.toolCalls + calls.length,
     toolErrors: checkpoint.toolErrors + calls.length,
   }
 }
 
 function snapshot(state: State): Checkpoint {
-  return structuredClone({
-    messages: state.messages,
-    steps: state.steps,
-    toolCalls: state.toolCalls,
-    toolErrors: state.toolErrors,
-    usage: state.usage,
-  })
+  return structuredClone(state)
 }
 
-type State = Omit<Store.Outcome, "status" | "answer">
+type State = Checkpoint
 /** What the loop remembers between steps that is not part of the recorded outcome. */
 type Memory = {
   measured?: { tokens: number; messageCount: number }
@@ -183,7 +186,7 @@ type Memory = {
   repeats: number
 }
 type StepOutcome =
-  | { kind: "done" }
+  | { kind: "done"; presentation?: Presentation.Info }
   | { kind: "budget"; message: string }
   | { kind: "continue" }
   | { kind: "looped" }
@@ -197,10 +200,10 @@ async function step(options: Options, state: State, memory: Memory): Promise<Ste
 }
 
 async function advance(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
-  const reply = await generate(options, state, memory)
-  const calls = Model.toolCalls(reply.message)
+  const { response, presentation } = await generate(options, state, memory)
+  const calls = Model.toolCalls(response.message)
   // The budget only stops more work: a final answer always completes the run.
-  if (calls.length === 0) return { kind: "done" }
+  if (calls.length === 0) return { kind: "done", presentation }
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
   const exceeded = await overBudget(options, state)
@@ -249,33 +252,59 @@ async function generate(options: Options, state: State, memory: Memory) {
   }
 
   const sent = state.messages.length
+  const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
   const request: Model.Request = {
-    messages: state.messages,
+    messages: visual
+      ? [
+          {
+            role: "system",
+            content: `The last usable visual result is from ${visual.tool}. If that result alone fully answers the user's request, reply with exactly ${Presentation.USE} and nothing else. If you need to ask a question, give a caveat, or include anything the card does not cover, reply in plain text without that marker.`,
+          },
+          ...state.messages,
+        ]
+      : state.messages,
     tools: options.tools.definitions(),
     signal: options.signal,
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
   }
   const model = options.model
+  // Buffer only the possible control reply. Ordinary text streams as soon as it differs.
+  let prefix: string | undefined = ""
+  const publishDelta = (delta: string) => options.publishEphemeral?.({ type: "text.delta", step: state.steps, delta })
   const response =
     options.publishEphemeral && model.stream
-      ? await model.stream(request, (delta) =>
-          options.publishEphemeral?.({ type: "text.delta", step: state.steps, delta }),
-        )
+      ? await model.stream(request, (delta) => {
+          if (prefix === undefined) return publishDelta(delta)
+          prefix += delta
+          if (Presentation.USE.startsWith(prefix)) return
+          publishDelta(prefix)
+          prefix = undefined
+        })
       : await model.generate(request)
   if (response.usage) {
     state.usage = TokenUsage.add(state.usage, response.usage)
     memory.measured = { tokens: response.usage.input, messageCount: sent }
   }
-  // Push the reply back unchanged, toolCalls included: the API rejects a tool result without its call.
-  state.messages.push(response.message)
+  const { message } = response
+  const control = message.content === Presentation.USE
+  const final = Model.toolCalls(message).length === 0
+  const selected = control && final && response.finishReason === "stop" ? visual : undefined
+  const content = control
+    ? final
+      ? (selected?.fallback ?? "No single visual answer is available. Please try again.")
+      : null
+    : message.content
+  if (prefix && !control) publishDelta(prefix)
+  // Keep toolCalls intact, but never store the control reply as conversational text.
+  state.messages.push({ ...message, content })
   await options.publish({
     type: "step.finished",
     step: state.steps,
-    text: response.message.content,
+    text: content,
     finishReason: response.finishReason,
     usage: response.usage,
   })
-  return response
+  return { response, presentation: selected?.presentation }
 }
 
 /**
@@ -398,9 +427,19 @@ async function finish(options: Options, state: State, running: Running) {
   })
   state.toolCalls++
   if (outcome.isError) state.toolErrors++
+  selectVisual(state, running.call.name, outcome.visual)
   state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
+}
+
+function selectVisual(state: State, tool: string, visual?: Tool.Visual) {
+  if (visual) {
+    state.visual = state.visual ? { kind: "withheld" } : { kind: "single", tool, ...visual }
+  } else if (state.visual?.kind === "single" && state.visual.tool === tool) {
+    // A failed, interrupted or non-visual follow-up from the same producer supersedes its earlier result.
+    state.visual = { kind: "withheld" }
+  }
 }
 
 /** Counts identical steps in a row: a nudge at the limit, a stop at twice the limit. */

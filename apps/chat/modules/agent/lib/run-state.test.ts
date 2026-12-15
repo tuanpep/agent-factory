@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyEvent,
+  currentActivity,
+  currentPlan,
   fromInfo,
   pendingApprovals,
   toolState,
@@ -522,5 +524,94 @@ describe("toolState", () => {
     expect(tool(run).permission).toEqual({ state: "reject", timedOut: true });
     expect(run.trace.at(-1)).toEqual({ kind: "resumed", step: 1 });
     expect(run.status).toBe("running");
+  });
+});
+
+describe("currentActivity", () => {
+  const at = (second: number) =>
+    `2026-12-14T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const call = (seq: number, callID: string): Event.Info => ({
+    runID,
+    seq,
+    time: at(seq),
+    type: "tool.called",
+    step: 1,
+    callID,
+    tool: "read_file",
+    arguments: "{}",
+  });
+  const result = (seq: number, callID: string): Event.Info => ({
+    runID,
+    seq,
+    time: at(seq),
+    type: "tool.finished",
+    step: 1,
+    callID,
+    tool: "read_file",
+    output: "",
+    isError: false,
+    durationMs: 1,
+  });
+
+  it("follows a run from thinking to its end", () => {
+    expect(currentActivity(start)).toEqual({ kind: "thinking" });
+    const asked = asking.reduce(applyEvent, start);
+    expect(currentActivity(asked)).toEqual({ kind: "waiting" });
+    const replied = applyEvent(asked, finishing[0]);
+    expect(currentActivity(replied)).toEqual({ kind: "thinking" });
+    const typing = applyEvent(replied, {
+      runID,
+      type: "text.delta",
+      step: 2,
+      delta: "Not",
+    });
+    expect(currentActivity(typing)).toEqual({ kind: "responding" });
+    const finished = finishing.slice(1).reduce(applyEvent, typing);
+    expect(currentActivity(finished)).toBeNull();
+  });
+
+  it("reports a retry until the model answers", () => {
+    const retried = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "model.retried",
+      step: 1,
+      attempt: 2,
+      delayMs: 500,
+      reason: "rate_limit",
+      message: "Slow down",
+    });
+    expect(currentActivity(retried)).toEqual({ kind: "retrying", attempt: 2 });
+    expect(currentActivity(applyEvent(retried, call(2, "a")))).toMatchObject({
+      kind: "running",
+    });
+  });
+
+  it("times calls that run side by side as one activity", () => {
+    const both = [call(1, "a"), call(2, "b")].reduce(applyEvent, start);
+    expect(currentActivity(both)).toMatchObject({
+      kind: "running",
+      calls: [{ callID: "a" }, { callID: "b" }],
+    });
+    const one = applyEvent(both, result(3, "a"));
+    expect(one.since).toBe(at(2));
+    const none = applyEvent(one, result(4, "b"));
+    expect(none.since).toBe(at(4));
+    expect(currentActivity(none)).toEqual({ kind: "thinking" });
+  });
+});
+
+describe("currentPlan", () => {
+  it("keeps a step's plan until the next step speaks", () => {
+    const asked = asking.reduce(applyEvent, start);
+    expect(currentPlan(asked)?.text).toBe("I will write the report.");
+    const next = applyEvent(asked, {
+      runID,
+      type: "text.delta",
+      step: 2,
+      delta: "Done",
+    });
+    expect(currentPlan(next)).toBeUndefined();
+    expect(currentPlan(finishing.reduce(applyEvent, asked))).toBeUndefined();
   });
 });

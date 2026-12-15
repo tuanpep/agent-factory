@@ -40,45 +40,33 @@ test("dark mode is kept after a reload", async ({ page }) => {
   await expect(html).toHaveAttribute("data-mantine-color-scheme", "dark");
 });
 
-test("comfortable density makes navigation roomier and persists", async ({
+test("ignores old density and motion cookies", async ({
   page,
-}) => {
-  await openSettings(page);
-  const item = page.getByRole("link", {
-    name: en.Agent.newChat,
-    exact: true,
-    includeHidden: true,
-  });
-  const minimum = await item.evaluate((element) => element.clientHeight);
-  const density = page.getByRole("radiogroup", { name: t.density });
-  await density.getByText(t.densities.comfortable).click();
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-density",
-    "comfortable",
-  );
-  const enlarged = await item.evaluate((element) => element.clientHeight);
-  expect(enlarged).toBeGreaterThan(minimum);
-
-  await page.reload();
-  await expect
-    .poll(() => item.evaluate((element) => element.clientHeight))
-    .toBe(enlarged);
-});
-
-test("reduce motion applies regardless of the system setting", async ({
-  page,
+  context,
+  baseURL,
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await context.addCookies([
+    { name: "DX_DENSITY", value: "comfortable", url: baseURL },
+    { name: "DX_MOTION", value: "reduce", url: baseURL },
+  ]);
   await openSettings(page);
-  await page
-    .getByRole("switch", { name: new RegExp(`^${t.reduceMotion}`) })
-    .press("Space");
 
-  await expect(page.locator("html")).toHaveAttribute("data-motion", "reduce");
-  await expect(page.getByRole("dialog", { name: en.Shell.settings })).toHaveCSS(
-    "transition-duration",
-    "0s",
+  const html = page.locator("html");
+  await expect(html).not.toHaveAttribute("data-density");
+  await expect(html).not.toHaveAttribute("data-motion");
+  const dialog = page.getByRole("dialog", { name: en.Shell.settings });
+  await expect(
+    dialog.getByRole("radiogroup", { name: t.colorScheme }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("radiogroup", { name: "Density" })).toHaveCount(
+    0,
   );
+  await expect(
+    dialog.getByRole("switch", { name: /^Reduce motion/ }),
+  ).toHaveCount(0);
+  await expect(html).toHaveCSS("--chat-nav-padding", /^0?\.375rem$/);
+  await expect(html).toHaveCSS("--chat-motion", /^(140ms|0?\.14s)$/);
 });
 
 test("settings follows the system reduced-motion preference by default", async ({
@@ -87,7 +75,7 @@ test("settings follows the system reduced-motion preference by default", async (
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openSettings(page);
 
-  await expect(page.locator("html")).toHaveAttribute("data-motion", "system");
+  await expect(page.locator("html")).toHaveCSS("--chat-motion", /^0m?s$/);
   await expect(page.getByRole("dialog", { name: en.Shell.settings })).toHaveCSS(
     "transition-duration",
     "0s",

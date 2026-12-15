@@ -45,7 +45,7 @@ describe("Registry.Input", () => {
 
   test("a stored stdio server still parses as an item", () => {
     const stored = {
-      id: "mcp_1",
+      id: "mcp_00000000-0000-7000-8000-000000000001",
       kind: "mcp",
       name: "old",
       createdAt: "t",
@@ -84,12 +84,14 @@ describe("Registry.Item", () => {
 
   test("requires an ID with the prefix of its kind", () => {
     const skill = { kind: "skill", name: "travel-policy", spec: { body: "x" }, ...stamps }
-    expect(Registry.Item.safeParse({ ...skill, id: "skl_1" }).success).toBe(true)
-    expect(Registry.Item.safeParse({ ...skill, id: "pol_1" }).success).toBe(false)
+    expect(Registry.Item.safeParse({ ...skill, id: "skl_00000000-0000-7000-8000-000000000001" }).success).toBe(true)
+    expect(Registry.Item.safeParse({ ...skill, id: "pol_00000000-0000-7000-8000-000000000001" }).success).toBe(false)
   })
 })
 
 test("registry routes live under /api and fill the item ID", () => {
-  expect(Api.path(Api.routes.registry.usage.path, { itemID: "pol_1" })).toBe("/api/registry/pol_1/usage")
+  expect(Api.path(Api.routes.registry.usage.path, { itemID: "pol_00000000-0000-7000-8000-000000000001" })).toBe(
+    "/api/registry/pol_00000000-0000-7000-8000-000000000001/usage",
+  )
   expect(Api.routes.registry.categories.path).not.toStartWith("/api/registry/")
 })

@@ -20,6 +20,7 @@ export function Transcript({
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atLatest = useRef(true);
+  const scrolledTo = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
   function scrollToLatest() {
@@ -54,7 +55,11 @@ export function Transcript({
         tabIndex={0}
         onScroll={(event) => {
           const node = event.currentTarget;
+          // Only scrolling up leaves the latest text. A tall block can also arrive before this event does.
+          const movedUp = node.scrollTop < scrolledTo.current;
+          scrolledTo.current = node.scrollTop;
           atLatest.current =
+            (atLatest.current && !movedUp) ||
             node.scrollHeight - node.clientHeight - node.scrollTop < 48;
           setShowJump(!atLatest.current);
         }}

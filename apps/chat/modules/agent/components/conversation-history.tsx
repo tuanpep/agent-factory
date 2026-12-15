@@ -6,6 +6,7 @@ import {
   NavLink,
   Stack,
   Text,
+  TextInput,
   Tooltip,
   VisuallyHidden,
 } from "@mantine/core";
@@ -21,7 +22,7 @@ import {
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
 import type { Session } from "@xone/contracts/session";
-import type { MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 
 import { AgentAvatar } from "./agent-avatar";
 import { conversationHref, historyHref } from "../lib/chat-location";
@@ -54,6 +55,15 @@ export function ConversationHistory({
 }) {
   const t = useTranslations("Agent");
   const shell = useTranslations("Shell");
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const matching = term
+    ? sessions.filter(
+        ({ title, agent }) =>
+          title.toLowerCase().includes(term) ||
+          agent.toLowerCase().includes(term),
+      )
+    : sessions;
 
   function navigate(event: MouseEvent<HTMLElement>, href: string) {
     if (
@@ -87,6 +97,22 @@ export function ConversationHistory({
           leftSection={<IconPlus size={18} aria-hidden />}
           onClick={(event) => navigate(event, "/")}
         />
+        {(sessions.length > 0 || query) && (
+          <TextInput
+            type="search"
+            size="sm"
+            mt="xs"
+            aria-label={t("searchConversations")}
+            placeholder={t("searchConversations")}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        )}
+        {term && matching.length === 0 && (
+          <Text size="sm" c="dimmed" mt="xs" px="xs" role="status">
+            {t("noMatchingConversations")}
+          </Text>
+        )}
       </Box>
       <Box className={classes["history-list"]}>
         {agents.length > 0 && (
@@ -136,7 +162,7 @@ export function ConversationHistory({
           </Box>
         )}
         {sessions.length > 0 && <NavLabel>{t("conversations")}</NavLabel>}
-        {sessions.map((session) => {
+        {matching.map((session) => {
           const href = conversationHref(session.id);
           const waiting = approvalSessions.has(session.id);
           return (

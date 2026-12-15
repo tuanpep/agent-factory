@@ -6,43 +6,27 @@ import { render } from "../testing/render";
 
 import { SettingsPanel } from "./settings-panel";
 
-const setDensity = vi.fn();
-const setMotion = vi.fn();
 const setLocale = vi.fn();
 
-vi.mock("../appearance/actions", () => ({
-  setDensity: (value: string) => setDensity(value),
-  setMotion: (value: string) => setMotion(value),
-}));
 vi.mock("../i18n/actions", () => ({
   setLocale: (value: string) => setLocale(value),
 }));
 
 const t = en.PersonalSettings.appearance;
-// Mantine puts the description inside the switch label, so match the start.
-const reduceMotion = { name: new RegExp(`^${t.reduceMotion}`) };
-
 beforeEach(() => {
-  setDensity.mockReset().mockResolvedValue(undefined);
-  setMotion.mockReset().mockResolvedValue(undefined);
   setLocale.mockReset().mockResolvedValue(undefined);
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-mantine-color-scheme");
 });
 
-it("labels each appearance choice", () => {
-  render(<SettingsPanel density="compact" motion="system" />);
+it("offers color and language, but no density or motion preferences", () => {
+  render(<SettingsPanel />);
 
   expect(
     screen.getByRole("radiogroup", { name: t.colorScheme }),
   ).toBeInTheDocument();
-  expect(
-    screen.getByRole("radiogroup", { name: t.density }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("radio", { name: t.densities.compact }),
-  ).toBeChecked();
-  expect(screen.getByRole("switch", reduceMotion)).not.toBeChecked();
+  expect(screen.queryByRole("radiogroup", { name: "Density" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: /^Reduce motion/ })).toBeNull();
 
   fireEvent.click(screen.getByRole("tab", { name: en.App.language }));
   expect(
@@ -51,7 +35,7 @@ it("labels each appearance choice", () => {
 });
 
 it("switches to dark mode on this device", async () => {
-  render(<SettingsPanel density="compact" motion="system" />);
+  render(<SettingsPanel />);
 
   fireEvent.click(screen.getByRole("radio", { name: t.colorSchemes.dark }));
 
@@ -66,24 +50,23 @@ it("switches to dark mode on this device", async () => {
   );
 });
 
-it("saves density, motion and language", async () => {
-  render(<SettingsPanel density="compact" motion="system" />);
+it("saves the language", async () => {
+  render(<SettingsPanel />);
 
-  fireEvent.click(screen.getByRole("radio", { name: t.densities.comfortable }));
-  fireEvent.click(screen.getByRole("switch", reduceMotion));
   fireEvent.click(screen.getByRole("tab", { name: en.App.language }));
   fireEvent.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
 
-  await waitFor(() => expect(setDensity).toHaveBeenCalledWith("comfortable"));
-  expect(setMotion).toHaveBeenCalledWith("reduce");
   await waitFor(() => expect(setLocale).toHaveBeenCalledWith("vi"));
 });
 
-it("reports a setting that could not be saved", async () => {
-  setDensity.mockRejectedValue(new Error("offline"));
-  render(<SettingsPanel density="compact" motion="system" />);
+it("reports when the language could not be saved", async () => {
+  setLocale.mockRejectedValue(new Error("offline"));
+  render(<SettingsPanel />);
 
-  fireEvent.click(screen.getByRole("radio", { name: t.densities.comfortable }));
+  fireEvent.click(screen.getByRole("tab", { name: en.App.language }));
+  fireEvent.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(t.saveError);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    en.App.languageError,
+  );
 });

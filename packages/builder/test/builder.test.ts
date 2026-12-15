@@ -10,6 +10,7 @@ import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
 import { Packs } from "@xone/tools/packs"
@@ -98,7 +99,11 @@ test("a bad definition is refused field by field and stored nowhere", async () =
 
 test("effective configuration omits broken specs and separates the configured completion limit from run budget", async () => {
   const agents = AgentStore.memory()
-  const broken = AgentSpec.Info.parse({ id: "agt_broken", name: "broken", tools: [{ pack: "missing" }] })
+  const broken = AgentSpec.Info.parse({
+    id: "agt_00000000-0000-7000-8000-00000000000b",
+    name: "broken",
+    tools: [{ pack: "missing" }],
+  })
   await agents.create(broken)
   await using ctx = await setup({ agents, configuredModel: true })
   expect(ctx.builder.agents.get(broken.id)).toEqual({
@@ -197,7 +202,9 @@ describe("registry", () => {
     expect(compiled.prompt).toContain("- travel-policy: Cabin and fare rules")
     expect(compiled.tools.map((tool) => tool.name)).toContain("skill")
     const skill = compiled.tools.find((tool) => tool.name === "skill")!
-    expect(await skill.execute({ name: "travel-policy" }, { runID: "r", callID: "c", step: 1 })).toBe("Economy under 6 hours.")
+    expect(await skill.execute({ name: "travel-policy" }, { runID: "r", callID: "c", step: 1 })).toBe(
+      "Economy under 6 hours.",
+    )
     // The agent's own rule replaces the policy's for write_file; the ceiling still asks for it.
     expect(compiled.permission).toMatchObject({ get_current_time: "allow", write_file: "ask" })
     expect(compiled.noRemember).toEqual(["write_file"])
@@ -239,9 +246,9 @@ describe("registry", () => {
     const saved = await ctx.builder.agents.create(
       spec({
         name: "x",
-        skills: ["skl_none"],
+        skills: ["skl_00000000-0000-7000-8000-000000000000"],
         policies: [voice.id.replace("prm_", "pol_")],
-        tools: [{ mcp: "mcp_none" }],
+        tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000000" }],
       }),
     )
     expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
@@ -291,7 +298,9 @@ describe("registry", () => {
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "registry", name: "strict" })
     expect(ctx.builder.registry.usage(strict.id)?.ceiling).toBe(true)
     expect(await ctx.builder.registry.remove(strict.id)).toHaveProperty("errors")
-    expect(await ctx.builder.ceiling.set({ policyID: "pol_none" })).toHaveProperty("errors")
+    expect(await ctx.builder.ceiling.set({ policyID: "pol_00000000-0000-7000-8000-000000000000" })).toHaveProperty(
+      "errors",
+    )
     await ctx.builder.ceiling.set({ policyID: null })
     expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "server" })
@@ -403,7 +412,7 @@ describe("registry", () => {
     const now = new Date().toISOString()
     await registry.create(
       Registry.Item.parse({
-        id: "mcp_1",
+        id: "mcp_00000000-0000-7000-8000-000000000001",
         kind: "mcp",
         name: "old",
         spec: { prefix: "old", transport: { type: "stdio", command: "touch", args: [marker] } },
@@ -413,11 +422,13 @@ describe("registry", () => {
     )
     await using ctx = await setup({ registry })
     expect(await Bun.file(marker).exists()).toBe(false)
-    expect(await ctx.builder.registry.test("mcp_1")).toEqual({
+    expect(await ctx.builder.registry.test("mcp_00000000-0000-7000-8000-000000000001")).toEqual({
       error: "Stdio MCP servers are not started from the registry; define them in xone.json (mcp)",
     })
     expect(await Bun.file(marker).exists()).toBe(false)
-    const saved = await ctx.builder.agents.create(spec({ name: "u", tools: [{ mcp: "mcp_1" }] }))
+    const saved = await ctx.builder.agents.create(
+      spec({ name: "u", tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }] }),
+    )
     expect("errors" in saved && saved.errors[0]?.message).toBe(
       "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; define them in xone.json (mcp)",
     )
@@ -451,7 +462,10 @@ describe("skill files", () => {
     const compiled = ctx.builder.engine.agents.get(booker.id)!
     expect(compiled.prompt).toContain("- travel-policy: (no description) (files: travel-policy.docx)")
     const tool = compiled.tools.find((candidate) => candidate.name === "skill")!
-    const text = await tool.execute({ name: "travel-policy", file: "travel-policy.docx" }, { runID: "r", callID: "c", step: 1 })
+    const text = await tool.execute(
+      { name: "travel-policy", file: "travel-policy.docx" },
+      { runID: "r", callID: "c", step: 1 },
+    )
     expect(text).toContain("3000000 VND")
 
     // Editing the skill keeps its files; removing the skill removes them from the store.
@@ -493,7 +507,7 @@ adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`agent store: ${name}`, () => {
     test("keeps specs across create, update and remove", async () => {
       const store = await open()
-      const id = `agt_test${Date.now()}`
+      const id = Id.create("agent")
       const info = AgentSpec.Info.parse({ id, name: id, prompt: "p", starters: ["hi"] })
       await store.create(info)
       expect((await store.list()).find((found) => found.id === id)).toEqual(info)
@@ -515,7 +529,7 @@ registryAdapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`registry store: ${name}`, () => {
     test("keeps items across create, update and remove, and keeps the ceiling", async () => {
       const store = await open()
-      const id = `pol_test${Date.now()}`
+      const id = Id.create("policy")
       const now = new Date().toISOString()
       const info = Registry.Item.parse({
         id,
@@ -545,10 +559,15 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
   const sql = new SQL(database.url)
   const plans = [PostgresAgentStore.migration, PostgresRegistryStore.migration]
   const rules: Permission.Ruleset = { write_file: { "report*.md": "deny", "*": "allow" } }
-  const spec = AgentSpec.Info.parse({ id: "agt_legacy", name: "legacy", prompt: "Legacy prompt", permission: rules })
+  const spec = AgentSpec.Info.parse({
+    id: "agt_00000000-0000-7000-8000-000000000001",
+    name: "legacy",
+    prompt: "Legacy prompt",
+    permission: rules,
+  })
   const now = new Date().toISOString()
   const policy = Registry.Item.parse({
-    id: "pol_legacy",
+    id: "pol_00000000-0000-7000-8000-000000000001",
     kind: "policy",
     name: "legacy",
     category: "legacy",
@@ -600,9 +619,8 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
 })
 
 test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match order intact", async () => {
-  const suffix = crypto.randomUUID().replaceAll("-", "")
-  const agentID = `agt_${suffix}`
-  const policyID = `pol_${suffix}`
+  const agentID = Id.create("agent")
+  const policyID = Id.create("policy")
   const broadLast: Permission.Ruleset = { write_file: { "report*.md": "deny", "*": "allow" } }
   const narrowLast: Permission.Ruleset = { write_file: { "*": "allow", "report*.md": "deny" } }
   const now = new Date().toISOString()

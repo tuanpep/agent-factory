@@ -7,14 +7,19 @@ const stamps = { createdAt: "2026-01-01", updatedAt: "2026-01-01" };
 
 it.each([
   {
-    id: "pol_1",
+    id: "pol_00000000-0000-7000-8000-000000000001",
     kind: "policy",
     name: "careful",
     spec: { rules: { write_file: "ask" }, noRemember: ["pay"] },
   },
-  { id: "prm_1", kind: "prompt", name: "tone", spec: { body: "Be brief." } },
   {
-    id: "mcp_2",
+    id: "prm_00000000-0000-7000-8000-000000000001",
+    kind: "prompt",
+    name: "tone",
+    spec: { body: "Be brief." },
+  },
+  {
+    id: "mcp_00000000-0000-7000-8000-000000000002",
     kind: "mcp",
     name: "remote",
     spec: {
@@ -34,7 +39,7 @@ it.each([
 
 it("opens a stored stdio server blank, and the API refuses to save it as one", () => {
   const item = Registry.Item.parse({
-    id: "mcp_1",
+    id: "mcp_00000000-0000-7000-8000-000000000001",
     kind: "mcp",
     name: "files",
     spec: { prefix: "fs", transport: { type: "stdio", command: "npx" } },

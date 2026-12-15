@@ -28,15 +28,7 @@
         "light": "Light",
         "dark": "Dark",
         "auto": "System"
-      },
-      "density": "Density",
-      "densities": {
-        "compact": "Compact",
-        "comfortable": "Comfortable"
-      },
-      "reduceMotion": "Reduce motion",
-      "reduceMotionHint": "When off, follows your system setting.",
-      "saveError": "Couldn't save this setting. Try again."
+      }
     }
   }
 }

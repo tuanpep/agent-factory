@@ -110,6 +110,31 @@ describe("Engine", () => {
     expect(ctx.engine.permission.list()).toEqual([])
   })
 
+  test("a run stops accepting cancellation before terminal persistence", async () => {
+    const memory = Store.memory()
+    const entered = Promise.withResolvers<string>()
+    const release = Promise.withResolvers<void>()
+    const store: Store.Store = {
+      ...memory,
+      async finish(runID, owner, outcome) {
+        entered.resolve(runID)
+        await release.promise
+        return memory.finish(runID, owner, outcome)
+      },
+    }
+    const { engine } = setup([{ text: "Done." }], { store })
+    const done = engine.run({ task: "finish" })
+    const runID = await entered.promise
+    const wasActive = engine.isActive(runID)
+    const cancelled = engine.cancel(runID)
+    release.resolve()
+
+    expect(wasActive).toBe(true)
+    expect(cancelled).toBe(false)
+    expect(await done).toMatchObject({ status: "completed", answer: "Done." })
+    expect(await store.get(runID)).toMatchObject({ status: "completed" })
+  })
+
   test("stops at the step limit, and a failing model ends the run as failed", async () => {
     const loop = { calls: [{ name: "list_files", arguments: {} }] }
     expect(

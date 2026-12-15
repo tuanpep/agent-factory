@@ -16,6 +16,15 @@ describe("Id", () => {
     expect(Id.Policy.safeParse(Id.create("skill")).success).toBe(false)
   })
 
+  test("rejects a body that is not a UUID", () => {
+    expect(Id.Agent.safeParse("agt_m4x2k9c0001a3f").success).toBe(false)
+  })
+
+  test("rejects a malformed UUID and other UUID versions", () => {
+    expect(Id.Agent.safeParse("agt_019b1f6e-5c00-7000-8a3f").success).toBe(false)
+    expect(Id.Agent.safeParse("agt_019b1f6e-5c00-4000-8a3f-2b6c1d9e4f70").success).toBe(false)
+  })
+
   test("rejects another prefix, a missing body and upper case", () => {
     expect(Id.Agent.safeParse("prv_abc").success).toBe(false)
     expect(Id.Agent.safeParse("agt_").success).toBe(false)
@@ -25,7 +34,7 @@ describe("Id", () => {
 })
 
 describe("AgentSpec.Info", () => {
-  const minimal = { id: "agt_1", name: "researcher" }
+  const minimal = { id: "agt_00000000-0000-7000-8000-000000000001", name: "researcher" }
 
   test("applies defaults", () => {
     expect(AgentSpec.Info.parse(minimal)).toEqual({
@@ -48,7 +57,7 @@ describe("AgentSpec.Info", () => {
     const spec = AgentSpec.Info.parse({
       ...minimal,
       tools: [{ pack: "files", tools: ["read_file"], options: { folder: "docs" } }],
-      subagents: ["agt_2"],
+      subagents: ["agt_00000000-0000-7000-8000-000000000002"],
       permission: { write_file: "ask" },
       limits: { maxSteps: 5, budget: { maxTokens: 50000 } },
       mode: "all",
@@ -60,19 +69,29 @@ describe("AgentSpec.Info", () => {
     const spec = AgentSpec.Info.parse({
       ...minimal,
       category: "travel",
-      prompts: ["prm_1"],
-      tools: [{ pack: "time" }, { mcp: "mcp_1", tools: ["search_flights"] }],
-      skills: ["skl_1"],
-      policies: ["pol_1", "pol_2"],
+      prompts: ["prm_00000000-0000-7000-8000-000000000001"],
+      tools: [{ pack: "time" }, { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["search_flights"] }],
+      skills: ["skl_00000000-0000-7000-8000-000000000001"],
+      policies: ["pol_00000000-0000-7000-8000-000000000001", "pol_00000000-0000-7000-8000-000000000002"],
     })
-    expect(spec.tools).toEqual([{ pack: "time" }, { mcp: "mcp_1", tools: ["search_flights"] }])
+    expect(spec.tools).toEqual([
+      { pack: "time" },
+      { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["search_flights"] },
+    ])
   })
 
   test("rejects registry references by name or of the wrong kind", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, skills: ["travel-policy"] }).success).toBe(false)
-    expect(AgentSpec.Info.safeParse({ ...minimal, policies: ["skl_1"] }).success).toBe(false)
+    expect(
+      AgentSpec.Info.safeParse({ ...minimal, policies: ["skl_00000000-0000-7000-8000-000000000001"] }).success,
+    ).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ mcp: "flights" }] }).success).toBe(false)
-    expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ mcp: "mcp_1", options: {} }] }).success).toBe(false)
+    expect(
+      AgentSpec.Info.safeParse({
+        ...minimal,
+        tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001", options: {} }],
+      }).success,
+    ).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, category: "Travel Team" }).success).toBe(false)
   })
 

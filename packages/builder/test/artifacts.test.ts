@@ -3,6 +3,7 @@ import { SQL } from "bun"
 
 import { Migrations } from "@xone/agent/store/migrations"
 import { Tool } from "@xone/agent/tool"
+import { Id } from "@xone/contracts/id"
 import { Files } from "@xone/tools/files"
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { Artifacts } from "../src/artifacts"
@@ -22,7 +23,7 @@ const real =
     : undefined
 
 function fixture(store: ArtifactStore.Store, files: FileStore.Store) {
-  const runID = `run_${crypto.randomUUID()}`
+  const runID = Id.create("run")
   const context = { runID, step: 1, callID: "c" }
   const input = { filename: "résumé (draft).md", content: "# résultat\r\n" }
   return { store, files, runID, context, input }

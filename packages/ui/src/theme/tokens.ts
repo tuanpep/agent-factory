@@ -1,11 +1,6 @@
-import { createTheme, type MantineThemeOverride } from "@mantine/core";
+import { createTheme } from "@mantine/core";
 
-import {
-  antdScalars,
-  darkColors,
-  densitySizes,
-  type Density,
-} from "./antd-tokens";
+import { antdScalars, darkColors } from "./antd-tokens";
 import { colorTheme } from "./colors";
 
 /** System font stack. Weights in product chrome stay 400 and 600. */
@@ -13,46 +8,6 @@ const adminFontStack = `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "
 
 const { borderRadius, borderRadiusSM, borderRadiusLG, borderRadiusXS } =
   antdScalars;
-
-/** Mantine font sizes and line heights for a density. */
-function densityTypeScale(density: Density) {
-  const size = densitySizes[density];
-  return {
-    fontSizes: {
-      xs: `${size.fontSizeSM}px`,
-      sm: `${size.fontSize}px`,
-      md: `${size.fontSizeLG}px`,
-      lg: `${size.fontSizeXL}px`,
-      xl: `${size.fontSizeHeading3}px`,
-    },
-    lineHeights: {
-      xs: String(size.lineHeightSM / size.fontSizeSM),
-      sm: String(size.lineHeightBase / size.fontSize),
-      md: String(size.lineHeightLG / size.fontSizeLG),
-      lg: String(size.lineHeightXL / size.fontSizeXL),
-      xl: String(size.lineHeightHeading3 / size.fontSizeHeading3),
-    },
-  };
-}
-
-/**
- * Theme values that change with density. `theme.other.antd` carries the
- * density's control heights to `cssVariablesResolver`.
- */
-export function densityTheme(density: Density): MantineThemeOverride {
-  const size = densitySizes[density];
-  return {
-    ...densityTypeScale(density),
-    other: {
-      density,
-      antd: {
-        ...antdScalars,
-        ...size,
-        lineHeight: size.lineHeightBase / size.fontSize,
-      },
-    },
-  };
-}
 
 /**
  * Palettes, type and spacing from `antd-tokens.ts` (compact density).
@@ -67,7 +22,20 @@ export const themeTokens = createTheme({
   fontFamily: adminFontStack,
   fontFamilyMonospace:
     '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace',
-  ...densityTypeScale("compact"),
+  fontSizes: {
+    xs: `${antdScalars.fontSizeSM}px`,
+    sm: `${antdScalars.fontSize}px`,
+    md: `${antdScalars.fontSizeLG}px`,
+    lg: `${antdScalars.fontSizeXL}px`,
+    xl: `${antdScalars.fontSizeHeading3}px`,
+  },
+  lineHeights: {
+    xs: String(antdScalars.lineHeightSM / antdScalars.fontSizeSM),
+    sm: String(antdScalars.lineHeight),
+    md: String(antdScalars.lineHeightLG / antdScalars.fontSizeLG),
+    lg: String(antdScalars.lineHeightXL / antdScalars.fontSizeXL),
+    xl: String(antdScalars.lineHeightHeading3 / antdScalars.fontSizeHeading3),
+  },
   radius: {
     xs: `${borderRadiusXS}px`,
     sm: `${borderRadiusSM}px`,
@@ -97,7 +65,6 @@ export const themeTokens = createTheme({
     xl: antdScalars.boxShadowCard,
   },
   other: {
-    density: "compact",
     antd: antdScalars,
     antdDark: darkColors,
   },

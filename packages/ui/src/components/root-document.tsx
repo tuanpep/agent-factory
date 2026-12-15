@@ -6,7 +6,6 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { Suspense, type ReactNode } from "react";
 
-import { getAppearance } from "../appearance/request";
 import { AppProviders } from "./providers";
 
 export { generateRootMetadata } from "./root-metadata";
@@ -22,10 +21,9 @@ export function RootDocument({ children }: { children: ReactNode }) {
 async function LocalizedDocument({ children }: { children: ReactNode }) {
   const locale = await getLocale();
   const messages = await getMessages();
-  const { density, motion } = await getAppearance();
 
   return (
-    <html lang={locale} data-motion={motion} {...mantineHtmlProps}>
+    <html lang={locale} {...mantineHtmlProps}>
       <head>
         <ColorSchemeScript defaultColorScheme="light" />
       </head>
@@ -35,7 +33,7 @@ async function LocalizedDocument({ children }: { children: ReactNode }) {
           messages={messages}
           timeZone="UTC"
         >
-          <AppProviders density={density}>{children}</AppProviders>
+          <AppProviders>{children}</AppProviders>
         </NextIntlClientProvider>
       </body>
     </html>

@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test"
 import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import { Presentation } from "@xone/contracts/presentation"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
+import { Loop } from "../src/loop"
 import { Model } from "../src/model"
+import { Permission } from "../src/permission"
 import { ScriptedModel } from "../src/model/scripted"
 import { Store } from "../src/store"
 import { Tool } from "../src/tool"
@@ -65,6 +68,86 @@ describe("Tool.definitions", () => {
 })
 
 describe("Loop", () => {
+  test("a presentation survives compaction and resume, unless its producer was interrupted", async () => {
+    const presentation = { format: "openui", library: "test", version: 1, document: "test document" }
+    const renderer = tool("render", async () => "", {
+      execute: async () => ({ output: "Data", presentation, fallback: "Done." }),
+    })
+    const store = Store.memory()
+    const ctx = setup([{ calls: [call("render")] }], [renderer], { store, maxSteps: 1 })
+    const run = await ctx.engine.run({ task: "t" })
+    expect(run.status).toBe("max_steps")
+    expect(run.presentation).toBeUndefined()
+    const checkpoint = await store.lastCheckpoint(run.runID)
+    if (!checkpoint) throw new Error("Expected a checkpoint")
+
+    const options = {
+      runID: run.runID,
+      agent: "test",
+      task: "t",
+      tools: Tool.registry([renderer]),
+      permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 500, publish: () => {} }),
+      maxSteps: 4,
+    }
+    const trace: Event.Input[] = []
+    const compaction = { triggerTokens: 1, keepRecent: 0 }
+    const resumed = await Loop.execute({
+      ...options,
+      resume: checkpoint,
+      compaction,
+      model: ScriptedModel.create([
+        { text: "The previous render tool returned its original data and completed correctly." },
+        { text: Presentation.USE },
+      ]).model,
+      publish: (event) => trace.push(event),
+    })
+    expect(trace.some((event) => event.type === "context.compacted")).toBe(true)
+    expect(resumed).toMatchObject({ status: "completed", answer: "Done.", presentation })
+
+    const pending = ScriptedModel.create([{ calls: [call("render")] }]).model
+    const reply = await pending.generate({ messages: [] })
+    const interrupted = await Loop.execute({
+      ...options,
+      resume: { ...checkpoint, messages: [...checkpoint.messages, reply.message], steps: 2 },
+      model: ScriptedModel.create([{ text: "Interrupted lookup." }]).model,
+      publish: (event) => trace.push(event),
+    })
+    expect(interrupted.status).toBe("completed")
+    expect(interrupted.presentation).toBeUndefined()
+    expect(trace.some((event) => event.type === "tool.finished" && event.output === Loop.INTERRUPTED)).toBe(true)
+  })
+
+  test("cancelling during the final checkpoint never publishes a completed presentation", async () => {
+    const presentation = { format: "openui", library: "test", version: 1, document: "test document" }
+    const renderer = tool("render", async () => "", {
+      execute: async () => ({ output: "Data", presentation, fallback: "Done." }),
+    })
+    const memory = Store.memory()
+    const finalCheckpoint = Promise.withResolvers<void>()
+    const resumeCheckpoint = Promise.withResolvers<void>()
+    const store: Store.Store = {
+      ...memory,
+      async checkpoint(runID, checkpoint) {
+        if (checkpoint.steps === 2) {
+          finalCheckpoint.resolve()
+          await resumeCheckpoint.promise
+        }
+        await memory.checkpoint(runID, checkpoint)
+      },
+    }
+    const ctx = setup([{ calls: [call("render")] }, { text: Presentation.USE }], [renderer], { store })
+    const controller = new AbortController()
+    const pending = ctx.engine.run({ task: "t", signal: controller.signal })
+    await finalCheckpoint.promise
+    controller.abort()
+    resumeCheckpoint.resolve()
+    const run = await pending
+    expect(await store.get(run.runID)).toMatchObject({ status: "aborted" })
+    const end = ctx.events.at(-1)
+    expect(end).toMatchObject({ type: "run.finished", status: "aborted" })
+    expect(end?.type === "run.finished" && end.presentation).toBeUndefined()
+  })
+
   test("caps tool output in the event and in the history", async () => {
     const ctx = setup([{ calls: [call("big")] }, { text: "ok" }], [tool("big", async () => "x".repeat(1000))], {
       toolOutputMaxChars: 100,

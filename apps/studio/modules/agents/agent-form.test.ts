@@ -5,7 +5,7 @@ import { emptyDraft, toDraft, toInput } from "./agent-form";
 
 it("saves an untouched stored agent unchanged", () => {
   const spec = AgentSpec.Info.parse({
-    id: "agt_1",
+    id: "agt_00000000-0000-7000-8000-000000000001",
     name: "weather",
     prompt: "Forecasts.",
     tools: [

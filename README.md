@@ -108,15 +108,26 @@ fresh install has none.
 curl -X POST localhost:3001/api/agents -H 'content-type: application/json' -d '{
   "name": "weather",
   "description": "Current weather and a short forecast",
-  "prompt": "Answer weather questions. Geocode the place, then fetch the forecast from Open-Meteo.",
+  "prompt": "Answer questions about current weather and the next three local days. Use weather_forecast once for a single identified location. If the location is ambiguous, ask the user to clarify; do not guess. Show the supplied forecast card only if it fully answers the request. For clarification, caveats or other details, answer in text without inventing values or writing OpenUI yourself.",
   "tools": [
-    { "pack": "http", "options": { "allowHosts": ["geocoding-api.open-meteo.com", "api.open-meteo.com"] } },
-    { "pack": "time" }
+    { "pack": "weather" }
   ]
 }'
 ```
 
-`GET /api/catalog/packs` lists the tool packs (`files`, `notes`, `time`, `http`, and `mcp` when `xone.json` connects
+Before switching an existing agent, explicitly approve the new `weather_forecast` permission scope. Add equivalent
+or stricter `weather_forecast` rules alongside the existing `http_fetch` rules in the agent's inline or reused
+policies and in the active ceiling (`xone.json` or the registry ceiling policy, as applicable). Do not remove the
+old rules or depend on `*`: a tool-specific `http_fetch` rule does not cover `weather_forecast`. The new tool asks
+for both `geocoding-api.open-meteo.com` and `api.open-meteo.com` in one call; set a decision for each host. If either
+host is denied, the whole call is denied; if either requires approval, approve the combined scope before it runs.
+Review saved approval and no-remember settings separately; do not copy old grants automatically.
+
+Once approved, edit the same agent in Studio or with `PUT /api/agents/:agentID`. Keep its other settings, replace the
+weather `http` pack with `weather`, and update the prompt as shown above. Chat shows an OpenUI card only when the
+model selects a single usable forecast as its full answer. Plain text remains available for copy and fallback.
+
+`GET /api/catalog/packs` lists the tool packs (`files`, `notes`, `time`, `http`, `weather`, and `mcp` when `xone.json` connects
 MCP servers) with their option schemas. A change applies to the next run, without a restart. The `permission` rules in
 `xone.json` are a ceiling: an agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent
 IDs), `limits.maxSteps`, `limits.budget` and `mode`. Every agent uses the model from `xone.json`.

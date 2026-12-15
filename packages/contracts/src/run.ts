@@ -2,6 +2,7 @@ export * as Run from "./run"
 
 import { z } from "zod"
 
+import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 
 /**
@@ -44,6 +45,7 @@ export const Info = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   answer: z.string().nullable(),
+  presentation: Presentation.Optional,
   steps: z.number().int(),
   toolCalls: z.number().int(),
   toolErrors: z.number().int(),

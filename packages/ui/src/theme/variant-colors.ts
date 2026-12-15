@@ -27,7 +27,7 @@ export type ColorScheme = "light" | "dark";
 
 const transparentBorder = `${rem(1)} solid transparent`;
 
-/** Light colors and density sizes; `theme.other.antd` overrides the defaults. */
+/** Light colors and size tokens; `theme.other.antd` overrides the defaults. */
 export const readAntdScalars = (theme: {
   other?: { antd?: AntdScalars };
 }): AntdScalars => theme.other?.antd ?? antdScalars;

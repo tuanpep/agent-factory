@@ -2,6 +2,7 @@ export * as Store from "./store"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
 import { TokenUsage } from "@xone/contracts/token-usage"
@@ -27,6 +28,7 @@ export interface CreateInput {
 export interface Outcome {
   status: Run.Status
   answer: string
+  presentation?: Presentation.Info
   steps: number
   toolCalls: number
   toolErrors: number
@@ -208,6 +210,7 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     status: outcome.status,
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
+    ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
     toolErrors: outcome.toolErrors,
@@ -221,6 +224,7 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     type: "run.finished",
     status: outcome.status,
     answer: outcome.answer,
+    ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
     toolErrors: outcome.toolErrors,

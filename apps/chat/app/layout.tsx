@@ -2,7 +2,6 @@ import "@mantine/core/styles.layer.css";
 import "./chat-theme.css";
 
 import { ColorSchemeScript, mantineHtmlProps } from "@mantine/core";
-import { getAppearance } from "@xone/ui/appearance/request";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { Suspense, type ReactNode } from "react";
@@ -20,19 +19,10 @@ export default function Layout({ children }: { children: ReactNode }) {
 }
 
 async function Document({ children }: { children: ReactNode }) {
-  const [locale, messages, { density, motion }] = await Promise.all([
-    getLocale(),
-    getMessages(),
-    getAppearance(),
-  ]);
+  const [locale, messages] = await Promise.all([getLocale(), getMessages()]);
 
   return (
-    <html
-      lang={locale}
-      data-density={density}
-      data-motion={motion}
-      {...mantineHtmlProps}
-    >
+    <html lang={locale} {...mantineHtmlProps}>
       <head>
         <ColorSchemeScript defaultColorScheme="auto" />
       </head>

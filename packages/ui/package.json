@@ -7,7 +7,6 @@
   "exports": {
     "./components/*": "./src/components/*.tsx",
     "./theme/*": "./src/theme/*.ts",
-    "./appearance/*": "./src/appearance/*.ts",
     "./i18n/*": "./src/i18n/*.ts",
     "./messages/*": "./src/messages/*",
     "./testing/render": "./src/testing/render.tsx",

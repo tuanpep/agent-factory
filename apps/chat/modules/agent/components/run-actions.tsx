@@ -3,9 +3,7 @@
 import { Alert, Badge, Group, Text } from "@mantine/core";
 import { IconActivity, IconPlayerStopFilled } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
 
-import { errorMessage } from "../lib/format";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { CopyAction, IconAction } from "./icon-action";
@@ -22,32 +20,28 @@ const statusColor: Record<
   interrupted: "gray",
 };
 
+export type RunStop = {
+  stopping: boolean;
+  error: string | null;
+  onStop: () => void;
+};
+
 /** `pinned` keeps the actions in view; otherwise they appear on hover or focus. */
 export function RunActions({
   run,
   pinned,
   onOpenActivity,
-  onCancel,
+  stop,
 }: {
   run: RunView;
   pinned: boolean;
   onOpenActivity: () => void;
-  onCancel: () => Promise<void>;
+  stop: RunStop;
 }) {
   const t = useTranslations("Agent");
-  const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
+  const { stopping, error, onStop } = stop;
   const { status } = run;
   const running = status === "running";
-
-  async function stop() {
-    setStopping(true);
-    setStopError(null);
-    await onCancel().catch((error: unknown) => {
-      setStopError(errorMessage(error));
-      setStopping(false);
-    });
-  }
 
   return (
     <>
@@ -72,7 +66,7 @@ export function RunActions({
             <IconAction
               label={stopping ? t("stopping") : t("stop")}
               loading={stopping}
-              onClick={() => void stop()}
+              onClick={onStop}
             >
               <IconPlayerStopFilled size={16} aria-hidden />
             </IconAction>
@@ -84,9 +78,9 @@ export function RunActions({
           {t("stopNotice")}
         </Text>
       )}
-      {stopError && (
+      {running && error && (
         <Alert color="red" role="alert">
-          {stopError}
+          {error}
         </Alert>
       )}
     </>

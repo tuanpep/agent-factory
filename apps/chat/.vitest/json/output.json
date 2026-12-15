@@ -1,0 +1,172 @@
+{
+  "numTotalTestSuites": 4,
+  "numPassedTestSuites": 4,
+  "numFailedTestSuites": 0,
+  "numPendingTestSuites": 0,
+  "numTotalTests": 12,
+  "numPassedTests": 12,
+  "numFailedTests": 0,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "snapshot": {
+    "added": 0,
+    "failure": false,
+    "filesAdded": 0,
+    "filesRemoved": 0,
+    "filesRemovedList": [],
+    "filesUnmatched": 0,
+    "filesUpdated": 0,
+    "matched": 0,
+    "total": 0,
+    "unchecked": 0,
+    "uncheckedKeysByFile": [],
+    "unmatched": 0,
+    "updated": 0,
+    "didUpdate": false
+  },
+  "startTime": 1797323886653,
+  "success": true,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": ["applyEvent"],
+          "fullName": "applyEvent builds a trace with plans, tool calls, permission and results",
+          "status": "passed",
+          "title": "builds a trace with plans, tool calls, permission and results",
+          "duration": 11.718499999999949,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["applyEvent"],
+          "fullName": "applyEvent folds retries and loop detections into the trace, and the looped status",
+          "status": "passed",
+          "title": "folds retries and loop detections into the trace, and the looped status",
+          "duration": 1.9056000000000495,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["applyEvent"],
+          "fullName": "applyEvent ignores events it already folded in, so a reconnect replay is harmless",
+          "status": "passed",
+          "title": "ignores events it already folded in, so a reconnect replay is harmless",
+          "duration": 0.6807000000000016,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["new events"],
+          "fullName": "new events links a task call to its subagent run and its outcome",
+          "status": "passed",
+          "title": "links a task call to its subagent run and its outcome",
+          "duration": 1.423400000000015,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["new events"],
+          "fullName": "new events keeps child links, results and permission replies separate when steps reuse a call ID",
+          "status": "passed",
+          "title": "keeps child links, results and permission replies separate when steps reuse a call ID",
+          "duration": 1.6586999999999534,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["new events"],
+          "fullName": "new events records budget.exceeded with the budget_exceeded status",
+          "status": "passed",
+          "title": "records budget.exceeded with the budget_exceeded status",
+          "duration": 1.5168999999999642,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["new events"],
+          "fullName": "new events builds live text from deltas and replaces it when the step finishes",
+          "status": "passed",
+          "title": "builds live text from deltas and replaces it when the step finishes",
+          "duration": 1.1444000000000187,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["toolState"],
+          "fullName": "toolState follows a call from running to waiting to rejected",
+          "status": "passed",
+          "title": "follows a call from running to waiting to rejected",
+          "duration": 1.0715999999999894,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["toolState"],
+          "fullName": "toolState leaves an imported approval unanswered and non-actionable when the run was interrupted",
+          "status": "passed",
+          "title": "leaves an imported approval unanswered and non-actionable when the run was interrupted",
+          "duration": 1.4814999999999827,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["toolState"],
+          "fullName": "toolState marks calls without a result as interrupted (approved: false)",
+          "status": "passed",
+          "title": "marks calls without a result as interrupted (approved: false)",
+          "duration": 1.5996000000000095,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["toolState"],
+          "fullName": "toolState marks calls without a result as interrupted (approved: true)",
+          "status": "passed",
+          "title": "marks calls without a result as interrupted (approved: true)",
+          "duration": 1.3740999999999985,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["toolState"],
+          "fullName": "toolState expires an approval the dead process asked for when the run resumes",
+          "status": "passed",
+          "title": "expires an approval the dead process asked for when the run resumes",
+          "duration": 1.9993999999999232,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        }
+      ],
+      "startTime": 1797323887377,
+      "endTime": 1797323887405.9995,
+      "status": "passed",
+      "message": "",
+      "name": "C:/Users/tuan.bt/cmc-ai/agent-playground/apps/chat/modules/agent/lib/run-state.test.ts"
+    }
+  ]
+}

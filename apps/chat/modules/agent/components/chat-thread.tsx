@@ -13,6 +13,7 @@ import { IconSparkles } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { pendingApprovals, type RunView } from "../lib/run-state";
 import type { useAgentRuns } from "../lib/use-agent-runs";
+import type { RunStop } from "./run-actions";
 import { RunCard } from "./run-card";
 import { Transcript } from "./transcript";
 
@@ -23,6 +24,7 @@ export function ChatThread({
   turns,
   session,
   byID,
+  stopFor,
   onOpenActivity,
 }: {
   threadKey: string;
@@ -31,6 +33,7 @@ export function ChatThread({
   turns: RunView[];
   session: ReturnType<typeof useAgentRuns>["sessions"][number] | undefined;
   byID: ReadonlyMap<string, RunView>;
+  stopFor: (runID: string) => RunStop;
   onOpenActivity: (id: string) => void;
 }) {
   const t = useTranslations("Agent");
@@ -137,7 +140,7 @@ export function ChatThread({
           delegated={delegatedRuns(run, byID)}
           latest={run === turns.at(-1)}
           onReply={state.reply}
-          onCancel={() => state.cancel(run.runID)}
+          stop={stopFor(run.runID)}
           reconnecting={state.reconnecting.has(run.runID)}
           onRetryArtifacts={() => state.refreshArtifacts(run.runID)}
           onOpenActivity={() => onOpenActivity(run.runID)}

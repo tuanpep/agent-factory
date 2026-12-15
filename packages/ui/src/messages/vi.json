@@ -28,15 +28,7 @@
         "light": "Sáng",
         "dark": "Tối",
         "auto": "Theo hệ thống"
-      },
-      "density": "Mật độ",
-      "densities": {
-        "compact": "Gọn",
-        "comfortable": "Thoải mái"
-      },
-      "reduceMotion": "Giảm chuyển động",
-      "reduceMotionHint": "Khi tắt, sẽ theo cài đặt của hệ thống.",
-      "saveError": "Không lưu được cài đặt này. Hãy thử lại."
+      }
     }
   }
 }

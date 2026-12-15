@@ -1,11 +1,20 @@
 "use client";
 
-import { ActionIcon, Box, Card, Group, Text, Textarea } from "@mantine/core";
-import { IconArrowUp } from "@tabler/icons-react";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Card,
+  Group,
+  Text,
+  Textarea,
+} from "@mantine/core";
+import { IconArrowUp, IconPlayerStopFilled } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
 
 import { AgentPicker } from "./agent-picker";
+import type { RunStop } from "./run-actions";
 import classes from "./workspace.module.css";
 
 export function TaskComposer({
@@ -13,7 +22,7 @@ export function TaskComposer({
   draft,
   onDraftChange,
   onSubmit,
-  busy,
+  stop,
   disabled = false,
   isSending,
   error,
@@ -27,14 +36,14 @@ export function TaskComposer({
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: (task: string) => Promise<void>;
-  busy: boolean;
+  stop?: RunStop;
   disabled?: boolean;
   isSending: boolean;
   error?: string | null;
 }) {
   const t = useTranslations("Agent");
   const task = draft.trim();
-  const cannotSend = busy || isSending || disabled;
+  const cannotSend = !!stop || isSending || disabled;
 
   function submit() {
     if (!task || cannotSend) return;
@@ -70,21 +79,40 @@ export function TaskComposer({
           }}
         />
         <Group justify="flex-end">
-          <ActionIcon
-            type="button"
-            variant="filled"
-            size="lg"
-            aria-label={isSending ? t("sending") : t("run")}
-            disabled={!task || cannotSend}
-            onClick={submit}
-          >
-            <IconArrowUp size={18} aria-hidden />
-          </ActionIcon>
+          {stop ? (
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              loading={stop.stopping}
+              leftSection={<IconPlayerStopFilled size={16} aria-hidden />}
+              onClick={stop.onStop}
+            >
+              {stop.stopping ? t("stopping") : t("stop")}
+            </Button>
+          ) : (
+            <ActionIcon
+              type="button"
+              variant="filled"
+              size="lg"
+              aria-label={isSending ? t("sending") : t("run")}
+              loading={isSending}
+              disabled={!task || cannotSend}
+              onClick={submit}
+            >
+              <IconArrowUp size={18} aria-hidden />
+            </ActionIcon>
+          )}
         </Group>
       </Card>
-      {busy && !isSending && (
+      {stop && !isSending && (
         <Text size="xs" c="dimmed" px="xs" mt="xs">
           {t("finishBeforeSend")}
+        </Text>
+      )}
+      {stop?.error && (
+        <Text size="sm" c="red" px="xs" mt="xs" role="alert">
+          {stop.error}
         </Text>
       )}
       {error && (

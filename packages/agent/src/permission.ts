@@ -1,7 +1,7 @@
 export * as Permission from "./permission"
 
 import type { Event } from "@xone/contracts/event"
-import { Identifier } from "@xone/contracts/identifier"
+import { Id } from "@xone/contracts/id"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 
 import { PermissionPolicy } from "./permission/policy"
@@ -69,7 +69,7 @@ export function create(options: Options): Gate {
     // Cancelled while the rules were read: `release` has run already and would not find this request.
     if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
-    const request = { id: Identifier.ascending("per"), ...input }
+    const request = { id: Id.create("permission"), ...input }
     // Register before publishing: a listener may reply synchronously, inside publish.
     const answer = new Promise<{
       reply: PermissionContract.Reply
@@ -131,7 +131,7 @@ export function create(options: Options): Gate {
     )
     for (const pattern of missing) {
       await options.saved?.add({
-        id: Identifier.ascending("rul"),
+        id: Id.create("rule"),
         agentID,
         tool: input.tool,
         pattern,
