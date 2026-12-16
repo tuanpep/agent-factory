@@ -66,6 +66,16 @@ Adapted from opencode's guide.
 - Events record facts only. Derive views by folding them (`apps/chat/modules/agent/lib/run-state.ts`).
 - Every event has a per-run `seq` starting at 1. The store assigns it.
 
+## UI
+
+- `apps/chat`, `apps/studio` and `packages/ui` build screens with the Mantine installed here (9.9.x), through
+  `@xone/ui` for anything they share. Read the `mantine` MCP tools before writing component code:
+  `tools.mantine.search_docs` finds the page, `tools.mantine.get_item_props` and `tools.mantine.get_api` give the
+  exact props and signatures, `tools.mantine.get_item_doc` returns one section. Its docs match the installed
+  version; memory does not.
+- The server is the root devDependency `@mantine/mcp-server`, configured in `.opencode/opencode.json`, so a fresh
+  checkout only needs `bun install`.
+
 ## Testing
 
 - Avoid mocks. Use the real thing with a small adapter: the scripted model (`@xone/agent/model/scripted`), the memory store, and a real server on port 0 driven by the real `Client`.

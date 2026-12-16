@@ -32,6 +32,7 @@
     }
   },
   "devDependencies": {
+    "@mantine/mcp-server": "9.9.1",
     "@tsconfig/bun": "catalog:",
     "@types/bun": "catalog:",
     "prettier": "3.10.1",
