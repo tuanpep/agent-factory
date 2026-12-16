@@ -13,17 +13,14 @@ import { ScriptedModel } from "../src/model/scripted"
 import { Store } from "../src/store"
 import { Tool } from "../src/tool"
 
-const empty = { type: "object", properties: {}, required: [], additionalProperties: false }
-
 function tool(name: string, run: (signal?: AbortSignal) => Promise<string>, extra: Partial<Tool.Info> = {}) {
-  return Tool.define({
+  const base = Tool.define({
     name,
     description: name,
-    parameters: empty,
     input: z.object({}),
     execute: (_input, context) => run(context.signal),
-    ...extra,
   })
+  return { ...base, ...extra }
 }
 
 function setup(

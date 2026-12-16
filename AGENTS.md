@@ -5,9 +5,10 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 
 ## Rules
 
-- Dependencies point one way: `contracts <- agent <- tools <- builder <- apps`. `apps/chat` and `apps/studio`
-  see only `@xone/contracts` and `@xone/ui`, which imports nothing internal. `@xone/agent` never imports `tools` or `builder`. `@xone/contracts` imports nothing internal.
-  `tools` knows nothing about any product.
+- Dependencies point one way: `contracts <- agent <- tools <- builder <- apps`, with `packs` beside `builder`:
+  neither imports the other. `apps/chat` and `apps/studio`
+  see only `@xone/contracts` and `@xone/ui`, which imports nothing internal. `@xone/agent` never imports `tools`, `packs` or `builder`. `@xone/contracts` imports nothing internal.
+  `tools` knows nothing about any product; tools for one product or service go in `packs` (guide: `packages/packs/AGENTS.md`).
 - Each provider SDK is imported by exactly one adapter file: `openai` by `packages/agent/src/model/openai.ts`,
   `@modelcontextprotocol/sdk` by `tool/mcp.ts`. Everything else uses
   the `Model` and `Tool` ports.
@@ -77,4 +78,4 @@ Adapted from opencode's guide.
 ## Commits
 
 Conventional commits: `type(scope): summary`, types `feat`, `fix`, `docs`, `chore`, `refactor`, `test`; scope is one
-package or app name (`contracts`, `agent`, `tools`, `builder`, `ui`, `server`, `chat`, `studio`) or omitted.
+package or app name (`contracts`, `agent`, `tools`, `packs`, `builder`, `ui`, `server`, `chat`, `studio`) or omitted.

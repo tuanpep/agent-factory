@@ -6,8 +6,9 @@ import type { Event } from "@xone/contracts/event"
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
 import { Loop } from "../src/loop"
-import type { Model } from "../src/model"
+import { Model } from "../src/model"
 import { ScriptedModel } from "../src/model/scripted"
+import { Prompts } from "../src/prompts"
 import { Store } from "../src/store"
 import { Tool } from "../src/tool"
 import { testTools } from "./lib/tools"
@@ -31,6 +32,15 @@ function setup(script: ScriptedModel.Reply[], wrap: (model: Model.Info) => Model
     permissionTimeoutMs: 60_000,
   })
   return { engine, scripted }
+}
+
+/** Waits for a background effect, such as a session's title, to show. */
+async function until(check: () => Promise<boolean>) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (await check()) return
+    await Bun.sleep(5)
+  }
+  throw new Error("Timed out waiting for the condition")
 }
 
 function finished(engine: Engine.Engine, runID: string) {
@@ -71,6 +81,54 @@ describe("sessions", () => {
 
     const named = await ctx.engine.createSession({ title: "Mine" })
     expect(named.title).toBe("Mine")
+  })
+
+  test("with titles on, the model's title replaces the cut-off task once it arrives", async () => {
+    const run = ScriptedModel.create([{ text: "ok" }, { text: "ok" }])
+    const titles = ScriptedModel.create([{ text: '"Chat about doubling"' }])
+    const engine = Engine.create({
+      // The run and its title are two calls at once, so each reads from its own script.
+      model: {
+        id: "scripted",
+        generate: (request) =>
+          (request.messages[0]?.content === Prompts.TITLE ? titles.model : run.model).generate(request),
+      },
+      agents: Agent.registry([assistant]),
+      store: Store.memory(),
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      titles: true,
+    })
+    const session = await engine.createSession()
+    await engine.run({ task: "can you double 4 for me?", sessionID: session.id })
+    await until(async () => (await engine.getSession(session.id))!.title === "Chat about doubling")
+
+    await engine.run({ task: "second", sessionID: session.id })
+    await Bun.sleep(10)
+    expect((await engine.getSession(session.id))!.title).toBe("Chat about doubling")
+    expect(titles.requests).toHaveLength(1)
+  })
+
+  test("with titles on, a failing title call leaves the cut-off task as the title", async () => {
+    const titles = ScriptedModel.create([{ error: new Model.Error("provider", "down") }])
+    const run = ScriptedModel.create([{ text: "ok" }])
+    const engine = Engine.create({
+      model: {
+        id: "scripted",
+        generate: (request) =>
+          (request.messages[0]?.content === Prompts.TITLE ? titles.model : run.model).generate(request),
+      },
+      agents: Agent.registry([assistant]),
+      store: Store.memory(),
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      titles: true,
+    })
+    const session = await engine.createSession()
+    await engine.run({ task: "keep this one", sessionID: session.id })
+    await until(async () => titles.requests.length === 1)
+    await Bun.sleep(10)
+    expect((await engine.getSession(session.id))!.title).toBe("keep this one")
   })
 
   test("a session keeps its agent; naming another is an error", async () => {
@@ -290,7 +348,6 @@ describe("recover", () => {
     const hang = Tool.define({
       name: "wait",
       description: "Waits.",
-      parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
       input: z.object({}),
       execute: () => new Promise<string>(() => {}),
     })

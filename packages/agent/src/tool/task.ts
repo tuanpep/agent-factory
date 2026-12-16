@@ -38,20 +38,10 @@ export function create(options: Options): Tool.Info {
       "Agents you may use:",
       roster,
     ].join("\n"),
-    parameters: {
-      type: "object",
-      properties: {
-        agent: { type: "string", enum: names },
-        description: { type: "string", description: "A few words naming the task, for people watching." },
-        prompt: { type: "string", description: "The full task for the agent." },
-      },
-      required: ["agent", "description", "prompt"],
-      additionalProperties: false,
-    },
     input: z.object({
-      agent: z.string().refine((value) => names.includes(value), { message: `must be one of: ${names.join(", ")}` }),
-      description: z.string(),
-      prompt: z.string(),
+      agent: z.enum(names, { error: `must be one of: ${names.join(", ")}` }),
+      description: z.string().describe("A few words naming the task, for people watching."),
+      prompt: z.string().describe("The full task for the agent."),
     }),
     resources: (input) => [input.agent],
     execute: (input, context) =>

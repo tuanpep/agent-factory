@@ -100,6 +100,13 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     });
   }, []);
 
+  const refreshSessions = useCallback(async () => {
+    const version = ++sessionListVersion.current;
+    const found = await client.session.list();
+    if (mounted.current && version === sessionListVersion.current)
+      setSessions(found);
+  }, []);
+
   const follow = useCallback(
     async (runID: string) => {
       if (
@@ -158,6 +165,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
               if (event.type === "run.finished") {
                 finished = true;
                 finishedRuns.current.add(runID);
+                // The title the model wrote arrives after the run started.
+                void refreshSessions().catch(() => undefined);
               }
               if (
                 event.type === "run.finished" ||
@@ -180,7 +189,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         following.current.delete(runID);
       markReconnecting(runID, false);
     },
-    [markReconnecting, refreshArtifacts],
+    [markReconnecting, refreshArtifacts, refreshSessions],
   );
 
   const show = useCallback(
@@ -245,13 +254,6 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       discover.current = () => undefined;
     };
   }, [show]);
-
-  const refreshSessions = useCallback(async () => {
-    const version = ++sessionListVersion.current;
-    const found = await client.session.list();
-    if (mounted.current && version === sessionListVersion.current)
-      setSessions(found);
-  }, []);
 
   const loadWorkspace = useCallback(async () => {
     const version = ++workspaceVersion.current;

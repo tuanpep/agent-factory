@@ -49,11 +49,13 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.               |
 | `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                        |
 | `tool.ts`              | `Tool.define`, `Tool.registry` (`prepare`, `execute`, `definitions`), `Tool.Error`, `Tool.truncate`.                                                |
+| `tool/parameters.ts`   | `Parameters.strict`: the strict JSON Schema the model sees, made from a tool's Zod `input`. Throws when strict mode cannot express it.              |
 | `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run and resource, timeout, saved approvals.                             |
 | `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                       |
 | `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                               |
 | `store/postgres.ts`    | `Bun.SQL` adapter. Text from models and tools is `JSON`, not `JSONB`, which refuses NUL characters.                                                 |
-| `store/migrations.ts`  | `Migrations.applyAll(sql, plans)`: applies pending PostgreSQL schema steps for all supplied store scopes in one transaction.                         |
+| `store/migrations.ts`  | `Migrations.applyAll(sql, plans)`: applies pending PostgreSQL schema steps for all supplied store scopes in one transaction.                        |
+| `title.ts`             | `Title.generate(model, task)`: one model call that names a session from its first task. `Title.clean` trims the reply.                              |
 | `queue.ts`             | `Queue.create`: one task at a time per key. Keeps a run's events in order.                                                                          |
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`.                                                                                           |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`. |
@@ -73,7 +75,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - The loop checkpoints after the model's reply, after each tool result and after each step. On resume it publishes
   `run.resumed` and a `tool.finished` with `INTERRUPTED` for each call that had no result yet.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
-  per session at a time.
+  per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
+  on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the
+  fallback title. A failed call leaves the fallback.
 - `always` covers the rest of the run only for the resources the request named (a later call needs every resource it
   touches approved); a call with no resources is covered by any `always` for its tool.
 - Saved approvals: `always` with `remember` stores an allow rule per agent and resource. A saved rule only lifts

@@ -16,6 +16,7 @@
     "@xone/agent": "workspace:*",
     "@xone/builder": "workspace:*",
     "@xone/contracts": "workspace:*",
+    "@xone/packs": "workspace:*",
     "@xone/tools": "workspace:*",
     "hono": "4.13.26",
     "zod": "catalog:"

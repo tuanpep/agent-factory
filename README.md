@@ -83,13 +83,14 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.    |
 | `packages/agent`     | Generic agent engine. Agents, ports, adapters, config loading and `Host` (engine wiring). |
 | `packages/tools`     | Standard tools any agent can use: workspace files, notes, time, HTTP fetch.               |
+| `packages/packs`     | Contributed tool packs for one product or service. [How to add one](packages/packs/AGENTS.md). |
 | `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                          |
 | `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.       |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 
 ```text
-contracts  <-  agent  <-  tools  <-  builder  <-  apps/server
+contracts  <-  agent  <-  tools  <-  builder, packs  <-  apps/server
 contracts  <-  apps/chat, apps/studio  ->  ui
 ```
 

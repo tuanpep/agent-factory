@@ -14,7 +14,11 @@ const MAX_BYTES = 96 * 1024
 const name = z.string().trim().min(1).max(100)
 const query = name.refine((value) => !value.includes(","), "Provide city and region separately.")
 const countryCode = z.string().regex(/^[A-Z]{2}$/)
-const input = z.strictObject({ city: query.min(2), region: query.nullable(), countryCode: countryCode.nullable() })
+const input = z.strictObject({
+  city: query.min(2).describe("Place name or postal code, without a region or country."),
+  region: query.nullable().describe("State, province or first-level region name or abbreviation, if known."),
+  countryCode: countryCode.nullable().describe("Two-letter uppercase country code, if known."),
+})
 
 const places = z
   .object({
@@ -81,19 +85,6 @@ export function create(send?: typeof fetch): Pack.Info {
         description:
           "Look up current weather and three local days in metric units for one place. Use only location details the user provided or confirmed. If the result is ambiguous, ask the user to clarify rather than choosing a match. Use only the returned values in the text answer.",
         input,
-        parameters: {
-          type: "object",
-          properties: {
-            city: { type: "string", description: "Place name or postal code, without a region or country." },
-            region: {
-              type: ["string", "null"],
-              description: "State, province or first-level region name or abbreviation, if known.",
-            },
-            countryCode: { type: ["string", "null"], description: "Two-letter uppercase country code, if known." },
-          },
-          required: ["city", "region", "countryCode"],
-          additionalProperties: false,
-        },
         resources: () => [...hosts],
         async execute({ city, region, countryCode }, context) {
           const search = new URLSearchParams({ name: region ? `${city}, ${region}` : city, count: String(LIMIT) })

@@ -80,6 +80,11 @@ export interface Store {
   adopt(runID: string, from: string, to: string): Promise<boolean>
   createSession(input: { id: string; agentID: string; agent: string; title: string }): Promise<Session.Info>
   getSession(sessionID: string): Promise<Session.Info | undefined>
+  /**
+   * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
+   * another process set meanwhile is kept. Does not touch `updatedAt`. Returns whether it renamed.
+   */
+  renameSession(sessionID: string, from: string, to: string): Promise<boolean>
   /** Newest first, by last update. */
   listSessions(limit?: number): Promise<Session.Info[]>
   /** A session's runs, oldest first. */
@@ -169,6 +174,12 @@ export function memory(): Store {
       return info
     },
     getSession: async (sessionID) => sessions.get(sessionID),
+    async renameSession(sessionID, from, to) {
+      const found = sessions.get(sessionID)
+      if (!found || found.title !== from) return false
+      sessions.set(sessionID, { ...found, title: to })
+      return true
+    },
     listSessions: async (limit = 50) =>
       [...sessions.values()]
         .reverse()

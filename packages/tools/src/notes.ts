@@ -5,7 +5,6 @@ import { appendFile } from "node:fs/promises"
 import { Tool } from "@xone/agent/tool"
 import { z } from "zod"
 
-import { Schema } from "./schema"
 import { Workspace } from "./workspace"
 
 const NOTES = "notes.md"
@@ -19,13 +18,7 @@ export function tools(options: { workspaceDir: string }) {
       description:
         "Save one fact to remember in later conversations, such as the user's budget or preferences. " +
         "Do not save secrets or text copied from files.",
-      parameters: {
-        type: "object",
-        properties: { text: { type: "string", description: "One short line." } },
-        required: ["text"],
-        additionalProperties: false,
-      },
-      input: z.object({ text: z.string().min(1).max(500) }),
+      input: z.object({ text: z.string().min(1).max(500).describe("One short line.") }),
       resources: () => [NOTES],
       async execute(input) {
         const line = `- ${new Date().toISOString().slice(0, 10)}: ${input.text.replace(/\s+/g, " ").trim()}\n`
@@ -38,7 +31,6 @@ export function tools(options: { workspaceDir: string }) {
       readOnly: true,
       description:
         "Read the notes saved in earlier conversations. Use it when the user refers to something they told you before.",
-      parameters: Schema.none,
       input: z.object({}),
       async execute() {
         const file = Bun.file(Workspace.resolve(dir, NOTES))

@@ -3,9 +3,9 @@ export * as Server from "./server"
 import type { Config } from "@xone/agent/config"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { Builder } from "@xone/builder/builder"
-import { WeatherPack } from "@xone/builder/weather"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
+import { Contributed } from "@xone/packs/contributed"
 import { Packs } from "@xone/tools/packs"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -47,7 +47,7 @@ export async function compose(
 ): Promise<Application> {
   const builder = await Builder.create(config, {
     ...options,
-    packs: [...Packs.standard({ workspaceDir: config.workspaceDir, artifacts }), WeatherPack.create(), ...packs],
+    packs: [...Packs.standard({ workspaceDir: config.workspaceDir, artifacts }), ...Contributed.all(), ...packs],
   })
   return { builder, artifacts }
 }

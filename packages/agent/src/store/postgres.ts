@@ -158,6 +158,11 @@ export function connect(sql: SQL): Store.Store {
       const rows: SessionRow[] = await sql`SELECT * FROM session WHERE id = ${sessionID}`
       return rows[0] && readSession(rows[0])
     },
+    async renameSession(sessionID, from, to) {
+      const rows: unknown[] = await sql`UPDATE session SET title = ${printable(to)}
+        WHERE id = ${sessionID} AND title = ${printable(from)} RETURNING id`
+      return rows.length === 1
+    },
     async listSessions(limit = 50) {
       const rows: SessionRow[] = await sql`SELECT * FROM session ORDER BY updated_at DESC, id DESC LIMIT ${limit}`
       return rows.map(readSession)

@@ -33,6 +33,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     repeatLimit: config.info.repeatLimit,
     leaseMs: config.info.recovery.leaseSeconds * 1000,
     maxResumes: config.info.recovery.maxResumes,
+    // A model passed in is a test's script, and a title call would take a reply meant for a run.
+    titles: options.model === undefined,
   })
   return { config, engine }
 }

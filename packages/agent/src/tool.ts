@@ -5,6 +5,7 @@ import type { z } from "zod"
 import { Presentation } from "@xone/contracts/presentation"
 
 import type { Model } from "./model"
+import { Parameters } from "./tool/parameters"
 
 /** What the engine passes to every call. Product state (folders, clients) is closed over when the tool is made. */
 export interface Context {
@@ -19,7 +20,7 @@ export interface Info<Input = unknown> {
   name: string
   /** Written for a new teammate: what it does, when to use it, when not to. */
   description: string
-  /** Strict-mode JSON Schema: every property required, optional ones nullable. */
+  /** JSON Schema of the arguments, as the model sees it. */
   parameters: Record<string, unknown>
   /** Parses the model's arguments. Failures go back to the model as errors. */
   input: z.ZodType<Input>
@@ -39,9 +40,14 @@ export class Error extends globalThis.Error {
   override name = "ToolError"
 }
 
+/** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
+export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict"> &
+  ({ parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false })
+
 /** Keeps the tool's input type while it is checked, then erases it for the registry. */
-export function define<Input>(info: Info<Input>) {
-  return info as Info
+export function define<Input>(definition: Definition<Input>): Info {
+  const parameters = definition.parameters ?? Parameters.strict(definition.name, definition.input)
+  return { ...definition, parameters } as Info
 }
 
 export type Prepared = { tool: Info; input: unknown; resources: string[] }

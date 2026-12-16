@@ -15,6 +15,7 @@ import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
 import { Queue } from "./queue"
 import type { Store } from "./store"
+import { Title } from "./title"
 import { Tool } from "./tool"
 import { TaskTool } from "./tool/task"
 
@@ -39,6 +40,11 @@ export interface Options {
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
   maxDepth?: number
+  /**
+   * Name a session from its first task with one extra model call, started beside the run. Off by default, so a
+   * scripted model's replies all go to runs. The session keeps the start of the task as its title when this fails.
+   */
+  titles?: boolean
 }
 
 /** Stored events and live-only ones (text deltas). Live-only events have no `seq`. */
@@ -257,16 +263,22 @@ export function create(options: Options) {
       model: options.model.id,
       owner,
     }
+    // Until the model names it, a session is called after the start of its first task.
+    const fallback =
+      session?.title === DEFAULT_TITLE ? input.task.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : undefined
     const info = session
-      ? await options.store.continueSession(
-          { ...run, sessionID: session.id },
-          session.lastRunID,
-          session.title === DEFAULT_TITLE ? input.task.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : undefined,
-        )
+      ? await options.store.continueSession({ ...run, sessionID: session.id }, session.lastRunID, fallback)
       : await options.store.create(run)
     // Another request continued the session since it was read.
     if (!info) throw stillRunning()
+    if (session && fallback && options.titles) void nameSession(session.id, fallback, input.task)
     return { info, done: launch(info, agent, { tools, parent, history }) }
+  }
+
+  /** Replaces the fallback title with the model's. Best effort: any failure, or a title set meanwhile, keeps what is there. */
+  async function nameSession(sessionID: string, fallback: string, task: string) {
+    const title = await Title.generate(options.model, task)
+    if (title && title !== fallback) await options.store.renameSession(sessionID, fallback, title)
   }
 
   function stillRunning() {

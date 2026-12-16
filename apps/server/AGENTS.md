@@ -5,7 +5,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 ## Rules
 
-- Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder` and `@xone/tools`.
+- Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder`, `@xone/packs` and `@xone/tools`.
 - `src/main.ts` is the only place that loads config, connects MCP servers, opens the agent store, creates the builder, calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
   `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a

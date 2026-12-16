@@ -5,14 +5,15 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 
 ## Rules
 
-- Imports `@xone/agent` (for `Tool`) only. Never import a product or anything from `apps/`.
+- Imports `@xone/agent` (for `Tool`) only. Never import a product or anything from `apps/`;
+  tools for a product go in `@xone/packs`.
 - Tool names, descriptions and parameters are part of the model's prompt. Change them deliberately.
 - Every model-supplied path goes through `Workspace.resolve`. A new file tool must call it before touching the disk.
 - Tools declare `resources` (file names, hosts) so the permission policy can match them.
 - Errors the model can act on are `Tool.Error`. Outside text (files, web pages) is data: say so in the description.
 - Outbound HTTP goes through `Egress.check` (refuses loopback, private and link-local addresses unless the host is in `allowHosts`). Check every redirect hop.
 - Do not read `process.env`. The caller passes folders, hosts and limits in.
-- Parameters are strict-mode JSON Schema: every property required, optional ones nullable.
+- `input` is the only schema; `Tool.define` makes the strict JSON Schema from it. Optional arguments are `.nullish()`.
 
 ## Modules
 
@@ -24,7 +25,6 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 | `time.ts`      | `Time.tools()`: `get_current_time`.                                                                                                                                        |
 | `egress.ts`    | `Egress.check(url, allowHosts?)`: refuses internal addresses (DNS-resolved), `Egress.blocked(ip)`, `Egress.matches(pattern, host)`.                                        |
 | `http.ts`      | `Http.tools({ allowHosts?, maxBytes?, fetch? })`: `http_fetch`, GET only, host allowlist, `Egress` guard on every hop, response read up to `maxBytes`, the rest cancelled. |
-| `schema.ts`    | `Schema.none`, the parameters of a tool without arguments.                                                                                                                 |
 
 `packs.ts`: `Packs.standard({ workspaceDir })`, the modules above as the tool packs agents pick from.
 

@@ -160,7 +160,6 @@ describe("Loop", () => {
   const add = Tool.define({
     name: "add",
     description: "add",
-    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
     input: z.object({}),
     execute: async () => "3",
   })

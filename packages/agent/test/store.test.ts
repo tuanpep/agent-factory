@@ -105,6 +105,18 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.getSession("session_none")).toBeUndefined()
     })
 
+    test("renameSession swaps the title only while it is still the one given", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "x", agent: "x", title: "First words" })
+      const before = (await store.getSession("session_a"))!.updatedAt
+      expect(await store.renameSession("session_a", "Other", "Nope")).toBe(false)
+      expect(await store.renameSession("session_none", "First words", "Nope")).toBe(false)
+      expect(await store.renameSession("session_a", "First words", "A better title")).toBe(true)
+      expect(await store.renameSession("session_a", "First words", "Again")).toBe(false)
+      expect(await store.getSession("session_a")).toMatchObject({ title: "A better title", updatedAt: before })
+    })
+
     test("keeps the latest checkpoint and hands a run to a new owner", async () => {
       await using made = await make()
       const store = made.store
