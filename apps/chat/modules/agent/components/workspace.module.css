@@ -49,8 +49,10 @@
   padding: var(--mantine-spacing-xs);
 }
 
-.nav-label {
-  padding: 0 var(--mantine-spacing-xs) 4px;
+.history-list .section-control,
+.history-list .section-control:hover,
+.history-list .section-control:active {
+  background: transparent;
 }
 
 .nav-footer {

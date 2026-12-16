@@ -107,6 +107,23 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       setSessions(found);
   }, []);
 
+  const updateSession = useCallback(
+    async (id: string, input: Session.UpdateInput) => {
+      const updated = await client.session.update(id, input);
+      if (mounted.current)
+        setSessions((current) =>
+          current.map((item) => (item.id === id ? updated : item)),
+        );
+      return updated;
+    },
+    [],
+  );
+  const deleteSession = useCallback(async (id: string) => {
+    await client.session.remove(id);
+    if (mounted.current)
+      setSessions((current) => current.filter((item) => item.id !== id));
+  }, []);
+
   const follow = useCallback(
     async (runID: string) => {
       if (
@@ -463,6 +480,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       return loadConversation();
     },
     refreshSessions,
+    updateSession,
+    deleteSession,
     refreshArtifacts,
     start,
     cancel,

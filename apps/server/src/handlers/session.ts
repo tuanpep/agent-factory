@@ -25,4 +25,15 @@ export function sessionHandlers(app: Builder.Info) {
         ? Http.json({ session, runs: await engine.sessionRuns(session.id) })
         : Http.error("not_found", "No session with that ID")
     })
+    .patch(Api.routes.session.update.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.session.update.body)
+      if ("response" in input) return input.response
+      const session = await engine.updateSession(c.req.param("sessionID"), input.data)
+      return session ? Http.json(session) : Http.error("not_found", "No session with that ID")
+    })
+    .delete(Api.routes.session.remove.path, async (c) =>
+      (await engine.deleteSession(c.req.param("sessionID")))
+        ? Http.empty()
+        : Http.error("not_found", "No session with that ID"),
+    )
 }

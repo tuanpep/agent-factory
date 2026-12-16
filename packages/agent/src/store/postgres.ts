@@ -20,7 +20,7 @@ const STEPS = [
      id          TEXT COLLATE "C" PRIMARY KEY,
      agent_id    TEXT NOT NULL,
      agent       TEXT NOT NULL,
-     title       TEXT NOT NULL,
+      title       TEXT NOT NULL,
      last_run_id TEXT,
      created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
      updated_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
@@ -59,7 +59,10 @@ const STEPS = [
      position BIGINT GENERATED ALWAYS AS IDENTITY,
      id       TEXT PRIMARY KEY,
      rule     JSON NOT NULL
-   );`,
+    );`,
+  `ALTER TABLE session ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT FALSE;
+   ALTER TABLE session ADD COLUMN archived BOOLEAN NOT NULL DEFAULT FALSE;
+   CREATE INDEX session_listing ON session (archived, pinned DESC, updated_at DESC, id DESC);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -158,13 +161,30 @@ export function connect(sql: SQL): Store.Store {
       const rows: SessionRow[] = await sql`SELECT * FROM session WHERE id = ${sessionID}`
       return rows[0] && readSession(rows[0])
     },
+    async updateSession(sessionID, input) {
+      const rows: SessionRow[] = await sql`UPDATE session SET
+        title = COALESCE(${input.title === undefined ? null : printable(input.title)}::text, title),
+        pinned = COALESCE(${input.pinned ?? null}::boolean, pinned),
+        archived = COALESCE(${input.archived ?? null}::boolean, archived),
+        updated_at = clock_timestamp()
+        WHERE id = ${sessionID} RETURNING *`
+      return rows[0] && readSession(rows[0])
+    },
+    async deleteSession(sessionID) {
+      return sql.begin(async (tx) => {
+        await tx`DELETE FROM run WHERE session_id = ${sessionID}`
+        const rows: unknown[] = await tx`DELETE FROM session WHERE id = ${sessionID} RETURNING id`
+        return rows.length > 0
+      })
+    },
     async renameSession(sessionID, from, to) {
       const rows: unknown[] = await sql`UPDATE session SET title = ${printable(to)}
         WHERE id = ${sessionID} AND title = ${printable(from)} RETURNING id`
       return rows.length === 1
     },
     async listSessions(limit = 50) {
-      const rows: SessionRow[] = await sql`SELECT * FROM session ORDER BY updated_at DESC, id DESC LIMIT ${limit}`
+      const rows: SessionRow[] =
+        await sql`SELECT * FROM session ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit}`
       return rows.map(readSession)
     },
     async runs(sessionID) {
@@ -238,6 +258,8 @@ function readSession(row: SessionRow) {
     agentID: row.agent_id,
     agent: row.agent,
     title: row.title,
+    pinned: row.pinned,
+    archived: row.archived,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
     lastRunID: row.last_run_id,
@@ -259,6 +281,8 @@ interface SessionRow {
   agent_id: string
   agent: string
   title: string
+  pinned: boolean
+  archived: boolean
   created_at: Date | string
   updated_at: Date | string
   last_run_id: string | null

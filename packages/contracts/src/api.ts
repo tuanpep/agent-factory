@@ -90,6 +90,8 @@ export const routes = {
       path: "/api/sessions/:sessionID",
       response: z.object({ session: Session.Info, runs: z.array(Run.Info) }),
     },
+    update: { method: "PATCH", path: "/api/sessions/:sessionID", body: Session.UpdateInput, response: Session.Info },
+    remove: { method: "DELETE", path: "/api/sessions/:sessionID" },
   },
   permission: {
     list: { method: "GET", path: "/api/permissions", response: z.array(Permission.Request) },

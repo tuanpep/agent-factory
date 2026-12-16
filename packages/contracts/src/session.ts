@@ -10,6 +10,8 @@ export const Info = z.object({
   /** The agent's name when the session started, for display. */
   agent: z.string(),
   title: z.string(),
+  pinned: z.boolean().default(false),
+  archived: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** The newest run, whose history the next run continues. */
@@ -23,3 +25,10 @@ export const CreateInput = z.object({
   title: z.string().trim().min(1).max(200).optional(),
 })
 export type CreateInput = z.infer<typeof CreateInput>
+
+export const UpdateInput = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  pinned: z.boolean().optional(),
+  archived: z.boolean().optional(),
+})
+export type UpdateInput = z.infer<typeof UpdateInput>

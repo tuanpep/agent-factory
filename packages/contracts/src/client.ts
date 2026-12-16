@@ -180,6 +180,12 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.session.create, { body: input }), Api.routes.session.create.response),
       get: async (sessionID: string) =>
         read(await send(Api.routes.session.get, { params: { sessionID } }), Api.routes.session.get.response),
+      update: async (sessionID: string, input: Session.UpdateInput) =>
+        read(
+          await send(Api.routes.session.update, { params: { sessionID }, body: input }),
+          Api.routes.session.update.response,
+        ),
+      remove: async (sessionID: string) => void (await send(Api.routes.session.remove, { params: { sessionID } })),
     },
 
     permission: {

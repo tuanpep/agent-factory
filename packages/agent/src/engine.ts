@@ -379,6 +379,8 @@ export function create(options: Options) {
     createSession,
     getSession: (sessionID: string) => options.store.getSession(sessionID),
     listSessions: (limit?: number) => options.store.listSessions(limit),
+    updateSession: (sessionID: string, input: Session.UpdateInput) => options.store.updateSession(sessionID, input),
+    deleteSession: (sessionID: string) => options.store.deleteSession(sessionID),
     /** A session's runs, oldest first. */
     sessionRuns: (sessionID: string) => options.store.runs(sessionID),
 

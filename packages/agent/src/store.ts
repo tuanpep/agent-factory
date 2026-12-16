@@ -80,6 +80,8 @@ export interface Store {
   adopt(runID: string, from: string, to: string): Promise<boolean>
   createSession(input: { id: string; agentID: string; agent: string; title: string }): Promise<Session.Info>
   getSession(sessionID: string): Promise<Session.Info | undefined>
+  updateSession(sessionID: string, input: Session.UpdateInput): Promise<Session.Info | undefined>
+  deleteSession(sessionID: string): Promise<boolean>
   /**
    * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
    * another process set meanwhile is kept. Does not touch `updatedAt`. Returns whether it renamed.
@@ -169,11 +171,25 @@ export function memory(): Store {
     },
     async createSession(input) {
       const now = new Date().toISOString()
-      const info = { ...input, createdAt: now, updatedAt: now, lastRunID: null }
+      const info = { ...input, pinned: false, archived: false, createdAt: now, updatedAt: now, lastRunID: null }
       sessions.set(input.id, info)
       return info
     },
     getSession: async (sessionID) => sessions.get(sessionID),
+    async updateSession(sessionID, input) {
+      const found = sessions.get(sessionID)
+      if (!found) return undefined
+      const next = { ...found, ...input, updatedAt: new Date().toISOString() }
+      sessions.set(sessionID, next)
+      return next
+    },
+    async deleteSession(sessionID) {
+      if (!sessions.delete(sessionID)) return false
+      runs.forEach((run, id) => {
+        if (run.info.sessionID === sessionID) runs.delete(id)
+      })
+      return true
+    },
     async renameSession(sessionID, from, to) {
       const found = sessions.get(sessionID)
       if (!found || found.title !== from) return false
@@ -183,7 +199,7 @@ export function memory(): Store {
     listSessions: async (limit = 50) =>
       [...sessions.values()]
         .reverse()
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, limit),
     runs: async (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
     checkpoint: async (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),

@@ -136,7 +136,8 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
   function stopControls(runID: string, showError: boolean): RunStop {
     const resumedAtSeq = byID.get(runID)?.resumedAtSeq ?? 0;
     const attempt = stopAttempts.get(runID);
-    const current = attempt?.resumedAtSeq === resumedAtSeq ? attempt : undefined;
+    const current =
+      attempt?.resumedAtSeq === resumedAtSeq ? attempt : undefined;
     return {
       stopping: !!current && current.error === undefined,
       error: showError ? (current?.error ?? null) : null,
@@ -194,6 +195,15 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       onNavigate={navigate}
       onSettings={() => setOverlay("settings")}
       onPermissions={() => setOverlay("permissions")}
+      onUpdateSession={async (id, input) => {
+        await state.updateSession(id, input);
+        if (input.archived || input.title)
+          window.history.replaceState(null, "", window.location.href);
+      }}
+      onDeleteSession={async (id) => {
+        await state.deleteSession(id);
+        if (id === sessionID) navigate("/");
+      }}
     />
   );
   const activityContent = inspected && (

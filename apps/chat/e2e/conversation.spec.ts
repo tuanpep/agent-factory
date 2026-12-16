@@ -256,9 +256,13 @@ for (const layout of ["desktop", "mobile"]) {
     await expect(history.getByRole("status")).toHaveText(
       en.Agent.noMatchingConversations,
     );
-    await expect(
-      history.getByRole("button", { name: researcher.name }),
-    ).toBeVisible();
+    const researcherRow = history.getByRole("button", {
+      name: researcher.name,
+    });
+    await expect(researcherRow).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await researcherRow.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(researcher.description);
     await search.clear();
     await expect(first).toBeVisible();
     await expect(second).toBeVisible();
