@@ -8,7 +8,7 @@ and "Changes to the codebase, by package" sections of `agent-builder.md`.
 
 - **PostgreSQL only** (decided 2026-12-14). It stores runs and configuration and replaces the SQLite file
   `.xone/xone.db`. The runtime store adapters are memory (tests and evals) and PostgreSQL.
-- **One shape for all configuration.** Every configurable thing (settings, agents, providers, MCP servers, HTTP tools,
+- **One shape for all configuration.** Every configurable thing (settings, agents, providers, MCP servers, toolboxes,
   skills, instructions) is a **head row** in `config` plus **immutable versions** in `config_version`. Every write is
   grouped under a `config_change`. Agents add one table for their editable draft. Secrets get their own table, with
   no history.
@@ -19,7 +19,7 @@ and "Changes to the codebase, by package" sections of `agent-builder.md`.
   and a reader that replays and then follows never misses or repeats one (see "Engine changes").
 - **A new package, `@xone/builder`**, owns config persistence, secrets, the live registry, the catalog, import and
   export, and the use cases the admin API calls. `@xone/agent` stays a generic engine with the run store. The
-  proposal puts the config stores in `@xone/agent`. That cannot work: test runs need `@xone/evals`, HTTP tools need
+  proposal puts the config stores in `@xone/agent`. That cannot work: test runs need `@xone/evals`, toolboxes need
   `@xone/tools`, and `@xone/agent` may import neither (project rule).
 
 ## Why Postgres changes more than the SQL
@@ -351,7 +351,7 @@ When a run starts, `compile` records every versioned thing it resolved:
 ```
 
 - IDs are unique across kinds, so the map is flat.
-- **Recovery** compiles from `run.pins`: the agent, subagents, settings, HTTP tools, skills and instructions are the
+- **Recovery** compiles from `run.pins`: the agent, subagents, settings, toolboxes, skills and instructions are the
   pinned versions. Providers and MCP servers are **connections**: recovery uses their live version, so a key or URL
   fixed since the crash takes effect. Secrets are always resolved live.
 - A subagent run copies its parent's pins.
@@ -659,7 +659,7 @@ holds secrets only as ciphertext; without `XONE_SECRET_KEY` they are lost, the r
 | SQLite, `.xone/xone.db`                                          | PostgreSQL only; no SQLite importer                    | No second SQL adapter to keep in step                                       |
 | Stores synchronous, so `Engine.start` and `Registry.get` stay so | Async store, per-run publish queue, buffered subscribe | A Postgres client is async; the queue keeps "stored, then pushed, in order" |
 | Run owner is a pid                                               | `instance` rows with a heartbeat                       | The server runs in a container; a pid check only works on one machine       |
-| Stores in `@xone/agent`                                          | Config stores in new `@xone/builder`                   | Test runs need `evals`, HTTP tools need `tools`; `agent` may import neither |
+| Stores in `@xone/agent`                                          | Config stores in new `@xone/builder`                   | Test runs need `evals`, toolboxes need `tools`; `agent` may import neither |
 | A table per kind plus `config_history` and settings history      | `config` + `config_version` + `config_change` for all  | One history, one revert, one pin format, one contract suite instead of six  |
 | `agent_revisions.published_at` marks the published one           | `config.live_version`                                  | Exactly one published revision, enforced by the shape                       |
 | Runs pin agent, subagents, settings                              | Runs pin everything compile resolved                   | Same cost with one version table; recovery and traces become exact          |

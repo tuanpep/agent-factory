@@ -56,7 +56,7 @@ setup screen ("add a provider") instead of the server refusing to start.
 | Secrets                      | `.env`                                                                                                                   | `secrets` table, encrypted, write-only from the web app                                |
 | MCP servers                  | `mcp` in `xone.json`                                                                                                     | `mcp_servers` (command or URL, env/headers with secret refs), connect/test/reconnect   |
 | Tool packs and their options | Fixed in code (`Assistant.product`)                                                                                      | Per agent `ToolRef` options; pack defaults in settings                                 |
-| Custom tools                 | Code only                                                                                                                | **HTTP tools** defined in the web app (see Tools)                                      |
+| Custom tools                 | Code only                                                                                                                | **Toolboxes**, including HTTP tools defined in the web app (see Tools)                |
 | Skills                       | `skills/` folder                                                                                                         | `skills` table, edited in the web app                                                  |
 | Instructions (`AGENTS.md`)   | Files listed in `xone.json`                                                                                              | `instructions` table: named blocks an agent includes                                   |
 | Permission policy (ceiling)  | `permission` in `xone.json`                                                                                              | Settings → Policy                                                                      |
@@ -85,7 +85,7 @@ AgentSpec.Info = {
   description: string,
   prompt: string,
   model: { provider: "prv_…", id: "gpt-4.1-mini", maxTokens?, temperature? } | null, // null = settings default
-  tools: ToolRef[],              // { pack: "files", tools?: [...], options?: {...} } | { http: "htl_…" } | { mcp: "con_…", tools?: [...] }
+  tools: ToolRef[],              // { pack: "files", ... } | { toolbox: "tbx_…", tools?: [...] } | { mcp: "con_…", tools?: [...] }
   subagents: string[],
   permission: Permission.Ruleset,  // capped by the policy ceiling
   limits: { maxSteps?, repeatLimit?, toolOutputMaxChars?, budget?: { maxTokens? } }, // unset = settings
@@ -192,7 +192,7 @@ This replaces the project rule "secrets go in `.env` only", which `AGENTS.md` mu
 - On first start, `OPENAI_API_KEY` and friends found in `.env` are imported as secrets, so the current setup keeps
   working. After that `.env` needs only the bootstrap.
 
-### 6. Tools: a visible catalog, configurable packs, HTTP tools
+### 6. Tools: a visible catalog, configurable packs and toolboxes
 
 - **Catalog**: `GET /api/catalog/tools` lists every tool with name, description, JSON Schema parameters, `readOnly`,
   source (pack, MCP server, HTTP tool) and what permission patterns match on.
@@ -200,9 +200,10 @@ This replaces the project rule "secrets go in `.env` only", which `AGENTS.md` mu
   schema (`files`: workspace folder; `http`: allowed hosts; `memory`: store file). The builder renders the options
   form from that schema. A pack is instantiated per `(pack, options)`, so two agents can have `files` on different
   folders.
-- **HTTP tools** defined in the web app: name, description, parameters (JSON Schema), method, URL template, headers
-  (with secret refs), body template, `readOnly`, response cap. One generic executor in `@xone/tools`. This covers most
-  "call our API" tools without code and without writing an MCP server.
+- **Toolboxes** defined in the web app: reusable, versioned collections of native pack bindings, HTTP/API operations and
+  selected MCP tools. Phase 1 implements an API source with a fixed base URL, operation schemas, secret references,
+  response projection, risk metadata and one generic executor in `@xone/tools`. Agents select a toolbox version and all or
+  some of its operations. See [studio-tools.md](studio-tools.md).
 - **Egress guard**: `http_fetch` and HTTP tools resolve the host and refuse loopback, link-local and private ranges
   unless the tool's options allow a host explicitly. Today `http_fetch` with no `allowHosts` reaches any host,
   including `127.0.0.1:3001`.
@@ -244,9 +245,12 @@ agents(id, name UNIQUE, draft JSON, created_at, updated_at, archived_at)
 agent_revisions(agent_id, revision, spec JSON, hash, created_at, published_at NULL, note)
 providers(id, name UNIQUE, type 'openai'|'anthropic', config JSON, enabled, updated_at)   -- secret refs only
 mcp_servers(id, name UNIQUE, config JSON, enabled, updated_at)                             -- secret refs only
-config_history(kind, id, version, config JSON, changed_at)                                 -- providers and MCP servers
-secrets(name PRIMARY KEY, ciphertext, nonce, updated_at)
-http_tools(id, name UNIQUE, spec JSON, updated_at)
+   config_history(kind, id, version, config JSON, changed_at)                                 -- providers and MCP servers
+   secrets(name PRIMARY KEY, ciphertext, nonce, updated_at)
+   config(kind='toolbox', id, head_version, ...)
+   config_version(kind='toolbox', id, version, spec JSON, hash, status, created_at, published_at)
+   tool_definition_snapshot(toolbox_id, version, tool_name, definition JSON, hash)
+   toolbox_test(id, toolbox_id, version, operation, input JSON, result JSON, passed, created_at)
 skills(name PRIMARY KEY, body, updated_at)
 instructions(name PRIMARY KEY, body, updated_at)
 test_cases(id, agent_id, task, checks JSON)
@@ -267,7 +271,9 @@ eval_runs(id, agent_id, agent_revision, results JSON, created_at)
 | `POST /api/providers/:id/models/fetch`, `…/test`           | List the provider's models; one test request                     |
 | `GET/POST/PUT/DELETE /api/mcp-servers…`, `POST …/:id/test` | MCP servers; status; tool list                                   |
 | `GET /api/secrets`, `PUT/DELETE /api/secrets/:name`        | Names and metadata only; `PUT` takes a value, nothing returns it |
-| `GET/POST/PUT/DELETE /api/http-tools…`, `POST …/:id/try`   | HTTP tools; try one call with sample arguments                   |
+| `GET/POST/PUT/DELETE /api/toolboxes…`                      | Toolboxes and drafts                                             |
+| `POST /api/toolboxes/:id/validate`, `/test`, `/publish`     | Validate, test and publish a toolbox version                     |
+| `GET /api/toolboxes/:id/versions`, `POST …/rollback`        | Version history and rollback                                     |
 | `GET/PUT/DELETE /api/skills…`, `/api/instructions…`        | Markdown libraries                                               |
 | `GET /api/catalog/tools` / `models` / `hooks` / `packs`    | What the forms can pick from, with option schemas                |
 | `POST /api/runs` `{ task, agentID, draft? }`               | Existing; `draft: true` freezes the draft and runs it            |
@@ -287,7 +293,7 @@ eval_runs(id, agent_id, agent_revision, results JSON, created_at)
 /providers        Providers: type, base URL, key status, models (fetch, enable), test; default model
 /mcp              MCP servers: status, test, tools
 /secrets          Names, set/replace/delete, used by
-/tools            Packs (defaults), HTTP tools (editor with "try"), MCP tools (read-only list)
+/tools            Toolboxes (editor, test and versions), native packs, MCP tools (read-only list)
 /library          Skills and instruction blocks
 /settings         Defaults, engine behavior, policy ceiling, saved approvals, history and revert, import/export
 ```
@@ -322,8 +328,8 @@ Vertical slices, so the web app is usable from the first one instead of waiting 
    are the existing packs with default options; models still come from the current config.
 3. **Models, secrets, settings.** Encrypted secrets with redaction, providers (many, `openai` and `anthropic`), settings store with history,
    engine reads `settings()`, setup screen, first-start import of `xone.json` and `.env`. Web pages for each.
-4. **Tools.** Pack options, HTTP tools, MCP servers with hot reload, catalog routes, policy ceiling. Web tools
-   and MCP pages.
+4. **Tools.** Pack options, versioned toolboxes with an API source, MCP servers with hot reload, catalog routes and the
+   policy ceiling. Web tools and MCP pages.
 5. **Library, evals, export.** Skills and instruction blocks, test cases and eval runs, export/import.
 
 Each phase ships on its own and keeps `bun run check` / `bun run test` green. Evals and tests keep building engines
