@@ -33,17 +33,31 @@ export function useAction() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
 
-  const run = useCallback(<T>(action: () => Promise<T>) => {
-    setPending(true);
-    setError(undefined);
-    return action()
-      .then((value) => ({ value }))
-      .catch((cause: unknown) => {
+  const runDetailed = useCallback(
+    async <T>(
+      action: () => Promise<T>,
+    ): Promise<{ value: T } | { failure: unknown }> => {
+      setPending(true);
+      setError(undefined);
+      try {
+        return { value: await action() };
+      } catch (cause) {
         setError(message(cause));
-        return undefined;
-      })
-      .finally(() => setPending(false));
-  }, []);
+        return { failure: cause };
+      } finally {
+        setPending(false);
+      }
+    },
+    [],
+  );
 
-  return { pending, error, run };
+  const run = useCallback(
+    async <T>(action: () => Promise<T>) => {
+      const result = await runDetailed(action);
+      return "value" in result ? result : undefined;
+    },
+    [runDetailed],
+  );
+
+  return { pending, error, run, runDetailed };
 }

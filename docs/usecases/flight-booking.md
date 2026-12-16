@@ -161,9 +161,9 @@ Two meanings of "policy" in this doc: the **travel policy** is company rules the
 | Agent | `AgentSpec` stored by `@xone/builder`, compiled on save | `GET/POST /api/agents`, `GET/PUT/DELETE /api/agents/:id` | — |
 | Subagent | `subagents: [agentID]`, `mode: "subagent"`, `task` tool, depth 2, child rules capped by the parent | Same as agent | — |
 | Permission, per agent | `permission` ruleset in the spec, capped by the ceiling | Same as agent | — |
-| Permission, ceiling | `permission` in `xone.json`, read once at startup | None | A registry `policy` chosen as the ceiling |
+| Permission, ceiling | Platform settings `permission`, with an optional registry `policy` chosen through `/api/settings/ceiling` | `GET/PUT /api/settings/ceiling` | - |
 | Saved approvals | Store | `GET /api/permissions/rules`, `DELETE …/:ruleID` | `noRemember` on registry policies |
-| MCP servers | `mcp` in `xone.json`, connected once at startup, all tools in one `mcp` pack | None (the `mcp` pack shows in `GET /api/catalog/packs`) | Registry `mcp` items, connected on save |
+| MCP servers | Registry `mcp` items connected on save, with operator review of changed definitions | `GET/POST /api/registry`, `GET /api/registry/:id/reviews` | - |
 | Skills | None (removed) | None | Registry `skill` items, `skills` in `AgentSpec` |
 
 Agents and subagents are done. Policy, MCP and skills are the work.
@@ -211,7 +211,7 @@ noRemember = union of every policy's noRemember, ceiling included
 ```
 
 The **ceiling** is one `policy` item chosen in settings, so it is edited like any other policy. Until one is
-chosen (`policyID: null`), `xone.json`'s `permission` is the ceiling. A tool in `noRemember` never turns an `always` reply into a saved rule,
+chosen (`policyID: null`), platform settings `permission` is the ceiling. A tool in `noRemember` never turns an `always` reply into a saved rule,
 so one "remember" cannot approve every later booking.
 
 **`AgentSpec` changes**

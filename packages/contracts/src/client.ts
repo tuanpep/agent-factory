@@ -4,6 +4,7 @@ import type { z } from "zod"
 
 import type { AgentSpec } from "./agent-spec"
 import { Api } from "./api"
+import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
 import type { Permission } from "./permission"
@@ -26,6 +27,8 @@ export class Error extends globalThis.Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly fields?: ErrorBody.Field[],
+    readonly current?: unknown,
   ) {
     super(message)
   }
@@ -49,8 +52,7 @@ export function create(options: Options = {}) {
 
   async function send(route: Route, init: Init = {}) {
     const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(init.query ?? {}))
-      if (value !== undefined) params.set(key, String(value))
+    for (const [key, value] of Object.entries(init.query ?? {})) if (value !== undefined) params.set(key, String(value))
     const query = params.size ? `?${params}` : ""
     const json = init.body !== undefined
     const response = await doFetch(baseUrl + Api.path(route.path, init.params) + query, {
@@ -71,6 +73,8 @@ export function create(options: Options = {}) {
     throw new Error(
       response.status,
       body.success ? body.data.error.message : `${response.status} ${response.statusText}`,
+      body.success ? body.data.error.fields : undefined,
+      body.success ? body.data.error.current : undefined,
     )
   }
 
@@ -99,7 +103,10 @@ export function create(options: Options = {}) {
 
     catalog: {
       packs: async () => read(await send(Api.routes.catalog.packs), Api.routes.catalog.packs.response),
-      tools: async () => read(await send(Api.routes.catalog.tools), Api.routes.catalog.tools.response),
+      tools: async (query: Catalog.Query = {}) =>
+        read(await send(Api.routes.catalog.tools, { query: defined(query) }), Api.routes.catalog.tools.response),
+      categories: async () =>
+        read(await send(Api.routes.catalog.categories), Api.routes.catalog.categories.response),
     },
 
     toolbox: {
@@ -138,6 +145,11 @@ export function create(options: Options = {}) {
           await send(Api.routes.toolbox.rollback, { params: { toolboxID }, body: input }),
           Api.routes.toolbox.rollback.response,
         ),
+      import: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.import.body>) =>
+        read(
+          await send(Api.routes.toolbox.import, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.import.response,
+        ),
     },
 
     registry: {
@@ -158,6 +170,17 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
       test: async (itemID: string) =>
         read(await send(Api.routes.registry.test, { params: { itemID } }), Api.routes.registry.test.response),
+      reviews: async (itemID: string) =>
+        read(await send(Api.routes.registry.reviews, { params: { itemID } }), Api.routes.registry.reviews.response),
+      acceptReview: async (
+        itemID: string,
+        toolName: string,
+        input: z.input<typeof Api.routes.registry.acceptReview.body> = {},
+      ) =>
+        read(
+          await send(Api.routes.registry.acceptReview, { params: { itemID, toolName }, body: input }),
+          Api.routes.registry.acceptReview.response,
+        ),
       categories: async () => read(await send(Api.routes.registry.categories), Api.routes.registry.categories.response),
       /** Attaches a file to a skill. `name` keeps the extension, which decides how its text is read. */
       upload: async (itemID: string, file: Blob, name: string) =>
@@ -236,10 +259,7 @@ export function create(options: Options = {}) {
 
     session: {
       list: async (query: Session.ListQuery = {}) =>
-        read(
-          await send(Api.routes.session.list, { query: definedNumbers(query) }),
-          Api.routes.session.list.response,
-        ),
+        read(await send(Api.routes.session.list, { query: definedNumbers(query) }), Api.routes.session.list.response),
       create: async (input: Session.CreateInput = {}) =>
         read(await send(Api.routes.session.create, { body: input }), Api.routes.session.create.response),
       get: async (sessionID: string) =>

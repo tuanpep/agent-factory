@@ -12,7 +12,10 @@ import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Catalog } from "@xone/contracts/catalog"
+import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import type { McpReview } from "@xone/contracts/mcp-review"
+import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import type { Registry } from "@xone/contracts/registry"
@@ -28,6 +31,7 @@ import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
 import { Secrets } from "./secrets"
+import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxStore } from "./toolbox-store"
 
 export interface Options {
@@ -56,7 +60,12 @@ export interface Options {
 type FieldError = AgentSpecContract.FieldError
 export type Saved = { spec: AgentSpecContract.Info } | { errors: FieldError[] }
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] }
-export type SavedToolbox = { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] }
+export type SavedToolbox =
+  { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedImport =
+  | { result: OpenApiContract.Result }
+  | { errors: Toolbox.FieldError[] }
+  | { conflict: Toolbox.Conflict }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -121,7 +130,7 @@ export interface Info extends Host.Info {
     list(): Toolbox.Summary[]
     get(id: string): Toolbox.Detail | undefined
     create(input: Toolbox.Input): Promise<SavedToolbox>
-    update(id: string, input: Toolbox.Input): Promise<SavedToolbox | undefined>
+    update(id: string, input: Toolbox.UpdateInput): Promise<SavedToolbox | undefined>
     remove(id: string): Promise<Removed>
     validate(id: string): Toolbox.Validation | undefined
     test(
@@ -132,9 +141,22 @@ export interface Info extends Host.Info {
     versions(id: string): Toolbox.VersionSummary[] | undefined
     version(id: string, version: number): Toolbox.VersionDetail | undefined
     rollback(id: string, input: Toolbox.RollbackInput): Promise<SavedToolbox | undefined>
+    import(id: string, input: OpenApiContract.Input): Promise<SavedImport | undefined>
+  }
+  /** Operator review of discovered MCP tool definition changes. */
+  mcpReviews: {
+    /** Undefined when there is no such MCP server. */
+    list(serverID: string): McpReview.Record[] | undefined
+    /** Accepts the current discovered definition as the baseline for new selections. */
+    accept(
+      serverID: string,
+      toolName: string,
+      input: McpReview.AcceptInput,
+    ): Promise<{ record: McpReview.Record } | { errors: Toolbox.FieldError[] } | undefined>
   }
   packs(): Catalog.Pack[]
-  catalogTools(): Catalog.Tool[]
+  catalogTools(query?: Catalog.Query): Catalog.Tool[]
+  catalogCategories(): Catalog.CategoryCount[]
   /** Closes the MCP connections. */
   close(): Promise<void>
 }
@@ -146,10 +168,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
   const toolboxStore = options.toolboxes ?? ToolboxStore.memory()
   const toolboxState = await toolboxStore.load()
+  // A server with no stored review records predates definition review; seed its tools as the approved baseline.
+  const trackedMcpServers = new Set((toolboxState.mcpDefinitions ?? []).map((record) => record.serverID))
   const toolboxHeads = new Map(toolboxState.heads.map((head) => [head.id, head]))
   const toolboxVersions = new Map<string, ToolboxStore.VersionRecord[]>()
   const toolboxSnapshots = new Map<string, ToolboxStore.SnapshotRecord[]>()
   const toolboxTests = [...toolboxState.tests]
+  const mcpDefinitions = new Map<string, ToolboxStore.McpDefinitionRecord>()
+  const mcpKey = (serverID: string, toolName: string) => `${serverID}:${toolName}`
+  for (const record of toolboxState.mcpDefinitions ?? [])
+    mcpDefinitions.set(mcpKey(record.serverID, record.toolName), record)
   const confirmationTtlMs = options.confirmationTtlMs ?? 5 * 60_000
   const confirmations = new Map<string, { binding: string; expiresAt: number }>()
   const snapshotKey = (id: string, version: number) => `${id}:${version}`
@@ -176,7 +204,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     () => state.settings.registry.allowEnv,
     () => secrets.values(),
   )
-  await Promise.all(mcpItems().map((item) => mcp.start(item)))
+  await scrubMcpDefinitions()
+  await reconnectMcp((item) => !trackedMcpServers.has(item.id))
   const compiled = new Map<string, Exclude<ReturnType<typeof compile>, { errors: FieldError[] }>>()
   const broken = new Map<string, FieldError[]>()
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
@@ -194,10 +223,36 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return recoverAgent(info)
     },
   }
+  const redact = (value: unknown) => redactValue(value, secrets.values())
+  const redactString = (text: string) => redactText(text, secrets.values())
+  const runs: Store.Store = {
+    ...options.runs,
+    create: (input) => options.runs.create(redact(input) as Store.CreateInput),
+    continueSession: (input, previousRunID, title) =>
+      options.runs.continueSession(
+        redact(input) as Parameters<Store.Store["continueSession"]>[0],
+        previousRunID,
+        title === undefined ? undefined : redactString(title),
+      ),
+    append: (runID, input) => options.runs.append(runID, redact(input) as Event.Input),
+    finish: (runID, owner, outcome) => {
+      const redacted = redact(outcome) as Store.Outcome
+      return options.runs.finish(runID, owner, redacted)
+    },
+    checkpoint: (runID, snapshot) =>
+      options.runs.checkpoint(runID, redact(snapshot) as Parameters<Store.Store["checkpoint"]>[1]),
+    createSession: (input) => options.runs.createSession(redact(input) as Parameters<Store.Store["createSession"]>[0]),
+    updateSession: (sessionID, input) =>
+      options.runs.updateSession(sessionID, redact(input) as Parameters<Store.Store["updateSession"]>[1]),
+    renameSession: (sessionID, from, to) => options.runs.renameSession(sessionID, redactString(from), redactString(to)),
+  }
+  const ephemeral = createEphemeralRedactor(() => secrets.values())
   const host = Host.create(config, registry, {
-    store: options.runs,
+    store: runs,
     model: options.model,
     settings: () => state.settings,
+    redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
+    flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
   return {
@@ -275,7 +330,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (users.length) return inUse(["id"], "Used by", users)
           await options.registry.remove(id)
           items.delete(id)
-          if (item.kind === "mcp") await mcp.close(id)
+          if (item.kind === "mcp") {
+            await mcp.close(id)
+            for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
+            await toolboxStore.removeMcpDefinitions(id)
+          }
           if (item.kind === "skill")
             await options.files.remove(item.spec.files.flatMap((file) => keys(item.id, file.id)))
           refresh()
@@ -374,9 +433,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
       get: () => structuredClone(state.settings),
       update: (input) =>
         serialize(async () => {
+          const previous = state.settings
           const next = Settings.Info.parse(input)
           await options.registry.setSettings(next)
           state.settings = next
+          await scrubMcpDefinitions()
+          if (!sameAllowEnv(previous.registry.allowEnv, next.registry.allowEnv)) await reconnectMcp(() => false)
           refresh()
           return structuredClone(next)
         }),
@@ -441,6 +503,50 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const head = activeHead(id)
           return head ? rollbackToolbox(head, input) : undefined
         }),
+      import: (id, input) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          return head ? importToolbox(head, input) : undefined
+        }),
+    },
+    mcpReviews: {
+      list: (serverID) => {
+        const item = items.get(serverID)
+        if (item?.kind !== "mcp") return undefined
+        return [...mcpDefinitions.values()]
+          .filter((record) => record.serverID === serverID)
+          .map((record) => scrubbedMcpRecord(record))
+          .toSorted((a, b) => a.toolName.localeCompare(b.toolName))
+      },
+      accept: (serverID, toolName, input) =>
+        serialize(async () => {
+          const item = items.get(serverID)
+          if (item?.kind !== "mcp") return undefined
+          const key = mcpKey(serverID, toolName)
+          const found = mcpDefinitions.get(key)
+          if (!found)
+            return { errors: [{ path: ["toolName"], message: `No discovered definition for tool '${toolName}'` }] }
+          const record = scrubbedMcpRecord(found)
+          const accepted: ToolboxStore.McpDefinitionRecord = {
+            ...record,
+            baseline: record.current,
+            baselineHash: record.currentHash,
+            state: "approved",
+            changedAt: null,
+            reviewedAt: new Date().toISOString(),
+            note: input.note === undefined ? null : redactText(input.note, knownSecrets()),
+          }
+          await toolboxStore.saveMcpDefinition(accepted)
+          const storedKey = mcpKey(found.serverID, found.toolName)
+          const nextKey = mcpKey(accepted.serverID, accepted.toolName)
+          if (nextKey !== storedKey) {
+            mcpDefinitions.delete(storedKey)
+            await toolboxStore.removeMcpDefinition(found.serverID, found.toolName)
+          }
+          mcpDefinitions.set(nextKey, accepted)
+          refresh()
+          return { record: accepted }
+        }),
     },
     packs: () =>
       options.packs.map((pack) => ({
@@ -450,7 +556,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
         options: z.toJSONSchema(pack.options) as Record<string, unknown>,
         defaults: {},
       })),
-    catalogTools: () => buildCatalogTools(),
+    catalogTools: (query = {}) => filterCatalogTools(buildCatalogTools(), query),
+    catalogCategories: () => {
+      const grouped = Map.groupBy(buildCatalogTools(), (tool) => tool.category)
+      return [...grouped]
+        .map(([name, tools]) => ({ name, count: tools.length }))
+        .toSorted((left, right) => left.name.localeCompare(right.name))
+    },
     close: () => mcp.closeAll(),
   }
 
@@ -458,6 +570,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
+    const reviewErrors = mcpSelectionReviewErrors(spec)
+    if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
     // Agents that delegate to this one must still compile, for example after its mode changes.
@@ -511,6 +625,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         (cause: unknown) => message(cause),
       )
       if (failed) return fail(["spec", "transport"], `Cannot connect: ${failed}`)
+      const connection = mcp.get(item.id)
+      if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
     }
     await (previous ? options.registry.update(item) : options.registry.create(item))
     items.set(item.id, item)
@@ -526,7 +642,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         pack: (name) => options.packs.find((pack) => pack.name === name),
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
         item: (id) => items.get(id),
-        mcp: (id) => mcp.get(id),
+        mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version),
         readFile: async (skillID, fileID) => {
           const blob = await options.files.get(keys(skillID, fileID)[1]!)
@@ -550,7 +666,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return { policy: state.settings.permission, noRemember: [], source: { source: "server" } }
     const rules = chosen.spec.rules
     const fallback = rules["*"] ?? "ask"
-    const covered = Object.fromEntries(Object.keys(state.settings.permission).map((key) => [key, rules[key] ?? fallback]))
+    const covered = Object.fromEntries(
+      Object.keys(state.settings.permission).map((key) => [key, rules[key] ?? fallback]),
+    )
     return {
       policy: { ...covered, ...rules, "*": fallback },
       noRemember: chosen.spec.noRemember,
@@ -560,6 +678,34 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function versionsOf(id: string) {
     return toolboxVersions.get(id) ?? []
+  }
+
+  /** Replaces the cached toolbox state with what the store holds, after another writer changed it. */
+  async function reloadToolboxState() {
+    const fresh = await toolboxStore.load()
+    toolboxHeads.clear()
+    for (const head of fresh.heads) toolboxHeads.set(head.id, head)
+    toolboxVersions.clear()
+    for (const version of fresh.versions) {
+      const list = toolboxVersions.get(version.id) ?? []
+      list.push(version)
+      list.sort((a, b) => a.version - b.version)
+      toolboxVersions.set(version.id, list)
+    }
+    toolboxSnapshots.clear()
+    for (const snapshot of fresh.snapshots) {
+      const key = snapshotKey(snapshot.toolboxID, snapshot.version)
+      toolboxSnapshots.set(key, [...(toolboxSnapshots.get(key) ?? []), snapshot])
+    }
+    toolboxTests.splice(0, toolboxTests.length, ...fresh.tests)
+    refresh()
+  }
+
+  function conflictAfterReload(id: string, fields: Toolbox.FieldError[]): SavedToolbox {
+    const latest = activeHead(id)
+    return latest
+      ? { conflict: { fields, current: detailOf(latest) } }
+      : { errors: [{ path: ["id"], message: "The toolbox changed or was removed in storage; reload." }] }
   }
 
   function draftOf(head: ToolboxStore.HeadRecord) {
@@ -588,13 +734,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
     const draft = draftOf(head)
+    const safe = draft ? redactSpec(draft.spec) : undefined
     const published = publishedOf(head)
     return {
       id: head.id as Toolbox.Summary["id"],
-      name: draft?.spec.name ?? head.name,
-      description: draft?.spec.description ?? "",
-      category: draft?.spec.category ?? "common",
-      prefix: draft?.spec.prefix ?? "",
+      name: safe?.name ?? head.name,
+      description: safe?.description ?? "",
+      category: safe?.category ?? "common",
+      prefix: safe?.prefix ?? "",
       enabled: head.enabled,
       draftVersion: head.draftVersion,
       publishedVersion: head.publishedVersion,
@@ -607,14 +754,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const draft = draftOf(head)
     if (!draft) throw new Error(`Toolbox ${head.id} has no draft version ${head.draftVersion}`)
     const published = publishedOf(head)
-    const lastTest =
+    const foundTest =
       toolboxTests
         .filter((test) => test.toolboxID === head.id && test.version === head.draftVersion)
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
         .at(-1) ?? null
+    const lastTest = foundTest ? redactData(foundTest, draft.spec) : null
     return {
       id: head.id as Toolbox.Detail["id"],
-      spec: draft.spec,
+      spec: redactSpec(draft.spec),
       draftVersion: draft.version,
       draftHash: draft.hash,
       publishedVersion: published?.version ?? null,
@@ -632,7 +780,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       version: record.version,
       status: record.status,
       hash: record.hash,
-      note: record.note,
+      note: record.note === null ? null : redactData(record.note),
       revertedFrom: record.revertedFrom,
       createdAt: record.createdAt,
       publishedAt: record.publishedAt,
@@ -641,12 +789,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function versionDetail(record: ToolboxStore.VersionRecord): Toolbox.VersionDetail {
     const snapshots = toolboxSnapshots.get(snapshotKey(record.id, record.version)) ?? []
+    const spec = redactSpec(record.spec)
     return {
       ...toVersionSummary(record),
-      spec: record.spec,
+      spec,
       tools: snapshots.map((snapshot) => ({
         toolName: snapshot.toolName,
-        definition: snapshot.definition,
+        definition: redactData(snapshot.definition, record.spec),
         hash: snapshot.hash,
       })),
       tests: toolboxTests
@@ -655,8 +804,121 @@ export async function create(config: Config.Resolved, options: Options): Promise
             test.toolboxID === record.id &&
             versionsOf(record.id).some((entry) => entry.version === test.version && entry.hash === record.hash),
         )
+        .map((test) => redactData(test, record.spec))
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+      references: toolboxReferences(record.id),
     }
+  }
+
+  function toolboxReferences(id: string): Toolbox.Reference[] {
+    return [...specs.values()]
+      .flatMap((spec) =>
+        spec.tools.flatMap((ref) =>
+          "toolbox" in ref && ref.toolbox === id
+            ? [
+                {
+                  agentID: spec.id,
+                  agentName: spec.name,
+                  version: ref.version,
+                  tools: ref.tools ?? [],
+                },
+              ]
+            : [],
+        ),
+      )
+      .toSorted((a, b) => a.agentName.localeCompare(b.agentName) || a.version - b.version)
+  }
+
+  function expectedOf(head: ToolboxStore.HeadRecord): ToolboxStore.Expected {
+    return { draftVersion: head.draftVersion, publishedVersion: head.publishedVersion, deletedAt: head.deletedAt }
+  }
+
+  /** Every plaintext secret currently known, including credentials referenced by `spec` itself. */
+  function knownSecrets(spec?: Toolbox.Spec): string[] {
+    const values = new Set(secrets.values())
+    for (const source of spec?.sources ?? []) {
+      for (const credential of source.credentials) {
+        if (!secrets.has(credential.secret)) continue
+        try {
+          values.add(secrets.resolve(credential.secret))
+        } catch {
+          // An unresolved reference stays a name only; nothing to redact.
+        }
+      }
+    }
+    return [...values].filter((value) => value.length > 0).toSorted((a, b) => b.length - a.length)
+  }
+
+  function redactData<T>(value: T, spec?: Toolbox.Spec): T {
+    const values = knownSecrets(spec)
+    return values.length ? (redactValue(value, values) as T) : value
+  }
+
+  function redactSpec(spec: Toolbox.Spec): Toolbox.Spec {
+    return redactData(spec, spec)
+  }
+
+  function redactedMcpTool(tool: Tool.Info, values: readonly string[] = secrets.values()): Tool.Info {
+    if (!values.length) return tool
+    const next: Tool.Info = {
+      ...tool,
+      name: redactText(tool.name, values),
+      description: redactText(tool.description, values),
+      parameters: redactValue(tool.parameters, values) as Record<string, unknown>,
+    }
+    if (tool.remoteName !== undefined) next.remoteName = redactText(tool.remoteName, values)
+    if (tool.outputSchema !== undefined)
+      next.outputSchema = redactValue(tool.outputSchema, values) as Record<string, unknown>
+    if (tool.annotations !== undefined)
+      next.annotations = redactValue(tool.annotations, values) as Record<string, unknown>
+    if (tool.resources !== undefined) {
+      const resources = tool.resources
+      next.resources = (input) => (resources(input) ?? []).map((resource) => redactText(resource, values))
+    }
+    if (tool.rebindRemote !== undefined) {
+      const rebind = tool.rebindRemote
+      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(redactText(remoteName, values)), values)
+    }
+    return next
+  }
+
+  function scrubMcpRecord(record: ToolboxStore.McpDefinitionRecord): {
+    record: ToolboxStore.McpDefinitionRecord
+    changed: boolean
+  } {
+    const values = secrets.values()
+    const scrubbed = values.length ? (redactValue(record, values) as ToolboxStore.McpDefinitionRecord) : record
+    const baselineHash = Hash.sha256(scrubbed.baseline)
+    const currentHash = Hash.sha256(scrubbed.current)
+    let state = scrubbed.state
+    let changedAt = scrubbed.changedAt
+    if (state !== "pending") {
+      if (baselineHash === currentHash) {
+        state = "approved"
+        changedAt = null
+      } else if (state === "approved") state = "changed"
+    }
+    const next: ToolboxStore.McpDefinitionRecord = { ...scrubbed, baselineHash, currentHash, state, changedAt }
+    return { record: next, changed: JSON.stringify(next) !== JSON.stringify(record) }
+  }
+
+  async function scrubMcpDefinitions() {
+    for (const record of [...mcpDefinitions.values()]) {
+      const { record: next, changed } = scrubMcpRecord(record)
+      if (!changed) continue
+      const oldKey = mcpKey(record.serverID, record.toolName)
+      const nextKey = mcpKey(next.serverID, next.toolName)
+      await toolboxStore.saveMcpDefinition(next)
+      if (nextKey !== oldKey) {
+        mcpDefinitions.delete(oldKey)
+        await toolboxStore.removeMcpDefinition(record.serverID, record.toolName)
+      }
+      mcpDefinitions.set(nextKey, next)
+    }
+  }
+
+  function scrubbedMcpRecord(record: ToolboxStore.McpDefinitionRecord) {
+    return scrubMcpRecord(record).record
   }
 
   function resolveSecretValue(name: string) {
@@ -668,16 +930,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function compileTools(spec: Toolbox.Spec, toolboxID?: string, toolboxVersion?: number): Tool.Info[] {
-    const source = spec.sources[0]
+    const safe = redactSpec(spec)
+    const source = safe.sources[0]
     if (!source) throw new Error("Toolbox has no API source")
     return HttpOperation.tools({
       ...(toolboxID === undefined ? {} : { toolboxID }),
       ...(toolboxVersion === undefined ? {} : { toolboxVersion }),
-      prefix: spec.prefix,
+      prefix: safe.prefix,
       source,
+      category: safe.category,
       resolveSecret: resolveSecretValue,
       approvedInternalHosts: approvedInternalHosts(),
-      knownSecrets: secrets.values(),
+      knownSecrets: knownSecrets(spec),
     })
   }
 
@@ -702,13 +966,44 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return []
   }
 
-  async function saveToolbox(input: Toolbox.Input, previous?: ToolboxStore.HeadRecord): Promise<SavedToolbox> {
+  async function saveToolbox(
+    input: Toolbox.Input | Toolbox.UpdateInput,
+    previous?: ToolboxStore.HeadRecord,
+  ): Promise<SavedToolbox> {
+    const expectedDraftVersion = "expectedDraftVersion" in input ? input.expectedDraftVersion : undefined
+    if (previous && expectedDraftVersion !== undefined && expectedDraftVersion !== previous.draftVersion) {
+      return {
+        conflict: {
+          fields: [
+            {
+              path: ["expectedDraftVersion"],
+              message: `Draft is at version ${previous.draftVersion}; expected ${expectedDraftVersion}`,
+            },
+          ],
+          current: detailOf(previous),
+        },
+      }
+    }
     const parsed = Toolbox.Input.safeParse(input)
     if (!parsed.success)
       return {
         errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
       }
-    const spec = parsed.data
+    const spec = redactSpec(parsed.data)
+    if (previous && draftOf(previous)?.hash === Hash.sha256(spec)) {
+      const stored = await toolboxStore.head(previous.id)
+      if (
+        stored &&
+        stored.draftVersion === previous.draftVersion &&
+        stored.publishedVersion === previous.publishedVersion &&
+        stored.deletedAt === previous.deletedAt
+      )
+        return { detail: detailOf(previous) }
+      await reloadToolboxState()
+      return conflictAfterReload(previous.id, [
+        { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
+      ])
+    }
     const errors: Toolbox.FieldError[] = []
     const others = [...toolboxHeads.values()].filter((head) => !head.deletedAt && head.id !== previous?.id)
     if (others.some((head) => head.name.toLowerCase() === spec.name.toLowerCase())) {
@@ -755,13 +1050,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
       createdAt: now,
       publishedAt: null,
     }
-    if (previous) await toolboxStore.save(head, version)
-    else await toolboxStore.create(head, version)
+    if (previous) {
+      const failed = await toolboxStore.save(head, version, expectedOf(previous)).then(
+        () => false,
+        (cause: unknown) => {
+          if (cause instanceof ToolboxStore.ConflictError) return cause.message
+          throw cause
+        },
+      )
+      if (failed) {
+        await reloadToolboxState()
+        return conflictAfterReload(previous.id, [
+          { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
+        ])
+      }
+    } else await toolboxStore.create(head, version)
     toolboxHeads.set(id, head)
     toolboxVersions.set(
       id,
       [...versionsOf(id), version].sort((a, b) => a.version - b.version),
     )
+    await scrubMcpDefinitions()
     refresh()
     return { detail: detailOf(head) }
   }
@@ -785,9 +1094,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     rawInput: Toolbox.TestInput,
   ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] }> {
     const input = Toolbox.TestInput.parse(rawInput)
-    const values = secrets.values()
     const draft = draftOf(head)
-    const source = draft?.spec.sources[0]
+    const values = knownSecrets(draft?.spec)
+    const safe = draft ? redactSpec(draft.spec) : undefined
+    const source = safe?.sources[0]
     const baseRequest: Toolbox.TestRequest = {
       method: "GET",
       url: redactText(source?.baseUrl ?? "", values),
@@ -815,7 +1125,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     let request: Toolbox.TestRequest
     try {
       request = HttpOperation.preview(
-        { prefix: draft.spec.prefix, source, operation, knownSecrets: values },
+        { prefix: safe!.prefix, source, operation, knownSecrets: values },
         input.arguments,
       )
     } catch (cause) {
@@ -867,9 +1177,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const tool = HttpOperation.create({
       toolboxID: head.id,
       toolboxVersion: draft.version,
-      prefix: draft.spec.prefix,
+      prefix: safe!.prefix,
       source,
       operation,
+      category: safe!.category,
       resolveSecret: resolveSecretValue,
       approvedInternalHosts: approvedInternalHosts(),
       knownSecrets: values,
@@ -900,14 +1211,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function verifyConfirmation(token: string | undefined, binding: string): Toolbox.FieldError[] {
     if (!token)
-      return [
-        { path: ["confirmationToken"], message: "Preview the request first; confirmationToken is required." },
-      ]
+      return [{ path: ["confirmationToken"], message: "Preview the request first; confirmationToken is required." }]
     const entry = confirmations.get(token)
-    if (!entry)
-      return [
-        { path: ["confirmationToken"], message: "Unknown confirmation token; preview the test again." },
-      ]
+    if (!entry) return [{ path: ["confirmationToken"], message: "Unknown confirmation token; preview the test again." }]
     if (entry.expiresAt <= Date.now()) {
       confirmations.delete(token)
       return [{ path: ["confirmationToken"], message: "Confirmation expired; preview the test again." }]
@@ -933,7 +1239,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     input: Toolbox.TestInput,
     result: Toolbox.TestResult,
   ) {
-    const values = secrets.values()
+    const values = knownSecrets()
     const record: Toolbox.TestRecord = {
       id: Id.create("toolboxTest") as Toolbox.TestRecord["id"],
       toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
@@ -948,41 +1254,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
     toolboxTests.push(record)
   }
 
-  async function publishToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.PublishInput): Promise<SavedToolbox> {
-    const draft = draftOf(head)
-    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    const errors = validateSpec(draft.spec)
-    if (errors.length) return { errors }
-    const now = new Date().toISOString()
-    const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
-    const version: ToolboxStore.VersionRecord = {
-      id: head.id,
-      version: versionNumber,
-      spec: draft.spec,
-      hash: Hash.sha256(draft.spec),
-      status: "published",
-      note: input.note ?? null,
-      revertedFrom: null,
-      createdAt: now,
-      publishedAt: now,
-    }
-    const snapshots = snapshotsOf(draft.spec, head.id, versionNumber)
-    const updated = withActiveSpec(head, draft.spec, { publishedVersion: versionNumber, updatedAt: now })
-    await toolboxStore.publish(updated, version, snapshots)
-    toolboxHeads.set(head.id, updated)
-    toolboxVersions.set(
-      head.id,
-      [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
-    )
-    toolboxSnapshots.set(snapshotKey(head.id, versionNumber), snapshots)
-    refresh()
-    return { detail: detailOf(updated) }
+  function expectedConflict(
+    head: ToolboxStore.HeadRecord,
+    input: { expectedDraftVersion?: number; expectedPublishedVersion?: number | null },
+  ): SavedToolbox | undefined {
+    const fields: Toolbox.FieldError[] = []
+    if (input.expectedDraftVersion !== undefined && input.expectedDraftVersion !== head.draftVersion)
+      fields.push({
+        path: ["expectedDraftVersion"],
+        message: `Draft is at version ${head.draftVersion}; expected ${input.expectedDraftVersion}`,
+      })
+    if (input.expectedPublishedVersion !== undefined && input.expectedPublishedVersion !== head.publishedVersion)
+      fields.push({
+        path: ["expectedPublishedVersion"],
+        message: `Published version is ${head.publishedVersion ?? "none"}; expected ${input.expectedPublishedVersion ?? "none"}`,
+      })
+    return fields.length ? { conflict: { fields, current: detailOf(head) } } : undefined
   }
 
-  async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
-    const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
-    if (!target)
-      return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
+  async function publishVersion(
+    head: ToolboxStore.HeadRecord,
+    target: ToolboxStore.VersionRecord,
+    note: string | null,
+    revertedFrom: number | null,
+  ): Promise<SavedToolbox> {
     const errors = validateSpec(target.spec)
     if (errors.length) return { errors }
     const now = new Date().toISOString()
@@ -993,14 +1288,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
       spec: target.spec,
       hash: Hash.sha256(target.spec),
       status: "published",
-      note: null,
-      revertedFrom: target.version,
+      note,
+      revertedFrom,
       createdAt: now,
       publishedAt: now,
     }
     const snapshots = snapshotsOf(target.spec, head.id, versionNumber)
     const updated = withActiveSpec(head, target.spec, { publishedVersion: versionNumber, updatedAt: now })
-    await toolboxStore.publish(updated, version, snapshots)
+    const failed = await toolboxStore.publish(updated, version, snapshots, expectedOf(head)).then(
+      () => false,
+      (cause: unknown) => {
+        if (cause instanceof ToolboxStore.ConflictError) return cause.message
+        throw cause
+      },
+    )
+    if (failed) {
+      await reloadToolboxState()
+      return conflictAfterReload(head.id, [
+        { path: ["publishedVersion"], message: "The toolbox changed in storage; reload and retry." },
+      ])
+    }
     toolboxHeads.set(head.id, updated)
     toolboxVersions.set(
       head.id,
@@ -1009,6 +1316,75 @@ export async function create(config: Config.Resolved, options: Options): Promise
     toolboxSnapshots.set(snapshotKey(head.id, versionNumber), snapshots)
     refresh()
     return { detail: detailOf(updated) }
+  }
+
+  async function publishToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.PublishInput): Promise<SavedToolbox> {
+    const stale = expectedConflict(head, input)
+    if (stale) return stale
+    const draft = draftOf(head)
+    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    return publishVersion(head, draft, input.note ?? null, null)
+  }
+
+  async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
+    const stale = expectedConflict(head, input)
+    if (stale) return stale
+    const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
+    if (!target)
+      return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
+    return publishVersion(head, target, null, target.version)
+  }
+
+  async function importToolbox(head: ToolboxStore.HeadRecord, input: OpenApiContract.Input): Promise<SavedImport> {
+    const parsed = ToolboxOpenApi.importDocument(input.document)
+    if ("errors" in parsed) return { errors: parsed.errors }
+    const draft = draftOf(head)
+    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    const preview = (detail: Toolbox.Detail, imported: string[]): SavedImport => ({
+      result: { detail, info: parsed.info, operations: parsed.operations, warnings: parsed.warnings, imported },
+    })
+    if (input.operations === undefined) return preview(detailOf(head), [])
+    const errors: Toolbox.FieldError[] = []
+    if (!input.operations.length) errors.push({ path: ["operations"], message: "Select at least one operation to import" })
+    const byKey = new Map(parsed.operations.map((candidate) => [candidate.key, candidate]))
+    const existingNames = new Set(draft.spec.sources[0]?.operations.map((entry) => entry.name) ?? [])
+    const seenKeys = new Set<string>()
+    const chosen: Toolbox.HttpOperation[] = []
+    input.operations.forEach((key, index) => {
+      if (seenKeys.has(key)) {
+        errors.push({ path: ["operations", index], message: `Operation '${key}' is selected more than once` })
+        return
+      }
+      seenKeys.add(key)
+      const candidate = byKey.get(key)
+      if (!candidate) {
+        errors.push({ path: ["operations", index], message: `Unknown operation '${key}' in the OpenAPI document` })
+        return
+      }
+      if (!candidate.compatible || !candidate.operation) {
+        const reason =
+          candidate.warnings.map((warning) => warning.message).join("; ") || "not compatible with the toolbox executor"
+        errors.push({ path: ["operations", index], message: `Operation '${key}' is incompatible: ${reason}` })
+        return
+      }
+      if (existingNames.has(candidate.name)) {
+        errors.push({ path: ["operations", index], message: `Operation '${candidate.name}' already exists in the toolbox` })
+        return
+      }
+      chosen.push(candidate.operation)
+    })
+    if (errors.length) return { errors }
+    const source = draft.spec.sources[0]
+    if (!source) return { errors: [{ path: ["sources"], message: "The toolbox has no API source" }] }
+    const merged: Toolbox.UpdateInput = {
+      ...draft.spec,
+      sources: [{ ...source, operations: [...source.operations, ...chosen] }, ...draft.spec.sources.slice(1)],
+      expectedDraftVersion: input.expectedDraftVersion ?? head.draftVersion,
+    }
+    const saved = await saveToolbox(merged, head)
+    if ("errors" in saved) return { errors: saved.errors }
+    if ("conflict" in saved) return { conflict: saved.conflict }
+    return preview(saved.detail, input.operations)
   }
 
   function toolboxCatalog(
@@ -1023,10 +1399,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = record.spec.sources[0]
     if (!source) return { error: `Toolbox '${head.name}' has no API source` }
     try {
+      const safe = redactSpec(record.spec)
       const tools = compileTools(record.spec, id, version)
       const operations = Object.fromEntries(
         tools.map((tool) => {
-          const operation = source.operations.find((entry) => `${record.spec.prefix}_${entry.name}` === tool.name)
+          const operation = safe.sources[0]?.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
           return [tool.name, operation?.name ?? ""]
         }),
       )
@@ -1064,8 +1441,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })
         return
       }
-      const source = version.spec.sources[0]
-      const operation = source?.operations.find((entry) => `${version.spec.prefix}_${entry.name}` === pin.toolName)
+      const safe = redactSpec(version.spec)
+      const source = safe.sources[0]
+      const operation = source?.operations.find((entry) => `${safe.prefix}_${entry.name}` === pin.toolName)
       if (!source || !operation) {
         errors.push({
           path: [...at, "toolName"],
@@ -1077,12 +1455,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const tool = HttpOperation.create({
           toolboxID: pin.toolboxID,
           toolboxVersion: pin.toolboxVersion,
-          prefix: version.spec.prefix,
+          prefix: safe.prefix,
           source,
           operation,
+          category: safe.category,
           resolveSecret: resolveSecretValue,
           approvedInternalHosts: approvedInternalHosts(),
-          knownSecrets: secrets.values(),
+          knownSecrets: knownSecrets(version.spec),
         })
         const hash = Tool.hash(tool)
         const snapshot = toolboxSnapshots
@@ -1105,6 +1484,38 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
+  function recoverNonToolboxPins(
+    pins: Toolbox.ToolPin[],
+    tools: Tool.Info[],
+    agentName: string,
+  ): { path: (string | number)[]; message: string }[] {
+    const errors: { path: (string | number)[]; message: string }[] = []
+    pins.forEach((pin, index) => {
+      if (pin.toolboxID) return
+      const at = ["pins", index]
+      const live = tools.find(
+        (candidate) =>
+          candidate.name === pin.toolName &&
+          candidate.pin?.sourceID === pin.sourceID &&
+          candidate.pin?.toolboxID === undefined,
+      )
+      if (!live) {
+        errors.push({
+          path: [...at, "toolName"],
+          message: `Agent '${agentName}' no longer includes pinned tool '${pin.toolName}'`,
+        })
+        return
+      }
+      if (Tool.hash(live) !== pin.definitionHash) {
+        errors.push({
+          path: [...at, "definitionHash"],
+          message: `Tool '${pin.toolName}' is incompatible: its definition hash changed`,
+        })
+      }
+    })
+    return errors
+  }
+
   function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[] }) {
     const pins = info.pins ?? []
     const errors = recoverPins(pins)
@@ -1118,6 +1529,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ? { errors: brokenErrors }
         : { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' cannot compile` }] }
     }
+    const liveTools = [...live.agent.tools, ...(live.agent.deferred ?? [])]
+    const nonToolboxErrors = recoverNonToolboxPins(pins, liveTools, spec.name)
+    if (nonToolboxErrors.length) return { errors: nonToolboxErrors }
     const pinnedByToolbox = new Map<string, { version: number; operations: string[] }>()
     for (const pin of pins) {
       if (!pin.toolboxID || pin.toolboxVersion === undefined) continue
@@ -1145,7 +1559,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     }
     if (!pinnedByToolbox.size) return live.agent
-    const liveToolNames = new Set(live.agent.tools.map((tool) => tool.name))
+    const liveToolNames = new Set(liveTools.map((tool) => tool.name))
     const mismatched = pins
       .map((pin, index) => ({ pin, index }))
       .filter(({ pin }) => pin.toolboxID && !liveToolNames.has(pin.toolName))
@@ -1162,11 +1576,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const pinned = pinnedByToolbox.get(ref.toolbox)
       if (!pinned) return [ref]
       seen.add(ref.toolbox)
-      return [{ toolbox: ref.toolbox, version: pinned.version, tools: pinned.operations }]
+      return [
+        {
+          toolbox: ref.toolbox,
+          version: pinned.version,
+          tools: pinned.operations,
+          ...(ref.discover ? { discover: true } : {}),
+        },
+      ]
     })
     for (const [toolboxID, pinned] of pinnedByToolbox) {
-      if (!seen.has(toolboxID))
-        tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
+      if (!seen.has(toolboxID)) tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
     }
     const result = compile({ ...spec, tools })
     return "errors" in result ? { errors: result.errors } : result.agent
@@ -1179,7 +1599,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (head.deletedAt || !head.enabled) continue
       const published = publishedOf(head)
       if (!published) continue
-      const source = published.spec.sources[0]
+      const source = redactSpec(published.spec).sources[0]
       if (!source) continue
       for (const tool of compileTools(published.spec, head.id, published.version)) {
         const risk = tool.risk ?? "read"
@@ -1198,8 +1618,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
             toolboxName: head.name,
             sourceID: pin.sourceID,
           },
+          version: published.version,
           risk,
+          category: tool.category ?? published.spec.category,
           pin,
+          review: {
+            state: "approved",
+            baselineHash: pin.definitionHash,
+            currentHash: pin.definitionHash,
+            reviewedAt: null,
+          },
           permission: {
             default: risk === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, host),
@@ -1207,7 +1635,210 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })
       }
     }
+    for (const pack of options.packs) {
+      let offered: Tool.Info[]
+      try {
+        offered = pack.tools({})
+      } catch {
+        continue
+      }
+      for (const tool of offered) {
+        const hash = Tool.hash(tool)
+        const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
+        tools.push({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          strict: tool.strict ?? true,
+          source: { type: "pack", pack: pack.name },
+          version: null,
+          risk,
+          category: "packs",
+          pin: { sourceID: pack.name, toolName: tool.name, definitionHash: hash },
+          review: { state: "approved", baselineHash: hash, currentHash: hash, reviewedAt: null },
+          permission: {
+            default: risk === "read" ? "allow" : "ask",
+            patterns: permissionPatterns(ruleset, tool.name, tool.name),
+          },
+        })
+      }
+    }
+    for (const item of mcpItems()) {
+      const connection = mcp.get(item.id)
+      if (!connection || "error" in connection) continue
+      for (const raw of connection.tools) {
+        const tool = redactedMcpTool(raw)
+        const found = mcpDefinitions.get(mcpKey(item.id, tool.name))
+        if (!found) continue
+        const record = scrubbedMcpRecord(found)
+        if (record.state === "pending") continue
+        const hash = Tool.hash(tool)
+        const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
+        const remoteName = tool.remoteName ?? tool.name
+        tools.push({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          strict: tool.strict ?? false,
+          source: { type: "mcp", mcpID: item.id, mcpName: item.name, prefix: item.spec.prefix, remoteName },
+          version: null,
+          risk,
+          category: item.category,
+          pin: { sourceID: item.id, toolName: tool.name, definitionHash: hash },
+          review: {
+            state: record.state,
+            baselineHash: record.baselineHash,
+            currentHash: record.currentHash,
+            reviewedAt: record.reviewedAt,
+          },
+          permission: {
+            default: risk === "read" ? "allow" : "ask",
+            patterns: permissionPatterns(ruleset, tool.name, remoteName),
+          },
+        })
+      }
+    }
     return tools.toSorted((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async function recordMcpDiscovery(item: Registry.Of<"mcp">, rawTools: Tool.Info[], options: { initial: boolean }) {
+    const now = new Date().toISOString()
+    const values = secrets.values()
+    const tools = rawTools.map((tool) => redactedMcpTool(tool, values))
+    const counts = new Map<string, number>()
+    for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1)
+    for (const tool of tools) {
+      const current = JSON.parse(JSON.stringify(Tool.definition(tool))) as Toolbox.Definition
+      const currentHash = Tool.hash(tool)
+      const key = mcpKey(item.id, tool.name)
+      const existing = mcpDefinitions.get(key)
+      const remoteName = tool.remoteName ?? existing?.remoteName ?? tool.name
+      const collision = (counts.get(tool.name) ?? 0) > 1
+      const next: ToolboxStore.McpDefinitionRecord = !existing
+        ? {
+            serverID: item.id,
+            serverName: item.name,
+            toolName: tool.name,
+            remoteName,
+            baseline: current,
+            current,
+            baselineHash: currentHash,
+            currentHash,
+            state: options.initial && !collision ? "approved" : "pending",
+            changedAt: null,
+            reviewedAt: null,
+            note: null,
+          }
+        : existing.state === "pending" || collision
+          ? {
+              ...existing,
+              serverName: item.name,
+              remoteName,
+              current,
+              currentHash,
+              state: "pending",
+              changedAt: existing.currentHash === currentHash ? existing.changedAt : now,
+            }
+          : existing.baselineHash === currentHash
+            ? {
+                ...existing,
+                serverName: item.name,
+                remoteName,
+                current,
+                currentHash,
+                state: "approved",
+                changedAt: null,
+              }
+            : {
+                ...existing,
+                serverName: item.name,
+                remoteName,
+                current,
+                currentHash,
+                state: "changed",
+                changedAt:
+                  existing.state === "changed" && existing.currentHash === currentHash ? existing.changedAt : now,
+              }
+      if (
+        existing &&
+        existing.serverName === next.serverName &&
+        existing.remoteName === next.remoteName &&
+        existing.currentHash === next.currentHash &&
+        existing.baselineHash === next.baselineHash &&
+        existing.state === next.state &&
+        existing.changedAt === next.changedAt
+      )
+        continue
+      mcpDefinitions.set(key, next)
+      await toolboxStore.saveMcpDefinition(next)
+    }
+  }
+
+  /** Changed definitions keep compiling against their approved baseline; pending definitions stay unavailable until review. */
+  function mcpForCompile(id: string): { tools: Tool.Info[] } | { error: string } {
+    const connection = mcp.get(id)
+    if ("error" in connection) return connection
+    const tools: Tool.Info[] = []
+    for (const raw of connection.tools) {
+      const live = redactedMcpTool(raw)
+      const found = mcpDefinitions.get(mcpKey(id, live.name))
+      if (!found) continue
+      const record = scrubbedMcpRecord(found)
+      if (record.state === "pending") continue
+      if (record.state === "approved") {
+        tools.push(live)
+        continue
+      }
+      const baseline = record.baseline
+      const targetRemote = baseline.remoteName
+      const rebound =
+        targetRemote !== undefined && live.remoteName !== targetRemote ? live.rebindRemote?.(targetRemote) : undefined
+      if (targetRemote !== undefined && live.remoteName !== targetRemote && !rebound) continue
+      const copy: Tool.Info = {
+        ...(rebound ?? live),
+        name: baseline.name,
+        description: baseline.description,
+        parameters: baseline.parameters,
+        strict: baseline.strict,
+        readOnly: baseline.annotations?.readOnlyHint === true,
+      }
+      copy.resources = () => [baseline.remoteName ?? live.remoteName ?? live.name]
+      if (baseline.outputSchema === undefined) delete copy.outputSchema
+      else copy.outputSchema = baseline.outputSchema
+      if (baseline.annotations === undefined) delete copy.annotations
+      else copy.annotations = baseline.annotations
+      if (baseline.remoteName === undefined) delete copy.remoteName
+      else copy.remoteName = baseline.remoteName
+      tools.push(copy)
+    }
+    return { ...connection, tools }
+  }
+
+  function mcpSelectionReviewErrors(spec: AgentSpecContract.Info): FieldError[] {
+    const errors: FieldError[] = []
+    spec.tools.forEach((ref, index) => {
+      if (!("mcp" in ref)) return
+      const item = items.get(ref.mcp)
+      if (item?.kind !== "mcp") return
+      const connection = mcp.get(ref.mcp)
+      if (!connection || "error" in connection) return
+      const tools = connection.tools.map((tool) => redactedMcpTool(tool))
+      const wanted = ref.tools?.map((name) => `${item.spec.prefix}_${name}`)
+      const selected = wanted ? tools.filter((tool) => wanted.includes(tool.name)) : tools
+      for (const tool of selected) {
+        const found = mcpDefinitions.get(mcpKey(ref.mcp, tool.name))
+        const state = found ? scrubbedMcpRecord(found).state : "pending"
+        if (state === "approved") continue
+        errors.push({
+          path: ["tools", index, "mcp"],
+          message:
+            state === "changed"
+              ? `MCP tool '${tool.name}' changed and needs operator review before selection`
+              : `MCP tool '${tool.name}' needs operator review before selection`,
+        })
+      }
+    })
+    return errors
   }
 
   function permissionPatterns(ruleset: Permission.Ruleset, toolName: string, resource: string) {
@@ -1259,6 +1890,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     )
   }
 
+  async function reconnectMcp(initial: (item: Registry.Of<"mcp">) => boolean) {
+    await Promise.all(
+      mcpItems().map(async (item) => {
+        await mcp.start(item)
+        const connection = mcp.get(item.id)
+        if (connection && "tools" in connection)
+          await recordMcpDiscovery(item, connection.tools, { initial: initial(item) })
+      }),
+    )
+  }
+
   function mcpItems() {
     return [...items.values()].filter((item): item is Registry.Of<"mcp"> => item.kind === "mcp")
   }
@@ -1275,12 +1917,37 @@ function keys(skillID: string, fileID: string) {
   return [`skills/${skillID}/${fileID}/original`, `skills/${skillID}/${fileID}/text.txt`]
 }
 
+function sameAllowEnv(a: readonly string[], b: readonly string[]) {
+  const left = new Set(a)
+  const right = new Set(b)
+  return left.size === right.size && [...left].every((name) => right.has(name))
+}
+
 function inUse(path: FieldError["path"], label: string, users: { name: string }[]) {
   return { errors: [{ path, message: `${label}: ${users.map((user) => user.name).join(", ")}` }] }
 }
 
 function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
+  const category = query.category
+  const tokens = (query.q ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!category && !tokens.length) return tools
+  return tools.filter((tool) => {
+    if (category && tool.category !== category) return false
+    if (!tokens.length) return true
+    const source = tool.source
+    const names =
+      source.type === "toolbox"
+        ? [source.toolboxName, source.sourceID]
+        : source.type === "pack"
+          ? [source.pack]
+          : [source.mcpName, source.remoteName]
+    const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
+    return tokens.every((token) => haystack.includes(token))
+  })
 }
 
 function redactText(text: string, secrets: readonly string[]) {
@@ -1301,4 +1968,68 @@ function redactValue(value: unknown, secrets: readonly string[]): unknown {
       ]),
     )
   return value
+}
+
+/**
+ * Redacts live streamed deltas without leaking a secret split across chunks. It holds back at most the longest
+ * secret's length minus one character and flushes the rest when the run closes.
+ */
+function createEphemeralRedactor(knownSecrets: () => readonly string[]) {
+  const buffers = new Map<string, { step: number; text: string }>()
+  const ordered = (secrets: readonly string[]) =>
+    secrets.filter((secret) => secret.length > 0).toSorted((a, b) => b.length - a.length)
+  const drain = (text: string, secrets: readonly string[]) => {
+    if (!secrets.length) return { output: text, rest: "" }
+    const max = secrets[0]!.length
+    let output = ""
+    let rest = text
+    while (rest.length >= max) {
+      const match = secrets.find((secret) => rest.startsWith(secret))
+      if (match) {
+        output += "***"
+        rest = rest.slice(match.length)
+      } else {
+        output += rest[0]
+        rest = rest.slice(1)
+      }
+    }
+    return { output, rest }
+  }
+  return {
+    redact(runID: string, event: Event.EphemeralInput): Event.EphemeralInput | Event.EphemeralInput[] | undefined {
+      if (event.type !== "text.delta") return redactValue(event, knownSecrets()) as Event.EphemeralInput
+      const secrets = ordered(knownSecrets())
+      const previous = buffers.get(runID)
+      const events: Event.EphemeralInput[] = []
+      if (previous && (!secrets.length || previous.step !== event.step)) {
+        if (previous.text) {
+          events.push({
+            type: "text.delta",
+            step: previous.step,
+            delta: secrets.length ? redactText(previous.text, secrets) : previous.text,
+          })
+        }
+        buffers.delete(runID)
+      }
+      if (!secrets.length) {
+        events.push(event)
+        return events.length === 1 ? events[0] : events
+      }
+      const state = buffers.get(runID) ?? { step: event.step, text: "" }
+      state.text += event.delta
+      const { output, rest } = drain(state.text, secrets)
+      state.text = rest
+      buffers.set(runID, state)
+      if (output) events.push({ ...event, delta: output })
+      if (!events.length) return undefined
+      return events.length === 1 ? events[0] : events
+    },
+    flush(runID: string): Event.EphemeralInput | undefined {
+      const state = buffers.get(runID)
+      if (!state) return undefined
+      buffers.delete(runID)
+      if (!state.text) return undefined
+      return { type: "text.delta", step: state.step, delta: redactText(state.text, knownSecrets()) }
+    },
+  }
 }

@@ -15,7 +15,10 @@ export interface Pool {
   replace(item: Registry.Of<"mcp">): Promise<void>
   /** Connects without keeping the connection, and lists the tools. */
   test(item: Registry.Of<"mcp">): Promise<McpTools.Connection["tools"]>
-  /** Records the failure instead of rejecting: used at startup, so one bad server does not stop the app. */
+  /**
+   * Connects with current settings and closes the old connection, recording the failure instead of rejecting: used
+   * at startup and when settings change, so one bad server does not stop the app.
+   */
   start(item: Registry.Of<"mcp">): Promise<void>
   close(id: string): Promise<void>
   closeAll(): Promise<void>
@@ -34,12 +37,14 @@ export function pool(
   const live = new Map<string, McpTools.Connection | { error: string }>()
   const allowedEnv = () => (typeof allowEnv === "function" ? allowEnv() : allowEnv)
   const known = () => (typeof knownSecrets === "function" ? knownSecrets() : knownSecrets)
-  const secretValues = () =>
-    [...new Set([...allowedEnv().map((name) => env[name]), ...known()])]
+  const secretsList = (extra: readonly string[] = []) =>
+    [...new Set([...allowedEnv().map((name) => env[name]), ...known(), ...extra])]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .toSorted((a, b) => b.length - a.length)
-  const redact = (text: string) => secretValues().reduce((out, secret) => out.replaceAll(secret, "***"), text)
-  const redactCause = (cause: unknown) => {
+  const redactWith = (text: string, secrets: readonly string[]) =>
+    secrets.reduce((out, secret) => out.replaceAll(secret, "***"), text)
+  const redactCauseWith = (cause: unknown, secrets: readonly string[]) => {
+    const redact = (text: string) => redactWith(text, secrets)
     if (cause instanceof Tool.Error) return new Tool.Error(redact(cause.message))
     if (cause instanceof Error) return new Error(redact(cause.message))
     return new Error(redact(String(cause)))
@@ -49,33 +54,89 @@ export function pool(
   const connect = async (item: Registry.Of<"mcp">) => {
     try {
       const connection = await McpTools.connect(item.spec.prefix, server(item.spec.transport, env, allowedEnv()))
-      const secrets = secretValues()
-      if (!secrets.length) return connection
+      // Keep the secrets resolved at connect time redacted until this connection closes, while also redacting any
+      // newly known secret values from later settings or toolbox updates.
+      const resolved = secretsList()
+      const activeSecrets = () => secretsList(resolved)
+      const redact = (text: string) => redactWith(text, activeSecrets())
       return {
         ...connection,
-        tools: connection.tools.map((tool) => ({
-          ...tool,
-          description: redact(tool.description),
-          parameters: redactDeep(tool.parameters, secrets) as Record<string, unknown>,
-          async execute(input: unknown, context: Tool.Context) {
-            try {
-              const result = await tool.execute(input, context)
-              if (typeof result === "string") return redact(result)
-              return {
-                ...result,
-                output: redact(result.output),
-                ...("fallback" in result && typeof result.fallback === "string"
-                  ? { fallback: redact(result.fallback) }
-                  : {}),
+        tools: connection.tools.map((tool) => {
+          const redacted: Tool.Info = {
+            ...tool,
+            name: redact(tool.name),
+            ...(tool.remoteName === undefined ? {} : { remoteName: redact(tool.remoteName) }),
+            description: redact(tool.description),
+            parameters: redactDeep(tool.parameters, activeSecrets()) as Record<string, unknown>,
+            ...(tool.outputSchema === undefined
+              ? {}
+              : { outputSchema: redactDeep(tool.outputSchema, activeSecrets()) as Record<string, unknown> }),
+            ...(tool.annotations === undefined
+              ? {}
+              : { annotations: redactDeep(tool.annotations, activeSecrets()) as Record<string, unknown> }),
+            ...(tool.resources === undefined
+              ? {}
+              : { resources: (input: unknown) => tool.resources?.(input).map(redact) ?? [] }),
+            ...(tool.rebindRemote === undefined
+              ? {}
+              : {
+                  rebindRemote: (remoteName: string) => {
+                    const rebound = tool.rebindRemote!(remoteName)
+                    return {
+                      ...rebound,
+                      name: redact(rebound.name),
+                      ...(rebound.remoteName === undefined ? {} : { remoteName: redact(rebound.remoteName) }),
+                      description: redact(rebound.description),
+                      parameters: redactDeep(rebound.parameters, activeSecrets()) as Record<string, unknown>,
+                      ...(rebound.outputSchema === undefined
+                        ? {}
+                        : {
+                            outputSchema: redactDeep(rebound.outputSchema, activeSecrets()) as Record<string, unknown>,
+                          }),
+                      ...(rebound.annotations === undefined
+                        ? {}
+                        : {
+                            annotations: redactDeep(rebound.annotations, activeSecrets()) as Record<string, unknown>,
+                          }),
+                      async execute(input: unknown, context: Tool.Context) {
+                        try {
+                          const result = await rebound.execute(input, context)
+                          if (typeof result === "string") return redact(result)
+                          return {
+                            ...result,
+                            output: redact(result.output),
+                            ...("fallback" in result && typeof result.fallback === "string"
+                              ? { fallback: redact(result.fallback) }
+                              : {}),
+                          }
+                        } catch (cause) {
+                          throw redactCauseWith(cause, activeSecrets())
+                        }
+                      },
+                    }
+                  },
+                }),
+            async execute(input: unknown, context: Tool.Context) {
+              try {
+                const result = await tool.execute(input, context)
+                if (typeof result === "string") return redact(result)
+                return {
+                  ...result,
+                  output: redact(result.output),
+                  ...("fallback" in result && typeof result.fallback === "string"
+                    ? { fallback: redact(result.fallback) }
+                    : {}),
+                }
+              } catch (cause) {
+                throw redactCauseWith(cause, activeSecrets())
               }
-            } catch (cause) {
-              throw redactCause(cause)
-            }
-          },
-        })),
+            },
+          }
+          return redacted
+        }),
       }
     } catch (cause) {
-      throw redactCause(cause)
+      throw redactCauseWith(cause, secretsList())
     }
   }
   const close = async (id: string) => {
@@ -98,12 +159,12 @@ export function pool(
       return connection.tools
     },
     async start(item) {
-      live.set(
-        item.id,
-        await connect(item).catch((cause: unknown) => ({
-          error: redact(cause instanceof Error ? cause.message : String(cause)),
-        })),
-      )
+      const next = await connect(item).catch((cause: unknown) => ({
+        error: redactWith(cause instanceof Error ? cause.message : String(cause), secretsList()),
+      }))
+      const previous = live.get(item.id)
+      live.set(item.id, next)
+      if (previous && "close" in previous) await previous.close().catch(() => undefined)
     },
     close,
     closeAll: async () => void (await Promise.all([...live.keys()].map(close))),

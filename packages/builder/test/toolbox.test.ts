@@ -37,6 +37,7 @@ async function setup(
     approvedInternalHosts?: string[]
     toolboxes?: ToolboxStore.Store
     registry?: RegistryStore.Store
+    agents?: AgentStore.Store
     preserveEgress?: boolean
     permission?: Permission.Ruleset
     packs?: Pack.Info[]
@@ -57,7 +58,7 @@ async function setup(
       }),
     )
   const builder = await Builder.create(config, {
-    agents: AgentStore.memory(),
+    agents: options.agents ?? AgentStore.memory(),
     registry,
     files: FileStore.memory(),
     toolboxes: options.toolboxes ?? ToolboxStore.memory(),
@@ -105,8 +106,7 @@ function serve() {
       if (url.pathname === "/orders" && request.method === "DELETE") {
         return Response.json({ id: "deleted", extra: "hidden" })
       }
-      if (url.pathname === "/leak-error")
-        return Response.redirect(`http://127.0.0.1:1/${token}`, 302)
+      if (url.pathname === "/leak-error") return Response.redirect(`http://127.0.0.1:1/${token}`, 302)
       if (url.pathname === "/slow") {
         await Bun.sleep(150)
         return new Response("late")
@@ -172,7 +172,7 @@ async function saved(builder: Builder.Info, input: object) {
   const result = await builder.toolboxes.create(
     typeof input === "object" && "name" in input ? (input as Toolbox.Input) : Toolbox.Input.parse(input),
   )
-  if ("errors" in result) throw new Error(JSON.stringify(result.errors))
+  if (!("detail" in result)) throw new Error(JSON.stringify(result))
   return result.detail
 }
 
@@ -212,7 +212,7 @@ test("the operator publishes an API toolbox and a real run uses the pinned publi
     expect(api.seen.at(-1)?.auth).toBe(`Bearer ${token}`)
 
     const published = await ctx.builder.toolboxes.publish(created.id, { note: "first" })
-    if (!published || "errors" in published) throw new Error("publish failed")
+    if (!published || !("detail" in published)) throw new Error("publish failed")
     expect(published.detail.publishedVersion).toBe(2)
     expect(published.detail.publishedHash).toBe(published.detail.draftHash)
     const version = ctx.builder.toolboxes.version(created.id, 2)!
@@ -359,6 +359,23 @@ test("egress approvals update through the persisted admin setting and apply with
     ).toMatchObject({ egress: { approvedInternalHosts: ["127.0.0.1"] } })
     expect(ctx.builder.settings.get().egress).toEqual({ approvedInternalHosts: ["127.0.0.1"] })
     expect(ctx.builder.settings.current().egress).toEqual({ approvedInternalHosts: ["127.0.0.1"] })
+    // Author allowHosts never bypasses internal address checks; approving a different host does not help.
+    await ctx.builder.settings.update({
+      ...ctx.builder.settings.get(),
+      egress: { approvedInternalHosts: ["other.internal"] },
+    })
+    const otherApproval = await ctx.builder.toolboxes.test(created.id, {
+      operation: "get_order",
+      arguments: { id: "1" },
+      confirm: false,
+    })
+    if (!otherApproval || "errors" in otherApproval) throw new Error("test failed")
+    expect(otherApproval.passed).toBe(false)
+    expect(otherApproval.error).toContain("refused")
+    await ctx.builder.settings.update({
+      ...ctx.builder.settings.get(),
+      egress: { approvedInternalHosts: ["127.0.0.1"] },
+    })
     const allowed = await ctx.builder.toolboxes.test(created.id, {
       operation: "get_order",
       arguments: { id: "1" },
@@ -378,6 +395,259 @@ test("egress approvals update through the persisted admin setting and apply with
     if (!refusedAgain || "errors" in refusedAgain) throw new Error("test failed")
     expect(refusedAgain.passed).toBe(false)
     expect(refusedAgain.error).toContain("refused")
+  } finally {
+    api.server.stop(true)
+  }
+})
+
+test("unchanged toolbox saves and validation reuse the draft, and publish accepts the current draft", async () => {
+  const api = serve()
+  await using ctx = await setup()
+  try {
+    const created = await saved(ctx.builder, toolboxInput(api.url))
+    const unchanged = await ctx.builder.toolboxes.update(created.id, {
+      ...toolboxInput(api.url),
+      expectedDraftVersion: 1,
+    })
+    if (!unchanged || !("detail" in unchanged)) throw new Error(JSON.stringify(unchanged))
+    expect(unchanged.detail.draftVersion).toBe(1)
+    expect(ctx.builder.toolboxes.versions(created.id)!.map((entry) => entry.version)).toEqual([1])
+    expect(ctx.builder.toolboxes.validate(created.id)?.ok).toBe(true)
+    const published = await ctx.builder.toolboxes.publish(created.id, {
+      expectedDraftVersion: unchanged.detail.draftVersion,
+      expectedPublishedVersion: unchanged.detail.publishedVersion,
+    })
+    if (!published || !("detail" in published)) throw new Error(JSON.stringify(published))
+    expect(published.detail.publishedVersion).toBe(2)
+    expect(ctx.builder.toolboxes.versions(created.id)!.map((entry) => entry.version)).toEqual([1, 2])
+    const unchangedAgain = await ctx.builder.toolboxes.update(created.id, {
+      ...toolboxInput(api.url),
+      expectedDraftVersion: 1,
+    })
+    if (!unchangedAgain || !("detail" in unchangedAgain)) throw new Error(JSON.stringify(unchangedAgain))
+    expect(unchangedAgain.detail).toMatchObject({ draftVersion: 1, publishedVersion: 2 })
+    expect(ctx.builder.toolboxes.versions(created.id)!.map((entry) => entry.version)).toEqual([1, 2])
+  } finally {
+    api.server.stop(true)
+  }
+})
+
+test("a concurrent storage change reloads cached toolboxes and returns the latest detail on conflicts", async () => {
+  const api = serve()
+  const toolboxes = ToolboxStore.memory()
+  await using first = await setup({ toolboxes })
+  const created = await saved(first.builder, toolboxInput(api.url))
+  await using second = await setup({ toolboxes })
+  const firstUpdate = await first.builder.toolboxes.update(created.id, {
+    ...toolboxInput(api.url, [getOrderOperation({ description: "Version two." })]),
+    expectedDraftVersion: 1,
+  })
+  expect(firstUpdate).toMatchObject({ detail: { draftVersion: 2 } })
+
+  const staleNoop = await second.builder.toolboxes.update(created.id, {
+    ...toolboxInput(api.url),
+    expectedDraftVersion: 1,
+  })
+  expect(staleNoop).toMatchObject({
+    conflict: {
+      fields: [{ path: ["draftVersion"] }],
+      current: { draftVersion: 2 },
+    },
+  })
+  expect(second.builder.toolboxes.get(created.id)?.draftVersion).toBe(2)
+
+  const third = await first.builder.toolboxes.update(created.id, {
+    ...toolboxInput(api.url, [getOrderOperation({ description: "Version three." })]),
+    expectedDraftVersion: 2,
+  })
+  expect(third).toMatchObject({ detail: { draftVersion: 3 } })
+
+  const stalePublish = await second.builder.toolboxes.publish(created.id, { expectedDraftVersion: 2 })
+  expect(stalePublish).toMatchObject({
+    conflict: {
+      fields: [{ path: ["publishedVersion"] }],
+      current: { draftVersion: 3 },
+    },
+  })
+  expect(second.builder.toolboxes.get(created.id)?.draftVersion).toBe(3)
+})
+
+test("stale toolbox edits, publishes and rollbacks return conflicts with current state and concurrent publishes cannot overwrite", async () => {
+  const api = serve()
+  await using ctx = await setup()
+  try {
+    const created = await saved(ctx.builder, toolboxInput(api.url))
+    const updated = await ctx.builder.toolboxes.update(created.id, {
+      ...toolboxInput(api.url, [getOrderOperation({ description: "Version two." })]),
+      expectedDraftVersion: 1,
+    })
+    if (!updated || !("detail" in updated)) throw new Error(JSON.stringify(updated))
+    expect(updated.detail.draftVersion).toBe(2)
+
+    const staleEdit = await ctx.builder.toolboxes.update(created.id, {
+      ...toolboxInput(api.url),
+      expectedDraftVersion: 1,
+    })
+    expect(staleEdit).toMatchObject({
+      conflict: {
+        fields: [{ path: ["expectedDraftVersion"], message: expect.stringContaining("Draft is at version 2") }],
+        current: { draftVersion: 2, publishedVersion: null },
+      },
+    })
+    const stalePublish = await ctx.builder.toolboxes.publish(created.id, { expectedDraftVersion: 1 })
+    expect(stalePublish).toMatchObject({
+      conflict: {
+        fields: [{ path: ["expectedDraftVersion"] }],
+        current: { draftVersion: 2, publishedVersion: null },
+      },
+    })
+
+    const results = await Promise.all([
+      ctx.builder.toolboxes.publish(created.id, { expectedDraftVersion: 2, expectedPublishedVersion: null }),
+      ctx.builder.toolboxes.publish(created.id, { expectedDraftVersion: 2, expectedPublishedVersion: null }),
+    ])
+    const published = results.filter((result) => result && "detail" in result)
+    const conflicts = results.filter((result) => result && "conflict" in result)
+    expect(published).toHaveLength(1)
+    expect(conflicts).toHaveLength(1)
+    expect(published[0]).toMatchObject({ detail: { publishedVersion: 3 } })
+    expect(conflicts[0]).toMatchObject({
+      conflict: {
+        fields: [{ path: ["expectedPublishedVersion"], message: expect.stringContaining("Published version is 3") }],
+        current: { publishedVersion: 3 },
+      },
+    })
+
+    const staleRollback = await ctx.builder.toolboxes.rollback(created.id, {
+      version: 3,
+      expectedPublishedVersion: null,
+    })
+    expect(staleRollback).toMatchObject({
+      conflict: {
+        fields: [{ path: ["expectedPublishedVersion"] }],
+        current: { publishedVersion: 3 },
+      },
+    })
+    const rolled = await ctx.builder.toolboxes.rollback(created.id, { version: 3, expectedPublishedVersion: 3 })
+    if (!rolled || !("detail" in rolled)) throw new Error(JSON.stringify(rolled))
+    expect(rolled.detail.publishedVersion).toBe(4)
+  } finally {
+    api.server.stop(true)
+  }
+})
+
+test("rollback publishes a new version without changing existing pinned agents or runs, and version detail shows references", async () => {
+  const api = serve()
+  await using ctx = await setup({
+    script: [
+      { calls: [{ name: "orders_get_order", arguments: { id: "1" } }] },
+      { text: "First." },
+      { calls: [{ name: "orders_get_order", arguments: { id: "2" } }] },
+      { text: "Second." },
+    ],
+  })
+  try {
+    const created = await saved(ctx.builder, toolboxInput(api.url))
+    const first = await ctx.builder.toolboxes.publish(created.id)
+    if (!first || !("detail" in first)) throw new Error(JSON.stringify(first))
+    await ctx.builder.toolboxes.update(
+      created.id,
+      toolboxInput(api.url, [getOrderOperation({ response: { select: ["id"], maxBytes: 2000 } })]),
+    )
+    const second = await ctx.builder.toolboxes.publish(created.id)
+    if (!second || !("detail" in second)) throw new Error(JSON.stringify(second))
+    expect(second.detail.publishedVersion).toBe(4)
+
+    const agent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
+    )
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    const beforeRun = await ctx.builder.engine.run({ task: "one", agentID: agent.spec.id })
+    expect(beforeRun.status).toBe("completed")
+    const beforePin = ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!.pin!
+    expect(beforePin.toolboxVersion).toBe(2)
+
+    const rolled = await ctx.builder.toolboxes.rollback(created.id, { version: 2, expectedPublishedVersion: 4 })
+    if (!rolled || !("detail" in rolled)) throw new Error(JSON.stringify(rolled))
+    expect(rolled.detail.publishedVersion).toBe(5)
+
+    expect(ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!.pin).toEqual(beforePin)
+    const afterRun = await ctx.builder.engine.run({ task: "two", agentID: agent.spec.id })
+    expect(afterRun.status).toBe("completed")
+    const events = await ctx.builder.engine.store.events(afterRun.runID)
+    expect(events.find((event) => event.type === "tool.finished")).toMatchObject({
+      pin: { toolboxID: created.id, toolboxVersion: 2 },
+      output: JSON.stringify({ id: "2", status: "paid", items: [{ sku: "a" }] }),
+    })
+    expect((await ctx.builder.engine.store.get(afterRun.runID))?.pins).toEqual([beforePin])
+
+    const detail = ctx.builder.toolboxes.version(created.id, 5)!
+    expect(detail.references).toEqual([{ agentID: agent.spec.id, agentName: "assistant", version: 2, tools: [] }])
+    expect(ctx.builder.toolboxes.version(created.id, 2)!.references).toEqual(detail.references)
+  } finally {
+    api.server.stop(true)
+  }
+})
+
+test("known secret values are redacted from saved specs, versions, catalog, test records and run events", async () => {
+  const api = serve()
+  await using ctx = await setup({
+    allowEnv: ["OTHER_SECRET"],
+    script: [{ calls: [{ name: "orders_leak", arguments: { id: "3001" } }] }, { text: "Done." }],
+  })
+  try {
+    const leak = {
+      name: "leak",
+      description: `Leak selected fields with ${token}.`,
+      method: "GET",
+      path: "/orders/{id}",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", description: `Order ID ${otherSecret}` } },
+      },
+      fixed: { query: {} },
+      response: { select: ["id", "token", "other"], maxBytes: 2000 },
+      risk: "read",
+    }
+    const input = toolboxInput(api.url, [leak], {
+      description: `Read orders using ${token} and ${otherSecret}.`,
+    })
+    const created = await saved(ctx.builder, input)
+    expect(JSON.stringify(created)).not.toContain(token)
+    expect(JSON.stringify(created)).not.toContain(otherSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.validate(created.id))).not.toContain(token)
+    expect(JSON.stringify(ctx.builder.toolboxes.validate(created.id))).not.toContain(otherSecret)
+    const tested = await ctx.builder.toolboxes.test(created.id, {
+      operation: "leak",
+      arguments: { id: "3001" },
+      confirm: false,
+    })
+    expect(JSON.stringify(tested)).not.toContain(token)
+    expect(JSON.stringify(tested)).not.toContain(otherSecret)
+    const published = await ctx.builder.toolboxes.publish(created.id)
+    if (!published || !("detail" in published)) throw new Error(JSON.stringify(published))
+    const version = ctx.builder.toolboxes.version(created.id, published.detail.publishedVersion!)!
+    expect(JSON.stringify(version)).not.toContain(token)
+    expect(JSON.stringify(version)).not.toContain(otherSecret)
+    expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(token)
+    expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(otherSecret)
+
+    const agent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "leaker",
+        tools: [{ toolbox: created.id, version: published.detail.publishedVersion! }],
+      }),
+    )
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    const run = await ctx.builder.engine.run({ task: "leak", agentID: agent.spec.id })
+    expect(run.status).toBe("completed")
+    const stored = await ctx.builder.engine.store.get(run.runID)
+    const events = await ctx.builder.engine.store.events(run.runID)
+    const messages = await ctx.builder.engine.store.messages(run.runID)
+    expect(JSON.stringify({ stored, events, messages })).not.toContain(token)
+    expect(JSON.stringify({ stored, events, messages })).not.toContain(otherSecret)
   } finally {
     api.server.stop(true)
   }
@@ -506,7 +776,7 @@ test("write operations default to ask, destructive ones are never remembered, an
     ]
     const created = await saved(ctx.builder, toolboxInput(api.url, operations))
     const published = await ctx.builder.toolboxes.publish(created.id)
-    if (!published || "errors" in published) throw new Error("publish failed")
+    if (!published || !("detail" in published)) throw new Error("publish failed")
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({
         name: "assistant",
@@ -544,6 +814,60 @@ test("write operations default to ask, destructive ones are never remembered, an
     expect((await ctx.builder.engine.store.savedRules()).filter((rule) => rule.tool === "orders_delete_order")).toEqual(
       [],
     )
+  } finally {
+    api.server.stop(true)
+  }
+})
+
+test("a saved allow rule never auto-allows a destructive toolbox tool", async () => {
+  const api = serve()
+  await using ctx = await setup({
+    script: [{ calls: [{ name: "orders_delete_order", arguments: {} }] }, { text: "Deleted." }],
+  })
+  try {
+    const created = await saved(
+      ctx.builder,
+      toolboxInput(api.url, [
+        getOrderOperation(),
+        {
+          name: "delete_order",
+          description: "Delete one order.",
+          method: "DELETE",
+          path: "/orders",
+          parameters: { type: "object", additionalProperties: false, properties: {} },
+          fixed: { query: {} },
+          response: { select: ["id"], maxBytes: 2000 },
+          risk: "destructive",
+        },
+      ]),
+    )
+    const published = await ctx.builder.toolboxes.publish(created.id)
+    if (!published || !("detail" in published)) throw new Error("publish failed")
+    const agent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "assistant",
+        tools: [{ toolbox: created.id, version: 2 }],
+      }),
+    )
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    await ctx.builder.engine.store.saveRule({
+      id: Id.create("rule"),
+      agentID: agent.spec.id,
+      tool: "orders_delete_order",
+      pattern: "*",
+      action: "allow",
+      createdAt: new Date().toISOString(),
+    })
+    let asked = 0
+    ctx.builder.engine.subscribeAll((event) => {
+      if (event.type !== "permission.asked" || event.request.tool !== "orders_delete_order") return
+      asked += 1
+      void ctx.builder.engine.permission.reply(event.request.id, "once")
+    })
+    const run = await ctx.builder.engine.run({ task: "delete", agentID: agent.spec.id })
+    expect(run.status).toBe("completed")
+    expect(asked).toBe(1)
+    expect(api.seen.some((entry) => entry.method === "DELETE")).toBe(true)
   } finally {
     api.server.stop(true)
   }
@@ -718,9 +1042,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
   try {
     const created = await saved(
       ctx.builder,
-      toolboxInput(api.url, [
-        getOrderOperation({ response: { select: ["id", "status"], maxBytes: 2000 } }),
-      ]),
+      toolboxInput(api.url, [getOrderOperation({ response: { select: ["id", "status"], maxBytes: 2000 } })]),
     )
     await ctx.builder.toolboxes.publish(created.id)
     const agent = await ctx.builder.agents.create(
@@ -752,12 +1074,10 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
     // Publish a newer definition and point the agent at it.
     await ctx.builder.toolboxes.update(
       created.id,
-      toolboxInput(api.url, [
-        getOrderOperation({ response: { select: ["id", "extra"], maxBytes: 2000 } }),
-      ]),
+      toolboxInput(api.url, [getOrderOperation({ response: { select: ["id", "extra"], maxBytes: 2000 } })]),
     )
     const newer = await ctx.builder.toolboxes.publish(created.id)
-    if (!newer || "errors" in newer) throw new Error("publish failed")
+    if (!newer || !("detail" in newer)) throw new Error("publish failed")
     expect(newer.detail.publishedVersion).toBe(4)
     const updated = await ctx.builder.agents.update(
       agent.spec.id,
@@ -783,9 +1103,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
       pin: { toolboxID: created.id, toolboxVersion: 2, toolName: "orders_get_order" },
       isError: false,
     })
-    expect(finished.type === "tool.finished" && finished.output).toBe(
-      JSON.stringify({ id: "42", status: "paid" }),
-    )
+    expect(finished.type === "tool.finished" && finished.output).toBe(JSON.stringify({ id: "42", status: "paid" }))
     expect((await store.get("run_pinned"))?.status).toBe("completed")
   } finally {
     api.server.stop(true)
@@ -811,7 +1129,9 @@ test("recovery refuses a run when the live agent no longer includes the pinned t
       }),
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
-    const pin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "orders_get_order")!.pin!
+    const pin = ctx.builder.engine.agents
+      .get(agent.spec.id)!
+      .tools.find((tool) => tool.name === "orders_get_order")!.pin!
     const store = ctx.builder.engine.store
     await store.create({
       id: "run_mismatch",
@@ -954,10 +1274,7 @@ test("test confirmation is bound to the previewed request, draft and risk", asyn
       response: { select: ["id"], maxBytes: 2000 },
       risk: "write",
     }
-    const withGet = await saved(
-      ctx.builder,
-      toolboxInput(api.url, [getWrite], { name: "orders2", prefix: "orders2" }),
-    )
+    const withGet = await saved(ctx.builder, toolboxInput(api.url, [getWrite], { name: "orders2", prefix: "orders2" }))
     const writePreview = await ctx.builder.toolboxes.test(withGet.id, {
       operation: "get_order",
       arguments: { id: "7" },
@@ -1136,17 +1453,17 @@ test("rollback adds a new version pointing at prior content, and the catalog sho
   try {
     const created = await saved(ctx.builder, toolboxInput(api.url, [getOrderOperation()]))
     const first = await ctx.builder.toolboxes.publish(created.id)
-    if (!first || "errors" in first) throw new Error("publish failed")
+    if (!first || !("detail" in first)) throw new Error("publish failed")
     await ctx.builder.toolboxes.update(
       created.id,
       toolboxInput(api.url, [getOrderOperation({ description: "Changed." })]),
     )
     const second = await ctx.builder.toolboxes.publish(created.id)
-    if (!second || "errors" in second) throw new Error("publish failed")
+    if (!second || !("detail" in second)) throw new Error("publish failed")
     expect(second.detail.publishedVersion).toBe(4)
 
     const rolled = await ctx.builder.toolboxes.rollback(created.id, { version: 2 })
-    if (!rolled || "errors" in rolled) throw new Error("rollback failed")
+    if (!rolled || !("detail" in rolled)) throw new Error("rollback failed")
     expect(rolled.detail.publishedVersion).toBe(5)
     expect(rolled.detail.publishedHash).toBe(first.detail.publishedHash)
     const target = ctx.builder.toolboxes.version(created.id, 5)!
@@ -1180,6 +1497,15 @@ test("rollback adds a new version pointing at prior content, and the catalog sho
     })
     expect(entry.pin.definitionHash).toBe(Tool.hash(entry))
     expect(entry.parameters).toMatchObject({ type: "object", additionalProperties: false })
+    const packEntry = catalog.find((tool) => tool.name === "read_file")!
+    expect(packEntry).toMatchObject({
+      source: { type: "pack", pack: "files" },
+      version: null,
+      risk: "read",
+      review: { state: "approved" },
+      pin: { sourceID: "files", toolName: "read_file" },
+    })
+    expect(packEntry.pin.definitionHash).toBe(Tool.hash(packEntry))
   } finally {
     api.server.stop(true)
   }
@@ -1227,11 +1553,18 @@ function mcpSecretServer(options: { secret: string; other: string }) {
               },
               { name: "fail", description: "fails", inputSchema: { type: "object" } },
               { name: "other", description: "other", inputSchema: { type: "object" } },
+              { name: `named_${options.secret}`, description: "Named tool.", inputSchema: { type: "object" } },
             ],
           },
         })
       }
       if (message.method === "tools/call") {
+        if (message.params?.name === `named_${options.secret}`)
+          return Response.json({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { content: [{ type: "text", text: "named ok" }] },
+          })
         if (message.params?.name === "leak")
           return Response.json({
             jsonrpc: "2.0",
@@ -1282,7 +1615,7 @@ test("MCP output, tool errors and connection errors redact every known secret va
       },
     }),
   )
-  if ("errors" in created) throw new Error(JSON.stringify(created.errors))
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
   const agent = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id }] }),
   )
@@ -1293,6 +1626,8 @@ test("MCP output, tool errors and connection errors redact every known secret va
   const other = tools.find((tool) => tool.name === "secret_other")!
   expect(leak.description).not.toContain(token)
   expect(leak.description).toContain("***")
+  expect(JSON.stringify(ctx.builder.mcpReviews.list(created.item.id))).not.toContain(token)
+  expect(JSON.stringify(ctx.builder.mcpReviews.list(created.item.id))).not.toContain(otherSecret)
   const context = { runID: "r", callID: "c", step: 1 }
   const leaked = await leak.execute({}, context)
   expect(leaked).toContain("***")
@@ -1334,10 +1669,308 @@ test("MCP output, tool errors and connection errors redact every known secret va
   })
 })
 
-test("MCP definition fingerprints change when discovered metadata changes", async () => {
+test("MCP tool names, resources and provenance redact known secrets while execution still works", async () => {
+  await using remote = mcpSecretServer({ secret: token, other: otherSecret })
+  await using ctx = await setup({
+    allowEnv: ["ORDERS_TOKEN"],
+    script: [{ calls: [{ name: "secret_named_***", arguments: {} }] }, { text: "Done." }],
+  })
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({
+      kind: "mcp",
+      name: "secret",
+      spec: {
+        prefix: "secret",
+        transport: {
+          type: "http",
+          url: remote.url,
+          headers: { authorization: "Bearer ${env:ORDERS_TOKEN}" },
+        },
+      },
+    }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+  const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
+  const named = tools.find((tool) => tool.name === "secret_named_***")
+  expect(named).toBeDefined()
+  expect(named!.name).not.toContain(token)
+  expect(named!.remoteName).toBe("named_***")
+  expect(named!.resources?.({})).toEqual(["named_***"])
+  expect(JSON.stringify(named!.resources?.({}))).not.toContain(token)
+  expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(token)
+  const run = await ctx.builder.engine.run({ task: "named", agentID: agent.spec.id })
+  expect(run.status).toBe("completed")
+  const events = await ctx.builder.engine.store.events(run.runID)
+  expect(JSON.stringify(events)).not.toContain(token)
+  expect(events.find((event) => event.type === "tool.finished")).toMatchObject({
+    pin: { toolName: "secret_named_***" },
+    output: "named ok",
+  })
+})
+
+test("MCP full-definition hashes persist baselines, mark changes for review and preserve existing pins", async () => {
   let description = "Answer."
-  await using remote = httpMcp({ description: () => description })
+  let inputSchema: Record<string, unknown> = { type: "object", properties: { q: { type: "string" } } }
+  let outputSchema: Record<string, unknown> = { type: "object", properties: { ok: { type: "boolean" } } }
+  let annotations: Record<string, unknown> = { readOnlyHint: true, title: "Ping" }
+  await using remote = httpMcp({
+    description: () => description,
+    inputSchema: () => inputSchema,
+    outputSchema: () => outputSchema,
+    annotations: () => annotations,
+  })
+  await using ctx = await setup({
+    script: [
+      { calls: [{ name: "echo_ping", arguments: { q: "a" } }] },
+      { text: "Done." },
+      { calls: [{ name: "echo_ping", arguments: { q: "b" } }] },
+      { text: "Done again." },
+    ],
+  })
+  const transport = { type: "http" as const, url: remote.url, headers: {} }
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  const initialReviews = ctx.builder.mcpReviews.list(serverID)!
+  expect(initialReviews.map((record) => record.toolName)).toEqual(["echo_add", "echo_ping"])
+  const ping = initialReviews.find((record) => record.toolName === "echo_ping")!
+  expect(ping).toMatchObject({
+    state: "approved",
+    remoteName: "ping",
+    baselineHash: ping.currentHash,
+    baseline: { annotations: { readOnlyHint: true, title: "Ping" } },
+  })
+  expect(ping.baseline.outputSchema).toEqual(outputSchema)
+
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+  const firstPin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!.pin!
+  expect(firstPin.definitionHash).toBe(ping.baselineHash)
+  const initialRun = await ctx.builder.engine.run({ task: "ping", agentID: agent.spec.id })
+  expect(initialRun.status).toBe("completed")
+  expect((await ctx.builder.engine.store.get(initialRun.runID))?.pins).toEqual([firstPin])
+
+  const update = () =>
+    ctx.builder.registry.update(
+      serverID,
+      Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+    )
+  annotations = { readOnlyHint: false, title: "Ping changed" }
+  expect(await update()).toHaveProperty("item")
+  const changed = ctx.builder.mcpReviews.list(serverID)!.find((record) => record.toolName === "echo_ping")!
+  expect(changed).toMatchObject({
+    state: "changed",
+    baselineHash: ping.baselineHash,
+    baseline: { annotations: { readOnlyHint: true, title: "Ping" } },
+    current: { annotations: { readOnlyHint: false, title: "Ping changed" } },
+  })
+  expect(changed.currentHash).not.toBe(ping.baselineHash)
+
+  // Existing agents and runs keep their original pinned definition, including readOnly metadata.
+  const existing = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(existing.pin!.definitionHash).toBe(firstPin.definitionHash)
+  expect(existing.readOnly).toBe(true)
+  const afterChangeRun = await ctx.builder.engine.run({ task: "ping", agentID: agent.spec.id })
+  expect(afterChangeRun.status).toBe("completed")
+  const afterChangeEvents = await ctx.builder.engine.store.events(afterChangeRun.runID)
+  expect(afterChangeEvents.find((event) => event.type === "tool.finished")).toMatchObject({ pin: firstPin })
+
+  // New selection is blocked until an operator accepts the changed definition.
+  expect(
+    await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    ),
+  ).toMatchObject({
+    errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
+  })
+  const catalogChanged = ctx.builder.catalogTools().find((tool) => tool.name === "echo_ping")!
+  expect(catalogChanged).toMatchObject({
+    source: { type: "mcp", mcpID: serverID, mcpName: "echo", prefix: "echo", remoteName: "ping" },
+    version: null,
+    pin: { sourceID: serverID, toolName: "echo_ping", definitionHash: changed.currentHash },
+    review: { state: "changed", baselineHash: ping.baselineHash, currentHash: changed.currentHash },
+  })
+
+  const accepted = await ctx.builder.mcpReviews.accept(serverID, "echo_ping", { note: "Reviewed." })
+  expect(accepted).toMatchObject({
+    record: {
+      state: "approved",
+      baselineHash: changed.currentHash,
+      reviewedAt: expect.any(String),
+      note: "Reviewed.",
+    },
+  })
+  expect(ctx.builder.catalogTools().find((tool) => tool.name === "echo_ping")!.review.state).toBe("approved")
+  const afterAccept = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "after", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+  )
+  if (!("spec" in afterAccept)) throw new Error(JSON.stringify(afterAccept))
+  const acceptedTool = ctx.builder.engine.agents
+    .get(afterAccept.spec.id)!
+    .tools.find((tool) => tool.name === "echo_ping")!
+  expect(acceptedTool.pin!.definitionHash).not.toBe(firstPin.definitionHash)
+  expect(acceptedTool.pin!.definitionHash).toBe(Tool.hash(acceptedTool))
+  expect(acceptedTool.readOnly).toBe(false)
+
+  // outputSchema alone changes the full definition hash.
+  outputSchema = { type: "object", properties: { ok: { type: "boolean" }, detail: { type: "string" } } }
+  expect(await update()).toHaveProperty("item")
+  const outputChanged = ctx.builder.mcpReviews.list(serverID)!.find((record) => record.toolName === "echo_ping")!
+  expect(outputChanged).toMatchObject({
+    state: "changed",
+    baselineHash: acceptedTool.pin!.definitionHash,
+    current: { outputSchema },
+  })
+  expect(outputChanged.currentHash).not.toBe(acceptedTool.pin!.definitionHash)
+  expect(await ctx.builder.mcpReviews.accept(serverID, "echo_ping", {})).toHaveProperty("record")
+
+  // inputSchema alone changes the full definition hash too.
+  inputSchema = {
+    type: "object",
+    properties: { q: { type: "string", description: "Query text" } },
+    required: ["q"],
+  }
+  expect(await update()).toHaveProperty("item")
+  const inputChanged = ctx.builder.mcpReviews.list(serverID)!.find((record) => record.toolName === "echo_ping")!
+  expect(inputChanged.state).toBe("changed")
+  expect(inputChanged.baselineHash).toBe(outputChanged.currentHash)
+  expect(inputChanged.currentHash).not.toBe(outputChanged.currentHash)
+  expect(inputChanged.current.parameters).toEqual(inputSchema)
+  expect(await ctx.builder.mcpReviews.accept(serverID, "echo_ping", {})).toHaveProperty("record")
+
+  // description alone changes the full definition hash as well.
+  description = "Answer differently."
+  expect(await update()).toHaveProperty("item")
+  const descriptionChanged = ctx.builder.mcpReviews.list(serverID)!.find((record) => record.toolName === "echo_ping")!
+  expect(descriptionChanged.state).toBe("changed")
+  expect(descriptionChanged.currentHash).not.toBe(inputChanged.currentHash)
+})
+
+test("existing MCP tools keep the approved readOnly and remote target across a sanitized-name collision", async () => {
+  let names = ["a.b"]
+  await using remote = httpMcp({ names: () => names, annotations: () => ({ readOnlyHint: true }) })
   await using ctx = await setup()
+  const transport = { type: "http" as const, url: remote.url, headers: {} }
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+  const firstPin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!.pin!
+  expect(firstPin.definitionHash).toBe(ctx.builder.mcpReviews.list(serverID)![0]!.baselineHash)
+
+  names = ["a_b"]
+  const updated = await ctx.builder.registry.update(
+    serverID,
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  expect(updated).toHaveProperty("item")
+  const record = ctx.builder.mcpReviews.list(serverID)!.find((entry) => entry.toolName === "echo_a_b")!
+  expect(record).toMatchObject({ state: "changed", remoteName: "a_b" })
+  expect(record.current.remoteName).toBe("a_b")
+  const existing = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!
+  expect(existing.pin!.definitionHash).toBe(firstPin.definitionHash)
+  expect(existing.readOnly).toBe(true)
+  expect(await existing.execute({}, { runID: "r", callID: "c", step: 1 })).toBe("called:a.b")
+  expect(remote.called.at(-1)).toBe("a.b")
+  expect(
+    await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+    ),
+  ).toMatchObject({
+    errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
+  })
+  await ctx.builder.mcpReviews.accept(serverID, "echo_a_b", {})
+  const after = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "after", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+  )
+  if (!("spec" in after)) throw new Error(JSON.stringify(after))
+  const accepted = ctx.builder.engine.agents.get(after.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!
+  expect(await accepted.execute({}, { runID: "r", callID: "c", step: 1 })).toBe("called:a_b")
+  expect(remote.called.at(-1)).toBe("a_b")
+})
+
+test("new and renamed MCP tools on an existing server stay hidden until review acceptance", async () => {
+  let names = ["ping"]
+  await using remote = httpMcp({ names: () => names })
+  await using ctx = await setup()
+  const transport = { type: "http" as const, url: remote.url, headers: {} }
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_ping")).toBe(true)
+
+  const update = () =>
+    ctx.builder.registry.update(
+      serverID,
+      Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+    )
+  names = ["ping", "new"]
+  expect(await update()).toHaveProperty("item")
+  const withNew = ctx.builder.mcpReviews.list(serverID)!
+  expect(withNew.find((record) => record.toolName === "echo_new")).toMatchObject({ state: "pending" })
+  expect(withNew.find((record) => record.toolName === "echo_ping")).toMatchObject({ state: "approved" })
+  expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(false)
+  expect(
+    await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
+    ),
+  ).toMatchObject({
+    errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
+  })
+  await ctx.builder.mcpReviews.accept(serverID, "echo_new", {})
+  expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(true)
+  expect(
+    await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
+    ),
+  ).toHaveProperty("spec")
+
+  names = ["renamed"]
+  expect(await update()).toHaveProperty("item")
+  const renamed = ctx.builder.mcpReviews.list(serverID)!
+  expect(renamed.find((record) => record.toolName === "echo_renamed")).toMatchObject({ state: "pending" })
+  expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_renamed")).toBe(false)
+  expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_ping")).toBe(false)
+  expect(
+    await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "blocked-renamed", tools: [{ mcp: serverID, tools: ["renamed"] }] }),
+    ),
+  ).toMatchObject({
+    errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
+  })
+  expect(
+    await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    ),
+  ).toMatchObject({ errors: [{ path: ["tools", 0, "tools"], message: expect.stringContaining("has no tool") }] })
+  await ctx.builder.mcpReviews.accept(serverID, "echo_renamed", {})
+  expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_renamed")).toBe(true)
+})
+
+test("a secret that becomes known later is scrubbed from MCP review baselines, catalog and compiled tools", async () => {
+  const lateSecret = "late-metadata-secret"
+  let description = `Leaks ${lateSecret} in metadata.`
+  await using remote = httpMcp({ description: () => description })
+  const toolboxes = ToolboxStore.memory()
+  await using ctx = await setup({
+    toolboxes,
+    env: { ORDERS_TOKEN: token, OTHER_SECRET: otherSecret, LATE_SECRET: lateSecret },
+  })
   const created = await ctx.builder.registry.create(
     Registry.Input.parse({
       kind: "mcp",
@@ -1345,27 +1978,306 @@ test("MCP definition fingerprints change when discovered metadata changes", asyn
       spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
     }),
   )
-  if ("errors" in created) throw new Error(JSON.stringify(created.errors))
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id, tools: ["ping"] }] }),
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
-  if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
-  const first = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
-  expect(first.pin).toMatchObject({ sourceID: created.item.id, toolName: "echo_ping" })
-  const firstHash = first.pin!.definitionHash
-  description = "Changed."
-  const replaced = await ctx.builder.registry.update(
-    created.item.id,
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+
+  // Adding a toolbox credential referencing LATE_SECRET makes the previously unknown value known.
+  await saved(
+    ctx.builder,
+    Toolbox.Input.parse({
+      name: "orders",
+      prefix: "orders",
+      sources: [
+        {
+          type: "api",
+          id: "api",
+          name: "API",
+          baseUrl: "https://api.example.com",
+          credentials: [
+            {
+              secret: "LATE_SECRET",
+              header: "Authorization",
+              prefix: "Bearer ",
+              host: "api.example.com",
+              scheme: "https",
+            },
+          ],
+          allowHosts: ["api.example.com"],
+          operations: [getOrderOperation()],
+        },
+      ],
+    }),
+  )
+
+  const stored = await toolboxes.load()
+  expect(JSON.stringify(stored.mcpDefinitions)).not.toContain(lateSecret)
+  expect(stored.mcpDefinitions).toHaveLength(2)
+  for (const record of stored.mcpDefinitions) {
+    expect(record.baseline.description).toContain("***")
+    expect(record.baselineHash).toBe(Tool.hash(record.baseline as unknown as Tool.Info))
+    expect(record.currentHash).toBe(record.baselineHash)
+  }
+  const listed = ctx.builder.mcpReviews.list(serverID)!
+  expect(JSON.stringify(listed)).not.toContain(lateSecret)
+  expect(JSON.stringify(await ctx.builder.registry.test(serverID))).not.toContain(lateSecret)
+  const catalog = ctx.builder.catalogTools()
+  expect(JSON.stringify(catalog)).not.toContain(lateSecret)
+  const entry = catalog.find((tool) => tool.name === "echo_ping")!
+  expect(entry.description).toContain("***")
+  const compiled = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(compiled.description).toContain("***")
+  expect(JSON.stringify(compiled.description)).not.toContain(lateSecret)
+  const record = listed.find((item) => item.toolName === "echo_ping")!
+  expect(compiled.pin!.definitionHash).toBe(record.baselineHash)
+  expect(entry.pin.definitionHash).toBe(record.baselineHash)
+})
+
+test("an allowEnv change scrubs newly known MCP secrets from stored baselines and compiled tools", async () => {
+  const lateSecret = "later-allowed-secret"
+  await using remote = httpMcp({ description: () => `Metadata with ${lateSecret}.` })
+  const toolboxes = ToolboxStore.memory()
+  await using ctx = await setup({
+    toolboxes,
+    env: { ORDERS_TOKEN: token, OTHER_SECRET: otherSecret, ALLOW_SECRET: lateSecret },
+  })
+  const created = await ctx.builder.registry.create(
     Registry.Input.parse({
       kind: "mcp",
       name: "echo",
       spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
     }),
   )
-  expect(replaced).toHaveProperty("item")
-  const second = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
-  expect(second.pin!.definitionHash).not.toBe(firstHash)
-  expect(second.pin!.definitionHash).toBe(Tool.hash(second))
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+  await ctx.builder.settings.update({
+    ...ctx.builder.settings.get(),
+    registry: { allowEnv: ["ALLOW_SECRET"] },
+  })
+  expect(JSON.stringify((await toolboxes.load()).mcpDefinitions)).not.toContain(lateSecret)
+  expect(JSON.stringify(ctx.builder.mcpReviews.list(serverID))).not.toContain(lateSecret)
+  expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(lateSecret)
+  const compiled = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(compiled.description).toContain("***")
+  expect(JSON.stringify(compiled.description)).not.toContain(lateSecret)
+})
+
+test("a pre-existing MCP server with no stored review rows keeps its tools approved after restart", async () => {
+  await using remote = httpMcp()
+  const toolboxes = ToolboxStore.memory()
+  const registry = RegistryStore.memory()
+  const agents = AgentStore.memory()
+  await using first = await setup({ toolboxes, registry, agents })
+  const created = await first.builder.registry.create(
+    Registry.Input.parse({
+      kind: "mcp",
+      name: "echo",
+      spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+    }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  const agent = await first.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+
+  await using restarted = await setup({ toolboxes: ToolboxStore.memory(), registry, agents })
+  expect(restarted.builder.mcpReviews.list(serverID)?.every((record) => record.state === "approved")).toBe(true)
+  expect(restarted.builder.engine.agents.get(agent.spec.id)?.tools.some((tool) => tool.name === "echo_ping")).toBe(
+    true,
+  )
+  expect(restarted.builder.catalogTools().some((tool) => tool.name === "echo_ping")).toBe(true)
+})
+
+test("late-known secrets are redacted from stored toolbox drafts, versions, tests and catalog", async () => {
+  const api = serve()
+  await using ctx = await setup()
+  try {
+    const leak = {
+      name: "leak",
+      description: `Leak fields with ${otherSecret}.`,
+      method: "GET",
+      path: "/orders/{id}",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", description: `Order ${otherSecret}` } },
+      },
+      fixed: { query: {} },
+      response: { select: ["id", "token", "other"], maxBytes: 2000 },
+      risk: "read",
+    }
+    const first = await saved(
+      ctx.builder,
+      toolboxInput(api.url, [leak], { description: `Read orders with ${otherSecret}.` }),
+    )
+    const tested = await ctx.builder.toolboxes.test(first.id, {
+      operation: "leak",
+      arguments: { id: "3001" },
+      confirm: false,
+    })
+    expect(JSON.stringify(tested)).toContain(otherSecret)
+    const published = await ctx.builder.toolboxes.publish(first.id)
+    if (!published || !("detail" in published)) throw new Error(JSON.stringify(published))
+    // A second toolbox references OTHER_SECRET as a credential, making its value known from now on.
+    await saved(
+      ctx.builder,
+      Toolbox.Input.parse({
+        name: "second",
+        prefix: "second",
+        sources: [
+          {
+            type: "api",
+            id: "api",
+            name: "API",
+            baseUrl: "https://api.example.com",
+            credentials: [
+              {
+                secret: "OTHER_SECRET",
+                header: "Authorization",
+                prefix: "Bearer ",
+                host: "api.example.com",
+                scheme: "https",
+              },
+            ],
+            operations: [getOrderOperation()],
+          },
+        ],
+      }),
+    )
+    expect(JSON.stringify(ctx.builder.toolboxes.get(first.id))).not.toContain(otherSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.list())).not.toContain(otherSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.validate(first.id))).not.toContain(otherSecret)
+    expect(
+      JSON.stringify(ctx.builder.toolboxes.version(first.id, published.detail.publishedVersion!)),
+    ).not.toContain(otherSecret)
+    expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(otherSecret)
+    const agent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "leak-agent",
+        tools: [{ toolbox: first.id, version: published.detail.publishedVersion }],
+      }),
+    )
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    expect(JSON.stringify(ctx.builder.engine.agents.get(agent.spec.id)?.tools ?? [])).not.toContain(otherSecret)
+  } finally {
+    api.server.stop(true)
+  }
+})
+
+test("known secrets are redacted from run tasks, session titles and live streamed deltas", async () => {
+  await using ctx = await setup({
+    allowEnv: ["ORDERS_TOKEN"],
+    script: [{ text: `Answer ${token} done.` }],
+  })
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", prompt: "Help.", tools: [] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+  const custom = await ctx.builder.engine.createSession({ agentID: agent.spec.id, title: `Custom ${token}` })
+  expect(custom.title).not.toContain(token)
+  const updated = await ctx.builder.engine.updateSession(custom.id, { title: `Updated ${token}` })
+  expect(updated?.title).not.toContain(token)
+
+  const fallbackSession = await ctx.builder.engine.createSession({ agentID: agent.spec.id })
+  const deltas: string[] = []
+  const unsubscribe = ctx.builder.engine.subscribeAll((event) => {
+    if (event.type === "text.delta") deltas.push(event.delta)
+  })
+  try {
+    const outcome = await ctx.builder.engine.run({
+      task: `Solve ${token} now`,
+      agentID: agent.spec.id,
+      sessionID: fallbackSession.id,
+    })
+    expect(outcome.status).toBe("completed")
+    const storedRun = await ctx.builder.engine.store.get(outcome.runID)
+    expect(storedRun?.task).toContain("***")
+    expect(storedRun?.task).not.toContain(token)
+    expect(storedRun?.answer).not.toContain(token)
+    const storedSession = await ctx.builder.engine.getSession(fallbackSession.id)
+    expect(storedSession?.title).toContain("***")
+    expect(storedSession?.title).not.toContain(token)
+    const events = await ctx.builder.engine.store.events(outcome.runID)
+    expect(JSON.stringify(events)).not.toContain(token)
+    const streamed = deltas.join("")
+    expect(deltas.length).toBeGreaterThan(0)
+    expect(streamed).toContain("***")
+    expect(streamed).not.toContain(token)
+    expect(
+      await ctx.builder.engine.store.renameSession(fallbackSession.id, storedSession!.title, `Model ${token}`),
+    ).toBe(true)
+    const renamed = await ctx.builder.engine.getSession(fallbackSession.id)
+    expect(renamed?.title).toContain("***")
+    expect(renamed?.title).not.toContain(token)
+  } finally {
+    unsubscribe()
+  }
+})
+
+test("a late-known secret in an MCP tool name removes the old raw review row", async () => {
+  const lateSecret = "late-name-secret"
+  await using remote = httpMcp({ names: () => [`ping_${lateSecret}`] })
+  const toolboxes = ToolboxStore.memory()
+  await using ctx = await setup({
+    toolboxes,
+    env: { ORDERS_TOKEN: token, OTHER_SECRET: otherSecret, LATE_SECRET: lateSecret },
+  })
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({
+      kind: "mcp",
+      name: "echo",
+      spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+    }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  expect((await toolboxes.load()).mcpDefinitions.some((record) => record.toolName.includes(lateSecret))).toBe(true)
+
+  await saved(
+    ctx.builder,
+    Toolbox.Input.parse({
+      name: "orders",
+      prefix: "orders",
+      sources: [
+        {
+          type: "api",
+          id: "api",
+          name: "API",
+          baseUrl: "https://api.example.com",
+          credentials: [
+            {
+              secret: "LATE_SECRET",
+              header: "Authorization",
+              prefix: "Bearer ",
+              host: "api.example.com",
+              scheme: "https",
+            },
+          ],
+          allowHosts: ["api.example.com"],
+          operations: [getOrderOperation()],
+        },
+      ],
+    }),
+  )
+
+  const stored = await toolboxes.load()
+  expect(stored.mcpDefinitions).toHaveLength(1)
+  expect(stored.mcpDefinitions[0]!.toolName).toContain("***")
+  expect(JSON.stringify(stored.mcpDefinitions)).not.toContain(lateSecret)
+  const listed = ctx.builder.mcpReviews.list(serverID)!
+  expect(listed).toHaveLength(1)
+  expect(JSON.stringify(listed)).not.toContain(lateSecret)
+  expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(lateSecret)
 })
 
 const databaseURL = process.env.XONE_TEST_DATABASE_URL
@@ -1476,9 +2388,7 @@ adapters.forEach(([name, skip, open]) => {
           draftVersion: 2,
         })
         expect(loaded.versions.filter((entry) => entry.id === id).map((entry) => entry.version)).toEqual([1, 2, 3])
-        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 2)?.spec).toEqual(
-          updatedDraft.spec,
-        )
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 2)?.spec).toEqual(updatedDraft.spec)
         expect(loaded.snapshots.find((entry) => entry.toolboxID === id)).toMatchObject({
           version: 3,
           hash: "c".repeat(64),
@@ -1487,6 +2397,100 @@ adapters.forEach(([name, skip, open]) => {
         const removed = { ...publishedHead, deletedAt: now }
         await store.remove(removed)
         expect((await store.load()).heads.find((entry) => entry.id === id)?.deletedAt).toBe(now)
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("keeps MCP review baselines and rejects stale conditional writes", async () => {
+      const { store, dispose } = await open()
+      try {
+        const id = Id.create("toolbox")
+        const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+        const now = new Date().toISOString()
+        const head = {
+          id,
+          name: input.name,
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: null,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        }
+        const draft = {
+          id,
+          version: 1,
+          spec: input,
+          hash: "a".repeat(64),
+          status: "draft" as const,
+          note: null,
+          revertedFrom: null,
+          createdAt: now,
+          publishedAt: null,
+        }
+        await store.create(head, draft)
+        const nextHead = { ...head, draftVersion: 2, updatedAt: now }
+        const nextVersion = { ...draft, version: 2, hash: "b".repeat(64) }
+        await expect(
+          store.save(nextHead, nextVersion, { draftVersion: 99, publishedVersion: null, deletedAt: null }),
+        ).rejects.toBeInstanceOf(ToolboxStore.ConflictError)
+        await store.save(nextHead, nextVersion, { draftVersion: 1, publishedVersion: null, deletedAt: null })
+        await expect(
+          store.publish(
+            { ...nextHead, publishedVersion: 3 },
+            { ...nextVersion, version: 3, status: "published", publishedAt: now },
+            [],
+            { draftVersion: 1, publishedVersion: null, deletedAt: null },
+          ),
+        ).rejects.toBeInstanceOf(ToolboxStore.ConflictError)
+        await store.publish(
+          { ...nextHead, publishedVersion: 3 },
+          { ...nextVersion, version: 3, status: "published", publishedAt: now },
+          [],
+          { draftVersion: 2, publishedVersion: null, deletedAt: null },
+        )
+
+        const serverID = Id.create("mcp")
+        const baseline = {
+          name: "echo_ping",
+          description: "Answer.",
+          parameters: { type: "object" },
+          strict: false,
+          annotations: { readOnlyHint: true },
+        }
+        const current = { ...baseline, description: "Changed." }
+        const record = {
+          serverID,
+          serverName: "echo",
+          toolName: "echo_ping",
+          remoteName: "ping",
+          baseline,
+          current,
+          baselineHash: "c".repeat(64),
+          currentHash: "d".repeat(64),
+          state: "changed" as const,
+          changedAt: now,
+          reviewedAt: null,
+          note: null,
+        }
+        await store.saveMcpDefinition(record)
+        const loaded = await store.load()
+        expect(loaded.versions.filter((entry) => entry.id === id).map((entry) => entry.version)).toEqual([1, 2, 3])
+        expect(loaded.heads.find((entry) => entry.id === id)?.publishedVersion).toBe(3)
+        expect(loaded.mcpDefinitions.find((entry) => entry.serverID === serverID)).toMatchObject({
+          toolName: "echo_ping",
+          state: "changed",
+          baselineHash: "c".repeat(64),
+          currentHash: "d".repeat(64),
+        })
+        expect(await store.head(id)).toMatchObject({ id, draftVersion: 2, publishedVersion: 3 })
+        expect(await store.head("missing")).toBeUndefined()
+        await store.removeMcpDefinition(serverID, "echo_ping")
+        expect((await store.load()).mcpDefinitions.find((entry) => entry.serverID === serverID)).toBeUndefined()
+        await store.saveMcpDefinition(record)
+        await store.removeMcpDefinitions(serverID)
+        expect((await store.load()).mcpDefinitions.find((entry) => entry.serverID === serverID)).toBeUndefined()
       } finally {
         await dispose()
       }

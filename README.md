@@ -77,7 +77,7 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 | Path                 | What it is                                                                                |
 | -------------------- | ----------------------------------------------------------------------------------------- |
 | `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.  |
-| `apps/studio`        | Xone Studio: agents, the registry and the permission ceiling.                             |
+| `apps/studio`        | Xone Studio: agents, toolboxes, the catalog, registry and permission ceiling.             |
 | `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.               |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.    |
 | `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring). |
@@ -205,6 +205,20 @@ field is the agent's name at the time, for display.
 | `PUT /api/agents/:agentID`                     | Replace an agent.                                                                                           |
 | `DELETE /api/agents/:agentID`                  | Remove an agent. Refused while another delegates to it.                                                     |
 | `GET /api/catalog/packs`                       | Tool packs and their option schemas.                                                                        |
+| `GET /api/catalog/tools`                       | Compiled model-facing tools with source, risk, review state and permission patterns. Query `q`, `category`. |
+| `GET /api/catalog/categories`                  | Catalog tool counts by category.                                                                            |
+| `GET /api/toolboxes`                           | Toolbox summaries.                                                                                          |
+| `POST /api/toolboxes`                          | Create a toolbox draft. Answers `201`.                                                                      |
+| `GET /api/toolboxes/:toolboxID`                | One toolbox draft and its last test.                                                                        |
+| `PUT /api/toolboxes/:toolboxID`                | Update a toolbox draft, optionally with expected version checks.                                            |
+| `DELETE /api/toolboxes/:toolboxID`             | Remove a toolbox. Refused while an agent pins it.                                                           |
+| `POST /api/toolboxes/:toolboxID/validate`      | Validate the current draft.                                                                                 |
+| `POST /api/toolboxes/:toolboxID/test`          | Preview or run an operation test. Writes and destructive tests require confirmation.                        |
+| `POST /api/toolboxes/:toolboxID/publish`       | Publish an immutable toolbox version.                                                                       |
+| `GET /api/toolboxes/:toolboxID/versions`       | List versions with notes and agent references.                                                              |
+| `GET /api/toolboxes/:toolboxID/versions/:version` | Version detail with tools, tests and references.                                                          |
+| `POST /api/toolboxes/:toolboxID/rollback`      | Roll back by publishing a new version pointing at prior content.                                           |
+| `POST /api/toolboxes/:toolboxID/import`        | Inspect or import selected OpenAPI operations into the draft. Never publishes.                              |
 | `GET /api/runs`                                | Runs, newest first.                                                                                         |
 | `POST /api/runs`                               | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                  |
 | `GET /api/runs/:runID`                         | One run.                                                                                                    |
@@ -223,6 +237,8 @@ field is the agent's name at the time, for display.
 | `DELETE /api/registry/:itemID`                 | Remove an item. Refused while an agent uses it or it is the ceiling.                                        |
 | `GET /api/registry/:itemID/usage`              | Agents that use the item, and whether it is the ceiling.                                                    |
 | `POST /api/registry/:itemID/test`              | MCP servers: connect and list the tools, changing nothing.                                                  |
+| `GET /api/registry/:itemID/reviews`            | MCP servers: discovered definitions, approved baselines and review state.                                   |
+| `POST /api/registry/:itemID/reviews/:toolName/accept` | MCP servers: accept a changed definition as the new selection baseline.                             |
 | `GET /api/categories`                          | Categories with how many items of each kind they hold.                                                      |
 | `POST /api/registry/:itemID/files`             | Skills: upload a document (raw body, `X-File-Name` header). Its text is extracted first.                    |
 | `GET /api/registry/:itemID/files/:fileID`      | Download the original file.                                                                                 |

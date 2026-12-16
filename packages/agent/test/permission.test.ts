@@ -259,6 +259,20 @@ describe("Permission gate", () => {
       expect(ctx.base.list("run_1")).toHaveLength(1)
     })
 
+    test("a saved rule cannot auto-allow a tool in noRemember, while direct allow rules still apply", async () => {
+      const ctx = withSaved()
+      await answer(ctx, true)
+      expect(ctx.rules).not.toEqual([])
+      const locked = ctx.base.scoped({ write_file: "ask" }, "a", ["write_file"])
+      const asked = locked.ask({ ...input, runID: "run_2" })
+      await Bun.sleep(0)
+      expect(ctx.base.list("run_2")).toHaveLength(1)
+      ctx.base.reply(ctx.base.list("run_2")[0]!.id, "reject")
+      expect(await asked).toEqual({ allowed: false, reason: "rejected" })
+      const allowed = ctx.base.scoped({ write_file: "allow" }, "a", ["write_file"])
+      expect(await allowed.ask({ ...input, runID: "run_3" })).toEqual({ allowed: true })
+    })
+
     test("a saved rule applies to a later run of the same agent, not to another agent", async () => {
       const ctx = withSaved()
       await answer(ctx, true)

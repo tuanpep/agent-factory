@@ -44,6 +44,17 @@ export function registryHandlers(app: Builder.Info) {
       if (!result) return Http.error("not_found", "No MCP server with that ID")
       return "error" in result ? Http.error("upstream", result.error) : Http.json(result)
     })
+    .get(Api.routes.registry.reviews.path, (c) => {
+      const records = app.mcpReviews.list(c.req.param("itemID"))
+      return records ? Http.json(records) : Http.error("not_found", "No MCP server with that ID")
+    })
+    .post(Api.routes.registry.acceptReview.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.acceptReview.body)
+      if ("response" in input) return input.response
+      const result = await app.mcpReviews.accept(c.req.param("itemID"), c.req.param("toolName"), input.data)
+      if (!result) return Http.error("not_found", "No MCP server with that ID")
+      return "errors" in result ? invalid(result.errors) : Http.json(result.record)
+    })
     .get(Api.routes.registry.categories.path, () => Http.json(registry.categories()))
     .post(Api.routes.registry.upload.path, async (c) => {
       // Required: a page on another site cannot send a custom header without a preflight, which this server refuses.

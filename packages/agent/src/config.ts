@@ -16,7 +16,7 @@ export interface Resolved {
 }
 
 export interface LoadOptions {
-  /** The server working directory. Defaults to the current working directory. */
+  /** The server working directory. Defaults to the repository root containing this package. */
   directory?: string
   /** The environment, passed in by the app (`process.env`): this package never reads it itself. */
   env: Record<string, string | undefined>
@@ -26,8 +26,9 @@ export interface LoadOptions {
 export async function load(options: LoadOptions): Promise<Resolved> {
   const env = present(options.env)
   if (!env.OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY in .env")
+  const directory = options.directory ?? path.resolve(import.meta.dir, "../../..")
   return {
-    directory: path.resolve(options.directory ?? process.cwd()),
+    directory: path.resolve(directory),
     apiKey: env.OPENAI_API_KEY,
     baseURL: env.OPENAI_BASE_URL,
     port: Number(env.XONE_PORT ?? 3001),

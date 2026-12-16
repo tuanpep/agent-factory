@@ -94,9 +94,49 @@ describe("Toolbox contracts", () => {
         tools: [{ toolbox: "orders", version: 1 }],
       }).success,
     ).toBe(false)
+    expect(
+      AgentSpec.ToolboxRef.parse({
+        toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+        version: 2,
+        discover: true,
+      }),
+    ).toMatchObject({ discover: true })
   })
 
-  test("catalog tool carries definition, source, risk, pin and matching permission patterns", () => {
+  test("operations accept an optional valid category and reject invalid categories", () => {
+    expect(
+      Toolbox.HttpOperation.parse({
+        name: "get_order",
+        description: "Look up one order.",
+        method: "GET",
+        path: "/orders",
+        risk: "read",
+        category: "orders-read",
+      }).category,
+    ).toBe("orders-read")
+    expect(
+      Toolbox.HttpOperation.safeParse({
+        name: "get_order",
+        description: "Look up one order.",
+        method: "GET",
+        path: "/orders",
+        risk: "read",
+        category: "Orders Read",
+      }).success,
+    ).toBe(false)
+    expect(
+      Toolbox.HttpOperation.parse({
+        name: "get_order",
+        description: "Look up one order.",
+        method: "GET",
+        path: "/orders",
+        risk: "read",
+      }).category,
+    ).toBeUndefined()
+    expect(Toolbox.Spec.safeParse({ name: "orders", prefix: "orders", category: "Bad Cat" }).success).toBe(false)
+  })
+
+  test("catalog tool carries definition, source, version, risk, pin, review and matching permission patterns", () => {
     const tool = Catalog.Tool.parse({
       name: "orders_get_order",
       description: "Look up one order.",
@@ -109,7 +149,9 @@ describe("Toolbox contracts", () => {
         toolboxName: "orders",
         sourceID: "api",
       },
+      version: 2,
       risk: "write",
+      category: "travel",
       pin: {
         toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
         toolboxVersion: 2,
@@ -117,12 +159,74 @@ describe("Toolbox contracts", () => {
         toolName: "orders_get_order",
         definitionHash: "a".repeat(64),
       },
+      review: { state: "approved", baselineHash: "a".repeat(64), currentHash: "a".repeat(64), reviewedAt: null },
       permission: {
         default: "ask",
         patterns: [{ tool: "orders_get_order", pattern: "*", action: "ask" }],
       },
     })
     expect(tool.permission.default).toBe("ask")
+    expect(tool.category).toBe("travel")
+    expect(
+      Catalog.Tool.parse({
+        ...tool,
+        source: { type: "pack", pack: "files" },
+        version: null,
+      }).source.type,
+    ).toBe("pack")
+    expect(
+      Catalog.Tool.parse({
+        ...tool,
+        source: {
+          type: "mcp",
+          mcpID: "mcp_00000000-0000-7000-8000-000000000001",
+          mcpName: "echo",
+          prefix: "echo",
+          remoteName: "ping",
+        },
+        version: null,
+        review: { state: "changed", baselineHash: "a".repeat(64), currentHash: "b".repeat(64), reviewedAt: null },
+      }).review.state,
+    ).toBe("changed")
+  })
+
+  test("toolbox updates, publishes and rollbacks accept optional expected versions and conflict state", () => {
+    expect(Toolbox.UpdateInput.parse({ name: "orders", prefix: "orders", expectedDraftVersion: 3 })).toMatchObject({
+      expectedDraftVersion: 3,
+    })
+    expect(Toolbox.PublishInput.parse({ expectedDraftVersion: 3, expectedPublishedVersion: null })).toEqual({
+      expectedDraftVersion: 3,
+      expectedPublishedVersion: null,
+    })
+    expect(Toolbox.RollbackInput.parse({ version: 2, expectedPublishedVersion: 4 })).toEqual({
+      version: 2,
+      expectedPublishedVersion: 4,
+    })
+    const detail = Toolbox.Detail.parse({
+      id: "tbx_00000000-0000-7000-8000-000000000001",
+      spec: {
+        name: "orders",
+        description: "",
+        category: "common",
+        prefix: "orders",
+        enabled: true,
+        sources: [],
+      },
+      draftVersion: 3,
+      draftHash: "a".repeat(64),
+      publishedVersion: 2,
+      publishedHash: "b".repeat(64),
+      publishedAt: null,
+      lastTest: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    expect(
+      Toolbox.Conflict.parse({
+        fields: [{ path: ["expectedDraftVersion"], message: "Draft changed" }],
+        current: detail,
+      }).current.draftVersion,
+    ).toBe(3)
   })
 
   test("routes cover the phase 1 toolbox surface", () => {
@@ -152,6 +256,24 @@ describe("Toolbox contracts", () => {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/rollback",
     })
+    expect(Api.routes.toolbox.import).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/import",
+    })
     expect(Api.routes.catalog.tools).toMatchObject({ method: "GET", path: "/api/catalog/tools" })
+    expect(Api.routes.catalog.categories).toMatchObject({ method: "GET", path: "/api/catalog/categories" })
+    expect(Catalog.Query.parse({ q: "  orders ", category: " travel " })).toEqual({
+      q: "orders",
+      category: "travel",
+    })
+    expect(Catalog.CategoryCount.parse({ name: "travel", count: 2 }).count).toBe(2)
+    expect(Api.routes.registry.reviews).toMatchObject({
+      method: "GET",
+      path: "/api/registry/:itemID/reviews",
+    })
+    expect(Api.routes.registry.acceptReview).toMatchObject({
+      method: "POST",
+      path: "/api/registry/:itemID/reviews/:toolName/accept",
+    })
   })
 })

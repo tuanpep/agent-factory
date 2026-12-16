@@ -8,6 +8,7 @@ import {
   Breadcrumbs,
   Button,
   Card,
+  Checkbox,
   Group,
   List,
   NumberInput,
@@ -18,6 +19,7 @@ import {
   Textarea,
   Title,
 } from "@mantine/core";
+import type { OpenApi } from "@xone/contracts/openapi";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
@@ -28,9 +30,13 @@ import { useState, type FormEvent } from "react";
 
 import { DeleteButton } from "../components/delete-button";
 import { client } from "../lib/client";
-import type { Issues } from "../lib/issues";
+import { toIssues, type Issues } from "../lib/issues";
 import { useAction } from "../lib/use-request";
+import { diffSpecs, diffTools, rollbackImpact } from "./toolbox-diff";
 import {
+  afterDraftSave,
+  afterPublishedChange,
+  conflictFromFailure,
   emptyDraft,
   emptyOperation,
   permissionDefault,
@@ -38,6 +44,7 @@ import {
   toDraft,
   toInput,
   type CredentialDraft,
+  type ExpectedVersions,
   type OperationDraft,
   type ToolboxDraft,
 } from "./toolbox-form";
@@ -46,11 +53,14 @@ export function ToolboxEditor({
   detail,
   versions,
   onSaved,
+  onReload,
 }: {
   /** Undefined while creating. */
   detail?: Toolbox.Detail;
   versions: Toolbox.VersionSummary[];
   onSaved: () => void;
+  /** Reloads a fresh copy of the toolbox and remounts this editor. */
+  onReload: () => void;
 }) {
   const t = useTranslations("Toolboxes");
   const tCommon = useTranslations("Common");
@@ -73,11 +83,27 @@ export function ToolboxEditor({
     key: string;
   }>();
   const [argumentsIssue, setArgumentsIssue] = useState<string>();
-  const { pending, error, run } = useAction();
+  const [conflict, setConflict] = useState<Toolbox.Conflict>();
+  const [versionDetail, setVersionDetail] = useState<{
+    version: Toolbox.VersionDetail;
+    previous?: Toolbox.VersionDetail;
+  }>();
+  const [expected, setExpected] = useState<ExpectedVersions>(() => ({
+    draftVersion: detail?.draftVersion,
+    publishedVersion: detail?.publishedVersion ?? null,
+  }));
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState<string>();
+  const [importResult, setImportResult] = useState<OpenApi.Result>();
+  const [importSelection, setImportSelection] = useState<string[]>([]);
+  const { pending, error, run, runDetailed } = useAction();
+  const versionAction = useAction();
+  const importAction = useAction();
   const id = detail?.id;
 
   const set = (patch: Partial<ToolboxDraft>) => {
     setSaved(false);
+    setConflict(undefined);
     setConfirmation(undefined);
     setTestResult(undefined);
     setDraft((last) => ({ ...last, ...patch }));
@@ -95,6 +121,13 @@ export function ToolboxEditor({
       ),
     });
 
+  function showFailure(cause: unknown) {
+    const parsed = conflictFromFailure(cause);
+    if (!parsed) return;
+    setConflict(parsed);
+    setIssues(toIssues(parsed.fields));
+  }
+
   async function save(event?: FormEvent) {
     event?.preventDefault();
     setConfirmation(undefined);
@@ -102,13 +135,21 @@ export function ToolboxEditor({
     const found = toInput(draft);
     setIssues("issues" in found ? found.issues : {});
     if ("issues" in found) return;
-    const done = await run(() =>
+    const done = await runDetailed(() =>
       id
-        ? client.toolbox.update(id, found.input)
+        ? client.toolbox.update(id, {
+            ...found.input,
+            expectedDraftVersion: expected.draftVersion,
+          })
         : client.toolbox.create(found.input),
     );
-    if (!done) return;
+    if ("failure" in done) {
+      showFailure(done.failure);
+      return;
+    }
+    setConflict(undefined);
     if (id) {
+      setExpected((current) => afterDraftSave(current, done.value));
       setSaved(true);
       onSaved();
       return;
@@ -118,7 +159,7 @@ export function ToolboxEditor({
   }
 
   async function saveThen<T>(
-    action: (toolboxID: string) => Promise<T>,
+    action: (toolboxID: string, saved: Toolbox.Detail) => Promise<T>,
   ): Promise<T | undefined> {
     if (!id) return undefined;
     setConfirmation(undefined);
@@ -126,11 +167,20 @@ export function ToolboxEditor({
     const found = toInput(draft);
     setIssues("issues" in found ? found.issues : {});
     if ("issues" in found) return undefined;
-    const done = await run(async () => {
-      await client.toolbox.update(id, found.input);
-      return action(id);
+    const done = await runDetailed(async () => {
+      const saved = await client.toolbox.update(id, {
+        ...found.input,
+        expectedDraftVersion: expected.draftVersion,
+      });
+      setExpected((current) => afterDraftSave(current, saved));
+      return action(id, saved);
     });
-    return done?.value;
+    if ("failure" in done) {
+      showFailure(done.failure);
+      return undefined;
+    }
+    setConflict(undefined);
+    return done.value;
   }
 
   async function validate() {
@@ -202,10 +252,15 @@ export function ToolboxEditor({
 
   async function publish() {
     setConfirmation(undefined);
-    const result = await saveThen((toolboxID) =>
-      client.toolbox.publish(toolboxID, {}),
+    const publishedExpectation = expected.publishedVersion;
+    const result = await saveThen((toolboxID, saved) =>
+      client.toolbox.publish(toolboxID, {
+        expectedDraftVersion: saved.draftVersion,
+        expectedPublishedVersion: publishedExpectation,
+      }),
     );
     if (!result) return;
+    setExpected((current) => afterPublishedChange(current, result));
     setSaved(true);
     onSaved();
   }
@@ -213,13 +268,95 @@ export function ToolboxEditor({
   async function rollback(version: number) {
     if (!id) return;
     setConfirmation(undefined);
-    const done = await run(() => client.toolbox.rollback(id, { version }));
-    if (done) onSaved();
+    const done = await runDetailed(() =>
+      client.toolbox.rollback(id, {
+        version,
+        expectedDraftVersion: expected.draftVersion,
+        expectedPublishedVersion: expected.publishedVersion,
+      }),
+    );
+    if ("failure" in done) {
+      showFailure(done.failure);
+      return;
+    }
+    setExpected((current) => afterPublishedChange(current, done.value));
+    setConflict(undefined);
+    onSaved();
+  }
+
+  async function showVersion(version: number) {
+    if (!id) return;
+    const done = await versionAction.run(async () => {
+      const [selected, previous] = await Promise.all([
+        client.toolbox.version(id, version),
+        version > 1
+          ? client.toolbox.version(id, version - 1)
+          : Promise.resolve(undefined),
+      ]);
+      return { version: selected, previous };
+    });
+    if (done) setVersionDetail(done.value);
   }
 
   async function remove(toolboxID: string) {
     if (await run(() => client.toolbox.remove(toolboxID)))
       router.push("/toolboxes");
+  }
+
+  function parseImportDocument() {
+    try {
+      const parsed: unknown = JSON.parse(importText.trim());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw new Error("Enter an OpenAPI JSON object.");
+      setImportError(undefined);
+      return parsed;
+    } catch (cause) {
+      setImportError(
+        cause instanceof Error ? cause.message : "Enter an OpenAPI JSON object.",
+      );
+      return undefined;
+    }
+  }
+
+  async function inspectImport() {
+    if (!id) return;
+    const document = parseImportDocument();
+    if (!document) return;
+    const done = await importAction.runDetailed(() =>
+      client.toolbox.import(id, { document }),
+    );
+    if ("failure" in done) return;
+    setImportResult(done.value);
+    setImportSelection([]);
+  }
+
+  async function addImported() {
+    if (!id || !importResult) return;
+    const document = parseImportDocument();
+    if (!document) return;
+    const done = await importAction.runDetailed(() =>
+      client.toolbox.import(id, {
+        document,
+        operations: importSelection,
+        expectedDraftVersion: expected.draftVersion ?? detail?.draftVersion,
+      }),
+    );
+    if ("failure" in done) return;
+    setDraft(toDraft(done.value.detail.spec));
+    setExpected((current) => afterDraftSave(current, done.value.detail));
+    setIssues({});
+    setSaved(true);
+    setImportResult(undefined);
+    setImportText("");
+    setImportSelection([]);
+    setImportError(undefined);
+    onSaved();
+  }
+
+  function toggleImport(key: string, checked: boolean) {
+    setImportSelection((last) =>
+      checked ? [...last, key] : last.filter((entry) => entry !== key),
+    );
   }
 
   const testIssue =
@@ -254,6 +391,33 @@ export function ToolboxEditor({
             )
           }
         />
+        {conflict && (
+          <Alert color="red" title={t("conflict")}>
+            <Stack gap={4}>
+              <Text size="sm">
+                {t("conflictHint", {
+                  draft: conflict.current.draftVersion,
+                  published:
+                    conflict.current.publishedVersion === null
+                      ? t("unpublished")
+                      : `v${conflict.current.publishedVersion}`,
+                })}
+              </Text>
+              <List size="sm">
+                {conflict.fields.map((field, index) => (
+                  <List.Item key={index}>
+                    {field.path.join(".")}: {field.message}
+                  </List.Item>
+                ))}
+              </List>
+              <Group>
+                <Button size="xs" variant="default" onClick={onReload}>
+                  {t("reload")}
+                </Button>
+              </Group>
+            </Stack>
+          </Alert>
+        )}
         {detail?.publishedVersion && (
           <Alert
             title={t("published", { value: detail.publishedVersion })}
@@ -281,6 +445,139 @@ export function ToolboxEditor({
               </Text>
             </Stack>
           </Alert>
+        )}
+        {detail && (
+          <Card withBorder padding="sm">
+            <Stack gap="xs">
+              <Title order={2} size="h4">
+                {t("importTitle")}
+              </Title>
+              <Text size="xs" c="dimmed">
+                {t("importHint")}
+              </Text>
+              <Textarea
+                label={t("importJson")}
+                value={importText}
+                onChange={(event) => setImportText(event.currentTarget.value)}
+                error={importError}
+                autosize
+                minRows={4}
+                ff="monospace"
+              />
+              <Group>
+                <Button
+                  variant="default"
+                  loading={importAction.pending}
+                  onClick={() => void inspectImport()}
+                >
+                  {t("inspect")}
+                </Button>
+              </Group>
+              {importAction.error && (
+                <Alert color="red">{importAction.error}</Alert>
+              )}
+              {importResult && (
+                <Stack gap="xs">
+                  <Text size="sm" fw={500}>
+                    {importResult.info.title}
+                    {importResult.info.version
+                      ? ` · ${importResult.info.version}`
+                      : ""}
+                  </Text>
+                  {importResult.info.baseUrl && (
+                    <Text size="xs" c="dimmed">
+                      {t("importBaseUrl")}: {importResult.info.baseUrl}
+                    </Text>
+                  )}
+                  {importResult.warnings.length > 0 && (
+                    <Alert
+                      color="yellow"
+                      title={t("importWarnings", {
+                        count: importResult.warnings.length,
+                      })}
+                    >
+                      <List size="sm">
+                        {importResult.warnings.map((warning, index) => (
+                          <List.Item key={index}>
+                            {warning.path.join(".")}: {warning.message}
+                          </List.Item>
+                        ))}
+                      </List>
+                    </Alert>
+                  )}
+                  <Text size="sm" fw={500}>
+                    {t("importOperations", {
+                      count: importResult.operations.length,
+                    })}
+                  </Text>
+                  {importResult.operations.map((candidate) => (
+                    <Card key={candidate.key} withBorder padding="xs">
+                      <Stack gap={4}>
+                        <Group
+                          justify="space-between"
+                          align="flex-start"
+                          wrap="nowrap"
+                        >
+                          <Checkbox
+                            checked={importSelection.includes(candidate.key)}
+                            disabled={!candidate.compatible}
+                            onChange={(event) =>
+                              toggleImport(
+                                candidate.key,
+                                event.currentTarget.checked,
+                              )
+                            }
+                            label={`${candidate.method} ${candidate.path} · ${candidate.name}`}
+                          />
+                          <Group gap="xs">
+                            {candidate.category && (
+                              <Badge variant="outline">
+                                {candidate.category}
+                              </Badge>
+                            )}
+                            <Badge variant="light">
+                              {t(`risks.${candidate.risk}`)}
+                            </Badge>
+                            <Badge
+                              variant="light"
+                              color={candidate.compatible ? "green" : "red"}
+                            >
+                              {t(
+                                candidate.compatible
+                                  ? "compatible"
+                                  : "incompatible",
+                              )}
+                            </Badge>
+                          </Group>
+                        </Group>
+                        <Text size="xs" c="dimmed">
+                          {candidate.description}
+                        </Text>
+                        {candidate.warnings.length > 0 && (
+                          <List size="xs">
+                            {candidate.warnings.map((warning, index) => (
+                              <List.Item key={index}>
+                                {warning.path.join(".")}: {warning.message}
+                              </List.Item>
+                            ))}
+                          </List>
+                        )}
+                      </Stack>
+                    </Card>
+                  ))}
+                  <Group>
+                    <Button
+                      disabled={!importSelection.length}
+                      loading={importAction.pending}
+                      onClick={() => void addImported()}
+                    >
+                      {t("addSelected")}
+                    </Button>
+                  </Group>
+                </Stack>
+              )}
+            </Stack>
+          </Card>
         )}
         {detail?.lastTest && (
           <Card withBorder padding="sm">
@@ -583,6 +880,14 @@ export function ToolboxEditor({
                 }
                 error={issues[`sources.0.operations.${index}.description`]}
               />
+              <TextInput
+                label={t("operationCategory")}
+                value={operation.category}
+                onChange={(event) =>
+                  setOperation(index, { category: event.currentTarget.value })
+                }
+                error={issues[`sources.0.operations.${index}.category`]}
+              />
               <Group grow align="flex-start">
                 <Select
                   label={t("method")}
@@ -857,23 +1162,207 @@ export function ToolboxEditor({
                     {version.revertedFrom !== null &&
                       ` · ${t("revertedFrom")} v${version.revertedFrom}`}
                   </Text>
-                  {version.status === "published" &&
-                    version.version !== detail?.publishedVersion && (
-                      <Button
-                        size="xs"
-                        variant="default"
-                        loading={pending}
-                        onClick={() => void rollback(version.version)}
-                      >
-                        {t("rollback")}
-                      </Button>
-                    )}
+                  <Group gap="xs">
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      loading={versionAction.pending}
+                      onClick={() => void showVersion(version.version)}
+                    >
+                      {t("viewVersion")}
+                    </Button>
+                    {version.status === "published" &&
+                      version.version !== detail?.publishedVersion && (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          loading={pending}
+                          onClick={() => void rollback(version.version)}
+                        >
+                          {t("rollback")}
+                        </Button>
+                      )}
+                  </Group>
                 </Group>
               ))}
             </Stack>
+            {versionAction.error && (
+              <Alert color="red">{versionAction.error}</Alert>
+            )}
+            {versionDetail && (
+              <VersionPanel
+                version={versionDetail.version}
+                previous={versionDetail.previous}
+                draftSpec={detail?.spec}
+                currentPublished={detail?.publishedVersion ?? null}
+              />
+            )}
           </>
         )}
       </Stack>
     </form>
+  );
+}
+
+function VersionPanel({
+  version,
+  previous,
+  draftSpec,
+  currentPublished,
+}: {
+  version: Toolbox.VersionDetail;
+  previous?: Toolbox.VersionDetail;
+  draftSpec?: Toolbox.Spec;
+  currentPublished: number | null;
+}) {
+  const t = useTranslations("Toolboxes");
+  const previousChanges = previous ? diffSpecs(previous.spec, version.spec) : [];
+  const draftChanges = draftSpec ? diffSpecs(version.spec, draftSpec) : [];
+  const toolChanges = previous ? diffTools(previous.tools, version.tools) : [];
+  const impact = rollbackImpact(version.references, currentPublished, version.version);
+  const references = [
+    ...impact.atCurrentPublished.map((reference) => ({
+      reference,
+      group: t("rollbackCurrentPublished", { version: currentPublished ?? "?" }),
+    })),
+    ...impact.alreadyAtTarget.map((reference) => ({
+      reference,
+      group: t("rollbackAlreadyTarget", { version: version.version }),
+    })),
+    ...impact.other.map((reference) => ({
+      reference,
+      group: t("rollbackOther"),
+    })),
+  ];
+  const changes = (items: ReturnType<typeof diffSpecs>) =>
+    items.length === 0 ? (
+      <Text size="sm" c="dimmed">
+        {t("noChanges")}
+      </Text>
+    ) : (
+      <List size="sm">
+        {items.map((change) => (
+          <List.Item key={change.path}>
+            <Text span ff="monospace" size="xs">
+              {change.path}
+            </Text>
+            : {change.before} → {change.after}
+          </List.Item>
+        ))}
+      </List>
+    );
+  return (
+    <Card withBorder padding="sm">
+      <Stack gap="xs">
+        <Group justify="space-between">
+          <Text fw={600}>
+            {t("versionDetail", { value: version.version })}
+          </Text>
+          <Badge variant="light" color={version.status === "published" ? "green" : "gray"}>
+            {version.status}
+          </Badge>
+        </Group>
+        <Text size="xs" c="dimmed">
+          <Text span ff="monospace">
+            {version.hash}
+          </Text>
+          {version.note ? ` · ${version.note}` : ""}
+          {version.revertedFrom !== null
+            ? ` · ${t("revertedFrom")} v${version.revertedFrom}`
+            : ""}
+        </Text>
+        {previous && (
+          <>
+            <Text size="sm" fw={500}>
+              {t("changesFromPrevious", { value: previous.version })}
+            </Text>
+            {changes(previousChanges)}
+            {toolChanges.length > 0 && (
+              <List size="sm">
+                {toolChanges.map((change) => (
+                  <List.Item key={change.toolName}>
+                    {change.toolName}: {change.before ?? "—"} → {change.after ?? "—"}
+                  </List.Item>
+                ))}
+              </List>
+            )}
+          </>
+        )}
+        {draftSpec && (
+          <>
+            <Text size="sm" fw={500}>
+              {t("changesVsSavedDraft")}
+            </Text>
+            {changes(draftChanges)}
+          </>
+        )}
+        <Text size="sm" fw={500}>
+          {t("versionTools")}
+        </Text>
+        {version.tools.length === 0 ? (
+          <Text size="sm" c="dimmed">
+            {t("noChanges")}
+          </Text>
+        ) : (
+          version.tools.map((tool) => (
+            <Card key={tool.toolName} withBorder padding="xs">
+              <Text size="sm" fw={500}>
+                {tool.toolName}{" "}
+                <Text span ff="monospace" size="xs">
+                  {tool.hash}
+                </Text>
+              </Text>
+              <Text
+                size="xs"
+                ff="monospace"
+                style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+              >
+                {JSON.stringify(tool.definition, null, 2)}
+              </Text>
+            </Card>
+          ))
+        )}
+        <Text size="sm" fw={500}>
+          {t("versionTests")}
+        </Text>
+        {version.tests.length === 0 ? (
+          <Text size="sm" c="dimmed">
+            {t("noChanges")}
+          </Text>
+        ) : (
+          <List size="sm">
+            {version.tests.map((test) => (
+              <List.Item key={test.id}>
+                {test.operation}: {test.passed ? t("passed") : t("failed")} ·{" "}
+                {test.result.request.method} {test.result.request.url}
+              </List.Item>
+            ))}
+          </List>
+        )}
+        <Text size="sm" fw={500}>
+          {t("rollbackImpact")}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {t("rollbackNote", { target: version.version })}
+        </Text>
+        {references.length === 0 ? (
+          <Text size="sm" c="dimmed">
+            {t("noReferences")}
+          </Text>
+        ) : (
+          <List size="sm">
+            {references.map(({ reference, group }) => (
+              <List.Item key={`${reference.agentID}:${reference.version}`}>
+                <Anchor component={Link} href={`/agents/${reference.agentID}`} size="sm">
+                  {reference.agentName}
+                </Anchor>{" "}
+                v{reference.version} · {group}
+                {reference.tools.length > 0 ? ` · ${reference.tools.join(", ")}` : ""}
+              </List.Item>
+            ))}
+          </List>
+        )}
+      </Stack>
+    </Card>
   );
 }

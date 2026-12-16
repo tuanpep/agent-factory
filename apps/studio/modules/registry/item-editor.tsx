@@ -3,14 +3,17 @@
 import {
   Alert,
   Anchor,
+  Badge,
   Breadcrumbs,
   Button,
+  Card,
   Group,
   List,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
+import type { McpReview } from "@xone/contracts/mcp-review";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -35,12 +38,14 @@ export function ItemEditor({
   kind,
   item,
   usage,
+  reviews,
   onSaved,
 }: {
   kind: Registry.Kind;
   /** Undefined while creating. */
   item?: Registry.Item;
   usage?: Registry.Usage;
+  reviews?: McpReview.Record[];
   onSaved: () => void;
 }) {
   const t = useTranslations("Registry");
@@ -53,6 +58,7 @@ export function ItemEditor({
   const [saved, setSaved] = useState(false);
   const { pending, error, run } = useAction();
   const testing = useAction();
+  const reviewing = useAction();
   const [tools, setTools] = useState<Registry.McpTest["tools"]>();
   const used =
     usage !== undefined && (usage.ceiling || usage.agents.length > 0);
@@ -93,6 +99,14 @@ export function ItemEditor({
     setTools(undefined);
     const done = await testing.run(() => client.registry.test(itemID));
     if (done) setTools(done.value.tools);
+  }
+
+  async function acceptReview(toolName: string) {
+    if (!item) return;
+    const done = await reviewing.run(() =>
+      client.registry.acceptReview(item.id, toolName, {}),
+    );
+    if (done) onSaved();
   }
 
   return (
@@ -218,6 +232,83 @@ export function ItemEditor({
                   </Text>
                 </Text>
               ))}
+            </Stack>
+          )}
+          {reviews && (
+            <Stack gap="xs">
+              <Text size="sm" fw={600}>
+                {t("reviewsTitle")}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {t("reviewHint")}
+              </Text>
+              {reviews.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  {t("noReviews")}
+                </Text>
+              ) : (
+                reviews.map((record) => (
+                  <Card key={record.toolName} withBorder padding="sm">
+                    <Stack gap={4}>
+                      <Group justify="space-between">
+                        <Text size="sm" fw={500}>
+                          {record.toolName}
+                        </Text>
+                        <Badge
+                          variant="light"
+                          color={
+                            record.state === "approved" ? "green" : "red"
+                          }
+                        >
+                          {t(
+                            record.state === "approved"
+                              ? "reviewApproved"
+                              : "reviewChanged",
+                          )}
+                        </Badge>
+                      </Group>
+                      <Text size="xs" c="dimmed">
+                        {t("reviewBaseline")}:{" "}
+                        <Text span ff="monospace">
+                          {record.baselineHash}
+                        </Text>
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {t("reviewCurrent")}:{" "}
+                        <Text span ff="monospace">
+                          {record.currentHash}
+                        </Text>
+                      </Text>
+                      {record.note && (
+                        <Text size="xs">{record.note}</Text>
+                      )}
+                      {record.state !== "approved" && (
+                        <>
+                          <Text
+                            size="xs"
+                            ff="monospace"
+                            style={{
+                              whiteSpace: "pre-wrap",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {JSON.stringify(record.current, null, 2)}
+                          </Text>
+                          <Button
+                            size="xs"
+                            variant="default"
+                            loading={reviewing.pending}
+                            onClick={() => void acceptReview(record.toolName)}
+                          >
+                            {t("acceptReview")}
+                          </Button>
+                        </>
+                      )}
+                    </Stack>
+                  </Card>
+                ))
+              )}
+              {reviewing.error && <Alert color="red">{reviewing.error}</Alert>}
             </Stack>
           )}
         </Stack>

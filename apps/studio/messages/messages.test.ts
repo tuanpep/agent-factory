@@ -30,6 +30,13 @@ it.each([
       value: 1,
       source: "server",
       names: "x, y",
+      version: 1,
+      published: 1,
+      draft: 1,
+      target: 1,
+      baseline: "x",
+      current: "x",
+      tool: "x",
     }),
   );
   expect(failed).toEqual([]);

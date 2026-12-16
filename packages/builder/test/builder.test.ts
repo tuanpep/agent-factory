@@ -39,6 +39,7 @@ async function setup(
     env?: Record<string, string>
     allowEnv?: string[]
     configuredModel?: boolean
+    script?: ScriptedModel.Reply[]
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
@@ -58,7 +59,7 @@ async function setup(
     env: options.env,
     packs: Packs.standard({ workspaceDir: path.join(directory, "workspace") }),
     runs: Store.memory(),
-    model: options.configuredModel ? undefined : ScriptedModel.create([]).model,
+    model: options.configuredModel ? undefined : ScriptedModel.create(options.script ?? []).model,
   })
   return {
     builder,
@@ -408,6 +409,81 @@ describe("registry", () => {
     expect(ctx.builder.registry.list()).toEqual([])
   })
 
+  test("settings registry.allowEnv changes reconnect and close MCP servers live", async () => {
+    await using remote = httpMcp()
+    await using ctx = await setup({ env: { TOKEN: "s3cret" }, allowEnv: ["TOKEN"] })
+    const transport = { type: "http" as const, url: remote.url, headers: { authorization: "Bearer ${env:TOKEN}" } }
+    const server = await created(ctx.builder, {
+      kind: "mcp",
+      name: "ping-server",
+      spec: { prefix: "ping", transport },
+    })
+    const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id }] })
+    expect(ctx.builder.agents.get(user.id)?.errors).toEqual([])
+    const oldTool = ctx.builder.engine.agents.get(user.id)!.tools[0]!
+    const seenBeforeRevoke = remote.seen.length
+
+    await ctx.builder.settings.update({
+      ...ctx.builder.settings.get(),
+      registry: { allowEnv: [] },
+    })
+    expect(ctx.builder.agents.get(user.id)?.errors).toMatchObject([
+      { path: ["tools", 0, "mcp"], message: expect.stringContaining("not allowed") },
+    ])
+    await expect(oldTool.execute({}, { runID: "r", callID: "c", step: 1 })).rejects.toThrow()
+    expect(remote.seen.length).toBe(seenBeforeRevoke)
+
+    await ctx.builder.settings.update({
+      ...ctx.builder.settings.get(),
+      registry: { allowEnv: ["TOKEN"] },
+    })
+    expect(ctx.builder.agents.get(user.id)?.errors).toEqual([])
+    expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
+  })
+
+  test("settings registry.allowEnv changes recover a refused MCP server", async () => {
+    await using remote = httpMcp()
+    const registry = RegistryStore.memory()
+    const now = new Date().toISOString()
+    const serverID = Id.create("mcp")
+    const transport = { type: "http" as const, url: remote.url, headers: { authorization: "Bearer ${env:TOKEN}" } }
+    await registry.create(
+      Registry.Item.parse({
+        id: serverID,
+        kind: "mcp",
+        name: "ping-server",
+        spec: { prefix: "ping", transport },
+        createdAt: now,
+        updatedAt: now,
+      }),
+    )
+    await using ctx = await setup({ registry, env: { TOKEN: "s3cret" } })
+    const refused = await ctx.builder.agents.create(spec({ name: "user", tools: [{ mcp: serverID }] }))
+    expect(refused).toMatchObject({
+      errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("not allowed") }],
+    })
+    await ctx.builder.settings.update({
+      ...ctx.builder.settings.get(),
+      registry: { allowEnv: ["TOKEN"] },
+    })
+    const reviews = ctx.builder.mcpReviews.list(serverID)!
+    expect(reviews.map((record) => [record.toolName, record.state])).toEqual([
+      ["ping_add", "pending"],
+      ["ping_ping", "pending"],
+    ])
+    expect(await ctx.builder.agents.create(spec({ name: "user", tools: [{ mcp: serverID }] }))).toMatchObject({
+      errors: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["tools", 0, "mcp"],
+          message: expect.stringContaining("needs operator review"),
+        }),
+      ]),
+    })
+    for (const record of reviews) await ctx.builder.mcpReviews.accept(serverID, record.toolName, {})
+    expect(await agent(ctx.builder, { name: "user", tools: [{ mcp: serverID }] })).toMatchObject({ name: "user" })
+    expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
+  })
+
   test("a header can fill only the variables settings allow, and a URL none", async () => {
     await using remote = httpMcp()
     await using ctx = await setup({ env: { OPENAI_API_KEY: "sk-secret", TOKEN: "t" }, allowEnv: ["TOKEN"] })
@@ -454,6 +530,107 @@ describe("registry", () => {
     expect("errors" in saved && saved.errors[0]?.message).toBe(
       "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
     )
+  })
+})
+
+test("recovery verifies pack pins against the compiled definition", async () => {
+  await using ctx = await setup({ script: [{ text: "Resumed." }] })
+  const user = await agent(ctx.builder, { name: "reader", tools: [{ pack: "files" }] })
+  const tool = ctx.builder.engine.agents.get(user.id)!.tools.find((candidate) => candidate.name === "read_file")!
+  const pin = tool.pin!
+  const store = ctx.builder.engine.store
+  const orphan = async (id: string, definitionHash: string) => {
+    await store.create({
+      id,
+      task: "resume",
+      agentID: user.id,
+      agent: "reader",
+      model: "scripted",
+      owner: "proc_dead",
+      pins: [{ ...pin, definitionHash }],
+    })
+    await store.checkpoint(id, {
+      messages: [{ role: "user", content: "resume" }],
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0 },
+    })
+  }
+  await orphan("run_pack_ok", pin.definitionHash)
+  expect((await ctx.builder.engine.recover({ resume: true })).resumed).toContain("run_pack_ok")
+  await new Promise<void>((resolve) => {
+    void ctx.builder.engine.subscribe("run_pack_ok", 0, (event) => {
+      if (event.type === "run.finished") resolve()
+    })
+  })
+  await orphan("run_pack_bad", "0".repeat(64))
+  expect(await ctx.builder.engine.recover({ resume: true })).toMatchObject({
+    refused: [
+      {
+        runID: "run_pack_bad",
+        errors: [{ path: ["pins", 0, "definitionHash"], message: expect.stringContaining("incompatible") }],
+      },
+    ],
+  })
+})
+
+test("recovery verifies MCP pins and refuses a changed accepted definition", async () => {
+  let description = "Answer."
+  await using remote = httpMcp({ description: () => description })
+  await using ctx = await setup({ script: [{ text: "Resumed." }] })
+  const transport = { type: "http" as const, url: remote.url, headers: {} }
+  const server = await created(ctx.builder, {
+    kind: "mcp",
+    name: "ping-server",
+    spec: { prefix: "ping", transport },
+  })
+  const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
+  const tool = ctx.builder.engine.agents.get(user.id)!.tools.find((candidate) => candidate.name === "ping_ping")!
+  const pin = tool.pin!
+  const store = ctx.builder.engine.store
+  const orphan = async (id: string) => {
+    await store.create({
+      id,
+      task: "resume",
+      agentID: user.id,
+      agent: "user",
+      model: "scripted",
+      owner: "proc_dead",
+      pins: [pin],
+    })
+    await store.checkpoint(id, {
+      messages: [{ role: "user", content: "resume" }],
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0 },
+    })
+  }
+  await orphan("run_mcp_ok")
+  expect((await ctx.builder.engine.recover({ resume: true })).resumed).toContain("run_mcp_ok")
+  await new Promise<void>((resolve) => {
+    void ctx.builder.engine.subscribe("run_mcp_ok", 0, (event) => {
+      if (event.type === "run.finished") resolve()
+    })
+  })
+
+  description = "Changed."
+  expect(
+    await ctx.builder.registry.update(
+      server.id,
+      item({ kind: "mcp", name: "ping-server", spec: { prefix: "ping", transport } }),
+    ),
+  ).toHaveProperty("item")
+  expect(await ctx.builder.mcpReviews.accept(server.id, "ping_ping", {})).toHaveProperty("record")
+  await orphan("run_mcp_changed")
+  expect(await ctx.builder.engine.recover({ resume: true })).toMatchObject({
+    refused: [
+      {
+        runID: "run_mcp_changed",
+        errors: [{ path: ["pins", 0, "definitionHash"], message: expect.stringContaining("incompatible") }],
+      },
+    ],
   })
 })
 
@@ -573,9 +750,15 @@ registryAdapters.forEach(([name, skip, open]) => {
       await store.setPreferences({ pinnedAgentIDs: ["agent_1", "agent_2"] })
       expect(await store.preferences()).toEqual({ pinnedAgentIDs: ["agent_1", "agent_2"] })
       expect((await store.settings()).egress).toEqual({ approvedInternalHosts: [] })
-      const settings = Settings.Info.parse({ egress: { approvedInternalHosts: ["127.0.0.1", "localhost"] } })
+      const settings = Settings.Info.parse({
+        egress: { approvedInternalHosts: ["127.0.0.1", "localhost"] },
+        permission: { write_file: { "*": "allow", "report*.md": "deny" } },
+      })
       await store.setSettings(settings)
-      expect(await store.settings()).toEqual(settings)
+      const reloaded = await store.settings()
+      expect(reloaded).toEqual(settings)
+      expect(Object.keys(reloaded.permission.write_file as Record<string, unknown>)).toEqual(["*", "report*.md"])
+      expect(PermissionPolicy.evaluate(reloaded.permission, "write_file", "report.md")).toBe("deny")
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
       await store.close()
@@ -609,8 +792,16 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
   const registry = PostgresRegistryStore.connect(sql)
   const versions = () =>
     sql`SELECT scope, max(version)::int AS version FROM schema_migration GROUP BY scope ORDER BY scope`
-  const types = () => sql`SELECT pg_typeof(agent.spec)::text AS agent, pg_typeof(registry_item.item)::text AS registry
-    FROM agent CROSS JOIN registry_item`
+  const types = async () => {
+    const [row] = await sql`SELECT
+      (SELECT data_type FROM information_schema.columns
+        WHERE table_name = 'agent' AND column_name = 'spec') AS agent,
+      (SELECT data_type FROM information_schema.columns
+        WHERE table_name = 'registry_item' AND column_name = 'item') AS registry,
+      (SELECT data_type FROM information_schema.columns
+        WHERE table_name = 'setting' AND column_name = 'value') AS setting`
+    return row
+  }
   const read = async () => {
     const [[agent], [item], ceiling] = await Promise.all([agents.list(), registry.list(), registry.ceiling()])
     if (!agent || item?.kind !== "policy") throw new Error("Expected the saved agent and policy")
@@ -628,19 +819,20 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     await sql`INSERT INTO agent (id, name, spec) VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::jsonb)`
     await sql`INSERT INTO registry_item (id, kind, name, category, item)
       VALUES (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb)`
-    await registry.setCeiling(policy.id)
+    await sql`INSERT INTO setting (key, value)
+      VALUES ('ceiling_policy_id', ${JSON.stringify({ policyID: policy.id })}::text::jsonb)`
     expect(await versions()).toEqual([
       { scope: "agent", version: 1 },
       { scope: "registry", version: 1 },
     ])
-    expect(await types()).toEqual([{ agent: "jsonb", registry: "jsonb" }])
+    expect(await types()).toEqual({ agent: "jsonb", registry: "jsonb", setting: "jsonb" })
     // JSONB has already put the broad match first; upgrading must preserve the decision, not author order.
     const before = await read()
     expect(before).toEqual({ agent: spec, item: policy, ceiling: policy.id, decisions: ["deny", "deny"] })
 
     await Migrations.applyAll(sql, plans)
     expect(await versions()).toEqual(plans.map(({ scope, steps }) => ({ scope, version: steps.length })))
-    expect(await types()).toEqual([{ agent: "json", registry: "json" }])
+    expect(await types()).toEqual({ agent: "json", registry: "json", setting: "json" })
     expect(await read()).toEqual(before)
   } finally {
     await sql.close()

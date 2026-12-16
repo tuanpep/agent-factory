@@ -1,17 +1,19 @@
 export * as PostgresToolboxStore from "./postgres"
 
 import { Migrations } from "@xone/agent/store/migrations"
+import { McpReview } from "@xone/contracts/mcp-review"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { SQL } from "bun"
 
-import type { HeadRecord, SnapshotRecord, State, VersionRecord } from "../toolbox-store"
+import type { Expected, HeadRecord, McpDefinitionRecord, SnapshotRecord, State, VersionRecord } from "../toolbox-store"
+import { ConflictError } from "../toolbox-store"
 import type { Store } from "../toolbox-store"
 
 /**
  * Versioned toolbox storage in its own `toolbox` scope, following the current per-scope store pattern (like the
  * agent and registry stores): `toolbox` head, immutable `toolbox_version`, per-version `tool_definition_snapshot`
  * and append-only `toolbox_test`. The unified `config`/`config_version` store proposal remains a future
- * cross-cutting migration.
+ * cross-cutting migration. `mcp_tool_review` persists discovered MCP definitions and their approved baseline.
  */
 const STEPS = [
   `CREATE TABLE toolbox (
@@ -61,6 +63,22 @@ const STEPS = [
       FOREIGN KEY (toolbox_id, version) REFERENCES toolbox_version (id, version)
     );
     CREATE INDEX toolbox_test_recent ON toolbox_test (toolbox_id, created_at DESC);`,
+  `CREATE TABLE mcp_tool_review (
+      server_id     TEXT COLLATE "C" NOT NULL,
+      tool_name     TEXT COLLATE "C" NOT NULL,
+      server_name   TEXT NOT NULL,
+      remote_name   TEXT NOT NULL,
+      baseline      JSON NOT NULL,
+      current       JSON NOT NULL,
+      baseline_hash TEXT NOT NULL,
+      current_hash  TEXT NOT NULL,
+      state         TEXT NOT NULL CHECK (state IN ('approved', 'changed', 'pending')),
+      changed_at    TIMESTAMPTZ,
+      reviewed_at   TIMESTAMPTZ,
+      note          TEXT,
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (server_id, tool_name)
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -116,6 +134,21 @@ interface TestRow {
   created_at: Date | string
 }
 
+interface McpDefinitionRow {
+  server_id: string
+  tool_name: string
+  server_name: string
+  remote_name: string
+  baseline: string
+  current: string
+  baseline_hash: string
+  current_hash: string
+  state: string
+  changed_at: Date | string | null
+  reviewed_at: Date | string | null
+  note: string | null
+}
+
 function iso(value: Date | string) {
   return new Date(value).toISOString()
 }
@@ -152,7 +185,7 @@ function readSnapshot(row: SnapshotRow): SnapshotRecord {
     toolboxID: row.toolbox_id,
     version: row.version,
     toolName: row.tool_name,
-    definition: JSON.parse(row.definition) as SnapshotRecord["definition"],
+    definition: Toolbox.Definition.parse(JSON.parse(row.definition)),
     hash: row.hash,
   }
 }
@@ -168,6 +201,23 @@ function readTest(row: TestRow): Toolbox.TestRecord {
     passed: row.passed,
     createdAt: iso(row.created_at),
   })
+}
+
+function readMcpDefinition(row: McpDefinitionRow): McpDefinitionRecord {
+  return {
+    serverID: row.server_id,
+    serverName: row.server_name,
+    toolName: row.tool_name,
+    remoteName: row.remote_name,
+    baseline: Toolbox.Definition.parse(JSON.parse(row.baseline)),
+    current: Toolbox.Definition.parse(JSON.parse(row.current)),
+    baselineHash: row.baseline_hash,
+    currentHash: row.current_hash,
+    state: McpReview.State.parse(row.state),
+    changedAt: row.changed_at === null ? null : iso(row.changed_at),
+    reviewedAt: row.reviewed_at === null ? null : iso(row.reviewed_at),
+    note: row.note,
+  }
 }
 
 function json(value: unknown) {
@@ -187,31 +237,52 @@ export function connect(sql: SQL): Store {
           ${json(snapshot.definition)}::text::json, ${snapshot.hash})`
     }
   }
-  const updateHead = async (executor: SQL, head: HeadRecord) => {
-    await executor`UPDATE toolbox SET
-      name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
-      published_version = ${head.publishedVersion}, updated_at = ${head.updatedAt}::timestamptz,
-      deleted_at = ${head.deletedAt}::timestamptz
-      WHERE id = ${head.id}`
+  const updateHead = async (executor: SQL, head: HeadRecord, expected?: Expected) => {
+    const rows = expected
+      ? await executor`UPDATE toolbox SET
+          name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
+          published_version = ${head.publishedVersion}, updated_at = ${head.updatedAt}::timestamptz,
+          deleted_at = ${head.deletedAt}::timestamptz
+          WHERE id = ${head.id} AND draft_version = ${expected.draftVersion}
+            AND published_version IS NOT DISTINCT FROM ${expected.publishedVersion}
+            AND deleted_at IS NOT DISTINCT FROM ${expected.deletedAt}::timestamptz
+          RETURNING id`
+      : await executor`UPDATE toolbox SET
+          name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
+          published_version = ${head.publishedVersion}, updated_at = ${head.updatedAt}::timestamptz,
+          deleted_at = ${head.deletedAt}::timestamptz
+          WHERE id = ${head.id}
+          RETURNING id`
+    if (!rows.length) throw new ConflictError(`Toolbox ${head.id} changed while saving`)
   }
   return {
     async load(): Promise<State> {
       // JSON columns are selected as text, as the other Postgres adapters do: the driver may return them already parsed.
-      const [heads, versions, snapshots, tests] = await Promise.all([
+      const [heads, versions, snapshots, tests, mcpDefinitions] = await Promise.all([
         sql<HeadRow[]>`SELECT * FROM toolbox ORDER BY created_at, id`,
-        sql<VersionRow[]>`SELECT id, version, spec::text AS spec, hash, status, note, reverted_from, created_at, published_at
+        sql<
+          VersionRow[]
+        >`SELECT id, version, spec::text AS spec, hash, status, note, reverted_from, created_at, published_at
           FROM toolbox_version ORDER BY id, version`,
         sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
           FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
         sql<TestRow[]>`SELECT id, toolbox_id, version, operation, input::text AS input, result::text AS result, passed,
           created_at FROM toolbox_test ORDER BY created_at, id`,
+        sql<McpDefinitionRow[]>`SELECT server_id, tool_name, server_name, remote_name, baseline::text AS baseline,
+          current::text AS current, baseline_hash, current_hash, state, changed_at, reviewed_at, note
+          FROM mcp_tool_review ORDER BY server_id, tool_name`,
       ])
       return {
         heads: heads.map(readHead),
         versions: versions.map(readVersion),
         snapshots: snapshots.map(readSnapshot),
         tests: tests.map(readTest),
+        mcpDefinitions: mcpDefinitions.map(readMcpDefinition),
       }
+    },
+    async head(id) {
+      const rows = await sql<HeadRow[]>`SELECT * FROM toolbox WHERE id = ${id}`
+      return rows[0] ? readHead(rows[0]) : undefined
     },
     create: (head, version) =>
       sql.begin(async (tx) => {
@@ -222,21 +293,41 @@ export function connect(sql: SQL): Store {
             ${head.deletedAt}::timestamptz)`
         await insertVersion(tx, version)
       }) as Promise<void>,
-    save: (head, version) =>
+    save: (head, version, expected) =>
       sql.begin(async (tx) => {
-        await updateHead(tx, head)
+        await updateHead(tx, head, expected)
         await insertVersion(tx, version)
       }) as Promise<void>,
-    publish: (head, version, snapshots) =>
+    publish: (head, version, snapshots, expected) =>
       sql.begin(async (tx) => {
+        await updateHead(tx, head, expected)
         await insertVersion(tx, version, snapshots)
-        await updateHead(tx, head)
       }) as Promise<void>,
     remove: (head) => updateHead(sql, head) as Promise<void>,
     addTest: async (test) => {
       await sql`INSERT INTO toolbox_test (id, toolbox_id, version, operation, input, result, passed, created_at)
         VALUES (${test.id}, ${test.toolboxID}, ${test.version}, ${test.operation}, ${json(test.input)}::text::json,
           ${json(test.result)}::text::json, ${test.passed}, ${test.createdAt}::timestamptz)`
+    },
+    saveMcpDefinition: async (record) => {
+      await sql`INSERT INTO mcp_tool_review
+        (server_id, tool_name, server_name, remote_name, baseline, current, baseline_hash, current_hash, state,
+          changed_at, reviewed_at, note, updated_at)
+        VALUES (${record.serverID}, ${record.toolName}, ${record.serverName}, ${record.remoteName},
+          ${json(record.baseline)}::text::json, ${json(record.current)}::text::json, ${record.baselineHash},
+          ${record.currentHash}, ${record.state}, ${record.changedAt}::timestamptz, ${record.reviewedAt}::timestamptz,
+          ${record.note}, clock_timestamp())
+        ON CONFLICT (server_id, tool_name) DO UPDATE SET
+          server_name = EXCLUDED.server_name, remote_name = EXCLUDED.remote_name, baseline = EXCLUDED.baseline,
+          current = EXCLUDED.current, baseline_hash = EXCLUDED.baseline_hash,
+          current_hash = EXCLUDED.current_hash, state = EXCLUDED.state, changed_at = EXCLUDED.changed_at,
+          reviewed_at = EXCLUDED.reviewed_at, note = EXCLUDED.note, updated_at = clock_timestamp()`
+    },
+    removeMcpDefinition: async (serverID, toolName) => {
+      await sql`DELETE FROM mcp_tool_review WHERE server_id = ${serverID} AND tool_name = ${toolName}`
+    },
+    removeMcpDefinitions: async (serverID) => {
+      await sql`DELETE FROM mcp_tool_review WHERE server_id = ${serverID}`
     },
     close: async () => {},
   }

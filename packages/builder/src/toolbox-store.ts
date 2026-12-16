@@ -1,6 +1,7 @@
 export * as ToolboxStore from "./toolbox-store"
 
-import { Toolbox } from "@xone/contracts/toolbox"
+import type { McpReview } from "@xone/contracts/mcp-review"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 /** Head row of the per-scope `toolbox` table. */
 export interface HeadRecord {
@@ -35,43 +36,101 @@ export interface SnapshotRecord {
   hash: string
 }
 
+/** Discovered MCP tool definition plus the approved baseline and review state. */
+export interface McpDefinitionRecord {
+  serverID: string
+  serverName: string
+  toolName: string
+  remoteName: string
+  baseline: Toolbox.Definition
+  current: Toolbox.Definition
+  baselineHash: string
+  currentHash: string
+  state: McpReview.State
+  changedAt: string | null
+  reviewedAt: string | null
+  note: string | null
+}
+
+/** Head versions a conditional write expects to still find. */
+export interface Expected {
+  draftVersion: number
+  publishedVersion: number | null
+  deletedAt: string | null
+}
+
+/** Thrown by a store when a conditional head write loses a race or the head moved on. */
+export class ConflictError extends Error {
+  override name = "ToolboxConflict"
+}
+
 export interface State {
   heads: HeadRecord[]
   versions: VersionRecord[]
   snapshots: SnapshotRecord[]
   tests: Toolbox.TestRecord[]
+  mcpDefinitions: McpDefinitionRecord[]
 }
 
-/** Versioned toolbox storage: heads, immutable versions, definition snapshots and test records. */
+/** Versioned toolbox storage: heads, immutable versions, definition snapshots, tests and MCP review baselines. */
 export interface Store {
   load(): Promise<State>
+  head(id: string): Promise<HeadRecord | undefined>
   create(head: HeadRecord, version: VersionRecord): Promise<void>
-  save(head: HeadRecord, version: VersionRecord): Promise<void>
-  publish(head: HeadRecord, version: VersionRecord, snapshots: SnapshotRecord[]): Promise<void>
+  save(head: HeadRecord, version: VersionRecord, expected?: Expected): Promise<void>
+  publish(head: HeadRecord, version: VersionRecord, snapshots: SnapshotRecord[], expected?: Expected): Promise<void>
   remove(head: HeadRecord): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
+  saveMcpDefinition(record: McpDefinitionRecord): Promise<void>
+  removeMcpDefinition(serverID: string, toolName: string): Promise<void>
+  removeMcpDefinitions(serverID: string): Promise<void>
   close(): Promise<void>
 }
 
 export function memory(): Store {
-  const state: State = { heads: [], versions: [], snapshots: [], tests: [] }
+  const state: State = { heads: [], versions: [], snapshots: [], tests: [], mcpDefinitions: [] }
   const clone = <T>(value: T): T => structuredClone(value)
   const putHead = (head: HeadRecord) => {
     const index = state.heads.findIndex((entry) => entry.id === head.id)
     if (index >= 0) state.heads[index] = clone(head)
     else state.heads.push(clone(head))
   }
+  const checkExpected = (id: string, expected?: Expected) => {
+    if (!expected) return
+    const existing = state.heads.find((entry) => entry.id === id)
+    if (
+      !existing ||
+      existing.draftVersion !== expected.draftVersion ||
+      existing.publishedVersion !== expected.publishedVersion ||
+      existing.deletedAt !== expected.deletedAt
+    )
+      throw new ConflictError(`Toolbox ${id} changed while saving`)
+  }
+  const putMcp = (record: McpDefinitionRecord) => {
+    const index = state.mcpDefinitions.findIndex(
+      (entry) => entry.serverID === record.serverID && entry.toolName === record.toolName,
+    )
+    const stored = JSON.parse(JSON.stringify(record)) as McpDefinitionRecord
+    if (index >= 0) state.mcpDefinitions[index] = stored
+    else state.mcpDefinitions.push(stored)
+  }
   return {
     load: async () => clone(state),
+    head: async (id) => {
+      const found = state.heads.find((entry) => entry.id === id)
+      return found ? clone(found) : undefined
+    },
     async create(head, version) {
       putHead(head)
       state.versions.push(clone(version))
     },
-    async save(head, version) {
+    async save(head, version, expected) {
+      checkExpected(head.id, expected)
       putHead(head)
       state.versions.push(clone(version))
     },
-    async publish(head, version, snapshots) {
+    async publish(head, version, snapshots, expected) {
+      checkExpected(head.id, expected)
       putHead(head)
       state.versions.push(clone(version))
       state.snapshots.push(...clone(snapshots))
@@ -81,6 +140,17 @@ export function memory(): Store {
     },
     async addTest(test) {
       state.tests.push(clone(test))
+    },
+    async saveMcpDefinition(record) {
+      putMcp(record)
+    },
+    async removeMcpDefinition(serverID, toolName) {
+      state.mcpDefinitions = state.mcpDefinitions.filter(
+        (entry) => !(entry.serverID === serverID && entry.toolName === toolName),
+      )
+    },
+    async removeMcpDefinitions(serverID) {
+      state.mcpDefinitions = state.mcpDefinitions.filter((entry) => entry.serverID !== serverID)
     },
     close: async () => {},
   }

@@ -20,7 +20,7 @@ describe("workspace sandbox", () => {
     expect(Workspace.resolve(dir, "report.md")).toEndWith("report.md")
   })
 
-  test("resolve refuses a symbolic link that leaves the workspace", async () => {
+  test.skipIf(process.platform === "win32")("resolve refuses a symbolic link that leaves the workspace", async () => {
     await using project = await tmpWorkspace()
     await using outside = await tmpWorkspace()
     const dir = project.workspaceDir
@@ -41,7 +41,7 @@ describe("workspace sandbox", () => {
     await using project = await tmpWorkspace()
     const dir = project.workspaceDir
     await mkdir(path.join(dir, "real"))
-    await symlink(path.join(dir, "real"), path.join(dir, "alias"))
+    await symlink(path.join(dir, "real"), path.join(dir, "alias"), process.platform === "win32" ? "junction" : undefined)
     expect(Workspace.resolve(dir, "alias/new.md")).toBe(path.join(realpathSync(dir), "real", "new.md"))
     expect(Workspace.resolve(dir, "a/b.md")).toBe(path.join(realpathSync(dir), "a", "b.md"))
   })

@@ -24,7 +24,8 @@ parsing and framing.
 | `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.               |
 | `preferences.ts` | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                     |
 | `settings.ts`    | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.   |
-| `toolbox.ts`     | `Toolbox.Spec`, API source, HTTP operation, versions, snapshots, tests, `ToolPin`, `FieldError`.               |
+| `toolbox.ts`     | `Toolbox.Spec`, API source, HTTP operation, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`.   |
+| `mcp-review.ts`  | `McpReview.Record`, `AcceptInput`: MCP tool definition baselines, change state and operator acceptance.        |
 | `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                           |
 | `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `PackRef`, `McpRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`. |
 | `registry.ts`    | `Registry.Item`/`Input`: reusable policies, skills, MCP servers and prompts. `Summary`, `Usage`, `Ceiling`.    |

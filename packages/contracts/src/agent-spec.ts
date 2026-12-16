@@ -28,6 +28,8 @@ export const ToolboxRef = z.strictObject({
   toolbox: Id.Toolbox,
   version: z.number().int().positive(),
   tools: z.array(z.string().min(1)).optional(),
+  /** When true, the model gets one `tool_search` tool and matched tool definitions are activated on demand. */
+  discover: z.boolean().optional(),
 })
 export type ToolboxRef = z.infer<typeof ToolboxRef>
 

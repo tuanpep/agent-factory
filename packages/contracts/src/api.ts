@@ -9,6 +9,8 @@ import { AgentSpec } from "./agent-spec"
 import { Catalog } from "./catalog"
 import { Event } from "./event"
 import { Health } from "./health"
+import { McpReview } from "./mcp-review"
+import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
 import { Preferences } from "./preferences"
 import { Registry } from "./registry"
@@ -42,7 +44,13 @@ export const routes = {
   },
   catalog: {
     packs: { method: "GET", path: "/api/catalog/packs", response: z.array(Catalog.Pack) },
-    tools: { method: "GET", path: "/api/catalog/tools", response: z.array(Catalog.Tool) },
+    tools: {
+      method: "GET",
+      path: "/api/catalog/tools",
+      query: Catalog.Query,
+      response: z.array(Catalog.Tool),
+    },
+    categories: { method: "GET", path: "/api/catalog/categories", response: z.array(Catalog.CategoryCount) },
   },
   toolbox: {
     list: { method: "GET", path: "/api/toolboxes", response: z.array(Toolbox.Summary) },
@@ -51,7 +59,7 @@ export const routes = {
     update: {
       method: "PUT",
       path: "/api/toolboxes/:toolboxID",
-      body: Toolbox.Input,
+      body: Toolbox.UpdateInput,
       response: Toolbox.Detail,
     },
     remove: { method: "DELETE", path: "/api/toolboxes/:toolboxID" },
@@ -88,6 +96,12 @@ export const routes = {
       body: Toolbox.RollbackInput,
       response: Toolbox.Detail,
     },
+    import: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/import",
+      body: OpenApi.Input,
+      response: OpenApi.Result,
+    },
   },
   registry: {
     list: {
@@ -105,6 +119,19 @@ export const routes = {
     usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },
     /** MCP servers only: connect with the stored settings and list the tools, without changing anything. */
     test: { method: "POST", path: "/api/registry/:itemID/test", response: Registry.McpTest },
+    /** MCP servers only: discovered tool definitions with their approved baseline and review state. */
+    reviews: {
+      method: "GET",
+      path: "/api/registry/:itemID/reviews",
+      response: z.array(McpReview.Record),
+    },
+    /** Operator accepts the current discovered definition as the new baseline for selection. */
+    acceptReview: {
+      method: "POST",
+      path: "/api/registry/:itemID/reviews/:toolName/accept",
+      body: McpReview.AcceptInput,
+      response: McpReview.Record,
+    },
     categories: { method: "GET", path: "/api/categories", response: z.array(Registry.CategoryCount) },
     /**
      * Skills only. The body is the file itself (not JSON), sent with its own Content-Type, at most

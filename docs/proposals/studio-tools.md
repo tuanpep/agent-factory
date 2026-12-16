@@ -1,6 +1,8 @@
 # Design: a centralized toolbox for reusable agent tools
 
-Status: proposal, nothing built. Researched on 2026-12-16, checked against `50a51f8`.
+Status: phases 1-3 implemented. Researched on 2026-12-16, checked against `50a51f8`; this document records the design
+and earlier rationale. Later additions include MCP definition review, persisted platform settings and live MCP
+configuration reconciliation.
 
 This proposal replaces the earlier "define agent tools in Studio" design. It keeps the useful part of that proposal, a
 data-defined HTTP executor, but places it inside a versioned toolbox catalog that can also contain native packs and MCP
@@ -148,7 +150,6 @@ type ToolPin = {
   toolboxID?: string
   toolboxVersion?: number
   sourceID: string
-  sourceVersion?: number
   toolName: string
   definitionHash: string
 }

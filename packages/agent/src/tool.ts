@@ -38,6 +38,16 @@ export interface Info<Input = unknown> {
   pin?: Toolbox.ToolPin
   /** Explicit risk metadata for data-defined toolbox operations. */
   risk?: Toolbox.Risk
+  /** Tool metadata for discovery and catalog filtering; not part of the model-facing definition or hash. */
+  category?: string
+  /** MCP output schema, part of the discovered definition hash when present. */
+  outputSchema?: Record<string, unknown>
+  /** MCP tool annotations, normalized and part of the discovered definition hash when present. */
+  annotations?: Record<string, unknown>
+  /** Original remote MCP tool name, for provenance and review records. */
+  remoteName?: string
+  /** MCP tools only: a copy that calls the given remote tool name while keeping this tool's adapted name. */
+  rebindRemote?: (remoteName: string) => Info
 }
 
 /** An error whose message the model can act on. Any other throw is reported as unexpected. */
@@ -65,6 +75,8 @@ export type Outcome = { output: string; isError: boolean; visual?: Visual }
 export interface Registry {
   names(): string[]
   definitions(): Model.ToolDefinition[]
+  /** Adds tools whose names are not already present, for the next model step. */
+  add(tools: Info[]): void
   /** The tool definition by name, without parsing arguments, for audit metadata on parse failure or cancellation. */
   lookup(name: string): Info | undefined
   /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
@@ -74,26 +86,37 @@ export interface Registry {
 }
 
 export function registry(tools: Info[]): Registry {
-  const byName = new Map(tools.map((tool) => [tool.name, tool]))
+  const ordered: Info[] = []
+  const byName = new Map<string, Info>()
+  const append = (list: Info[]) => {
+    for (const tool of list) {
+      if (byName.has(tool.name)) continue
+      byName.set(tool.name, tool)
+      ordered.push(tool)
+    }
+  }
+  append(tools)
   if (byName.size !== tools.length) throw new globalThis.Error("Duplicate tool names")
 
   return {
-    names: () => [...byName.keys()],
+    names: () => ordered.map((tool) => tool.name),
 
     definitions: (): Model.ToolDefinition[] =>
-      tools.map((tool) => ({
+      ordered.map((tool) => ({
         name: tool.name,
         description: tool.description,
         parameters: tool.parameters,
         strict: tool.strict ?? true,
       })),
 
+    add: (tools) => append(tools),
+
     lookup: (name) => byName.get(name),
 
     /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
     prepare(name: string, raw: string): Prepared | { error: string } {
       const tool = byName.get(name)
-      if (!tool) return { error: `Unknown tool '${name}'. Available tools: ${[...byName.keys()].join(", ")}.` }
+      if (!tool) return { error: `Unknown tool '${name}'. Available tools: ${ordered.map((entry) => entry.name).join(", ")}.` }
       const json = parseJson(raw)
       if (json === undefined) return { error: `Arguments for '${name}' are not valid JSON.` }
       const parsed = tool.input.safeParse(json)
@@ -131,17 +154,24 @@ export function registry(tools: Info[]): Registry {
 }
 
 /** The model-facing definition of a tool, which the definition hash covers. */
-export function definition(tool: Pick<Info, "name" | "description" | "parameters" | "strict">) {
+export function definition(
+  tool: Pick<Info, "name" | "description" | "parameters" | "strict" | "outputSchema" | "annotations" | "remoteName">,
+) {
   return {
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
     strict: tool.strict ?? true,
+    ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+    ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
+    ...(tool.remoteName === undefined ? {} : { remoteName: tool.remoteName }),
   }
 }
 
 /** SHA-256 of the canonical JSON of a tool's model-facing definition. */
-export function hash(tool: Pick<Info, "name" | "description" | "parameters" | "strict">): string {
+export function hash(
+  tool: Pick<Info, "name" | "description" | "parameters" | "strict" | "outputSchema" | "annotations" | "remoteName">,
+): string {
   return new Bun.CryptoHasher("sha256").update(canonical(definition(tool))).digest("hex")
 }
 

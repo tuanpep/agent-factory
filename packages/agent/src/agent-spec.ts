@@ -9,6 +9,7 @@ import { Agent } from "./agent"
 import type { Pack } from "./pack"
 import { PermissionPolicy } from "./permission/policy"
 import { Tool } from "./tool"
+import { ToolSearch } from "./tool/search"
 import { SkillTool } from "./tool/skill"
 import { TaskTool } from "./tool/task"
 
@@ -67,6 +68,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     }
     return { ...tool, pin: { ...pin, toolName: tool.name, definitionHash: Tool.hash(tool) } }
   }
+  const deferred: Tool.Info[] = []
+  const discovered: { name: string; tools: Tool.Info[] }[] = []
   const tools = spec.tools.flatMap((ref, index): Tool.Info[] => {
     const fail = (message: string, ...path: (string | number)[]) => {
       errors.push({ path: ["tools", index, ...path], message })
@@ -99,7 +102,13 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
                 .map(([toolName]) => toolName),
             )
       const offered = wanted ? found.tools.filter((tool) => wanted.has(tool.name)) : found.tools
-      return offered.map((tool) => pinTool(tool, { sourceID: `toolbox:${ref.toolbox}` }))
+      const pinned = offered.map((tool) => pinTool(tool, { sourceID: `toolbox:${ref.toolbox}` }))
+      if (ref.discover) {
+        deferred.push(...pinned)
+        if (pinned.length) discovered.push({ name: found.name, tools: pinned })
+        return []
+      }
+      return pinned
     }
     const pack = catalog.pack(ref.pack)
     if (!pack) return fail(`Unknown tool pack '${ref.pack}'`, "pack")
@@ -121,9 +130,11 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       read: () => catalog.readFile(skill.id, file.id),
     })),
   }))
-  const all = loadable.length ? [...tools, SkillTool.create(loadable)] : tools
+  const visible = loadable.length ? [...tools, SkillTool.create(loadable)] : tools
+  const all = [...visible, ...deferred]
   const names = all.map((tool) => tool.name)
-  const repeated = names.filter((name, index) => names.indexOf(name) !== index)
+  const reserved = deferred.length ? [...names, ToolSearch.NAME] : names
+  const repeated = reserved.filter((name, index) => reserved.indexOf(name) !== index)
   if (repeated.length) errors.push({ path: ["tools"], message: `Tool name collision: ${repeated.join(", ")}` })
 
   const subagents = spec.subagents.flatMap((id, index) => {
@@ -160,6 +171,11 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     { text: spec.prompt, label: { kind: "agent" } },
   ]
   if (loadable.length) parts.push({ text: SkillTool.prompt(loadable), label: { kind: "skills" } })
+  if (deferred.length)
+    parts.push({
+      text: discovered.map((entry) => ToolSearch.prompt(entry.tools, entry.name)).join("\n"),
+      label: { kind: "tools" },
+    })
   const included = parts.filter((part) => part.text.trim())
   const maxSteps = spec.limits.maxSteps ?? defaults.maxSteps
   return {
@@ -174,7 +190,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       name: spec.name,
       description: spec.description,
       prompt: included.map((part) => part.text).join("\n\n"),
-      tools: all,
+      tools: visible,
+      ...(deferred.length ? { deferred } : {}),
       // With no rules of its own the agent gets the policy as is.
       permission: PermissionPolicy.strictest(defaults.policy, PermissionPolicy.merge(defaults.policy, own)),
       ...(noRemember.length ? { noRemember } : {}),

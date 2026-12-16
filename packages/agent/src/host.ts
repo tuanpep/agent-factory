@@ -1,5 +1,6 @@
 export * as Host from "./host"
 
+import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
 import { Model } from "./model"
 import type { Agent } from "./agent"
@@ -29,6 +30,13 @@ export interface Options {
   settings: () => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
+  /** Redacts live-only events before they reach listeners. */
+  redactEphemeral?: (
+    runID: string,
+    event: Event.EphemeralInput,
+  ) => Event.EphemeralInput | Event.EphemeralInput[] | undefined
+  /** Flushes any text held back by `redactEphemeral` when a run closes. */
+  flushEphemeral?: (runID: string) => Event.EphemeralInput | Event.EphemeralInput[] | undefined
 }
 
 /** The engine wired to the configured model, store and policy: what apps serve. */
@@ -74,6 +82,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     },
     agents,
     store: options.store,
+    redactEphemeral: options.redactEphemeral,
+    flushEphemeral: options.flushEphemeral,
   })
   return { config, engine }
 }

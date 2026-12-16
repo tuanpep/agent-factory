@@ -2,15 +2,28 @@
  * A tiny real MCP server over streamable HTTP, answering with plain JSON. It keeps the headers of every request, so
  * tests can see what a client sent.
  */
-export function httpMcp(options: { description?: () => string } = {}) {
+export function httpMcp(
+  options: {
+    names?: () => string[]
+    description?: () => string
+    inputSchema?: () => Record<string, unknown>
+    outputSchema?: () => Record<string, unknown> | undefined
+    annotations?: () => Record<string, unknown> | undefined
+  } = {},
+) {
   const seen: Headers[] = []
+  const called: string[] = []
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
       seen.push(request.headers)
       if (request.method !== "POST") return new Response(null, { status: 405 })
-      const message = (await request.json()) as { id?: number; method: string; params?: { protocolVersion?: string } }
+      const message = (await request.json()) as {
+        id?: number
+        method: string
+        params?: { protocolVersion?: string; name?: string; arguments?: unknown }
+      }
       if (message.id === undefined) return new Response(null, { status: 202 })
       const result =
         message.method === "initialize"
@@ -21,15 +34,32 @@ export function httpMcp(options: { description?: () => string } = {}) {
             }
           : message.method === "tools/list"
             ? {
-                tools: ["ping", "add"].map((name) => ({
-                  name,
-                  description: options.description?.() ?? "Answer.",
-                  inputSchema: { type: "object" },
-                })),
+                tools: (options.names?.() ?? ["ping", "add"]).map((name) => {
+                  const outputSchema = options.outputSchema?.()
+                  const annotations = options.annotations?.()
+                  return {
+                    name,
+                    description: options.description?.() ?? "Answer.",
+                    inputSchema: options.inputSchema?.() ?? { type: "object" },
+                    ...(outputSchema === undefined ? {} : { outputSchema }),
+                    ...(annotations === undefined ? {} : { annotations }),
+                  }
+                }),
               }
-            : {}
+            : message.method === "tools/call"
+              ? (() => {
+                  const name = message.params?.name ?? ""
+                  called.push(name)
+                  return { content: [{ type: "text", text: `called:${name}` }] }
+                })()
+              : {}
       return Response.json({ jsonrpc: "2.0", id: message.id, result })
     },
   })
-  return { url: `http://127.0.0.1:${server.port}/mcp`, seen, [Symbol.asyncDispose]: () => server.stop(true) }
+  return {
+    url: `http://127.0.0.1:${server.port}/mcp`,
+    seen,
+    called,
+    [Symbol.asyncDispose]: () => server.stop(true),
+  }
 }

@@ -46,8 +46,15 @@ test("executes and summarizes non-text content", async () => {
 
 test("an isError result and a protocol error become Tool.Error", async () => {
   const connection = await open()
-  await expect(find(connection, "echo_fail").execute({}, context)).rejects.toThrow(new Tool.Error("nope"))
-  await expect(find(connection, "echo_add").execute({ a: "x" }, context)).rejects.toBeInstanceOf(Tool.Error)
+  const failed = await find(connection, "echo_fail")
+    .execute({}, context)
+    .catch((cause: unknown) => cause)
+  expect(failed).toBeInstanceOf(Tool.Error)
+  expect((failed as Error).message).toBe("nope")
+  const invalid = await find(connection, "echo_add")
+    .execute({ a: "x" }, context)
+    .catch((cause: unknown) => cause)
+  expect(invalid).toBeInstanceOf(Tool.Error)
 })
 
 test("aborting cancels the call", async () => {

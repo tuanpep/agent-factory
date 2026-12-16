@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import path from "node:path"
 
 import { Config } from "../src/config"
 import { tmpProject } from "./lib/project"
@@ -45,4 +46,9 @@ test("uses bootstrap defaults and treats blank env values as unset", async () =>
 
 test("explains a missing key", async () => {
   await expect(Config.load({ directory: ".", env: {} })).rejects.toThrow("OPENAI_API_KEY")
+})
+
+test("defaults the working directory to the repository root, not the caller's cwd", async () => {
+  const config = await Config.load({ env: { OPENAI_API_KEY: "sk" } })
+  expect(config.directory).toBe(path.resolve(import.meta.dir, "../../.."))
 })

@@ -2,12 +2,14 @@
 
 import {
   ActionIcon,
+  Button,
   Card,
   Group,
   Input,
   MultiSelect,
   Select,
   Stack,
+  Switch,
   TagsInput,
   Text,
   Textarea,
@@ -119,6 +121,32 @@ export function ToolFields({
                     <IconTrash size={16} aria-hidden />
                   </ActionIcon>
                 </Group>
+                {tool.source === "toolbox" && toolbox && (
+                  <Group gap="xs">
+                    <Text size="xs" c="dimmed">
+                      {t("toolboxVersion", {
+                        version: tool.version ?? "?",
+                        published: toolbox.publishedVersion ?? "?",
+                      })}
+                    </Text>
+                    {toolbox.publishedVersion !== null &&
+                      tool.version !== toolbox.publishedVersion && (
+                        <Button
+                          size="xs"
+                          variant="light"
+                          onClick={() =>
+                            set(index, {
+                              version: toolbox.publishedVersion ?? undefined,
+                            })
+                          }
+                        >
+                          {t("useLatestPublished", {
+                            version: toolbox.publishedVersion,
+                          })}
+                        </Button>
+                      )}
+                  </Group>
+                )}
                 {pack ? (
                   <MultiSelect {...only} data={pack.tools} />
                 ) : tool.source === "toolbox" ? (
@@ -128,6 +156,21 @@ export function ToolFields({
                   />
                 ) : (
                   <TagsInput {...only} />
+                )}
+                {tool.source === "toolbox" && (
+                  <>
+                    <Switch
+                      label={t("discoverOnDemand")}
+                      description={t("discoverHint")}
+                      checked={Boolean(tool.discover)}
+                      onChange={(event) =>
+                        set(index, { discover: event.currentTarget.checked })
+                      }
+                    />
+                    <Text size="xs" c="dimmed">
+                      {t("toolboxPinNote")}
+                    </Text>
+                  </>
                 )}
                 {optionNames.length > 0 && (
                   <Textarea

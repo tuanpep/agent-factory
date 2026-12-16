@@ -109,6 +109,43 @@ describe("sessions", () => {
     expect(titles.requests).toHaveLength(1)
   })
 
+  test("with titles on, the title model prompt uses the stored redacted task", async () => {
+    const secret = "orders-secret-token"
+    const redact = (text: string) => text.replaceAll(secret, "***")
+    const titles = ScriptedModel.create([{ text: "Safe title" }])
+    const run = ScriptedModel.create([{ text: "ok" }])
+    const base = Store.memory()
+    const store: Store.Store = {
+      ...base,
+      create: (input) => base.create({ ...input, task: redact(input.task) }),
+      continueSession: (input, previousRunID, title) =>
+        base.continueSession(
+          { ...input, task: redact(input.task) },
+          previousRunID,
+          title === undefined ? undefined : redact(title),
+        ),
+      renameSession: (sessionID, from, to) => base.renameSession(sessionID, redact(from), redact(to)),
+    }
+    const engine = Engine.create({
+      model: {
+        id: "scripted",
+        generate: (request) =>
+          (request.messages[0]?.content === Prompts.TITLE ? titles.model : run.model).generate(request),
+      },
+      agents: Agent.registry([assistant]),
+      store,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      titles: true,
+    })
+    const session = await engine.createSession()
+    await engine.run({ task: `Use ${secret} please`, sessionID: session.id })
+    await until(async () => titles.requests.length === 1)
+    const prompt = JSON.stringify(titles.requests[0]!.messages)
+    expect(prompt).toContain("***")
+    expect(prompt).not.toContain(secret)
+  })
+
   test("a whitespace-only task leaves the default title", async () => {
     const ctx = setup([{ text: "ok" }])
     const session = await ctx.engine.createSession()

@@ -25,6 +25,10 @@ export const Prefix = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
   .max(24)
+export const Category = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(40)
 
 /** A credential header bound to one exact approved host and scheme. The stored definition holds only the secret name. */
 export const Credential = z.strictObject({
@@ -90,6 +94,7 @@ export const HttpOperation = z.strictObject({
   fixed: Fixed,
   response: ResponseSpec,
   risk: Risk,
+  category: Category.optional(),
 })
 export type HttpOperation = z.infer<typeof HttpOperation>
 
@@ -117,18 +122,13 @@ export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 export const Spec = z.object({
   name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _"),
   description: z.string().default(""),
-  category: z
-    .string()
-    .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
-    .max(40)
-    .default("common"),
+  category: Category.default("common"),
   /** Tools are named `<prefix>_<operation>`. Immutable after creation because permission rules key on names. */
   prefix: Prefix,
   enabled: z.boolean().default(true),
   sources: z.array(ToolboxSourceRef).default([]),
 })
 export type Spec = z.infer<typeof Spec>
-export type ToolboxSpec = Spec
 
 /** Create or replace a toolbox draft. The ID comes from the server or the path. */
 export const Input = Spec
@@ -169,6 +169,18 @@ export const TestResult = z.object({
   error: z.string().optional(),
 })
 export type TestResult = z.infer<typeof TestResult>
+
+/** The full model-facing definition of one tool, including MCP output schema and annotations when present. */
+export const Definition = z.object({
+  name: z.string(),
+  description: z.string(),
+  parameters: z.record(z.string(), z.unknown()),
+  strict: z.boolean(),
+  outputSchema: z.record(z.string(), z.unknown()).optional(),
+  annotations: z.record(z.string(), z.unknown()).optional(),
+  remoteName: z.string().optional(),
+})
+export type Definition = z.infer<typeof Definition>
 
 export const TestRecord = z.object({
   id: Id.ToolboxTest,
@@ -223,20 +235,26 @@ export type VersionSummary = z.infer<typeof VersionSummary>
 
 export const Snapshot = z.object({
   toolName: z.string(),
-  definition: z.object({
-    name: z.string(),
-    description: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    strict: z.boolean(),
-  }),
+  definition: Definition,
   hash: z.string(),
 })
 export type Snapshot = z.infer<typeof Snapshot>
+
+/** An agent reference to one toolbox, shown with version history and rollback impact. */
+export const Reference = z.object({
+  agentID: Id.Agent,
+  agentName: z.string(),
+  version: z.number().int().positive(),
+  tools: z.array(z.string()).default([]),
+})
+export type Reference = z.infer<typeof Reference>
 
 export const VersionDetail = VersionSummary.extend({
   spec: Spec,
   tools: z.array(Snapshot),
   tests: z.array(TestRecord),
+  /** Agents that select this toolbox, with the versions they pin; rollback never changes them. */
+  references: z.array(Reference).default([]),
 })
 export type VersionDetail = z.infer<typeof VersionDetail>
 
@@ -257,12 +275,31 @@ export const Validation = z.object({
 })
 export type Validation = z.infer<typeof Validation>
 
+/** Create or replace a toolbox draft, optionally only while the stored draft is still at `expectedDraftVersion`. */
+export const UpdateInput = Input.extend({
+  expectedDraftVersion: z.number().int().positive().optional(),
+})
+export type UpdateInput = z.infer<typeof UpdateInput>
+
 export const PublishInput = z.object({
   note: z.string().trim().max(500).optional(),
+  /** Compare-and-set: refuse with a conflict when the draft has moved past this version. */
+  expectedDraftVersion: z.number().int().positive().optional(),
+  /** Compare-and-set: refuse with a conflict when another publish or rollback changed this value. */
+  expectedPublishedVersion: z.number().int().positive().nullable().optional(),
 })
 export type PublishInput = z.infer<typeof PublishInput>
 
 export const RollbackInput = z.object({
   version: z.number().int().positive(),
+  expectedDraftVersion: z.number().int().positive().optional(),
+  expectedPublishedVersion: z.number().int().positive().nullable().optional(),
 })
 export type RollbackInput = z.infer<typeof RollbackInput>
+
+/** A stale optimistic write: `fields` names what differed and `current` is the latest stored detail. */
+export const Conflict = z.object({
+  fields: z.array(FieldError),
+  current: Detail,
+})
+export type Conflict = z.infer<typeof Conflict>

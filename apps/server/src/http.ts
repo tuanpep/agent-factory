@@ -5,6 +5,7 @@ import type { z } from "zod"
 
 const STATUS: Record<ErrorBody.Code, number> = {
   bad_request: 400,
+  conflict: 409,
   forbidden: 403,
   not_found: 404,
   upstream: 502,
@@ -17,6 +18,21 @@ export function json(body: unknown, status = 200) {
 
 export function error(code: ErrorBody.Code, message: string, status = STATUS[code]) {
   return json({ error: { code, message } } satisfies ErrorBody.Info, status)
+}
+
+/** A typed 409 with field errors and the latest stored state for the client to reconcile. */
+export function conflict(fields: NonNullable<ErrorBody.Info["error"]["fields"]>, current: unknown) {
+  return json(
+    {
+      error: {
+        code: "conflict",
+        message: fields.map((field) => `${field.path.join(".")}: ${field.message}`).join("; "),
+        fields,
+        current,
+      },
+    } satisfies ErrorBody.Info,
+    409,
+  )
 }
 
 export function empty() {

@@ -18,6 +18,7 @@ import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Server } from "../src/server"
+import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 
 const token = "orders-secret-token"
 const cleanup: (() => unknown)[] = []
@@ -348,9 +349,19 @@ test("write test confirmation, write permission ask, rollback, delete and typed 
     status: 400,
     message: expect.stringContaining("not a published version"),
   })
-  expect(
-    (await ctx.client.catalog.tools()).find((tool) => tool.name === "orders_create_order")?.source.toolboxVersion,
-  ).toBe(5)
+  const catalogTool = (await ctx.client.catalog.tools()).find((tool) => tool.name === "orders_create_order")!
+  expect(catalogTool.source.type === "toolbox" && catalogTool.source.toolboxVersion).toBe(5)
+  expect(catalogTool.review.state).toBe("approved")
+  const versionTwo = await ctx.client.toolbox.version(created.id, 2)
+  expect(versionTwo.references).toContainEqual({
+    agentID: agent.id,
+    agentName: "creator",
+    version: 2,
+    tools: ["create_order"],
+  })
+  expect((await ctx.client.run.get(run.id)).pins).toEqual([
+    expect.objectContaining({ toolboxID: created.id, toolboxVersion: 2 }),
+  ])
 
   await expect(ctx.client.toolbox.create({ ...input(api.url), name: "bad name" })).rejects.toMatchObject({
     status: 400,
@@ -369,4 +380,282 @@ test("write test confirmation, write permission ask, rollback, delete and typed 
   await ctx.client.toolbox.remove(created.id)
   await expect(ctx.client.toolbox.get(created.id)).rejects.toMatchObject({ status: 404 })
   await expect(ctx.client.toolbox.remove(created.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("validate-then-publish uses one draft version and unchanged saves do not add versions", async () => {
+  const api = serve()
+  const ctx = await setup()
+  const created = await ctx.client.toolbox.create(input(api.url))
+  const unchanged = await ctx.client.toolbox.update(created.id, {
+    ...input(api.url),
+    expectedDraftVersion: 1,
+  })
+  expect(unchanged.draftVersion).toBe(1)
+  expect((await ctx.client.toolbox.versions(created.id)).map((version) => version.version)).toEqual([1])
+  expect(await ctx.client.toolbox.validate(created.id)).toMatchObject({ ok: true, errors: [] })
+  const published = await ctx.client.toolbox.publish(created.id, {
+    expectedDraftVersion: unchanged.draftVersion,
+    expectedPublishedVersion: unchanged.publishedVersion,
+  })
+  expect(published.publishedVersion).toBe(2)
+  expect((await ctx.client.toolbox.versions(created.id)).map((version) => version.version)).toEqual([1, 2])
+})
+
+test("publish detects a concurrent publish while the editor kept its loaded published version", async () => {
+  const api = serve()
+  const ctx = await setup()
+  const created = await ctx.client.toolbox.create(input(api.url))
+  const edited = await ctx.client.toolbox.update(created.id, {
+    ...input(api.url, [getOrder({ description: "Draft two." })]),
+    expectedDraftVersion: 1,
+  })
+  expect(edited).toMatchObject({ draftVersion: 2, publishedVersion: null })
+  const other = await ctx.client.toolbox.publish(created.id, {})
+  expect(other.publishedVersion).toBe(3)
+  const saved = await ctx.client.toolbox.update(created.id, {
+    ...input(api.url, [getOrder({ description: "Draft two." })]),
+    expectedDraftVersion: 2,
+  })
+  expect(saved).toMatchObject({ draftVersion: 2, publishedVersion: 3 })
+  await expect(
+    ctx.client.toolbox.publish(created.id, {
+      expectedDraftVersion: saved.draftVersion,
+      expectedPublishedVersion: null,
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    fields: [{ path: ["expectedPublishedVersion"] }],
+    current: expect.objectContaining({ publishedVersion: 3 }),
+  })
+})
+
+test("concurrent toolbox edits, publishes and rollbacks return typed 409 conflicts with current state", async () => {
+  const api = serve()
+  const ctx = await setup()
+  const created = await ctx.client.toolbox.create(input(api.url))
+  const updated = await ctx.client.toolbox.update(created.id, {
+    ...input(api.url, [getOrder({ description: "Version two." })]),
+    expectedDraftVersion: 1,
+  })
+  expect(updated.draftVersion).toBe(2)
+  await expect(
+    ctx.client.toolbox.update(created.id, { ...input(api.url), expectedDraftVersion: 1 }),
+  ).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining("expectedDraftVersion"),
+    fields: [{ path: ["expectedDraftVersion"], message: expect.stringContaining("Draft is at version 2") }],
+    current: expect.objectContaining({ id: created.id, draftVersion: 2, publishedVersion: null }),
+  })
+  const published = await ctx.client.toolbox.publish(created.id, {
+    expectedDraftVersion: 2,
+    expectedPublishedVersion: null,
+  })
+  expect(published.publishedVersion).toBe(3)
+  await expect(
+    ctx.client.toolbox.publish(created.id, { expectedDraftVersion: 2, expectedPublishedVersion: null }),
+  ).rejects.toMatchObject({
+    status: 409,
+    fields: [{ path: ["expectedPublishedVersion"] }],
+    current: expect.objectContaining({ publishedVersion: 3 }),
+  })
+  await expect(
+    ctx.client.toolbox.rollback(created.id, { version: 3, expectedPublishedVersion: null }),
+  ).rejects.toMatchObject({
+    status: 409,
+    fields: [{ path: ["expectedPublishedVersion"] }],
+    current: expect.objectContaining({ publishedVersion: 3 }),
+  })
+  const rolled = await ctx.client.toolbox.rollback(created.id, { version: 3, expectedPublishedVersion: 3 })
+  expect(rolled.publishedVersion).toBe(4)
+})
+
+test("MCP review routes gate new agent selection and expose provenance in the catalog", async () => {
+  let annotations: Record<string, unknown> = { readOnlyHint: true }
+  let outputSchema: Record<string, unknown> = { type: "object" }
+  await using remote = httpMcp({ annotations: () => annotations, outputSchema: () => outputSchema })
+  const ctx = await setup()
+  const created = await ctx.client.registry.create({
+    kind: "mcp",
+    name: "echo",
+    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  })
+  const initial = await ctx.client.registry.reviews(created.id)
+  const ping = initial.find((record) => record.toolName === "echo_ping")!
+  expect(ping).toMatchObject({
+    state: "approved",
+    baselineHash: ping.currentHash,
+    current: { outputSchema: { type: "object" } },
+  })
+  expect((await ctx.client.registry.reviews(created.id))[0]?.toolName).toBe("echo_add")
+
+  annotations = { readOnlyHint: true, title: "Changed" }
+  outputSchema = { type: "object", properties: { ok: { type: "boolean" } } }
+  await ctx.client.registry.update(created.id, {
+    kind: "mcp",
+    name: "echo",
+    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  })
+  const changed = (await ctx.client.registry.reviews(created.id)).find((record) => record.toolName === "echo_ping")!
+  expect(changed.state).toBe("changed")
+  expect(changed.baselineHash).toBe(ping.baselineHash)
+  expect(changed.currentHash).not.toBe(ping.baselineHash)
+  const catalogEntry = (await ctx.client.catalog.tools()).find((tool) => tool.name === "echo_ping")!
+  expect(catalogEntry).toMatchObject({
+    source: { type: "mcp", mcpID: created.id, mcpName: "echo", prefix: "echo", remoteName: "ping" },
+    version: null,
+    review: { state: "changed", baselineHash: ping.baselineHash, currentHash: changed.currentHash },
+  })
+  await expect(
+    ctx.client.agent.create({ name: "blocked", tools: [{ mcp: created.id, tools: ["ping"] }] }),
+  ).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("needs operator review"),
+  })
+
+  const accepted = await ctx.client.registry.acceptReview(created.id, "echo_ping", { note: "Checked." })
+  expect(accepted).toMatchObject({
+    state: "approved",
+    baselineHash: changed.currentHash,
+    note: "Checked.",
+  })
+  expect((await ctx.client.catalog.tools()).find((tool) => tool.name === "echo_ping")?.review.state).toBe("approved")
+  const agent = await ctx.client.agent.create({
+    name: "allowed",
+    tools: [{ mcp: created.id, tools: ["ping"] }],
+  })
+  expect((await ctx.client.agent.get(agent.id)).effective?.tools).toEqual(["echo_ping"])
+})
+test("OpenAPI import preview and apply route adds selected operations without publishing and returns typed errors", async () => {
+  const api = serve()
+  const ctx = await setup()
+  const created = await ctx.client.toolbox.create(input(api.url))
+  const document = {
+    openapi: "3.0.0",
+    info: { title: "Orders API", version: "1.0" },
+    servers: [{ url: api.url }],
+    paths: {
+      "/orders": {
+        get: {
+          operationId: "listOrders",
+          description: "List orders.",
+          tags: ["orders"],
+          parameters: [{ name: "status", in: "query", schema: { type: "string" } }],
+        },
+      },
+      "/bulk": {
+        post: {
+          operationId: "bulkUpdate",
+          parameters: [{ name: "q", in: "query", schema: { type: "string" } }],
+        },
+      },
+    },
+  }
+  const preview = await ctx.client.toolbox.import(created.id, { document })
+  expect(preview).toMatchObject({
+    imported: [],
+    detail: { draftVersion: 1, publishedVersion: null },
+    info: { title: "Orders API", version: "1.0", baseUrl: api.url },
+  })
+  expect(preview.operations.find((candidate) => candidate.key === "GET /orders")).toMatchObject({
+    name: "list_orders",
+    category: "orders",
+    compatible: true,
+    operation: { name: "list_orders", category: "orders" },
+  })
+  expect(preview.operations.find((candidate) => candidate.key === "POST /bulk")).toMatchObject({
+    compatible: false,
+    operation: null,
+  })
+  expect((await ctx.client.toolbox.get(created.id)).draftVersion).toBe(1)
+
+  await expect(
+    ctx.client.toolbox.import(created.id, { document, operations: ["POST /bulk"] }),
+  ).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("operations.0"),
+  })
+  await expect(ctx.client.toolbox.import(created.id, { document: "nope" })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("document"),
+  })
+  await expect(
+    ctx.client.toolbox.import("tbx_00000000-0000-7000-8000-000000000099", { document }),
+  ).rejects.toMatchObject({ status: 404 })
+  await expect(
+    ctx.client.toolbox.import(created.id, { document, operations: ["GET /orders"], expectedDraftVersion: 9 }),
+  ).rejects.toMatchObject({
+    status: 409,
+    fields: [{ path: ["expectedDraftVersion"] }],
+    current: expect.objectContaining({ draftVersion: 1 }),
+  })
+
+  const applied = await ctx.client.toolbox.import(created.id, {
+    document,
+    operations: ["GET /orders"],
+    expectedDraftVersion: 1,
+  })
+  expect(applied.imported).toEqual(["GET /orders"])
+  expect(applied.detail).toMatchObject({ draftVersion: 2, publishedVersion: null })
+  expect(applied.detail.spec.sources[0]?.operations.map((operation) => operation.name)).toEqual([
+    "get_order",
+    "list_orders",
+  ])
+  expect(applied.operations.find((candidate) => candidate.key === "GET /orders")?.operation).toMatchObject({
+    category: "orders",
+  })
+
+  const published = await ctx.client.toolbox.publish(created.id, { expectedDraftVersion: 2 })
+  expect(published.publishedVersion).toBe(3)
+  const filtered = await ctx.client.catalog.tools({ q: "list orders", category: "orders" })
+  expect(filtered.map((tool) => tool.name)).toEqual(["orders_list_orders"])
+  expect(filtered[0]?.category).toBe("orders")
+  expect(await ctx.client.catalog.tools({ category: "missing" })).toEqual([])
+  expect(await ctx.client.catalog.categories()).toEqual(
+    expect.arrayContaining([
+      { name: "orders", count: 1 },
+      { name: "travel", count: 1 },
+    ]),
+  )
+})
+
+test("an agent with a discover toolbox exposes tool_search over HTTP and records deferred pins", async () => {
+  const api = serve()
+  const ctx = await setup([
+    { calls: [{ name: "tool_search", arguments: { query: "order", category: "travel" } }] },
+    { calls: [{ name: "orders_get_order", arguments: { id: "42" } }] },
+    { text: "Order 42 is paid." },
+  ])
+  const created = await ctx.client.toolbox.create(input(api.url))
+  await ctx.client.toolbox.publish(created.id)
+  const agent = await ctx.client.agent.create({
+    name: "discoverer",
+    prompt: "Use tool search.",
+    tools: [{ toolbox: created.id, version: 2, discover: true }],
+  })
+  expect(agent.tools).toEqual([
+    { toolbox: created.id, version: 2, discover: true },
+  ])
+  expect((await ctx.client.agent.get(agent.id)).effective?.tools).toEqual(["tool_search"])
+
+  const run = await ctx.client.run.create({ task: "Look up order 42", agentID: agent.id })
+  const events = await follow(ctx.client, run.id)
+  expect(events.find((event) => event.type === "run.finished")).toMatchObject({
+    status: "completed",
+    answer: "Order 42 is paid.",
+  })
+  const toolSearch = events.find((event) => event.type === "tool.finished" && event.tool === "tool_search")
+  expect(toolSearch).toMatchObject({
+    type: "tool.finished",
+    isError: false,
+    output: expect.stringContaining("- orders_get_order (travel, read): Look up one order."),
+  })
+  const executed = events.find(
+    (event) => event.type === "tool.finished" && event.tool === "orders_get_order" && !event.isError,
+  )
+  expect(executed).toMatchObject({
+    type: "tool.finished",
+    output: JSON.stringify({ id: "42", status: "paid", items: [{ sku: "a" }] }),
+  })
+  const stored = await ctx.client.run.get(run.id)
+  expect(stored.pins).toEqual([expect.objectContaining({ toolboxID: created.id, toolboxVersion: 2, toolName: "orders_get_order" })])
 })

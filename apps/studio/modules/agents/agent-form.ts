@@ -10,6 +10,8 @@ export type ToolDraft = {
   ref: string;
   /** Set for a toolbox ref: the immutable published version. */
   version?: number;
+  /** Set for a toolbox ref: activate tools through `tool_search` instead of loading every definition. */
+  discover?: boolean;
   tools: string[];
   /** A pack's options as JSON text. */
   options: string;
@@ -53,7 +55,9 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
           : "mcp" in tool
             ? tool.mcp
             : tool.pack,
-      ...("toolbox" in tool ? { version: tool.version } : {}),
+      ...("toolbox" in tool
+        ? { version: tool.version, ...(tool.discover ? { discover: true } : {}) }
+        : {}),
       tools: tool.tools ?? [],
       options:
         "options" in tool && tool.options
@@ -88,7 +92,12 @@ export function toInput(
     tools: tools.map((tool, index) => {
       const picked = tool.tools.length ? { tools: tool.tools } : {};
       if (tool.source === "toolbox")
-        return { toolbox: tool.ref, version: tool.version ?? 0, ...picked };
+        return {
+          toolbox: tool.ref,
+          version: tool.version ?? 0,
+          ...picked,
+          ...(tool.discover ? { discover: true } : {}),
+        };
       if (tool.source === "mcp") return { mcp: tool.ref, ...picked };
       return {
         pack: tool.ref,

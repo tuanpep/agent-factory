@@ -204,6 +204,88 @@ describe("Engine", () => {
     expect((await store.events("run_dead")).at(-1)).toMatchObject({ type: "run.finished", status: "interrupted" })
   })
 
+  test("recover verifies dependencies only for orphans it will resume", async () => {
+    const store = Store.memory()
+    let recoverCalls = 0
+    const base = Agent.registry([
+      Agent.define({ name: "assistant", description: "Does tasks.", prompt: "You help.", tools: [] }),
+    ])
+    const registry: Agent.Registry = {
+      ...base,
+      recover() {
+        recoverCalls += 1
+        return { errors: [{ path: ["pins", 0, "definitionHash"], message: "incompatible" }] }
+      },
+    }
+    const engine = Engine.create({
+      model: ScriptedModel.create([]).model,
+      agents: registry,
+      store,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+    })
+    const checkpoint = {
+      messages: [{ role: "user" as const, content: "resume" }],
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0 },
+    }
+    const orphan = async (id: string, options: { checkpoint?: boolean; parentRunID?: string } = {}) => {
+      await store.create({
+        id,
+        task: "t",
+        agentID: "assistant",
+        agent: "assistant",
+        model: "m",
+        owner: "proc_dead",
+        ...(options.parentRunID ? { parentRunID: options.parentRunID } : {}),
+      })
+      if (options.checkpoint !== false) await store.checkpoint(id, checkpoint)
+    }
+
+    await orphan("run_no_resume")
+    expect(await engine.recover({ resume: false })).toEqual({ resumed: [], interrupted: ["run_no_resume"] })
+    expect(recoverCalls).toBe(0)
+
+    await orphan("run_no_checkpoint", { checkpoint: false })
+    await orphan("run_subagent", { parentRunID: "run_parent" })
+    const skipped = await engine.recover({ resume: true })
+    expect(skipped.interrupted.sort()).toEqual(["run_no_checkpoint", "run_subagent"])
+    expect(skipped.resumed).toEqual([])
+    expect(recoverCalls).toBe(0)
+
+    await orphan("run_pinned")
+    const refused = await engine.recover({ resume: true })
+    expect(refused.resumed).toEqual([])
+    expect(refused.refused).toEqual([
+      { runID: "run_pinned", errors: [{ path: ["pins", 0, "definitionHash"], message: "incompatible" }] },
+    ])
+    expect(recoverCalls).toBe(1)
+    expect((await store.get("run_pinned"))?.status).toBe("failed")
+
+    const exhaustedStore = Store.memory()
+    const exhausted = Engine.create({
+      model: ScriptedModel.create([]).model,
+      agents: registry,
+      store: exhaustedStore,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      maxResumes: 0,
+    })
+    await exhaustedStore.create({
+      id: "run_exhausted",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_dead",
+    })
+    await exhaustedStore.checkpoint("run_exhausted", checkpoint)
+    expect(await exhausted.recover({ resume: true })).toEqual({ resumed: [], interrupted: ["run_exhausted"] })
+    expect(recoverCalls).toBe(1)
+  })
+
   test("the agent's budget reaches the loop", async () => {
     const budgeted = { ...assistant, budget: { maxTokens: 500 } }
     const priced = setup(

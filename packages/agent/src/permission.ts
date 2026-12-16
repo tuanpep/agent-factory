@@ -58,15 +58,19 @@ export function create(options: Options): Gate {
     signal?: AbortSignal,
     timeoutMs?: number,
   ): Promise<Decision> {
-    const action = PermissionPolicy.evaluateSaved(
-      ruleset,
-      (await options.saved?.list()) ?? [],
-      agentID,
-      input.tool,
-      input.resources,
-    )
+    // A locked tool still follows direct allow/deny/ask rules, but saved approvals never cover it.
+    const locked = noRemember.includes(input.tool)
+    const action = locked
+      ? PermissionPolicy.evaluateAll(ruleset, input.tool, input.resources)
+      : PermissionPolicy.evaluateSaved(
+          ruleset,
+          (await options.saved?.list()) ?? [],
+          agentID,
+          input.tool,
+          input.resources,
+        )
     if (action === "deny") return { allowed: false, reason: "denied" }
-    if (action === "allow" || granted(input)) return { allowed: true }
+    if (action === "allow" || (!locked && granted(input))) return { allowed: true }
     // Cancelled while the rules were read: `release` has run already and would not find this request.
     if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
@@ -101,7 +105,6 @@ export function create(options: Options): Gate {
     }
     const answered = await answer
     // A locked tool asks every time: its `always` neither saves a rule nor covers the rest of the run.
-    const locked = noRemember.includes(input.tool)
     const { remember, ...result } = locked ? { ...answered, remember: false } : answered
     await options.publish(input.runID, {
       type: "permission.replied",

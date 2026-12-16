@@ -13,7 +13,7 @@ export function toolboxHandlers(app: Builder.Info) {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.create.body)
       if ("response" in input) return input.response
       const saved = await toolboxes.create(input.data)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.detail, 201)
+      return savedResult(saved, 201)
     })
     .get(Api.routes.toolbox.get.path, (c) => {
       const found = toolboxes.get(c.req.param("toolboxID"))
@@ -24,7 +24,7 @@ export function toolboxHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       const saved = await toolboxes.update(c.req.param("toolboxID"), input.data)
       if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.detail)
+      return savedResult(saved)
     })
     .delete(Api.routes.toolbox.remove.path, async (c) => {
       const removed = await toolboxes.remove(c.req.param("toolboxID"))
@@ -47,7 +47,7 @@ export function toolboxHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       const saved = await toolboxes.publish(c.req.param("toolboxID"), input.data)
       if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.detail)
+      return savedResult(saved)
     })
     .get(Api.routes.toolbox.versions.path, (c) => {
       const versions = toolboxes.versions(c.req.param("toolboxID"))
@@ -65,9 +65,24 @@ export function toolboxHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       const saved = await toolboxes.rollback(c.req.param("toolboxID"), input.data)
       if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.detail)
+      return savedResult(saved)
     })
-    .get(Api.routes.catalog.tools.path, () => Http.json(app.catalogTools()))
+    .post(Api.routes.toolbox.import.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.toolbox.import.body)
+      if ("response" in input) return input.response
+      const saved = await toolboxes.import(c.req.param("toolboxID"), input.data)
+      if (!saved) return missing()
+      if ("errors" in saved) return invalid(saved.errors)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+      return Http.json(saved.result)
+    })
+    .get(Api.routes.catalog.tools.path, (c) => {
+      const query = Api.routes.catalog.tools.query.safeParse(c.req.query())
+      if (!query.success)
+        return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+      return Http.json(app.catalogTools(query.data))
+    })
+    .get(Api.routes.catalog.categories.path, () => Http.json(app.catalogCategories()))
 }
 
 function missing() {
@@ -76,4 +91,10 @@ function missing() {
 
 function invalid(errors: Toolbox.FieldError[]) {
   return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+}
+
+function savedResult(saved: Builder.SavedToolbox, status = 200) {
+  if ("errors" in saved) return invalid(saved.errors)
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return Http.json(saved.detail, status)
 }

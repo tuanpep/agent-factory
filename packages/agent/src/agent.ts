@@ -22,6 +22,8 @@ export interface Info {
   prompt: string
   /** The tools this agent may call. */
   tools: Tool.Info[]
+  /** Hidden tools activated through `tool_search` on demand. */
+  deferred?: Tool.Info[]
   /** Rules layered over the engine's base ruleset: for the keys they set, these win. */
   permission?: Permission.Ruleset
   /** Tools whose `always` reply counts as `once`: never saved, never granted for the rest of the run. */

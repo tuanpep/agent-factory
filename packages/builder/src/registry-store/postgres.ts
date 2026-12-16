@@ -27,6 +27,8 @@ const STEPS = [
   CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value JSONB NOT NULL);`,
   // Policy patterns are evaluated in object order.
   `ALTER TABLE registry_item ALTER COLUMN item TYPE JSON USING item::json;`,
+  // Platform settings carry order-sensitive permission pattern maps too.
+  `ALTER TABLE setting ALTER COLUMN value TYPE JSON USING value::json;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -66,7 +68,8 @@ export function connect(sql: SQL): RegistryStore.Store {
       return rows[0]?.policy_id ?? null
     },
     async setCeiling(policyID) {
-      await sql`INSERT INTO setting (key, value) VALUES (${CEILING}, ${{ policyID }}::jsonb)
+      await sql`INSERT INTO setting (key, value)
+        VALUES (${CEILING}, ${JSON.stringify({ policyID })}::text::json)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
     },
     async preferences() {
@@ -74,7 +77,7 @@ export function connect(sql: SQL): RegistryStore.Store {
       return Preferences.Info.parse(JSON.parse(rows[0]?.value ?? '{"pinnedAgentIDs":[]}'))
     },
     async setPreferences(preferences) {
-      await sql`INSERT INTO setting (key, value) VALUES (${PREFERENCES}, ${JSON.stringify(preferences)}::text::jsonb)
+      await sql`INSERT INTO setting (key, value) VALUES (${PREFERENCES}, ${JSON.stringify(preferences)}::text::json)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
     },
     async settings() {
@@ -82,7 +85,7 @@ export function connect(sql: SQL): RegistryStore.Store {
       return Settings.Info.parse(JSON.parse(rows[0]?.value ?? "{}"))
     },
     async setSettings(settings) {
-      await sql`INSERT INTO setting (key, value) VALUES (${SETTINGS}, ${JSON.stringify(settings)}::text::jsonb)
+      await sql`INSERT INTO setting (key, value) VALUES (${SETTINGS}, ${JSON.stringify(settings)}::text::json)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
     },
     close: async () => {},

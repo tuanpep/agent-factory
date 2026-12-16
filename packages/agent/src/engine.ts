@@ -17,6 +17,7 @@ import { Queue } from "./queue"
 import type { Store } from "./store"
 import { Title } from "./title"
 import { Tool } from "./tool"
+import { ToolSearch } from "./tool/search"
 import { TaskTool } from "./tool/task"
 
 /** Behavior a run snapshots at start. Settings updates apply to later runs, not active ones. */
@@ -60,6 +61,13 @@ export interface Options {
    * scripted model's replies all go to runs. The session keeps the start of the task as its title when this fails.
    */
   titles?: boolean
+  /** Redacts a live-only event before listeners see it; returning undefined drops it. */
+  redactEphemeral?: (
+    runID: string,
+    event: Event.EphemeralInput,
+  ) => Event.EphemeralInput | Event.EphemeralInput[] | undefined
+  /** Flushes any text held back by `redactEphemeral` when the run closes. */
+  flushEphemeral?: (runID: string) => Event.EphemeralInput | Event.EphemeralInput[] | undefined
 }
 
 /** Stored events and live-only ones (text deltas). Live-only events have no `seq`. */
@@ -131,7 +139,13 @@ export function create(options: Options) {
 
   /** Live-only: pushed to listeners, never stored. Queued, so it keeps its place among the stored events. */
   function publishEphemeral(runID: string, input: Event.EphemeralInput) {
-    queue(runID, () => notify({ ...input, runID } as Event.Ephemeral)).catch((cause: unknown) => console.error(cause))
+    const mapped = options.redactEphemeral ? options.redactEphemeral(runID, input) : input
+    if (!mapped) return
+    const events = Array.isArray(mapped) ? mapped : [mapped]
+    if (!events.length) return
+    queue(runID, () => events.forEach((event) => notify({ ...event, runID } as Event.Ephemeral))).catch(
+      (cause: unknown) => console.error(cause),
+    )
   }
 
   function publish(runID: string, input: Event.Input) {
@@ -144,6 +158,11 @@ export function create(options: Options) {
     const run = active.get(runID)
     if (run) run.finishing = true
     return queue(runID, async () => {
+      const held = options.flushEphemeral?.(runID)
+      if (held) {
+        const events = Array.isArray(held) ? held : [held]
+        events.forEach((event) => notify({ ...event, runID } as Event.Ephemeral))
+      }
       const event = await options.store.finish(runID, owner, outcome)
       active.delete(runID)
       unrecorded.delete(runID)
@@ -155,7 +174,7 @@ export function create(options: Options) {
 
   // A misconfigured agent should fail at startup, not on its first run.
   options.agents.list().forEach((agent) => {
-    Tool.registry(agent.tools)
+    validateTools(agent)
     checkSubagents(agent)
   })
 
@@ -177,14 +196,34 @@ export function create(options: Options) {
         )
       }
     })
-    if (agent.subagents?.length && agent.tools.some((tool) => tool.name === TaskTool.NAME)) {
+    if (
+      agent.subagents?.length &&
+      [...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === TaskTool.NAME)
+    ) {
       throw new globalThis.Error(`Agent '${agent.name}' has subagents, so it cannot also have a tool named 'task'`)
     }
   }
 
-  /** The agent's tools, plus `task` when it may delegate. */
+  /** Rejects duplicate names and a `tool_search` collision when deferred tools need the search tool. */
+  function validateTools(agent: Agent.Info) {
+    if (!agent.deferred?.length) {
+      Tool.registry(agent.tools)
+      return
+    }
+    const names = [...agent.tools, ...agent.deferred, { name: ToolSearch.NAME }].map((tool) => tool.name)
+    if (new Set(names).size !== names.length) throw new globalThis.Error("Duplicate tool names")
+    Tool.registry([...agent.tools, ToolSearch.create(agent.deferred, () => undefined)])
+  }
+
+  /** The agent's tools, plus `tool_search` for deferred tools and `task` when it may delegate. */
   function toolsFor(agent: Agent.Info): Tool.Registry {
-    const base = Tool.registry(agent.tools)
+    let activate: (tools: Tool.Info[]) => void = () => undefined
+    const base = Tool.registry(
+      agent.deferred?.length
+        ? [...agent.tools, ToolSearch.create(agent.deferred, (tools) => activate(tools))]
+        : agent.tools,
+    )
+    activate = (tools) => base.add(tools)
     if (!agent.subagents?.length) return base
     const task = TaskTool.create({
       agents: agent.subagents.map((id) => options.agents.get(id)!),
@@ -278,7 +317,7 @@ export function create(options: Options) {
     const history = previous ? ((await conversation(previous.id)) ?? []) : []
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
-    const pins = agent.tools.flatMap((tool) => (tool.pin ? [tool.pin] : []))
+    const pins = [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => (tool.pin ? [tool.pin] : []))
     const run = {
       id: Id.create("run"),
       task: input.task,
@@ -299,7 +338,7 @@ export function create(options: Options) {
     // Another request continued the session since it was read.
     if (!info) throw stillRunning()
     if (session && fallback && settings.titles)
-      void nameSession(session.id, fallback, input.task, settings.model).catch((cause: unknown) => console.error(cause))
+      void nameSession(session.id, fallback, info.task, settings.model).catch((cause: unknown) => console.error(cause))
     return { info, done: launch(info, agent, { tools, parent, history, settings }) }
   }
 
@@ -531,28 +570,30 @@ export function create(options: Options) {
         const messages = (await options.store.messages(runID)) ?? checkpoint?.messages ?? []
         // Another process may have found the same orphan, and only one may continue or close it.
         if (!(await options.store.adopt(runID, stale, owner))) continue
-        const resolved = options.agents.recover ? options.agents.recover(info) : options.agents.get(info.agentID)
-        if (resolved && "errors" in resolved) {
-          const errors = resolved.errors
-          const outcome: Store.Outcome = {
-            status: "failed",
-            answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
-            steps: info.steps,
-            toolCalls: info.toolCalls,
-            toolErrors: info.toolErrors,
-            usage: info.usage,
-            messages,
+        const resumable = recovery.resume && !exhausted && checkpoint !== undefined && info.parentRunID === null
+        if (resumable) {
+          const resolved = options.agents.recover ? options.agents.recover(info) : options.agents.get(info.agentID)
+          if (resolved && "errors" in resolved) {
+            const errors = resolved.errors
+            const outcome: Store.Outcome = {
+              status: "failed",
+              answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+              steps: info.steps,
+              toolCalls: info.toolCalls,
+              toolErrors: info.toolErrors,
+              usage: info.usage,
+              messages,
+            }
+            unrecorded.set(runID, outcome)
+            await close(runID, outcome)
+            refused.push({ runID, errors })
+            continue
           }
-          unrecorded.set(runID, outcome)
-          await close(runID, outcome)
-          refused.push({ runID, errors })
-          continue
-        }
-        const agent = resolved
-        if (recovery.resume && !exhausted && checkpoint && agent && info.parentRunID === null) {
-          void launch(info, agent, { tools: toolsFor(agent), resume: checkpoint, settings: current })
-          resumed.push(runID)
-          continue
+          if (resolved) {
+            void launch(info, resolved, { tools: toolsFor(resolved), resume: checkpoint, settings: current })
+            resumed.push(runID)
+            continue
+          }
         }
         const outcome: Store.Outcome = {
           status: "interrupted",
@@ -601,6 +642,7 @@ function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
   return {
     names: () => [...base.names(), task.name],
     definitions: () => [...base.definitions(), ...extra.definitions()],
+    add: (tools) => base.add(tools),
     lookup: (name) => (mine(name) ? extra : base).lookup(name),
     prepare: (name, raw) => (mine(name) ? extra : base).prepare(name, raw),
     execute: (prepared, context) => (mine(prepared.tool.name) ? extra : base).execute(prepared, context),

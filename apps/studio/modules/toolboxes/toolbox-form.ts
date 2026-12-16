@@ -23,6 +23,7 @@ export type OperationDraft = {
   select: string;
   maxBytes: number | string;
   risk: Toolbox.Risk;
+  category: string;
 };
 
 export type ToolboxDraft = {
@@ -66,6 +67,7 @@ export const emptyOperation = (): OperationDraft => ({
   select: "",
   maxBytes: "",
   risk: "read",
+  category: "",
 });
 
 export const emptyDraft = (): ToolboxDraft => ({
@@ -119,7 +121,24 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
       select: operation.response.select?.join(", ") ?? "",
       maxBytes: operation.response.maxBytes ?? "",
       risk: operation.risk,
+      category: operation.category ?? "",
     })),
+  };
+}
+
+/** The form row for an operation imported from an OpenAPI document. */
+export function importedOperation(operation: Toolbox.HttpOperation): OperationDraft {
+  return {
+    name: operation.name,
+    description: operation.description,
+    method: operation.method,
+    path: operation.path,
+    parameters: JSON.stringify(operation.parameters, null, 2),
+    fixedQuery: JSON.stringify(operation.fixed.query, null, 2),
+    select: operation.response.select?.join(", ") ?? "",
+    maxBytes: operation.response.maxBytes ?? "",
+    risk: operation.risk,
+    category: operation.category ?? "",
   };
 }
 
@@ -153,6 +172,7 @@ export function toInput(
         ...(maxBytes === undefined ? {} : { maxBytes }),
       },
       risk: operation.risk,
+      ...(operation.category.trim() ? { category: operation.category.trim() } : {}),
     };
   });
   const parsed = Toolbox.Input.safeParse({
@@ -195,6 +215,46 @@ export function toInput(
       ...local,
     },
   };
+}
+
+export type ExpectedVersions = {
+  draftVersion: number | undefined;
+  publishedVersion: number | null;
+};
+
+/** A draft save advances the draft expectation but keeps the published version the user loaded. */
+export function afterDraftSave(
+  current: ExpectedVersions,
+  saved: Toolbox.Detail,
+): ExpectedVersions {
+  return {
+    draftVersion: saved.draftVersion,
+    publishedVersion: current.publishedVersion,
+  };
+}
+
+/** A publish or rollback advances both authoritative expectations from its response. */
+export function afterPublishedChange(
+  _current: ExpectedVersions,
+  saved: Toolbox.Detail,
+): ExpectedVersions {
+  return {
+    draftVersion: saved.draftVersion,
+    publishedVersion: saved.publishedVersion,
+  };
+}
+
+/** Reads the typed conflict payload from a failed client request, or undefined for other failures. */
+export function conflictFromFailure(cause: unknown): Toolbox.Conflict | undefined {
+  if (!cause || typeof cause !== "object") return undefined;
+  const candidate = cause as { fields?: unknown; current?: unknown };
+  if (!Array.isArray(candidate.fields) || candidate.current === undefined)
+    return undefined;
+  const parsed = Toolbox.Conflict.safeParse({
+    fields: candidate.fields,
+    current: candidate.current,
+  });
+  return parsed.success ? parsed.data : undefined;
 }
 
 /** The default permission action shown for an operation's risk. */

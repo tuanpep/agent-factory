@@ -5,7 +5,7 @@ see the [README](../../README.md#how-a-run-flows) for current behavior.
 
 ## What exists
 
-Resume is on by default; set `recovery.resume` in `xone.json` to change it.
+Resume is on by default; set `recovery.resume` in platform settings (`GET/PUT /api/settings`) to change it.
 
 - The loop stores the latest `Loop.Checkpoint` (messages, counters, usage) in one row per run.
 - At startup, `Engine.recover({ resume: true })` finds runs still marked `running` whose owner's lease has expired (see gap 1: ownership was a pid at first).
@@ -99,14 +99,15 @@ crash. The server never comes up healthy.
 
 - Count the `run.resumed` events in the run's log. This is derived from facts, so no new column is needed.
 - Once the count reaches `recovery.maxResumes`, close the run as `interrupted` with a message saying so.
-- Move the on/off switch out of the `RESUME_ORPHANED_RUNS` constant and into `xone.json`, because behavior settings
-  go there:
+- Move the on/off switch out of the `RESUME_ORPHANED_RUNS` constant and into platform settings, because behavior
+  settings live there:
 
-```jsonc
+```json
 "recovery": { "resume": true, "maxResumes": 3, "leaseSeconds": 30 }
 ```
 
-After changing `packages/contracts/src/config.ts`, run `bun run generate`.
+Settings are validated by `Settings.Info` in `packages/contracts/src/settings.ts` and persisted in the registry
+store's `setting` table.
 
 ## Kept as is
 

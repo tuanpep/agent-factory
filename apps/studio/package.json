@@ -11,7 +11,7 @@
     "format:check": "prettier --check .",
     "typecheck": "next typegen && tsc --noEmit",
     "stylelint": "stylelint \"**/*.css\" --allow-empty-input",
-    "test": "vitest run",
+    "test": "bun --bun x vitest run",
     "check": "bun run format:check && bun run lint && bun run stylelint && bun run typecheck && bun run test"
   },
   "dependencies": {

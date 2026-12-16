@@ -21,7 +21,9 @@ export function ItemPage({ id }: { id: string }) {
         client.registry.get(id),
         client.registry.usage(id),
       ]);
-      return { item, usage };
+      const reviews =
+        item.kind === "mcp" ? await client.registry.reviews(item.id) : undefined;
+      return { item, usage, reviews };
     }, [id]),
   );
 
