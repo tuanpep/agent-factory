@@ -60,13 +60,13 @@ export function ApprovalPrompt({
 
   return (
     <Paper
-      p="sm"
+      p="md"
       bg="var(--mantine-color-orange-light)"
       withBorder={false}
       role="group"
       aria-label={t("approvalTitle")}
     >
-      <Stack gap="xs">
+      <Stack gap="sm">
         <Text size="sm" fw={600}>
           {t("approvalTitle")} · {agentName}
         </Text>
@@ -92,8 +92,9 @@ export function ApprovalPrompt({
             </Code>
           </Stack>
         )}
-        <Group gap="xs">
+        <Group gap="sm">
           <Button
+            variant="filled"
             size="xs"
             leftSection={<IconCheck size={14} aria-hidden />}
             loading={sending === "once"}
@@ -116,7 +117,7 @@ export function ApprovalPrompt({
         </Group>
         <details>
           <summary>{t("approvalOptions")}</summary>
-          <Stack gap="xs" mt="xs">
+          <Stack gap="sm" mt="xs">
             <TextInput
               size="xs"
               aria-label={t("feedbackLabel")}

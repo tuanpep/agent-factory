@@ -8,8 +8,13 @@ import { Http } from "./http"
 import { Notes } from "./notes"
 import { Time } from "./time"
 
+export interface Options extends Files.Options {
+  /** Operator-managed internal destination approvals for `http_fetch`; agent options cannot widen them. */
+  approvedInternalHosts?: () => readonly string[]
+}
+
 /** The standard tools as packs an agent can be given. Folders are the operator's, options are the agent's. */
-export function standard(options: Files.Options): Pack.Info[] {
+export function standard(options: Options): Pack.Info[] {
   return [
     Pack.define({
       name: "files",
@@ -33,7 +38,8 @@ export function standard(options: Files.Options): Pack.Info[] {
       name: "http",
       description: "Read public web pages and APIs with GET. `allowHosts` limits which hosts.",
       options: z.strictObject({ allowHosts: z.array(z.string().min(1)).optional() }),
-      tools: (input) => Http.tools(input),
+      tools: (input) =>
+        Http.tools({ ...input, approvedInternalHosts: options.approvedInternalHosts }),
     }),
   ]
 }

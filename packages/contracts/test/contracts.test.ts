@@ -2,7 +2,6 @@ import { describe, expect, setSystemTime, test } from "bun:test"
 import { z } from "zod"
 
 import { Api } from "../src/api"
-import { Config } from "../src/config"
 import { Event } from "../src/event"
 import { Identifier } from "../src/identifier"
 import { Run } from "../src/run"
@@ -54,9 +53,7 @@ test("Run.CreateInput rejects an empty task", () => {
   expect(Run.CreateInput.safeParse({ task: "  " }).success).toBe(false)
 })
 
-test("Config.Info fills defaults", () => {
-  expect(Config.Info.parse({})).toMatchObject({ model: "gpt-4.1-mini", permission: { write_file: "ask" } })
-})
+
 
 describe("Api", () => {
   test("every route lives under /api", () => {

@@ -22,7 +22,7 @@ export function CeilingPage() {
       return { ceiling, policies };
     }, []),
   );
-  /** Unset until the person picks; "" stands for xone.json. */
+  /** Unset until the person picks; "" stands for platform settings. */
   const [picked, setPicked] = useState<string>();
   const [saved, setSaved] = useState(false);
   const action = useAction();
@@ -49,7 +49,7 @@ export function CeilingPage() {
             label={t("policy")}
             description={t("hint")}
             data={[
-              { value: "", label: t("fromConfig") },
+              { value: "", label: t("fromSettings") },
               ...data.policies.map((item) => ({
                 value: item.id,
                 label: item.name,

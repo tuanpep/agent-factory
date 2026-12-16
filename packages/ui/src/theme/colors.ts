@@ -1,24 +1,14 @@
-import {
-  createTheme,
-  type CSSVariablesResolver,
-  type MantineColorsTuple,
-} from "@mantine/core";
+import { createTheme, type MantineColorsTuple } from "@mantine/core";
 
 import { ANTD_PRIMARY_SHADE, antdPalettes } from "./antd-tokens";
 import { neutralDark } from "./palette";
-import {
-  antdSchemeVariables,
-  antdVariantColorResolver,
-} from "./variant-colors";
+import { antdVariantColorResolver } from "./variant-colors";
 
 /** Generated ramps always have 10 steps. */
 const tuple = (ramp: readonly string[]) =>
   [...ramp] as unknown as MantineColorsTuple;
 
-/**
- * The shared colors without type, spacing or component styles, for a site
- * that has its own layout. Use it with `colorVariablesResolver`.
- */
+/** The shared colors and variant resolver, without type or spacing. */
 export const colorTheme = createTheme({
   primaryColor: "blue",
   primaryShade: ANTD_PRIMARY_SHADE,
@@ -41,10 +31,4 @@ export const colorTheme = createTheme({
     violet: tuple(antdPalettes.violet),
     yellow: tuple(antdPalettes.yellow),
   },
-});
-
-export const colorVariablesResolver: CSSVariablesResolver = (theme) => ({
-  variables: {},
-  light: antdSchemeVariables(theme, "light"),
-  dark: antdSchemeVariables(theme, "dark"),
 });

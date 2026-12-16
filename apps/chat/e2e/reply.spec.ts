@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import type { Event } from "@xone/contracts/event";
 import { Sse } from "@xone/contracts/sse";
 
+import { sessionPage } from "./api";
 import { en } from "./messages";
 
 const time = "2026-01-01T00:00:00.000Z";
@@ -244,7 +245,7 @@ test("a reply streams in place, folds its steps and offers icon actions", async 
       case "/api/agents":
         return route.fulfill({ json: [agent] });
       case "/api/sessions":
-        return route.fulfill({ json: [session] });
+        return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [earlier, run] } });
       case "/api/runs":
@@ -433,7 +434,7 @@ test("fresh large text fades but buffered text does not replay when reopened", a
       case "/api/agents":
         return route.fulfill({ json: [agent] });
       case "/api/sessions":
-        return route.fulfill({ json: [session] });
+        return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [run] } });
       case "/api/runs":

@@ -10,9 +10,13 @@ import { Catalog } from "./catalog"
 import { Event } from "./event"
 import { Health } from "./health"
 import { Permission } from "./permission"
+import { Preferences } from "./preferences"
 import { Registry } from "./registry"
 import { Run } from "./run"
+import { Search } from "./search"
 import { Session } from "./session"
+import { Settings } from "./settings"
+import { Toolbox } from "./toolbox"
 
 /**
  * Every route the server answers, grouped by domain. Server handlers and the client both read these,
@@ -38,6 +42,52 @@ export const routes = {
   },
   catalog: {
     packs: { method: "GET", path: "/api/catalog/packs", response: z.array(Catalog.Pack) },
+    tools: { method: "GET", path: "/api/catalog/tools", response: z.array(Catalog.Tool) },
+  },
+  toolbox: {
+    list: { method: "GET", path: "/api/toolboxes", response: z.array(Toolbox.Summary) },
+    create: { method: "POST", path: "/api/toolboxes", body: Toolbox.Input, response: Toolbox.Detail },
+    get: { method: "GET", path: "/api/toolboxes/:toolboxID", response: Toolbox.Detail },
+    update: {
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID",
+      body: Toolbox.Input,
+      response: Toolbox.Detail,
+    },
+    remove: { method: "DELETE", path: "/api/toolboxes/:toolboxID" },
+    validate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/validate",
+      response: Toolbox.Validation,
+    },
+    test: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/test",
+      body: Toolbox.TestInput,
+      response: Toolbox.TestResult,
+    },
+    publish: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/publish",
+      body: Toolbox.PublishInput,
+      response: Toolbox.Detail,
+    },
+    versions: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions",
+      response: z.array(Toolbox.VersionSummary),
+    },
+    version: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions/:version",
+      response: Toolbox.VersionDetail,
+    },
+    rollback: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/rollback",
+      body: Toolbox.RollbackInput,
+      response: Toolbox.Detail,
+    },
   },
   registry: {
     list: {
@@ -68,9 +118,18 @@ export const routes = {
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
   },
   settings: {
+    get: { method: "GET", path: "/api/settings", response: Settings.Info },
+    update: { method: "PUT", path: "/api/settings", body: Settings.Info, response: Settings.Info },
     ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.Ceiling },
     /** Recompiles every agent; runs already going keep their rules. */
     setCeiling: { method: "PUT", path: "/api/settings/ceiling", body: Registry.Ceiling, response: Registry.Ceiling },
+    preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Info },
+    updatePreferences: {
+      method: "PATCH",
+      path: "/api/settings/preferences",
+      body: Preferences.UpdateInput,
+      response: Preferences.Info,
+    },
   },
   run: {
     list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
@@ -82,8 +141,11 @@ export const routes = {
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
   },
+  search: {
+    query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },
+  },
   session: {
-    list: { method: "GET", path: "/api/sessions", response: z.array(Session.Info) },
+    list: { method: "GET", path: "/api/sessions", query: Session.ListQuery, response: Session.Page },
     create: { method: "POST", path: "/api/sessions", body: Session.CreateInput, response: Session.Info },
     get: {
       method: "GET",

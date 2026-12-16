@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Event } from "@xone/contracts/event";
 import { Sse } from "@xone/contracts/sse";
 
+import { sessionPage } from "./api";
 import { en } from "./messages";
 
 test("artifact list retry and download errors preserve the conversation and draft", async ({
@@ -109,7 +110,7 @@ test("artifact list retry and download errors preserve the conversation and draf
       case "/api/runs":
         return route.fulfill({ json: [] });
       case "/api/sessions":
-        return route.fulfill({ json: [session] });
+        return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:
         return route.fulfill({
           json: {

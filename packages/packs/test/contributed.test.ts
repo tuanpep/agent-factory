@@ -7,8 +7,7 @@ import { Contributed } from "../src/contributed"
 const packs = [...Packs.standard({ workspaceDir: "." }), ...Contributed.all()]
 
 test("no contributed pack takes a name that is in use", () => {
-  // `mcp` is the pack the server makes from the MCP servers of xone.json.
-  const names = ["mcp", ...packs.map((pack) => pack.name)]
+  const names = packs.map((pack) => pack.name)
   expect(names).toEqual([...new Set(names)])
 })
 

@@ -21,11 +21,23 @@ export interface Row extends Artifact.Info {
   writable: boolean
 }
 
+export interface SearchQuery {
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+export interface SearchResult {
+  items: { runID: string; artifact: Artifact.Info }[]
+  total: number
+}
+
 export interface Store {
   reserve(input: Reservation, expiresAt: number): Promise<Row>
   ready(runID: string, id: string, expiresAt: number, signal?: AbortSignal): Promise<boolean>
   list(runID: string): Promise<Artifact.Info[]>
   get(runID: string, id: string): Promise<Artifact.Info | undefined>
+  search(query?: SearchQuery): Promise<SearchResult>
   abandon(graceMs: number): Promise<{ runID: string; id: string; ageMs: number }[]>
   /** Claim durable tombstones for deletion, revisiting them even after a successful delete. */
   due(recheckMs: number): Promise<{ runID: string; id: string }[]>
@@ -84,6 +96,24 @@ export function memory(now = Date.now): Store {
     async get(runID, id) {
       const row = ids.get(id)
       return row?.runID === runID && row.status === "ready" ? row.info : undefined
+    },
+    async search(query = {}) {
+      const term = query.q?.trim().toLowerCase() ?? ""
+      const matching = [...ids.values()]
+        .filter((row) => row.status === "ready" && (!term || row.info.filename.toLowerCase().includes(term)))
+        .toSorted(
+          (a, b) =>
+            b.info.createdAt.localeCompare(a.info.createdAt) ||
+            b.info.id.localeCompare(a.info.id),
+        )
+      const offset = query.offset ?? 0
+      const limit = query.limit ?? 20
+      return {
+        items: matching
+          .slice(offset, offset + limit)
+          .map((row) => ({ runID: row.runID, artifact: row.info })),
+        total: matching.length,
+      }
     },
     async abandon(graceMs) {
       const time = now()

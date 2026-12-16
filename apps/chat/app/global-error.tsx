@@ -1,6 +1,7 @@
 "use client";
 
 import "@mantine/core/styles.layer.css";
+import "@xone/ui/antd.css";
 import "./chat-theme.css";
 
 import { Button, ColorSchemeScript, mantineHtmlProps } from "@mantine/core";

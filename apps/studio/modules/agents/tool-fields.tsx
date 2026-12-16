@@ -14,24 +14,27 @@ import {
 } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import type { Registry } from "@xone/contracts/registry";
+import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
 import type { Issues } from "../lib/issues";
 import type { ToolDraft } from "./agent-form";
 
-/** The packs and MCP servers an agent takes its tools from. */
+/** The packs, MCP servers and published toolboxes an agent takes its tools from. */
 export function ToolFields({
   value,
   onChange,
   packs,
   servers,
+  toolboxes,
   issues,
 }: {
   value: ToolDraft[];
   onChange: (value: ToolDraft[]) => void;
   packs: Catalog.Pack[];
   servers: Registry.Summary[];
+  toolboxes: Toolbox.Summary[];
   issues: Issues;
 }) {
   const t = useTranslations("Agents");
@@ -43,13 +46,18 @@ export function ToolFields({
     value.some((tool) => tool.source === source && tool.ref === ref);
 
   function add(key: string) {
-    const [source, ref] = key.split(":") as [ToolDraft["source"], string];
+    const [source, ref, rawVersion] = key.split(":") as [
+      ToolDraft["source"],
+      string,
+      string | undefined,
+    ];
     const defaults = packs.find((pack) => pack.name === ref)?.defaults ?? {};
     onChange([
       ...value,
       {
         source,
         ref,
+        ...(source === "toolbox" ? { version: Number(rawVersion) } : {}),
         tools: [],
         options:
           source === "pack" && Object.keys(defaults).length
@@ -67,11 +75,17 @@ export function ToolFields({
             tool.source === "pack"
               ? packs.find((item) => item.name === tool.ref)
               : undefined;
+          const toolbox =
+            tool.source === "toolbox"
+              ? toolboxes.find((item) => item.id === tool.ref)
+              : undefined;
           const name =
             tool.source === "pack"
               ? tool.ref
-              : (servers.find((item) => item.id === tool.ref)?.name ??
-                tool.ref);
+              : tool.source === "toolbox"
+                ? `${toolbox?.name ?? tool.ref} v${tool.version ?? "?"}`
+                : (servers.find((item) => item.id === tool.ref)?.name ??
+                  tool.ref);
           const optionNames = Object.keys(
             (pack?.options.properties as object | undefined) ?? {},
           );
@@ -88,7 +102,11 @@ export function ToolFields({
               <Stack gap="xs">
                 <Group justify="space-between" wrap="nowrap">
                   <Text size="sm" fw={600}>
-                    {tool.source === "mcp" ? t("mcpServer", { name }) : name}
+                    {tool.source === "mcp"
+                      ? t("mcpServer", { name })
+                      : tool.source === "toolbox"
+                        ? t("toolbox", { name })
+                        : name}
                   </Text>
                   <ActionIcon
                     variant="subtle"
@@ -103,6 +121,11 @@ export function ToolFields({
                 </Group>
                 {pack ? (
                   <MultiSelect {...only} data={pack.tools} />
+                ) : tool.source === "toolbox" ? (
+                  <MultiSelect
+                    {...only}
+                    data={toolbox?.publishedOperations ?? []}
+                  />
                 ) : (
                   <TagsInput {...only} />
                 )}
@@ -146,6 +169,19 @@ export function ToolFields({
                 .map((server) => ({
                   value: `mcp:${server.id}`,
                   label: server.name,
+                })),
+            },
+            {
+              group: t("toolboxes"),
+              items: toolboxes
+                .filter(
+                  (toolbox) =>
+                    toolbox.publishedVersion !== null &&
+                    !taken("toolbox", toolbox.id),
+                )
+                .map((toolbox) => ({
+                  value: `toolbox:${toolbox.id}:${toolbox.publishedVersion}`,
+                  label: `${toolbox.name} v${toolbox.publishedVersion}`,
                 })),
             },
           ]}

@@ -1,19 +1,26 @@
 # @xone/builder
 
 Configuration managed through the API: agents, and the registry items they reuse (policies, skills, MCP servers,
-prompt blocks). `Builder.create(config, { agents, registry, packs, env })` connects the registry's MCP servers,
-compiles the stored agents into a live registry, and wires the engine to it. Any save recompiles every agent.
+prompt blocks). `Builder.create(config, { agents, registry, packs, env })` loads persisted platform settings, connects
+the registry's MCP servers, compiles the stored agents into a live registry, and wires the engine to it. Any save or
+settings update recompiles every agent.
 
 ## Rules
 
 - Depends on `@xone/contracts`, `@xone/agent` and `@xone/tools`. Never import from `apps/`.
 - Do not read `process.env`. Apps pass config and the database URL in.
-- PostgreSQL code stays in the adapters: `agent-store/postgres.ts`, `registry-store/postgres.ts`, and
-  `artifact-store/postgres.ts`. A new adapter joins the store contract tests.
+- PostgreSQL code stays in the adapters: `agent-store/postgres.ts`, `registry-store/postgres.ts`,
+  `artifact-store/postgres.ts`, and `toolbox-store/postgres.ts`. A new adapter joins the store contract tests.
+- `toolbox-store.ts` and `toolbox-store/postgres.ts` own versioned toolboxes in the current per-scope pattern:
+  `toolbox` head, immutable `toolbox_version`, `tool_definition_snapshot` and `toolbox_test` in scope `toolbox`.
+  The unified `config`/`config_version` store proposal remains a future cross-cutting migration.
+- `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical
+  JSON and definition hashing. Platform behavior settings are persisted through the registry store's `setting` table
+  as the fixed `settings` key.
 - `artifacts.ts` owns generated file writes, scoped reads and cleanup. `artifact-store.ts` owns the metadata port;
   `file-store/s3.ts` stores the bytes. Artifact cleanup never touches skill attachments or ready files.
 - An item in use (by an agent, or as the ceiling) cannot be deleted. An MCP server must connect before it is stored;
-  `${env:NAME}` in header values is filled from `env`, only for names in `xone.json` `registry.allowEnv` (never in a URL),
+  `${env:NAME}` in header values is filled from `env`, only for names in platform settings `registry.allowEnv` (never in a URL),
   so secrets never reach the store. The registry never starts a command: a stored stdio server is recorded as an error.
 - Every write compiles first: a definition that cannot run is refused and stored nowhere.
 

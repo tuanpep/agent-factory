@@ -56,6 +56,7 @@ export function create(options: Options): Gate {
     agentID: string | null,
     noRemember: string[] = [],
     signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<Decision> {
     const action = PermissionPolicy.evaluateSaved(
       ruleset,
@@ -77,7 +78,7 @@ export function create(options: Options): Gate {
       message?: string
       remember: boolean
     }>((resolve) => {
-      const timer = setTimeout(() => settle("reject", true), options.timeoutMs)
+      const timer = setTimeout(() => settle("reject", true), timeoutMs ?? options.timeoutMs)
       const settle = (reply: PermissionContract.Reply, timedOut: boolean, message?: string, remember?: boolean) => {
         clearTimeout(timer)
         pending.delete(request.id)
@@ -145,9 +146,9 @@ export function create(options: Options): Gate {
     ask: (input, signal) => ask(input, options.ruleset, null, [], signal),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
-    scoped: (ruleset, agentID, noRemember) => ({
+    scoped: (ruleset, agentID, noRemember, timeoutMs) => ({
       ...gate,
-      ask: (input, signal) => ask(input, ruleset, agentID ?? null, noRemember, signal),
+      ask: (input, signal) => ask(input, ruleset, agentID ?? null, noRemember, signal, timeoutMs),
     }),
 
     /** Returns false when no request with that ID is waiting. */
@@ -180,7 +181,7 @@ export interface Gate {
    * covers the rest of the run only for the resources the request named: a later call is covered when every resource
    * it touches was approved. An `always` reply for a tool in `noRemember` counts as `once`.
    */
-  scoped(ruleset: PermissionContract.Ruleset, agentID?: string, noRemember?: string[]): Gate
+  scoped(ruleset: PermissionContract.Ruleset, agentID?: string, noRemember?: string[], timeoutMs?: number): Gate
   /**
    * Returns false when no request with that ID is waiting. `remember` with `always` saves the grant for the run's
    * agent beyond this run.

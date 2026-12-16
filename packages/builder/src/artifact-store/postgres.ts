@@ -83,6 +83,21 @@ export function connect(sql: SQL): ArtifactStore.Store {
         WHERE run_id = ${runID} AND id = ${id} AND status = 'ready'`
       return row && info(row)
     },
+    async search(query = {}) {
+      const term = query.q?.trim().toLowerCase() ?? ""
+      const offset = query.offset ?? 0
+      const limit = query.limit ?? 20
+      const match = term ? sql`strpos(lower(filename), ${term}) > 0` : sql`TRUE`
+      const [count]: { total: number }[] = await sql`SELECT count(*)::int AS total FROM run_artifact
+        WHERE status = 'ready' AND ${match}`
+      const rows: (InfoRow & { runID: string })[] = await sql`SELECT ${columns}, run_id AS "runID"
+        FROM run_artifact WHERE status = 'ready' AND ${match}
+        ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`
+      return {
+        items: rows.map((row) => ({ runID: row.runID, artifact: info(row) })),
+        total: count?.total ?? 0,
+      }
+    },
     abandon: (graceMs) =>
       bounded(
         async (tx) =>

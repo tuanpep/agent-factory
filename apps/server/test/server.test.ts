@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -46,7 +46,6 @@ async function setup(
   backing?: { runs: Store.Store; files: FileStore.Store; artifacts: ArtifactStore.Store },
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
-  await Bun.write(path.join(directory, "xone.json"), "{}")
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
   const extra = Pack.define({ name: "extra", description: "", options: z.strictObject({}), tools: () => tools })
   const files = backing?.files ?? FileStore.memory()
@@ -141,7 +140,7 @@ test.skipIf(!url || !s3)("artifact HTTP: approved files persist across server re
     if (event.type === "permission.asked") void before.client.permission.reply(event.request.id, "reject")
   } })
   expect(await sql`SELECT id FROM run_artifact WHERE run_id = ${rejected.id}`).toEqual([])
-  expect(await Bun.file(path.join(before.config.workspaceDir, filename)).exists()).toBe(false)
+  expect(await Bun.file(path.join(before.config.directory, "workspace", filename)).exists()).toBe(false)
   before.stop()
 
   await using reopened = new SQL(database.url)
@@ -181,7 +180,7 @@ test("a run starts at once, streams, and a permission reply lets the write happe
     },
   })
   expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed", answer: "Done." })
-  expect(await Bun.file(`${ctx.config.workspaceDir}/r.md`).exists()).toBe(false)
+  expect(await Bun.file(path.join(ctx.config.directory, "workspace", "r.md")).exists()).toBe(false)
   const [artifact] = await ctx.client.run.artifacts(run.id)
   expect(artifact).toMatchObject({ filename: "r.md", sizeBytes: 4 })
   const download = await ctx.client.run.download(run.id, artifact!.id)
@@ -208,14 +207,17 @@ test("artifact HTTP: tool reads and listings are isolated by run and survive a l
   })
   expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "failed" })
   const [artifact] = await ctx.client.run.artifacts(first.id)
-  const files = Packs.standard({ ...ctx.config, artifacts: ctx.application.artifacts })[0]!.tools({})
+  const files = Packs.standard({
+    workspaceDir: path.join(ctx.config.directory, "workspace"),
+    artifacts: ctx.application.artifacts,
+  })[0]!.tools({})
   const read = files.find((tool) => tool.name === "read_file")!
   const list = files.find((tool) => tool.name === "list_files")!
   const selector = read.input.parse({ artifactID: artifact!.id, filename: null })
   expect(await read.execute(selector, { runID: first.id, step: 1, callID: "read" })).toBe("# hi")
   const another = { runID: "run_other", step: 1, callID: "read" }
   await expect(read.execute(selector, another)).rejects.toThrow("No ready artifact")
-  await Bun.write(path.join(ctx.config.workspaceDir, "input.txt"), "local input")
+  await Bun.write(path.join(ctx.config.directory, "workspace", "input.txt"), "local input")
   const listing = await list.execute({}, another)
   if (typeof listing !== "string") throw new Error("Expected text from list_files")
   expect(JSON.parse(listing)).toEqual({ localInputs: ["input.txt"], runArtifacts: [] })
@@ -257,7 +259,7 @@ test("a rejection with a message reaches the permission.replied event", async ()
     reply: "reject",
     message: "write it to notes.md instead",
   })
-  expect(await Bun.file(`${ctx.config.workspaceDir}/r.md`).exists()).toBe(false)
+  expect(await Bun.file(path.join(ctx.config.directory, "workspace", "r.md")).exists()).toBe(false)
   expect(await ctx.client.run.artifacts(run.id)).toEqual([])
 })
 
@@ -284,7 +286,7 @@ test("cancel stops a run that is waiting for permission", async () => {
   await ctx.client.run.cancel(run.id)
   const replay = await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
   expect(replay.at(-1)).toMatchObject({ type: "run.finished", status: "aborted" })
-  expect(await Bun.file(`${ctx.config.workspaceDir}/r.md`).exists()).toBe(false)
+  expect(await Bun.file(path.join(ctx.config.directory, "workspace", "r.md")).exists()).toBe(false)
 })
 
 test("bad input and unknown IDs get typed errors", async () => {
@@ -344,7 +346,7 @@ test("a session continues its history across runs and reports its runs", async (
   const detail = await ctx.client.session.get(session.id)
   expect(detail.session).toMatchObject({ title: "What is 2+2?", lastRunID: second.id })
   expect(detail.runs.map((run) => run.id)).toEqual([first.id, second.id])
-  expect((await ctx.client.session.list()).map((item) => item.id)).toEqual([session.id])
+  expect((await ctx.client.session.list()).items.map((item) => item.id)).toEqual([session.id])
 })
 
 test("session errors: unknown session is 404, agent mismatch and a running previous run are 400", async () => {
@@ -470,7 +472,7 @@ test("only agent detail adds the server-resolved saved configuration", async () 
   expect(detail).toHaveProperty("effective")
   const effective = {
     model: "scripted",
-    maxSteps: { value: ctx.config.info.maxSteps, source: "server" },
+    maxSteps: { value: ctx.app.settings.get().maxSteps, source: "server" },
     runTokenBudget: { source: "unset" },
     tools: ["http_fetch", "task"],
     promptComponents: [
@@ -556,6 +558,124 @@ test("registry items are created once and reused by agents through the API", asy
   await expect(ctx.client.registry.get("skl_00000000-0000-7000-8000-000000000000")).rejects.toMatchObject({ status: 404 })
 })
 
+test("session list supports search, filters and pagination; search matches sessions and agents", async () => {
+  const ctx = await setup([])
+  const researcher = await ctx.app.agents.create(
+    AgentSpec.Input.parse({ name: "researcher", description: "Finds notes", tools: [] }),
+  )
+  if (!("spec" in researcher)) throw new Error("The test agent did not compile")
+  const first = await ctx.client.session.create({ title: "Fix login bug" })
+  await Bun.sleep(5)
+  const second = await ctx.client.session.create({
+    agentID: researcher.spec.id,
+    title: "Research notes",
+  })
+  await Bun.sleep(5)
+  const archived = await ctx.client.session.create({ title: "Archived report" })
+  await ctx.client.session.update(archived.id, { archived: true })
+  await ctx.client.session.update(second.id, { pinned: true })
+
+  const page = await ctx.client.session.list({ archived: "false", limit: 1, offset: 0 })
+  expect(page.items.map((item) => item.id)).toEqual([second.id])
+  expect(page.total).toBe(2)
+  expect(page.counts).toEqual({ active: 2, archived: 1 })
+  expect(
+    (await ctx.client.session.list({ archived: "false", limit: 1, offset: 1 })).items.map((item) => item.id),
+  ).toEqual([first.id])
+  expect((await ctx.client.session.list({ q: "login" })).items.map((item) => item.id)).toEqual([first.id])
+  expect((await ctx.client.session.list({ agentIDs: researcher.spec.id })).items.map((item) => item.id)).toEqual([
+    second.id,
+  ])
+  expect((await ctx.client.session.list({ archived: "true" })).items.map((item) => item.id)).toEqual([archived.id])
+
+  const found = await ctx.client.search.query({ q: "research" })
+  expect(found.conversations.map((item) => item.id)).toEqual([second.id])
+  expect(found.agents.map((agent) => agent.name)).toEqual(["researcher"])
+  expect(found.files).toEqual([])
+})
+
+test("settings persist and update live without restart", async () => {
+  const ctx = await setup([])
+  const initial = await ctx.client.settings.get()
+  expect(initial.egress).toEqual({ approvedInternalHosts: [] })
+  const updated = await ctx.client.settings.update({
+    ...initial,
+    egress: { approvedInternalHosts: [" 127.0.0.1 ", "localhost"] },
+  })
+  expect(updated.egress).toEqual({ approvedInternalHosts: ["127.0.0.1", "localhost"] })
+  expect((await ctx.client.settings.get()).egress).toEqual({ approvedInternalHosts: ["127.0.0.1", "localhost"] })
+  expect(ctx.app.settings.current().egress).toEqual({ approvedInternalHosts: ["127.0.0.1", "localhost"] })
+  await expect(
+    ctx.client.settings.update({
+      ...(await ctx.client.settings.get()),
+      egress: { approvedInternalHosts: [""] },
+    }),
+  ).rejects.toMatchObject({ status: 400 })
+  await expect(
+    ctx.client.settings.update({ ...(await ctx.client.settings.get()), maxSteps: 0 }),
+  ).rejects.toMatchObject({ status: 400 })
+  await expect(
+    ctx.client.settings.update({
+      ...(await ctx.client.settings.get()),
+      registry: { allowEnv: ["not a name"] },
+    }),
+  ).rejects.toMatchObject({ status: 400 })
+})
+
+test("workspace and compile defaults update live from settings", async () => {
+  const ctx = await setup([])
+  await mkdir(path.join(ctx.config.directory, "workspace"))
+  await mkdir(path.join(ctx.config.directory, "alt"))
+  await Bun.write(path.join(ctx.config.directory, "alt", "alt.txt"), "from alt")
+  const tool = ctx.app.engine.agents
+    .get(ctx.assistantID)!
+    .tools.find((candidate) => candidate.name === "read_file")!
+  const context = { runID: "r", callID: "c", step: 1 }
+  await expect(tool.execute({ filename: "alt.txt" }, context)).rejects.toThrow("not found")
+  const saved = await ctx.client.settings.update({
+    ...(await ctx.client.settings.get()),
+    workspace: "alt",
+    maxSteps: 3,
+  })
+  expect(saved).toMatchObject({ workspace: "alt", maxSteps: 3 })
+  expect(await tool.execute({ filename: "alt.txt" }, context)).toBe("from alt")
+  const created = await ctx.client.agent.create({ name: "defaulted" })
+  const detail = await ctx.client.agent.get(created.id)
+  expect(detail.effective?.maxSteps).toEqual({ value: 3, source: "server" })
+})
+
+test("http_fetch reads egress approvals live from the admin setting", async () => {
+  const api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("hello") })
+  cleanup.push(() => api.stop(true))
+  const ctx = await setup([])
+  const agent = await ctx.client.agent.create({
+    name: "fetcher",
+    tools: [{ pack: "http", options: { allowHosts: ["127.0.0.1"] } }],
+  })
+  const tool = ctx.app.engine.agents.get(agent.id)!.tools.find((candidate) => candidate.name === "http_fetch")!
+  const context = { runID: "r", callID: "c", step: 1 }
+  const refused = await tool.execute({ url: `http://127.0.0.1:${api.port}/` }, context).then(
+    () => undefined,
+    (cause: unknown) => cause as Error,
+  )
+  expect(refused).toBeInstanceOf(Error)
+  expect(refused?.message).toContain("refused")
+  await ctx.client.settings.update({
+    ...(await ctx.client.settings.get()),
+    egress: { approvedInternalHosts: ["127.0.0.1"] },
+  })
+  expect(await tool.execute({ url: `http://127.0.0.1:${api.port}/` }, context)).toBe("hello")
+})
+
+test("Chat preferences persist pinned agents through the API", async () => {
+  const ctx = await setup([])
+  expect(await ctx.client.settings.preferences()).toEqual({ pinnedAgentIDs: [] })
+  const updated = await ctx.client.settings.updatePreferences({ pinnedAgentIDs: [ctx.assistantID] })
+  expect(updated).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
+  expect(await ctx.client.settings.preferences()).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
+  expect(await ctx.client.settings.updatePreferences({})).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
+})
+
 test("a request with a Host the server does not know is refused", async () => {
   const ctx = await setup([])
   const call = (host: string) => fetch(`${ctx.url}/api/health`, { headers: { host } })
@@ -583,7 +703,7 @@ test("the API refuses a stdio MCP server, so no command starts", async () => {
     }),
   })
   expect(response.status).toBe(400)
-  expect(((await response.json()) as { error: { message: string } }).error.message).toContain("xone.json")
+  expect(((await response.json()) as { error: { message: string } }).error.message).toContain("HTTP MCP server")
   expect(await Bun.file(marker).exists()).toBe(false)
 })
 
@@ -627,9 +747,11 @@ test("tool packs are listed with their option schemas", async () => {
 })
 
 test("the typed client replays a Weather card or the model's clarification after a successful lookup", async () => {
-  const send = Object.assign(
-    async (input: string | URL | Request) => {
-      const url = new URL(String(input))
+  const weather = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(input) {
+      const url = new URL(input.url)
       if (url.pathname === "/v1/search")
         return Response.json({
           results: [{ name: "Hanoi", country: "Vietnam", country_code: "VN", latitude: 21.03, longitude: 105.85 }],
@@ -654,15 +776,19 @@ test("the typed client replays a Weather card or the model's clarification after
         },
       })
     },
-    { preconnect: fetch.preconnect },
-  )
+  })
+  cleanup.push(() => weather.stop(true))
   const lookup = {
     calls: [{ name: "weather_forecast", arguments: { city: "Hanoi", region: null, countryCode: "VN" } }],
   }
   const clarification = "Which day would you like more detail about?"
   const { client, assistantID } = await setup(
     [lookup, { text: Presentation.USE }, lookup, { text: clarification }],
-    WeatherPack.create(send).tools({}),
+    WeatherPack.create({
+      geocodingOrigin: `http://localhost:${weather.port}`,
+      forecastOrigin: `http://127.0.0.1:${weather.port}`,
+      approvedInternalHosts: () => ["localhost", "127.0.0.1"],
+    }).tools({}),
   )
   const session = await client.session.create({ agentID: assistantID })
   const run = await client.run.create({ task: "Weather in Hanoi", sessionID: session.id })

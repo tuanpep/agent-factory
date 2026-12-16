@@ -1,0 +1,49 @@
+import { describe, expect, test } from "bun:test"
+
+import { Api } from "../src/api"
+import { Settings } from "../src/settings"
+
+describe("Settings contracts", () => {
+  test("fills behavior defaults including registry and egress", () => {
+    const settings = Settings.Info.parse({})
+    expect(settings).toMatchObject({
+      model: "gpt-4.1-mini",
+      maxSteps: 10,
+      maxTokens: 2048,
+      workspace: "workspace",
+      artifactWrites: false,
+      permission: { "*": "allow", write_file: "ask" },
+      registry: { allowEnv: [] },
+      egress: { approvedInternalHosts: [] },
+      recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
+      permissionTimeoutSeconds: 600,
+    })
+  })
+
+  test("validates registry environment names and egress hosts", () => {
+    expect(Settings.Info.parse({ registry: { allowEnv: ["FLIGHTS_TOKEN"] } }).registry.allowEnv).toEqual([
+      "FLIGHTS_TOKEN",
+    ])
+    expect(Settings.Info.safeParse({ registry: { allowEnv: ["not a name"] } }).success).toBe(false)
+    expect(
+      Settings.Info.parse({ egress: { approvedInternalHosts: [" 127.0.0.1 "] } }).egress.approvedInternalHosts,
+    ).toEqual(["127.0.0.1"])
+    expect(Settings.Info.safeParse({ egress: { approvedInternalHosts: [""] } }).success).toBe(false)
+  })
+
+  test("admin settings routes get and replace the whole persisted document", () => {
+    expect(Api.routes.settings.get).toMatchObject({
+      method: "GET",
+      path: "/api/settings",
+      response: Settings.Info,
+    })
+    expect(Api.routes.settings.update).toMatchObject({
+      method: "PUT",
+      path: "/api/settings",
+      body: Settings.Info,
+      response: Settings.Info,
+    })
+    expect(Api.routes.settings).not.toHaveProperty("egress")
+    expect(Api.routes.settings).not.toHaveProperty("updateEgress")
+  })
+})

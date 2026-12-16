@@ -9,7 +9,6 @@ import {
   Menu,
   Modal,
   NavLink,
-  Select,
   Stack,
   Text,
   TextInput,
@@ -18,6 +17,7 @@ import {
 } from "@mantine/core";
 import {
   IconCheck,
+  IconChevronDown,
   IconHistory,
   IconPlus,
   IconSelector,
@@ -31,111 +31,98 @@ import {
   IconArchiveOff,
   IconPinFilled,
 } from "@tabler/icons-react";
-import { useLocalStorage } from "@mantine/hooks";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
 import type { Session } from "@xone/contracts/session";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { AgentAvatar } from "./agent-avatar";
+import { SessionFilterPopover } from "./session-filter-popover";
 import { conversationHref, historyHref } from "../lib/chat-location";
+import { countActiveFilters, type SessionFilter } from "../lib/session-filter";
 import classes from "./workspace.module.css";
-
-const SESSION_PAGE_SIZE = 25;
 
 export function ConversationHistory({
   agents,
   selectedAgentID,
   agentSelectionLocked,
+  pinnedAgents,
   onChooseAgent,
+  onToggleAgentPin,
   sessions,
+  sessionsTotal,
+  sessionCounts,
+  sessionFilter,
+  showArchived,
   sessionID,
   history,
   approvalSessions,
   onNavigate,
   onSettings,
   onPermissions,
+  onFilterChange,
+  onShowArchivedChange,
+  onLoadMore,
   onUpdateSession,
   onDeleteSession,
 }: {
   agents: Agent.Summary[];
   selectedAgentID?: string;
   agentSelectionLocked: boolean;
+  pinnedAgents: string[];
   onChooseAgent: (id: string) => void;
+  onToggleAgentPin: (id: string) => void;
   sessions: Session.Info[];
+  sessionsTotal: number;
+  sessionCounts: { active: number; archived: number };
+  sessionFilter: SessionFilter;
+  showArchived: boolean;
   sessionID: string | null;
   history: boolean;
   approvalSessions: ReadonlySet<string>;
   onNavigate: (href: string) => void;
   onSettings: () => void;
   onPermissions: () => void;
+  onFilterChange: (filter: SessionFilter) => void;
+  onShowArchivedChange: (show: boolean) => void;
+  onLoadMore: () => void;
   onUpdateSession: (id: string, input: Session.UpdateInput) => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
 }) {
   const t = useTranslations("Agent");
   const shell = useTranslations("Shell");
-  const [query, setQuery] = useState("");
-  const [agentFilter, setAgentFilter] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const [openSections, setOpenSections] = useState<string[]>([
     "agents",
     "sessions",
   ]);
-  const [pinnedAgents, setPinnedAgents] = useLocalStorage<string[]>({
-    key: "chat-pinned-agents",
-    defaultValue: [],
-  });
-  const [sessionPage, setSessionPage] = useState(1);
   const [renaming, setRenaming] = useState<Session.Info | null>(null);
   const [deleting, setDeleting] = useState<Session.Info | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [pending, setPending] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const activeFilters = countActiveFilters(sessionFilter);
+  const sessionAgents = agents.map((agent) => ({
+    value: agent.id,
+    label: agent.name,
+  }));
+  const hasMoreSessions = sessions.length < sessionsTotal;
   useEffect(() => {
     const target = loadMoreRef.current;
     if (!target) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) setSessionPage((page) => page + 1);
+      if (entry?.isIntersecting) onLoadMore();
     });
     observer.observe(target);
     return () => observer.disconnect();
-  }, []);
-  const term = query.trim().toLowerCase();
-  const visibleSessions = sessions.filter(
-    (session) => session.archived === showArchived,
-  );
-  const filteredSessions = (
-    agentFilter
-      ? visibleSessions.filter((session) => session.agentID === agentFilter)
-      : visibleSessions
-  ).filter(
-    (session) =>
-      !term ||
-      session.title.toLowerCase().includes(term) ||
-      session.agent.toLowerCase().includes(term),
-  );
-  const sessionAgents = [
-    ...new Map(
-      sessions.map((session) => [
-        session.agentID,
-        { value: session.agentID, label: session.agent },
-      ]),
-    ).values(),
+  }, [onLoadMore, hasMoreSessions, sessions.length]);
+  const orderedAgents = [
+    ...pinnedAgents.flatMap((id) => agents.filter((agent) => agent.id === id)),
+    ...agents.filter((agent) => !pinnedAgents.includes(agent.id)),
   ];
-  const matching = filteredSessions.slice(0, sessionPage * SESSION_PAGE_SIZE);
-  const hasMoreSessions = matching.length < filteredSessions.length;
-  const orderedAgents = [...agents].sort(
-    (a, b) =>
-      Number(pinnedAgents.includes(b.id)) - Number(pinnedAgents.includes(a.id)),
-  );
-  function toggleAgentPin(id: string) {
-    setPinnedAgents((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [id, ...current],
-    );
+
+  function updateFilter(next: SessionFilter) {
+    onFilterChange(next);
   }
-  const archivedCount = sessions.filter((session) => session.archived).length;
 
   function startRename(session: Session.Info) {
     setRenaming(session);
@@ -192,25 +179,6 @@ export function ConversationHistory({
           leftSection={<IconPlus size={18} aria-hidden />}
           onClick={(event) => navigate(event, "/")}
         />
-        {(sessions.length > 0 || query) && (
-          <TextInput
-            type="search"
-            size="sm"
-            mt="xs"
-            aria-label={t("searchConversations")}
-            placeholder={t("searchConversations")}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.currentTarget.value);
-              setSessionPage(1);
-            }}
-          />
-        )}
-        {term && matching.length === 0 && (
-          <Text size="sm" c="dimmed" mt="xs" px="xs" role="status">
-            {t("noMatchingConversations")}
-          </Text>
-        )}
       </Box>
       <Box className={classes["history-list"]}>
         <Accordion
@@ -218,18 +186,24 @@ export function ConversationHistory({
           value={openSections}
           onChange={setOpenSections}
           chevronPosition="right"
-          chevronIconSize={12}
-          chevronSize={12}
+          chevron={<IconChevronDown size={14} stroke={1.75} aria-hidden />}
+          chevronSize={14}
           classNames={{ control: classes["section-control"] }}
           styles={{
             item: { border: 0 },
             control: {
-              paddingInline: "var(--mantine-spacing-xs)",
+              paddingInline: "var(--mantine-spacing-sm)",
               borderRadius: "var(--mantine-radius-sm)",
               justifyContent: "flex-end",
+              alignItems: "center",
             },
-            label: { paddingBlock: 4, flex: "0 1 auto" },
-            chevron: { marginInlineStart: 6 },
+            label: {
+              paddingBlock: 4,
+              flex: "0 1 auto",
+              display: "flex",
+              alignItems: "center",
+            },
+            chevron: { marginInlineStart: 4, alignItems: "center" },
             content: { padding: 0 },
           }}
         >
@@ -292,7 +266,7 @@ export function ConversationHistory({
                             <Menu.Dropdown>
                               <Menu.Item
                                 leftSection={<IconPin size={15} />}
-                                onClick={() => toggleAgentPin(agent.id)}
+                                onClick={() => onToggleAgentPin(agent.id)}
                               >
                                 {pinnedAgents.includes(agent.id)
                                   ? t("unpinAgent")
@@ -320,46 +294,45 @@ export function ConversationHistory({
               </Accordion.Panel>
             </Accordion.Item>
           )}
-          {(sessions.length > 0 || archivedCount > 0) && (
+          {(sessionCounts.active > 0 ||
+            sessionCounts.archived > 0 ||
+            sessions.length > 0 ||
+            showArchived) && (
             <Accordion.Item value="sessions">
-              <Accordion.Control c="dimmed">
-                <Text component="span" size="xs" fw={600}>
-                  {showArchived
-                    ? t("archivedConversations")
-                    : t("conversations")}
-                </Text>
-              </Accordion.Control>
+              <Group gap={4} wrap="nowrap">
+                <Box flex={1} miw={0}>
+                  <Accordion.Control c="dimmed">
+                    <Text component="span" size="xs" fw={600}>
+                      {showArchived
+                        ? t("archivedConversations")
+                        : t("conversations")}
+                    </Text>
+                  </Accordion.Control>
+                </Box>
+                <SessionFilterPopover
+                  filter={sessionFilter}
+                  agents={sessionAgents}
+                  onChange={updateFilter}
+                />
+              </Group>
               <Accordion.Panel>
-                {archivedCount > 0 && (
+                {(sessionCounts.archived > 0 || showArchived) && (
                   <Group justify="flex-end" mb={4}>
                     <Button
                       variant="subtle"
                       size="compact-xs"
-                      onClick={() => {
-                        setShowArchived((current) => !current);
-                        setSessionPage(1);
-                      }}
+                      onClick={() => onShowArchivedChange(!showArchived)}
                     >
                       {showArchived ? t("showRecents") : t("showArchived")}
                     </Button>
                   </Group>
                 )}
-                {sessionAgents.length > 1 && (
-                  <Select
-                    size="xs"
-                    clearable
-                    mb={4}
-                    aria-label={t("filterByAgent")}
-                    placeholder={t("filterByAgent")}
-                    data={sessionAgents}
-                    value={agentFilter}
-                    onChange={(value) => {
-                      setAgentFilter(value);
-                      setSessionPage(1);
-                    }}
-                  />
+                {sessions.length === 0 && activeFilters > 0 && (
+                  <Text size="sm" c="dimmed" mt="xs" px="xs" role="status">
+                    {t("noMatchingConversations")}
+                  </Text>
                 )}
-                {matching.map((session) => {
+                {sessions.map((session) => {
                   const href = conversationHref(session.id);
                   const waiting = approvalSessions.has(session.id);
                   return (
@@ -526,6 +499,7 @@ export function ConversationHistory({
             {t("cancel")}
           </Button>
           <Button
+            variant="filled"
             loading={pending}
             disabled={!titleDraft.trim()}
             onClick={() => void submitRename()}
@@ -546,6 +520,7 @@ export function ConversationHistory({
             {t("cancel")}
           </Button>
           <Button
+            variant="filled"
             color="red"
             loading={pending}
             onClick={() => void submitDelete()}

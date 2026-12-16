@@ -24,8 +24,8 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   127.0.0.1, [::1]); only apps read that variable, and `Hosts` in `@xone/contracts/hosts` decides.
 - Every ID we make is a prefixed UUIDv7 from `Id.create(kind)`; a new kind adds its prefix to `Id.prefixes`.
   They sort by creation, and lists rely on that.
-- Behavior settings go in `xone.json` (schema: `packages/contracts/src/config.ts`; run `bun run generate` in
-  `packages/contracts` after changing it). Secrets go in `.env` only.
+- Behavior settings live in persisted platform settings (`Settings.Info`, admin `GET/PUT /api/settings`), not a
+  file. Secrets go in `.env` only.
 
 ## Checks
 
@@ -38,7 +38,7 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 
 Adapted from opencode's guide.
 
-- Validate unknown values once at the boundary that owns them (HTTP body, config file, tool arguments, model
+- Validate unknown values once at the boundary that owns them (HTTP body, bootstrap env, tool arguments, model
   reply), then pass typed values inward. Do not revalidate.
 - Keep things in one function unless reused or the helper names a real concept. Put the happy path first and
   supporting helpers below it.

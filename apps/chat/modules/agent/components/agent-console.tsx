@@ -19,6 +19,7 @@ import {
   IconArrowLeft,
   IconLayoutSidebar,
   IconLayoutSidebarLeftCollapse,
+  IconSearch,
   IconX,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -30,6 +31,7 @@ import { pendingApprovals } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { useChatDraft } from "../lib/use-chat-draft";
 import { ConversationHistory } from "./conversation-history";
+import { MasterSearch } from "./master-search";
 import { ChatThread, delegatedRuns } from "./chat-thread";
 import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
@@ -38,7 +40,7 @@ import { SavedApprovals } from "./saved-approvals";
 import { TaskComposer } from "./task-composer";
 import classes from "./workspace.module.css";
 
-type Overlay = "history" | "settings" | "permissions" | null;
+type Overlay = "history" | "search" | "settings" | "permissions" | null;
 type StopAttempt = { resumedAtSeq: number; error?: string };
 
 export function AgentConsole({ settings }: { settings: ReactNode }) {
@@ -67,8 +69,9 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
   const wide = useMediaQuery("(min-width: 75em)");
   const desktop = useMediaQuery("(min-width: 48em)");
 
+  const pinnedAgents = state.pinnedAgentIDs;
   const key = history ? "runs" : (sessionID ?? "new");
-  const session = state.sessions.find((item) => item.id === sessionID);
+  const session = state.session;
   const agent =
     state.agents.find((item) => item.id === chosen) ?? state.agents[0];
   const startingChat = !history && sessionID === null;
@@ -92,6 +95,7 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
   }
   const activeRun = turns.findLast((run) => run.status === "running");
   const busy = !!activeRun;
+  const recentAgentIDs = state.recentAgentIDs;
   // A chat with no messages yet puts the composer mid-page.
   const home =
     !history &&
@@ -110,6 +114,18 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       noteNavigation();
       window.history.pushState(null, "", url);
     }
+  }
+
+  function chooseAgent(id: string) {
+    setChosen(id);
+    navigate("/");
+  }
+
+  function toggleAgentPin(id: string) {
+    const next = pinnedAgents.includes(id)
+      ? pinnedAgents.filter((item) => item !== id)
+      : [id, ...pinnedAgents];
+    void state.updatePreferences({ pinnedAgentIDs: next });
   }
 
   const {
@@ -184,17 +200,23 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       agents={state.agents}
       selectedAgentID={startingChat ? agent?.id : undefined}
       agentSelectionLocked={sendingKey !== null}
-      onChooseAgent={(id) => {
-        setChosen(id);
-        navigate("/");
-      }}
+      pinnedAgents={pinnedAgents}
+      onChooseAgent={chooseAgent}
+      onToggleAgentPin={toggleAgentPin}
       sessions={state.sessions}
+      sessionsTotal={state.sessionsTotal}
+      sessionCounts={state.sessionCounts}
+      sessionFilter={state.sessionFilter}
+      showArchived={state.showArchived}
       sessionID={sessionID}
       history={history}
       approvalSessions={approvalSessions}
       onNavigate={navigate}
       onSettings={() => setOverlay("settings")}
       onPermissions={() => setOverlay("permissions")}
+      onFilterChange={state.setSessionFilter}
+      onShowArchivedChange={state.setShowArchived}
+      onLoadMore={state.loadMoreSessions}
       onUpdateSession={async (id, input) => {
         await state.updateSession(id, input);
         if (input.archived || input.title)
@@ -245,11 +267,19 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
           display={{ base: "none", sm: "flex" }}
         >
           <Group
-            className={classes.brand}
+            className={classes["sidebar-header"]}
             justify="space-between"
             wrap="nowrap"
           >
-            <Text fw={600}>{app("name")}</Text>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="lg"
+              aria-label={t("search")}
+              onClick={() => setOverlay("search")}
+            >
+              <IconSearch size={18} aria-hidden />
+            </ActionIcon>
             <ActionIcon
               variant="subtle"
               color="gray"
@@ -370,6 +400,8 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
                         selected: agent.id,
                         onChange: setChosen,
                         locked: sendingKey !== null,
+                        pinnedAgentIDs: pinnedAgents,
+                        recentAgentIDs,
                       }
                     : undefined
                 }
@@ -421,7 +453,20 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       <Drawer
         opened={overlay === "history" && !desktop}
         onClose={() => setOverlay(null)}
-        title={t("historyLabel")}
+        title={
+          <Group gap="xs" wrap="nowrap">
+            <Text fw={600}>{t("historyLabel")}</Text>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="lg"
+              aria-label={t("search")}
+              onClick={() => setOverlay("search")}
+            >
+              <IconSearch size={18} aria-hidden />
+            </ActionIcon>
+          </Group>
+        }
         closeButtonProps={{ "aria-label": shell("closeNavigation") }}
         styles={{
           content: { display: "flex", flexDirection: "column" },
@@ -439,6 +484,26 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       >
         {activityContent}
       </Drawer>
+      <Modal
+        opened={overlay === "search"}
+        onClose={() => setOverlay(null)}
+        title={t("search")}
+        size="40rem"
+        centered
+        styles={{ body: { paddingTop: "var(--mantine-spacing-md)" } }}
+      >
+        {overlay === "search" && (
+          <MasterSearch
+            search={state.search}
+            sessionID={sessionID}
+            selectedAgentID={startingChat ? agent?.id : undefined}
+            agentSelectionLocked={sendingKey !== null}
+            approvalSessions={approvalSessions}
+            onNavigate={navigate}
+            onChooseAgent={chooseAgent}
+          />
+        )}
+      </Modal>
       <Modal
         opened={overlay === "settings"}
         onClose={() => setOverlay(null)}

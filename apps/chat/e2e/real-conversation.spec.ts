@@ -16,12 +16,16 @@ test("a real conversation downloads parent and child artifacts through the Chat 
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
   await page.goto("/");
   await expect(
-    page.getByRole("combobox", { name: en.Agent.agent }),
+    page.getByRole("button", {
+      name: new RegExp(en.Agent.agentChoice.replace("{name}", ".+")),
+    }),
   ).toBeVisible();
   const task = page.getByRole("textbox", { name: en.Agent.task });
   await task.fill("Write a note");
   const [initialArtifacts] = await Promise.all([
-    page.waitForResponse((result) => new URL(result.url()).pathname.endsWith("/artifacts")),
+    page.waitForResponse((result) =>
+      new URL(result.url()).pathname.endsWith("/artifacts"),
+    ),
     task.press("Enter"),
   ]);
   expect(await initialArtifacts.json()).toEqual([]);

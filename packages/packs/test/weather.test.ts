@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { Agent } from "@xone/agent/agent"
 import { Engine } from "@xone/agent/engine"
 import { ScriptedModel } from "@xone/agent/model/scripted"
@@ -48,14 +48,21 @@ const expected: Weather.Forecast = {
   ],
 }
 
+const servers: ReturnType<typeof Bun.serve>[] = []
+afterEach(() => {
+  for (const server of servers.splice(0)) server.stop(true)
+})
+
 function provider(response = Response.json(forecast), search?: (url: URL) => Response) {
   const urls: URL[] = []
-  const send = Object.assign(
-    async (request: string | URL | Request) => {
-      const url = new URL(String(request))
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url)
       urls.push(url)
-      if (url.hostname === "api.open-meteo.com") return response.clone()
-      if (url.hostname !== "geocoding-api.open-meteo.com") throw new Error("Unexpected request")
+      if (url.pathname === "/v1/forecast") return response.clone()
+      if (url.pathname !== "/v1/search") return new Response("not found", { status: 404 })
       if (search) return search(url)
       const name = url.searchParams.get("name")
       return Response.json(
@@ -68,9 +75,14 @@ function provider(response = Response.json(forecast), search?: (url: URL) => Res
               : { generationtime_ms: 0 },
       )
     },
-    { preconnect: fetch.preconnect },
-  )
-  return { urls, tools: WeatherPack.create(send).tools({}) }
+  })
+  servers.push(server)
+  const tools = WeatherPack.create({
+    geocodingOrigin: `http://localhost:${server.port}`,
+    forecastOrigin: `http://127.0.0.1:${server.port}`,
+    approvedInternalHosts: () => ["localhost", "127.0.0.1"],
+  }).tools({})
+  return { urls, tools }
 }
 
 function lookup(region: string | null, city = "Springfield") {
@@ -188,7 +200,7 @@ test.each([
   const registry = Tool.registry(tools)
   const prepared = registry.prepare(call.name, JSON.stringify(call.arguments))
   if ("error" in prepared) throw new Error(prepared.error)
-  expect(prepared.resources).toEqual(["geocoding-api.open-meteo.com", "api.open-meteo.com"])
+  expect(prepared.resources).toEqual(["localhost", "127.0.0.1"])
   const result = await registry.execute(prepared, { runID: "run_test", callID: "call_test", step: 1 })
   expect(result.output).toContain(text)
   expect(result.visual).toBeUndefined()
@@ -230,7 +242,7 @@ test("a host restriction on weather_forecast denies both requests despite global
     model: ScriptedModel.create([{ calls: [lookup("Illinois")] }, { text: "Lookup denied." }]).model,
     ruleset: {
       "*": "allow",
-      weather_forecast: { "geocoding-api.open-meteo.com": "allow", "api.open-meteo.com": "deny" },
+      weather_forecast: { localhost: "allow", "127.0.0.1": "deny" },
     },
     permissionTimeoutMs: 500,
     agents: Agent.registry([Agent.define({ name: "test", description: "", prompt: "", tools })]),

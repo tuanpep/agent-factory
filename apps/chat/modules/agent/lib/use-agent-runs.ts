@@ -4,11 +4,21 @@ import { Client } from "@xone/contracts/client";
 import type { Agent } from "@xone/contracts/agent";
 import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
+import type { Preferences } from "@xone/contracts/preferences";
 import type { Run } from "@xone/contracts/run";
+import type { Search } from "@xone/contracts/search";
 import type { Session } from "@xone/contracts/session";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "./format";
+import {
+  emptySessionFilter,
+  hasActiveFilters,
+  SESSION_PAGE_SIZE,
+  sessionListQuery,
+  type SessionFilter,
+} from "./session-filter";
+import { SEARCH_DEBOUNCE_MS } from "./use-debounced-value";
 import {
   applyEvent,
   fromInfo,
@@ -19,6 +29,8 @@ import {
 
 const client = Client.create();
 const RETRY_MS = 1000;
+/** Delay after a run ends to pick up the title its concurrent model call may still be writing. */
+const TITLE_REFRESH_MS = 1500;
 
 export class SendUncertainError extends Error {
   readonly name = "SendUncertainError";
@@ -28,7 +40,22 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
   const [runs, setRuns] = useState<RunView[]>([]);
   const [allAgents, setAllAgents] = useState<Agent.Summary[]>([]);
   const [sessions, setSessions] = useState<Session.Info[]>([]);
+  const [sessionsTotal, setSessionsTotal] = useState(0);
+  const [sessionCounts, setSessionCounts] = useState({
+    active: 0,
+    archived: 0,
+  });
+  const [sessionFilter, setSessionFilterState] =
+    useState<SessionFilter>(emptySessionFilter);
+  const [showArchived, setShowArchivedState] = useState(false);
+  const [recentAgentIDs, setRecentAgentIDs] = useState<string[]>([]);
+  const [currentSession, setCurrentSession] = useState<Session.Info | null>(
+    null,
+  );
   const [rules, setRules] = useState<Permission.SavedRule[]>([]);
+  const [preferences, setPreferences] = useState<Preferences.Info>({
+    pinnedAgentIDs: [],
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -51,7 +78,17 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
   const mounted = useRef(false);
   const workspaceVersion = useRef(0);
   const sessionListVersion = useRef(0);
+  const sessionBase = useRef({ filter: emptySessionFilter, archived: false });
+  const sessionFilterTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const titleRefreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const sessionsLoaded = useRef(0);
+  const loadingMore = useRef(false);
   const conversationVersion = useRef(0);
+  const preferenceVersion = useRef(0);
   const discover = useRef<(id: string) => void>(() => undefined);
 
   const refreshArtifacts = useCallback(async (runID: string) => {
@@ -100,29 +137,211 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     });
   }, []);
 
-  const refreshSessions = useCallback(async () => {
-    const version = ++sessionListVersion.current;
-    const found = await client.session.list();
-    if (mounted.current && version === sessionListVersion.current)
-      setSessions(found);
+  const reportSessionError = useCallback((cause: unknown) => {
+    if (mounted.current) setError(errorMessage(cause));
   }, []);
+
+  const cancelSessionFilterTimer = useCallback(() => {
+    if (sessionFilterTimer.current === undefined) return;
+    clearTimeout(sessionFilterTimer.current);
+    sessionFilterTimer.current = undefined;
+  }, []);
+
+  const cancelTitleRefreshTimer = useCallback(() => {
+    if (titleRefreshTimer.current === undefined) return;
+    clearTimeout(titleRefreshTimer.current);
+    titleRefreshTimer.current = undefined;
+  }, []);
+
+  const loadSessionPage = useCallback(
+    async (options: {
+      filter: SessionFilter;
+      archived: boolean;
+      offset: number;
+      limit: number;
+      append: boolean;
+    }) => {
+      const query = sessionListQuery(
+        options.filter,
+        options.archived,
+        options.offset,
+        options.limit,
+      );
+      const version = options.append
+        ? sessionListVersion.current
+        : ++sessionListVersion.current;
+      const page = await client.session.list(query);
+      if (mounted.current && version === sessionListVersion.current) {
+        setSessions((current) => {
+          const next = options.append
+            ? [
+                ...current,
+                ...page.items.filter(
+                  (item) => !current.some((existing) => existing.id === item.id),
+                ),
+              ]
+            : page.items;
+          sessionsLoaded.current = next.length;
+          return next;
+        });
+        setSessionsTotal(page.total);
+        setSessionCounts(page.counts);
+        setCurrentSession((current) => {
+          if (!current) return current;
+          const match = page.items.find((item) => item.id === current.id);
+          return match && match.title !== current.title
+            ? { ...current, title: match.title }
+            : current;
+        });
+        if (
+          !options.append &&
+          !options.archived &&
+          !hasActiveFilters(options.filter)
+        ) {
+          setRecentAgentIDs(
+            page.items
+              .filter((item) => !item.archived)
+              .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .map((item) => item.agentID)
+              .filter((id, index, ids) => ids.indexOf(id) === index),
+          );
+        }
+      }
+      return page;
+    },
+    [],
+  );
+
+  const refreshSessions = useCallback(async () => {
+    cancelSessionFilterTimer();
+    const base = sessionBase.current;
+    const limit = Math.min(
+      100,
+      Math.max(SESSION_PAGE_SIZE, sessionsLoaded.current),
+    );
+    return loadSessionPage({
+      filter: base.filter,
+      archived: base.archived,
+      offset: 0,
+      limit,
+      append: false,
+    });
+  }, [cancelSessionFilterTimer, loadSessionPage]);
+
+  const refreshSessionTitle = useCallback(() => {
+    cancelTitleRefreshTimer();
+    titleRefreshTimer.current = setTimeout(() => {
+      titleRefreshTimer.current = undefined;
+      if (mounted.current) void refreshSessions().catch(() => undefined);
+    }, TITLE_REFRESH_MS);
+  }, [cancelTitleRefreshTimer, refreshSessions]);
+
+  const setSessionFilter = useCallback(
+    (filter: SessionFilter) => {
+      setSessionFilterState(filter);
+      sessionBase.current = { ...sessionBase.current, filter };
+      cancelSessionFilterTimer();
+      sessionFilterTimer.current = setTimeout(() => {
+        sessionFilterTimer.current = undefined;
+        const base = sessionBase.current;
+        void loadSessionPage({
+          filter: base.filter,
+          archived: base.archived,
+          offset: 0,
+          limit: SESSION_PAGE_SIZE,
+          append: false,
+        }).catch(reportSessionError);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [cancelSessionFilterTimer, loadSessionPage, reportSessionError],
+  );
+
+  const setShowArchived = useCallback(
+    (archived: boolean) => {
+      setShowArchivedState(archived);
+      sessionBase.current = { ...sessionBase.current, archived };
+      cancelSessionFilterTimer();
+      void loadSessionPage({
+        filter: sessionBase.current.filter,
+        archived,
+        offset: 0,
+        limit: SESSION_PAGE_SIZE,
+        append: false,
+      }).catch(reportSessionError);
+    },
+    [cancelSessionFilterTimer, loadSessionPage, reportSessionError],
+  );
+
+  const loadMoreSessions = useCallback(async () => {
+    if (loadingMore.current) return;
+    loadingMore.current = true;
+    const base = sessionBase.current;
+    try {
+      await loadSessionPage({
+        filter: base.filter,
+        archived: base.archived,
+        offset: sessionsLoaded.current,
+        limit: SESSION_PAGE_SIZE,
+        append: true,
+      });
+    } catch (cause) {
+      reportSessionError(cause);
+    } finally {
+      loadingMore.current = false;
+    }
+  }, [loadSessionPage, reportSessionError]);
 
   const updateSession = useCallback(
     async (id: string, input: Session.UpdateInput) => {
       const updated = await client.session.update(id, input);
-      if (mounted.current)
+      if (mounted.current) {
+        setCurrentSession((current) =>
+          current?.id === id ? updated : current,
+        );
         setSessions((current) =>
           current.map((item) => (item.id === id ? updated : item)),
         );
+      }
+      await refreshSessions().catch(() => undefined);
       return updated;
     },
-    [],
+    [refreshSessions],
   );
-  const deleteSession = useCallback(async (id: string) => {
-    await client.session.remove(id);
-    if (mounted.current)
-      setSessions((current) => current.filter((item) => item.id !== id));
-  }, []);
+  const deleteSession = useCallback(
+    async (id: string) => {
+      await client.session.remove(id);
+      if (mounted.current) {
+        setCurrentSession((current) => (current?.id === id ? null : current));
+        setSessions((current) => current.filter((item) => item.id !== id));
+      }
+      await refreshSessions().catch(() => undefined);
+    },
+    [refreshSessions],
+  );
+  const updatePreferences = useCallback(
+    async (input: Preferences.UpdateInput) => {
+      const version = ++preferenceVersion.current;
+      const previous = preferences.pinnedAgentIDs;
+      if (input.pinnedAgentIDs)
+        setPreferences((current) => ({
+          ...current,
+          pinnedAgentIDs: input.pinnedAgentIDs ?? current.pinnedAgentIDs,
+        }));
+      try {
+        const updated = await client.settings.updatePreferences(input);
+        if (mounted.current && version === preferenceVersion.current)
+          setPreferences(updated);
+      } catch (cause) {
+        if (!mounted.current || version !== preferenceVersion.current) return;
+        setPreferences((current) => ({
+          ...current,
+          pinnedAgentIDs: previous,
+        }));
+        setError(errorMessage(cause));
+      }
+    },
+    [preferences.pinnedAgentIDs],
+  );
 
   const follow = useCallback(
     async (runID: string) => {
@@ -184,6 +403,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
                 finishedRuns.current.add(runID);
                 // The title the model wrote arrives after the run started.
                 void refreshSessions().catch(() => undefined);
+                refreshSessionTitle();
               }
               if (
                 event.type === "run.finished" ||
@@ -206,7 +426,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         following.current.delete(runID);
       markReconnecting(runID, false);
     },
-    [markReconnecting, refreshArtifacts, refreshSessions],
+    [markReconnecting, refreshArtifacts, refreshSessions, refreshSessionTitle],
   );
 
   const show = useCallback(
@@ -303,6 +523,12 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         })
         .catch(report),
       refreshSessions().catch(report),
+      client.settings
+        .preferences()
+        .then((found) => {
+          if (current()) setPreferences(found);
+        })
+        .catch(() => undefined),
     ]);
   }, [show, refreshSessions]);
 
@@ -326,10 +552,13 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     try {
       const found = await client.session.get(sessionID);
       if (mounted.current && version === conversationVersion.current) {
+        setCurrentSession(found.session);
         setSessions((current) =>
           current.some((item) => item.id === sessionID)
-            ? current
-            : [found.session, ...current],
+            ? current.map((item) =>
+                item.id === sessionID ? found.session : item,
+              )
+            : current,
         );
         show(found.runs);
       }
@@ -358,12 +587,14 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     return () => {
       mounted.current = false;
       cancelLoad();
+      cancelSessionFilterTimer();
+      cancelTitleRefreshTimer();
       listening.forEach((controller) => controller.abort());
       listening.clear();
       requests.forEach(({ controller }) => controller.abort());
       requests.clear();
     };
-  }, [loadWorkspace]);
+  }, [cancelSessionFilterTimer, cancelTitleRefreshTimer, loadWorkspace]);
 
   useEffect(() => {
     const cancelLoad = scheduleLoad(loadConversation);
@@ -450,10 +681,24 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     (id: string) => allAgents.find((item) => item.id === id)?.name ?? id,
     [allAgents],
   );
+  const search = useCallback(
+    (query: Search.Query) => client.search.query(query),
+    [],
+  );
 
   return {
     runs,
     sessions,
+    session:
+      sessionID && currentSession?.id === sessionID
+        ? currentSession
+        : sessions.find((item) => item.id === sessionID),
+    sessionsTotal,
+    sessionCounts,
+    sessionFilter,
+    showArchived,
+    recentAgentIDs,
+    search,
     agents: allAgents.filter((item) => item.mode !== "subagent"),
     agentName,
     loading,
@@ -480,8 +725,13 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       return loadConversation();
     },
     refreshSessions,
+    setSessionFilter,
+    setShowArchived,
+    loadMoreSessions,
     updateSession,
     deleteSession,
+    pinnedAgentIDs: preferences.pinnedAgentIDs,
+    updatePreferences,
     refreshArtifacts,
     start,
     cancel,

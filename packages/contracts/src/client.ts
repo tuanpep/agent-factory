@@ -7,9 +7,12 @@ import { Api } from "./api"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
 import type { Permission } from "./permission"
+import type { Preferences } from "./preferences"
 import type { Registry } from "./registry"
 import type { Run } from "./run"
+import type { Search } from "./search"
 import type { Session } from "./session"
+import type { Settings } from "./settings"
 import { Sse } from "./sse"
 
 export interface Options {
@@ -31,7 +34,7 @@ export class Error extends globalThis.Error {
 type Route = { method: string; path: string }
 type Init = {
   params?: Record<string, string>
-  query?: Record<string, string>
+  query?: Record<string, string | number | undefined>
   body?: unknown
   /** Sent as is, with its own type, instead of as JSON. */
   file?: Blob
@@ -45,7 +48,10 @@ export function create(options: Options = {}) {
   const doFetch = options.fetch ?? fetch
 
   async function send(route: Route, init: Init = {}) {
-    const query = init.query ? `?${new URLSearchParams(init.query)}` : ""
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(init.query ?? {}))
+      if (value !== undefined) params.set(key, String(value))
+    const query = params.size ? `?${params}` : ""
     const json = init.body !== undefined
     const response = await doFetch(baseUrl + Api.path(route.path, init.params) + query, {
       method: route.method,
@@ -93,6 +99,45 @@ export function create(options: Options = {}) {
 
     catalog: {
       packs: async () => read(await send(Api.routes.catalog.packs), Api.routes.catalog.packs.response),
+      tools: async () => read(await send(Api.routes.catalog.tools), Api.routes.catalog.tools.response),
+    },
+
+    toolbox: {
+      list: async () => read(await send(Api.routes.toolbox.list), Api.routes.toolbox.list.response),
+      create: async (input: z.input<typeof Api.routes.toolbox.create.body>) =>
+        read(await send(Api.routes.toolbox.create, { body: input }), Api.routes.toolbox.create.response),
+      get: async (toolboxID: string) =>
+        read(await send(Api.routes.toolbox.get, { params: { toolboxID } }), Api.routes.toolbox.get.response),
+      update: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.update.body>) =>
+        read(
+          await send(Api.routes.toolbox.update, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.update.response,
+        ),
+      remove: async (toolboxID: string) => void (await send(Api.routes.toolbox.remove, { params: { toolboxID } })),
+      validate: async (toolboxID: string) =>
+        read(await send(Api.routes.toolbox.validate, { params: { toolboxID } }), Api.routes.toolbox.validate.response),
+      test: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.test.body>) =>
+        read(
+          await send(Api.routes.toolbox.test, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.test.response,
+        ),
+      publish: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.publish.body> = {}) =>
+        read(
+          await send(Api.routes.toolbox.publish, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.publish.response,
+        ),
+      versions: async (toolboxID: string) =>
+        read(await send(Api.routes.toolbox.versions, { params: { toolboxID } }), Api.routes.toolbox.versions.response),
+      version: async (toolboxID: string, version: number) =>
+        read(
+          await send(Api.routes.toolbox.version, { params: { toolboxID, version: String(version) } }),
+          Api.routes.toolbox.version.response,
+        ),
+      rollback: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.rollback.body>) =>
+        read(
+          await send(Api.routes.toolbox.rollback, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.rollback.response,
+        ),
     },
 
     registry: {
@@ -132,9 +177,19 @@ export function create(options: Options = {}) {
     },
 
     settings: {
+      get: async () => read(await send(Api.routes.settings.get), Api.routes.settings.get.response),
+      update: async (input: Settings.Info) =>
+        read(await send(Api.routes.settings.update, { body: input }), Api.routes.settings.update.response),
       ceiling: async () => read(await send(Api.routes.settings.ceiling), Api.routes.settings.ceiling.response),
       setCeiling: async (input: Registry.Ceiling) =>
         read(await send(Api.routes.settings.setCeiling, { body: input }), Api.routes.settings.setCeiling.response),
+      preferences: async () =>
+        read(await send(Api.routes.settings.preferences), Api.routes.settings.preferences.response),
+      updatePreferences: async (input: Preferences.UpdateInput) =>
+        read(
+          await send(Api.routes.settings.updatePreferences, { body: input }),
+          Api.routes.settings.updatePreferences.response,
+        ),
     },
 
     run: {
@@ -174,8 +229,17 @@ export function create(options: Options = {}) {
       },
     },
 
+    search: {
+      query: async (query: Search.Query = {}) =>
+        read(await send(Api.routes.search.query, { query: definedNumbers(query) }), Api.routes.search.query.response),
+    },
+
     session: {
-      list: async () => read(await send(Api.routes.session.list), Api.routes.session.list.response),
+      list: async (query: Session.ListQuery = {}) =>
+        read(
+          await send(Api.routes.session.list, { query: definedNumbers(query) }),
+          Api.routes.session.list.response,
+        ),
       create: async (input: Session.CreateInput = {}) =>
         read(await send(Api.routes.session.create, { body: input }), Api.routes.session.create.response),
       get: async (sessionID: string) =>
@@ -202,4 +266,10 @@ export type Client = ReturnType<typeof create>
 /** Query values without the unset ones, so `undefined` never reaches the URL. */
 function defined(query: Record<string, string | undefined>) {
   return Object.fromEntries(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined))
+}
+
+function definedNumbers(query: Record<string, string | number | undefined>) {
+  return Object.fromEntries(
+    Object.entries(query).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
+  )
 }

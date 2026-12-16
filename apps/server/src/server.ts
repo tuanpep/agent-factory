@@ -1,5 +1,7 @@
 export * as Server from "./server"
 
+import path from "node:path"
+
 import type { Config } from "@xone/agent/config"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { Builder } from "@xone/builder/builder"
@@ -18,7 +20,10 @@ import { healthHandlers } from "./handlers/health"
 import { permissionHandlers } from "./handlers/permission"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
+import { searchHandlers } from "./handlers/search"
 import { sessionHandlers } from "./handlers/session"
+import { settingsHandlers } from "./handlers/settings"
+import { toolboxHandlers } from "./handlers/toolbox"
 import { Http } from "./http"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
@@ -45,10 +50,22 @@ export async function compose(
     packs?: Builder.Options["packs"]
   },
 ): Promise<Application> {
+  const initial = await options.registry.settings()
+  const holder: { builder?: Builder.Info } = {}
+  const settings = () => holder.builder?.settings.current() ?? initial
   const builder = await Builder.create(config, {
     ...options,
-    packs: [...Packs.standard({ workspaceDir: config.workspaceDir, artifacts }), ...Contributed.all(), ...packs],
+    packs: [
+      ...Packs.standard({
+        workspaceDir: () => path.resolve(config.directory, settings().workspace),
+        artifacts,
+        approvedInternalHosts: () => settings().egress.approvedInternalHosts,
+      }),
+      ...Contributed.all(),
+      ...packs,
+    ],
   })
+  holder.builder = builder
   return { builder, artifacts }
 }
 
@@ -80,9 +97,12 @@ export function create(
       .route("/", healthHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", runHandlers(app, artifacts))
+      .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app))
       .route("/", permissionHandlers(app))
       .route("/", registryHandlers(app))
+      .route("/", settingsHandlers(app))
+      .route("/", toolboxHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
         console.error(cause)

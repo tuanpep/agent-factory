@@ -6,7 +6,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 ## Rules
 
 - Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder`, `@xone/packs` and `@xone/tools`.
-- `src/main.ts` is the only place that loads config, connects MCP servers, opens the agent store, creates the builder, calls
+- `src/main.ts` is the only place that loads bootstrap config, opens the stores, creates the builder (which loads persisted platform settings and connects registry MCP servers), calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
   `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a
   slow sweep cannot let it lapse.
@@ -47,7 +47,10 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `handlers/registry.ts`   | Registry items (policies, skills, MCP servers, prompts), usage, test, categories, skill files, the ceiling setting. |
 | `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                    |
 | `handlers/run.ts`        | List, create, get, events, cancel, and run-scoped artifact listings and downloads.                                   |
-| `handlers/session.ts`    | List, create, get with its runs.                                                                                    |
+| `handlers/session.ts`    | List (with search, filters and paging), create, get with its runs, update and delete.                               |
+| `handlers/search.ts`     | Search conversations, agents and artifact files.                                                                    |
+| `handlers/settings.ts`   | Platform settings (`GET/PUT /api/settings`, `Settings.Info`) and Chat preferences (pinned agents).                   |
+| `handlers/toolbox.ts`    | Toolbox drafts, validation, tests, publication, versions, rollback and `GET /api/catalog/tools`.                    |
 | `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                            |
 
 ## Run

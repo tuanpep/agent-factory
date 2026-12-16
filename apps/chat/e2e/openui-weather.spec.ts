@@ -4,6 +4,7 @@ import type { Run } from "@xone/contracts/run";
 import { Sse } from "@xone/contracts/sse";
 import { Weather } from "@xone/contracts/weather";
 
+import { sessionPage } from "./api";
 import { en } from "./messages";
 
 const time = "2026-12-15T15:15:00.000Z";
@@ -143,7 +144,7 @@ test("Weather is the primary run answer, including after reload, with Markdown f
       case "/api/agents":
         return route.fulfill({ json: [agent] });
       case "/api/sessions":
-        return route.fulfill({ json: [session] });
+        return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:
         return route.fulfill({
           json: { session, runs: [...variants, restored ? rich : running] },

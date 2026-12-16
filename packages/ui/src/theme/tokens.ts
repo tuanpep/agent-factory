@@ -10,7 +10,7 @@ const { borderRadius, borderRadiusSM, borderRadiusLG, borderRadiusXS } =
   antdScalars;
 
 /**
- * Palettes, type and spacing from `antd-tokens.ts` (compact density).
+ * Palettes, type and spacing from `antd-tokens.ts` (compact sizing).
  * Control heights are mapped to Mantine's component-local variables in `components.ts`.
  */
 export const themeTokens = createTheme({

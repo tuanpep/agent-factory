@@ -20,6 +20,7 @@ import { Agent } from "@xone/contracts/agent";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Catalog } from "@xone/contracts/catalog";
 import type { Registry } from "@xone/contracts/registry";
+import type { Toolbox } from "@xone/contracts/toolbox";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -39,6 +40,7 @@ export function AgentEditor({
   packs,
   items,
   agents,
+  toolboxes,
   onSaved,
 }: {
   /** Undefined while creating. */
@@ -46,6 +48,7 @@ export function AgentEditor({
   packs: Catalog.Pack[];
   items: Registry.Summary[];
   agents: AgentSpec.Detail[];
+  toolboxes: Toolbox.Summary[];
   onSaved: () => void;
 }) {
   const t = useTranslations("Agents");
@@ -188,6 +191,7 @@ export function AgentEditor({
           onChange={(tools) => set({ tools })}
           packs={packs}
           servers={ofKind("mcp")}
+          toolboxes={toolboxes}
           issues={issues}
         />
         {reference("skills", "skill")}

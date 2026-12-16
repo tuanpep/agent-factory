@@ -27,6 +27,7 @@ type Diagnostic = Partial<Scope> & {
 
 export interface Service extends Files.Artifacts {
   download(runID: string, id: string, signal?: AbortSignal): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
+  search(query?: ArtifactStore.SearchQuery): Promise<ArtifactStore.SearchResult>
   sweep(): Promise<void>
 }
 
@@ -35,7 +36,8 @@ export class Unavailable extends Tool.Error {}
 export function create(options: {
   store: ArtifactStore.Store
   files: FileStore.Store
-  writes: boolean
+  /** Live setting: a boolean or provider; an update applies to later writes without restart. */
+  writes: boolean | (() => boolean)
   report?: (entry: Diagnostic) => void
   writeMs?: number
   graceMs?: number
@@ -66,10 +68,13 @@ export function create(options: {
   let sweeping: Promise<void> | undefined
   return {
     list,
+    search: (query) =>
+      readWithin(undefined, (budget) => readStorage(budget, () => store.search(query), "index")),
     download: (runID, id, signal) => readWithin(signal, (budget) => load(runID, id, budget)),
     read: (runID, id, signal) => readWithin(signal, async (budget) => (await load(runID, id, budget))?.blob.text()),
     async write({ filename, content }, { runID, step, callID, signal }) {
-      if (!options.writes) throw new Tool.Error("Artifact writes are disabled; no file was saved.")
+      const allowed = typeof options.writes === "function" ? options.writes() : options.writes
+      if (!allowed) throw new Tool.Error("Artifact writes are disabled; no file was saved.")
       const expiresAt = Date.now() + writeMs
       const monotonicEnd = performance.now() + writeMs
       const timeout = AbortSignal.timeout(writeMs)

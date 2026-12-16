@@ -6,6 +6,7 @@ import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
 import { TokenUsage } from "@xone/contracts/token-usage"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { Loop } from "./loop"
 import type { Model } from "./model"
@@ -23,6 +24,8 @@ export interface CreateInput {
   sessionID?: string
   /** The process running it (`Engine` owner ID), so its lease tells a live run from an orphaned one. */
   owner: string
+  /** Tool definitions the compiled agent resolved, kept for recovery. */
+  pins?: Toolbox.ToolPin[]
 }
 
 export interface Outcome {
@@ -35,6 +38,17 @@ export interface Outcome {
   usage: TokenUsage.Info
   /** The full history the model saw, for debugging. */
   messages: Model.Message[]
+}
+
+export interface ListSessionsQuery {
+  /** Matches title or agent name, ignoring case. */
+  q?: string
+  agentIDs?: string[]
+  archived?: boolean
+  /** ISO time; sessions updated before it are left out. */
+  since?: string
+  limit?: number
+  offset?: number
 }
 
 /**
@@ -87,8 +101,8 @@ export interface Store {
    * another process set meanwhile is kept. Does not touch `updatedAt`. Returns whether it renamed.
    */
   renameSession(sessionID: string, from: string, to: string): Promise<boolean>
-  /** Newest first, by last update. */
-  listSessions(limit?: number): Promise<Session.Info[]>
+  /** Pinned first, then newest by last update. Answers one page, the matching total and archive counts. */
+  listSessions(query?: ListSessionsQuery): Promise<Session.Page>
   /** A session's runs, oldest first. */
   runs(sessionID: string): Promise<Run.Info[]>
   /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
@@ -196,11 +210,30 @@ export function memory(): Store {
       sessions.set(sessionID, { ...found, title: to })
       return true
     },
-    listSessions: async (limit = 50) =>
-      [...sessions.values()]
-        .reverse()
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, limit),
+    async listSessions(query = {}) {
+      const all = [...sessions.values()]
+      const counts = { active: 0, archived: 0 }
+      all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))
+      const term = query.q?.trim().toLowerCase()
+      const agentIDs = query.agentIDs ?? []
+      const matching = all
+        .filter(
+          (session) =>
+            (query.archived === undefined || session.archived === query.archived) &&
+            (!term || session.title.toLowerCase().includes(term) || session.agent.toLowerCase().includes(term)) &&
+            (!agentIDs.length || agentIDs.includes(session.agentID)) &&
+            (!query.since || session.updatedAt >= query.since),
+        )
+        .toSorted(
+          (a, b) =>
+            Number(b.pinned) - Number(a.pinned) ||
+            b.updatedAt.localeCompare(a.updatedAt) ||
+            b.id.localeCompare(a.id),
+        )
+      const offset = query.offset ?? 0
+      const limit = query.limit ?? 50
+      return { items: matching.slice(offset, offset + limit), total: matching.length, counts }
+    },
     runs: async (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
     checkpoint: async (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
@@ -220,6 +253,7 @@ export function initial(input: CreateInput): Run.Info {
     model: input.model,
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
+    ...(input.pins?.length ? { pins: input.pins } : {}),
     status: "running",
     createdAt: new Date().toISOString(),
     finishedAt: null,

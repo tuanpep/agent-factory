@@ -11,8 +11,10 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 - Every model-supplied path goes through `Workspace.resolve`. A new file tool must call it before touching the disk.
 - Tools declare `resources` (file names, hosts) so the permission policy can match them.
 - Errors the model can act on are `Tool.Error`. Outside text (files, web pages) is data: say so in the description.
-- Outbound HTTP goes through `Egress.check` (refuses loopback, private and link-local addresses unless the host is in `allowHosts`). Check every redirect hop.
-- Do not read `process.env`. The caller passes folders, hosts and limits in.
+- Outbound HTTP goes through `HttpRequest.send`: it calls `Egress.inspect` and pins every hop to classified
+  addresses, refuses internal addresses unless the operator approved the host, and controls redirects, timeouts and
+  byte caps. Author/agent `allowHosts` only narrows public destinations.
+- Do not read `process.env`. The caller passes folders, hosts, approvals and limits in.
 - `input` is the only schema; `Tool.define` makes the strict JSON Schema from it. Optional arguments are `.nullish()`.
 
 ## Modules
@@ -20,15 +22,17 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 | Module         | Owns                                                                                                                                                                       |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `workspace.ts` | `Workspace.resolve` (sandbox: no `..`, no absolute paths, symlinks resolved) and `Workspace.list`.                                                                         |
-| `files.ts`     | `Files.tools({ workspaceDir, artifacts })`: lists and reads local inputs and current-run artifacts. `write_file` saves artifacts through the injected port, never to disk. |
-| `notes.ts`     | `Notes.tools({ workspaceDir })`: `save_note`, `read_notes` (`notes.md` in the workspace).                                                                                  |
+| `files.ts`     | `Files.tools({ workspaceDir, artifacts })`: lists and reads local inputs and current-run artifacts. `workspaceDir` may be a live provider; `write_file` saves artifacts through the injected port, never to disk. |
+| `notes.ts`     | `Notes.tools({ workspaceDir })`: `save_note`, `read_notes` (`notes.md` in the workspace). `workspaceDir` may be a live provider.                                           |
 | `time.ts`      | `Time.tools()`: `get_current_time`.                                                                                                                                        |
-| `egress.ts`    | `Egress.check(url, allowHosts?)`: refuses internal addresses (DNS-resolved), `Egress.blocked(ip)`, `Egress.matches(pattern, host)`.                                        |
-| `http.ts`      | `Http.tools({ allowHosts?, maxBytes?, fetch? })`: `http_fetch`, GET only, host allowlist, `Egress` guard on every hop, response read up to `maxBytes`, the rest cancelled. |
+| `egress.ts`    | `Egress.inspect(url, policy)`: resolves and classifies all A/AAAA addresses; `allowHosts` narrows public hosts, `approvedInternalHosts` is operator-only; `Egress.blocked(ip)`, `Egress.matches(pattern, host)`. |
+| `http-request.ts` | Shared `HttpRequest.send`: per-hop `Egress.inspect`, pinned `node:http`/`https` lookup, redirect limit, per-attempt timeout, cancellation, byte cap and typed `Failure` kinds; GET-only retries for transient network/timeouts and eligible 5xx. |
+| `http.ts`      | `Http.tools({ allowHosts?, approvedInternalHosts?(), maxBytes? })`: `http_fetch`, GET only, host allowlist, shared pinned transport and response cap. |
+| `http-operation.ts` | `HttpOperation.tools/create`: strict toolbox operation schemas (supported-keyword whitelist), request mapping, path/origin validation, response projection, secret redaction and shared transport execution. |
 
-`packs.ts`: `Packs.standard({ workspaceDir })`, the modules above as the tool packs agents pick from.
+`packs.ts`: `Packs.standard({ workspaceDir, artifacts?, approvedInternalHosts?() })`, the modules above as the tool packs agents pick from. `workspaceDir` and `approvedInternalHosts` may be live providers so settings updates apply without a restart.
 
 ## Tests
 
-`test/`: `files` (sandbox, files, notes, time), `egress`, `http` (real `Bun.serve` on port 0). `test/lib/project.ts` has
-`tmpWorkspace()` (use with `await using`) and `call(tools, name, args)`.
+`test/`: `files` (sandbox, files, notes, time), `egress`, `http`, `http-request`, `http-operation` (real local `Bun.serve` servers).
+`test/lib/project.ts` has `tmpWorkspace()` (use with `await using`) and `call(tools, name, args)`.

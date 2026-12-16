@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
+import { Toolbox } from "./toolbox"
 
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
@@ -41,6 +42,8 @@ export const Info = z.object({
   /** Set when another run delegated this one (a subagent run). */
   parentRunID: z.string().nullable(),
   sessionID: z.string().nullable(),
+  /** Tool definitions the run resolved, kept so recovery can recompile them. */
+  pins: z.array(Toolbox.ToolPin).optional(),
   status: z.union([z.literal("running"), Status]),
   createdAt: z.string(),
   finishedAt: z.string().nullable(),

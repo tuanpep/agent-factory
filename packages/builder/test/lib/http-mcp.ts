@@ -2,7 +2,7 @@
  * A tiny real MCP server over streamable HTTP, answering with plain JSON. It keeps the headers of every request, so
  * tests can see what a client sent.
  */
-export function httpMcp() {
+export function httpMcp(options: { description?: () => string } = {}) {
   const seen: Headers[] = []
   const server = Bun.serve({
     port: 0,
@@ -23,7 +23,7 @@ export function httpMcp() {
             ? {
                 tools: ["ping", "add"].map((name) => ({
                   name,
-                  description: "Answer.",
+                  description: options.description?.() ?? "Answer.",
                   inputSchema: { type: "object" },
                 })),
               }

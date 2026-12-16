@@ -182,10 +182,29 @@ export function connect(sql: SQL): Store.Store {
         WHERE id = ${sessionID} AND title = ${printable(from)} RETURNING id`
       return rows.length === 1
     },
-    async listSessions(limit = 50) {
-      const rows: SessionRow[] =
-        await sql`SELECT * FROM session ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit}`
-      return rows.map(readSession)
+    async listSessions(query = {}) {
+      const term = query.q?.trim().toLowerCase() ?? ""
+      const agentIDs = JSON.stringify(query.agentIDs ?? [])
+      const hasAgents = (query.agentIDs?.length ?? 0) > 0
+      const archived = query.archived === undefined ? null : query.archived
+      const since = query.since ?? null
+      const where = () => sql`( ${archived}::boolean IS NULL OR archived = ${archived ?? false} )
+        AND ( ${!term} OR strpos(lower(title), ${term}) > 0 OR strpos(lower(agent), ${term}) > 0 )
+        AND ( ${!hasAgents} OR agent_id IN (SELECT jsonb_array_elements_text(${agentIDs}::text::jsonb)) )
+        AND ( ${since}::timestamptz IS NULL OR updated_at >= ${since}::timestamptz )`
+      const [totalRow]: { total: number }[] = await sql`SELECT count(*)::int AS total FROM session WHERE ${where()}`
+      const [countRow]: { active: number; archived: number }[] = await sql`SELECT
+        count(*) FILTER (WHERE NOT archived)::int AS active,
+        count(*) FILTER (WHERE archived)::int AS archived FROM session`
+      const offset = query.offset ?? 0
+      const limit = query.limit ?? 50
+      const rows: SessionRow[] = await sql`SELECT * FROM session WHERE ${where()}
+        ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`
+      return {
+        items: rows.map(readSession),
+        total: totalRow?.total ?? 0,
+        counts: { active: countRow?.active ?? 0, archived: countRow?.archived ?? 0 },
+      }
     },
     async runs(sessionID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE session_id = ${sessionID} ORDER BY id`

@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  ActionIcon,
-  Box,
-  Button,
-  Card,
-  Group,
-  Text,
-  Textarea,
-} from "@mantine/core";
+import { ActionIcon, Box, Button, Group, Text, Textarea } from "@mantine/core";
 import { IconArrowUp, IconPlayerStopFilled } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
@@ -32,6 +24,8 @@ export function TaskComposer({
     selected: string;
     onChange: (id: string) => void;
     locked: boolean;
+    pinnedAgentIDs?: string[];
+    recentAgentIDs?: string[];
   };
   draft: string;
   onDraftChange: (draft: string) => void;
@@ -53,7 +47,7 @@ export function TaskComposer({
   return (
     <Box>
       {agentChoice && <AgentPicker {...agentChoice} />}
-      <Card withBorder p="xs" radius="lg" className={classes.composer}>
+      <Box className={classes.composer}>
         <Textarea
           classNames={{ input: classes["composer-input"] }}
           aria-label={t("task")}
@@ -104,19 +98,19 @@ export function TaskComposer({
             </ActionIcon>
           )}
         </Group>
-      </Card>
+      </Box>
       {stop && !isSending && (
-        <Text size="xs" c="dimmed" px="xs" mt="xs">
+        <Text size="xs" c="dimmed" px="sm" mt="sm">
           {t("finishBeforeSend")}
         </Text>
       )}
       {stop?.error && (
-        <Text size="sm" c="red" px="xs" mt="xs" role="alert">
+        <Text size="sm" c="red" px="sm" mt="sm" role="alert">
           {stop.error}
         </Text>
       )}
       {error && (
-        <Text size="sm" c="red" px="xs" mt="xs" role="alert">
+        <Text size="sm" c="red" px="sm" mt="sm" role="alert">
           {t("sendErrorTitle")}: {error}
         </Text>
       )}

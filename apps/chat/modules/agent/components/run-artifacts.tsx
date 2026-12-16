@@ -3,16 +3,14 @@
 import { Group, Loader, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconDownload, IconFile, IconRefresh } from "@tabler/icons-react";
 import type { Artifact } from "@xone/contracts/artifact";
-import { Client } from "@xone/contracts/client";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { downloadArtifact } from "../lib/download-artifact";
 import { formatBytes } from "../lib/format";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { IconAction } from "./icon-action";
-
-const client = Client.create();
 
 export function RunArtifacts({
   run,
@@ -67,21 +65,7 @@ function ArtifactDownload({
   async function download() {
     setState("downloading");
     try {
-      const response = await client.run.download(
-        runID,
-        file.id,
-        AbortSignal.timeout(15_000),
-      );
-      const url = URL.createObjectURL(await response.blob());
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = file.filename;
-      try {
-        anchor.click();
-      } finally {
-        // Give the browser time to start loading the URL before releasing its bytes.
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      await downloadArtifact(runID, file);
       setState(null);
     } catch {
       setState("failed");

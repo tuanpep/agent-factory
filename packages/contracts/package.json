@@ -9,7 +9,6 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "generate": "bun run script/generate.ts",
     "test": "bun test",
     "typecheck": "bun check",
     "typecheck:tsc": "tsc --noEmit"

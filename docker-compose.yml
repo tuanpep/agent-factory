@@ -1,5 +1,5 @@
 # Server and both sites: `docker compose up --build`, then open Chat on http://localhost:3000 and Studio on :3002.
-# Secrets come from .env (copy .env.example). Behavior comes from xone.json, baked into the server image.
+# Secrets come from .env (copy .env.example). Platform behavior settings are persisted in PostgreSQL through the admin API.
 name: xone
 
 services:

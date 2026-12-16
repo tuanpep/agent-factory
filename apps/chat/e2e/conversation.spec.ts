@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "@xone/contracts/event";
 import { Sse } from "@xone/contracts/sse";
 
+import { sessionPage } from "./api";
 import { en } from "./messages";
 
 const time = "2026-01-01T00:00:00.000Z";
@@ -135,10 +136,10 @@ async function fixture(
     if (path === "/api/agents") return route.fulfill({ json: agents });
     if (path === "/api/sessions" && request.method() === "GET")
       return route.fulfill({
-        json: [
+        json: sessionPage([
           ...(created ? [session] : []),
           ...(researchCreated ? [researchSession] : []),
-        ],
+        ]),
       });
     if (path === "/api/sessions" && request.method() === "POST") {
       const payload = request.postDataJSON();
@@ -222,16 +223,40 @@ test.beforeEach(async ({ context, baseURL }) => {
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
 });
 
+function agentPicker(page: Page, name: string) {
+  return page.getByRole("button", {
+    name: en.Agent.agentChoice.replace("{name}", name),
+  });
+}
+
 for (const layout of ["desktop", "mobile"]) {
-  test(`conversation search filters by title and agent on ${layout}`, async ({
+  test(`conversation search filters by title and agent in a modal on ${layout}`, async ({
     page,
   }) => {
     const mobile = layout === "mobile";
     if (mobile) await page.setViewportSize({ width: 390, height: 844 });
     await fixture(page, "ok", [agent, researcher]);
-    await page.route("**/api/sessions", (route) =>
-      route.fulfill({ json: [session, researchSession] }),
+    await page.route(/\/api\/sessions\?/, (route) =>
+      route.fulfill({ json: sessionPage([session, researchSession]) }),
     );
+    await page.route(/\/api\/search(\?|$)/, (route) => {
+      const q = (
+        new URL(route.request().url()).searchParams.get("q") ?? ""
+      ).toLowerCase();
+      const matches = (...values: string[]) =>
+        !q || values.some((value) => value.toLowerCase().includes(q));
+      return route.fulfill({
+        json: {
+          conversations: [session, researchSession].filter((item) =>
+            matches(item.title, item.agent),
+          ),
+          agents: [agent, researcher].filter((item) =>
+            matches(item.name, item.description),
+          ),
+          files: [],
+        },
+      });
+    });
     await page.goto("/");
     if (mobile) {
       await page.getByRole("button", { name: en.Shell.openNavigation }).click();
@@ -239,23 +264,10 @@ for (const layout of ["desktop", "mobile"]) {
     const history = page.getByRole("navigation", {
       name: en.Agent.historyLabel,
     });
-    const search = history.getByRole("searchbox", {
-      name: en.Agent.searchConversations,
-    });
     const first = history.getByRole("link", { name: session.title });
     const second = history.getByRole("link", { name: researchSession.title });
     await expect(first).toBeVisible();
     await expect(second).toBeVisible();
-    await search.fill("  TEST CONV  ");
-    await expect(first).toBeVisible();
-    await expect(second).toHaveCount(0);
-    await search.fill("rEsEaRcHeR");
-    await expect(first).toHaveCount(0);
-    await expect(second).toBeVisible();
-    await search.fill("missing");
-    await expect(history.getByRole("status")).toHaveText(
-      en.Agent.noMatchingConversations,
-    );
     const researcherRow = history.getByRole("button", {
       name: researcher.name,
     });
@@ -263,13 +275,122 @@ for (const layout of ["desktop", "mobile"]) {
     await expect(page.getByRole("tooltip")).toHaveCount(0);
     await researcherRow.hover();
     await expect(page.getByRole("tooltip")).toHaveText(researcher.description);
+    await page
+      .getByRole("button", { name: en.Agent.search, exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: en.Agent.search,
+      exact: true,
+    });
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole("tab", { name: en.Agent.searchAll }),
+    ).toHaveAttribute("aria-selected", "true");
+    const search = dialog.getByRole("searchbox", {
+      name: en.Agent.search,
+    });
+    const resultFirst = dialog.getByRole("link", { name: session.title });
+    const resultSecond = dialog.getByRole("link", {
+      name: researchSession.title,
+    });
+    const agentResult = dialog.getByRole("button", { name: researcher.name });
+    await expect(resultFirst).toBeVisible();
+    await expect(resultSecond).toBeVisible();
+    await search.fill("  TEST CONV  ");
+    await expect(resultFirst).toBeVisible();
+    await expect(resultSecond).toHaveCount(0);
+    await search.fill("rEsEaRcHeR");
+    await expect(resultFirst).toHaveCount(0);
+    await expect(resultSecond).toBeVisible();
+    await expect(agentResult).toBeVisible();
+    await dialog
+      .getByRole("tab", { name: en.Agent.searchConversationsTab })
+      .click();
+    await expect(resultSecond).toBeVisible();
+    await expect(agentResult).toBeHidden();
+    await dialog.getByRole("tab", { name: en.Agent.searchAgentsTab }).click();
+    await expect(resultSecond).toBeHidden();
+    await expect(agentResult).toBeVisible();
+    await dialog.getByRole("tab", { name: en.Agent.searchFilesTab }).click();
+    await expect(dialog.getByRole("status")).toHaveText(
+      en.Agent.searchNoResults,
+    );
+    await dialog.getByRole("tab", { name: en.Agent.searchAll }).click();
+    await search.fill("missing");
+    await expect(dialog.getByRole("status")).toHaveText(
+      en.Agent.searchNoResults,
+    );
     await search.clear();
-    await expect(first).toBeVisible();
-    await expect(second).toBeVisible();
-    await second.click();
+    await expect(resultFirst).toBeVisible();
+    await expect(resultSecond).toBeVisible();
+    await resultSecond.click();
+    await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(/\?chat=session_2/);
   });
 }
+
+test("master search files tab lists and downloads generated files", async ({
+  page,
+}) => {
+  const artifact = {
+    id: "art_report",
+    filename: "report.md",
+    mediaType: "text/plain",
+    sizeBytes: 8,
+    createdAt: time,
+  };
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/agents") return route.fulfill({ json: [agent] });
+    if (path === "/api/sessions")
+      return route.fulfill({ json: sessionPage([session]) });
+    if (path === "/api/search")
+      return route.fulfill({
+        json: {
+          conversations: [session],
+          agents: [agent],
+          files: [{ ...artifact, runID: run.id, agent: agent.name }],
+        },
+      });
+    if (path === "/api/runs") return route.fulfill({ json: [run] });
+    if (path === `/api/runs/${run.id}/artifacts`)
+      return route.fulfill({ json: [artifact] });
+    if (path === `/api/runs/${run.id}/artifacts/${artifact.id}/download`)
+      return route.fulfill({
+        body: "# Report",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": 'attachment; filename="report.md"',
+        },
+      });
+    if (path === `/api/runs/${run.id}/events`)
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: events
+          .map((event) => Sse.encode("event", event, event.seq))
+          .join(""),
+      });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: en.Agent.search, exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: en.Agent.search,
+    exact: true,
+  });
+  await dialog.getByRole("tab", { name: en.Agent.searchFilesTab }).click();
+  await dialog.getByRole("searchbox", { name: en.Agent.search }).fill("REPORT");
+  const file = dialog.getByRole("button", { name: /report\.md/ });
+  await expect(file).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    file.click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(artifact.filename);
+});
 
 test("composer Stop shares the request with the turn, retries failures, and preserves the draft", async ({
   page,
@@ -330,9 +451,7 @@ test("composer Stop shares the request with the turn, retries failures, and pres
   );
 
   await page.goto("/");
-  await expect(
-    page.getByRole("combobox", { name: en.Agent.agent }),
-  ).toBeVisible();
+  await expect(agentPicker(page, agent.name)).toBeVisible();
   const task = page.getByRole("textbox", { name: en.Agent.task });
   await task.fill(run.task);
   await task.press("Enter");
@@ -433,8 +552,9 @@ test("mobile catalog opens a new draft for the selected agent without changing t
   ]);
   await page.goto("/");
   const composer = page.getByRole("textbox", { name: en.Agent.task });
-  const picker = page.getByRole("combobox", { name: en.Agent.agent });
-  await expect(picker).toHaveValue(agent.name);
+  const picker = agentPicker(page, agent.name);
+  await expect(picker).toBeVisible();
+  await expect(picker).toContainText(agent.name);
   await composer.fill("Original chat");
   await composer.press("Enter");
   await expect(page).toHaveURL(/\?chat=session_1/);
@@ -461,7 +581,7 @@ test("mobile catalog opens a new draft for the selected agent without changing t
   await expect(navigation).not.toBeVisible();
   await expect(open).toBeFocused();
   await expect(page).toHaveURL(/\/$/);
-  await expect(picker).toHaveValue(researcher.name);
+  await expect(agentPicker(page, researcher.name)).toBeVisible();
   await expect(composer).toHaveValue("Compare sources");
   await page.goBack();
   await expect(page).toHaveURL(/\?chat=session_1/);
@@ -470,7 +590,7 @@ test("mobile catalog opens a new draft for the selected agent without changing t
   ).toBeVisible();
   await expect(composer).toHaveValue("Keep this follow-up");
   await page.goForward();
-  await expect(picker).toHaveValue(researcher.name);
+  await expect(agentPicker(page, researcher.name)).toBeVisible();
   await composer.press("Enter");
   await expect(page).toHaveURL(/\?chat=session_2/);
   await expect.poll(playback.submissions).toBe(2);
@@ -490,10 +610,15 @@ test("the composer grows and only plain Enter submits outside IME composition", 
   await page.setViewportSize({ width: 320, height: 568 });
   const playback = await fixture(page, "ok", [agent, researcher]);
   await page.goto("/");
-  const picker = page.getByRole("combobox", { name: en.Agent.agent });
-  await expect(picker).toHaveValue(agent.name);
+  const picker = agentPicker(page, agent.name);
+  await expect(picker).toBeVisible();
   await picker.click();
-  await page.getByRole("option", { name: researcher.name }).click();
+  const list = page.getByRole("dialog", {
+    name: en.Agent.agentChoice.replace("{name}", agent.name),
+  });
+  await list.getByRole("button", { name: researcher.name }).click();
+  const selected = agentPicker(page, researcher.name);
+  await expect(selected).toBeVisible();
 
   const composer = page.getByRole("textbox", { name: en.Agent.task });
   const initialHeight = await composer.evaluate(
@@ -502,10 +627,10 @@ test("the composer grows and only plain Enter submits outside IME composition", 
   expect(initialHeight).toBeLessThanOrEqual(52);
   await composer.fill("Line one\nLine two\nLine three\nLine four\nLine five");
   expect(
-    await picker.evaluate((element) => element.closest("form")),
+    await selected.evaluate((element) => element.closest("form")),
   ).toBeNull();
-  await picker.press("Enter");
-  await picker.press("Escape");
+  await selected.press("Enter");
+  await selected.press("Escape");
   expect(playback.submissions()).toBe(0);
   await expect
     .poll(() => composer.evaluate((element) => element.clientHeight))
@@ -544,16 +669,14 @@ test("a new chat can start while history requests are still pending", async ({
   const history = new Promise<void>((resolve) => {
     releaseHistory = resolve;
   });
-  await page.route(/\/api\/(sessions|runs)$/, async (route) => {
+  await page.route(/\/api\/(sessions|runs)(\?|$)/, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     await history;
     return route.fallback();
   });
   try {
     await page.goto("/");
-    await expect(
-      page.getByRole("combobox", { name: en.Agent.agent }),
-    ).toBeVisible();
+    await expect(agentPicker(page, agent.name)).toBeVisible();
     const task = page.getByRole("textbox", { name: en.Agent.task });
     await task.fill(run.task);
     await expect(
@@ -574,9 +697,7 @@ test("first message, keyboard approval, reconnect and reload preserve the conver
   const playback = await fixture(page);
   await page.goto("/");
   const task = page.getByRole("textbox", { name: en.Agent.task });
-  await expect(
-    page.getByRole("combobox", { name: en.Agent.agent }),
-  ).toBeVisible();
+  await expect(agentPicker(page, agent.name)).toBeVisible();
   await task.fill(run.task);
   await task.press("Enter");
   await expect(page).toHaveURL(/\?chat=session_1/);
@@ -628,9 +749,7 @@ test("a definite send rejection retains the draft", async ({ page }) => {
   const playback = await fixture(page, "rejected");
   await page.goto("/");
   const task = page.getByRole("textbox", { name: en.Agent.task });
-  await expect(
-    page.getByRole("combobox", { name: en.Agent.agent }),
-  ).toBeVisible();
+  await expect(agentPicker(page, agent.name)).toBeVisible();
   await task.fill(run.task);
   await task.press("Enter");
   await expect(
@@ -645,9 +764,7 @@ test("checks an ambiguous send without repeating the task", async ({
 }) => {
   const playback = await fixture(page, "dropped");
   await page.goto("/");
-  await expect(
-    page.getByRole("combobox", { name: en.Agent.agent }),
-  ).toBeVisible();
+  await expect(agentPicker(page, agent.name)).toBeVisible();
   const task = page.getByRole("textbox", { name: en.Agent.task });
   await task.fill(run.task);
   await task.press("Enter");
@@ -790,7 +907,8 @@ test("a completed answer stays available while Activity cannot load", async ({
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/agents") return route.fulfill({ json: [agent] });
-    if (path === "/api/sessions") return route.fulfill({ json: [session] });
+    if (path === "/api/sessions")
+      return route.fulfill({ json: sessionPage([session]) });
     if (path === `/api/sessions/${session.id}`)
       return route.fulfill({
         json: {
@@ -880,9 +998,7 @@ test("reloading mid-dispatch requires reviewing the conversation before sending 
 }) => {
   const playback = await fixture(page, "delayed");
   await page.goto("/");
-  await expect(
-    page.getByRole("combobox", { name: en.Agent.agent }),
-  ).toBeVisible();
+  await expect(agentPicker(page, agent.name)).toBeVisible();
   const task = page.getByRole("textbox", { name: en.Agent.task });
   await task.fill(run.task);
   await task.press("Enter");
@@ -946,7 +1062,7 @@ test("a delegated approval appears after the first child lookup fails", async ({
       case "/api/agents":
         return route.fulfill({ json: [agent] });
       case "/api/sessions":
-        return route.fulfill({ json: [session] });
+        return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [run] } });
       case "/api/runs":

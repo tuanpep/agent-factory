@@ -1,24 +1,15 @@
-/* Chat's roles for the shared colors, which come from `@xone/ui/theme/colors`. */
+/* Chat's roles for the shared colors, which come from `@xone/ui/theme`. */
 :root {
   --chat-surface: var(--antd-color-bg-elevated);
   --chat-sidebar: var(--antd-color-bg-layout);
   --chat-line: var(--antd-color-border-secondary);
   --chat-hover: var(--antd-color-fill-secondary);
-  --chat-selected: var(--mantine-color-gray-2);
+  --chat-selected: var(--antd-color-fill-selected);
   --chat-prompt: var(--antd-color-bg-inset);
   --chat-accent: var(--mantine-color-anchor);
   --chat-nav-padding: 0.375rem;
   --chat-reading-size: 0.9375rem;
   --chat-motion: 140ms;
-
-  /* Read by the shared settings panel. */
-  --antd-nav-hover-bg: var(--chat-hover);
-  --antd-nav-selected-bg: var(--chat-selected);
-  --antd-nav-selected-color: var(--mantine-color-text);
-}
-
-:root[data-mantine-color-scheme="dark"] {
-  --chat-selected: var(--antd-color-fill-selected);
 }
 
 body :focus-visible {

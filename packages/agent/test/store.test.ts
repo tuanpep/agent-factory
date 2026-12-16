@@ -82,7 +82,7 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(a).toMatchObject({ id: "session_a", agent: "x", title: "A", lastRunID: null })
       await Bun.sleep(5)
       await store.createSession({ id: "session_b", agentID: "x", agent: "x", title: "B" })
-      expect((await store.listSessions()).map((session) => session.id)).toEqual(["session_b", "session_a"])
+      expect((await store.listSessions()).items.map((session) => session.id)).toEqual(["session_b", "session_a"])
 
       const run = (id: string) => ({ id, task: "t", agentID: "x", agent: "x", model: "m", owner: "proc_1" })
       const inA = (id: string) => ({ ...run(id), sessionID: "session_a" })
@@ -91,7 +91,7 @@ for (const [name, make] of Object.entries(adapters)) {
       await store.create(run("run_2"))
       expect((await store.get("run_2"))?.sessionID).toBeNull()
       expect(await store.getSession("session_a")).toMatchObject({ lastRunID: "run_1", title: "Renamed" })
-      expect((await store.listSessions()).map((session) => session.id)).toEqual(["session_a", "session_b"])
+      expect((await store.listSessions()).items.map((session) => session.id)).toEqual(["session_a", "session_b"])
 
       // Two requests saw run_1 as the last run: only one continues from it, and the other leaves nothing behind.
       const both = await Promise.all([
@@ -103,6 +103,36 @@ for (const [name, make] of Object.entries(adapters)) {
       expect((await store.runs("session_a")).map((info) => info.id)).toEqual(["run_1", won[0]!.id])
       expect(await store.getSession("session_a")).toMatchObject({ lastRunID: won[0]!.id, title: "Renamed" })
       expect(await store.getSession("session_none")).toBeUndefined()
+    })
+
+    test("sessions: filter, search, paginate and count", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "agent_a", agent: "Assistant", title: "Fix login" })
+      await Bun.sleep(5)
+      await store.createSession({ id: "session_b", agentID: "agent_b", agent: "Researcher", title: "Research notes" })
+      await Bun.sleep(5)
+      await store.createSession({ id: "session_c", agentID: "agent_a", agent: "Assistant", title: "Archived report" })
+      await store.updateSession("session_c", { archived: true })
+      await store.updateSession("session_b", { pinned: true })
+      const all = await store.listSessions()
+      expect(all.total).toBe(3)
+      expect(all.counts).toEqual({ active: 2, archived: 1 })
+      expect(all.items.map((session) => session.id)).toEqual(["session_b", "session_c", "session_a"])
+      const active = await store.listSessions({ archived: false, limit: 1, offset: 0 })
+      expect(active.items.map((session) => session.id)).toEqual(["session_b"])
+      expect(active.total).toBe(2)
+      expect(active.counts).toEqual({ active: 2, archived: 1 })
+      expect((await store.listSessions({ archived: false, limit: 1, offset: 1 })).items.map((session) => session.id)).toEqual([
+        "session_a",
+      ])
+      expect((await store.listSessions({ q: "research" })).items.map((session) => session.id)).toEqual(["session_b"])
+      expect((await store.listSessions({ agentIDs: ["agent_a"] })).items.map((session) => session.id)).toEqual([
+        "session_c",
+        "session_a",
+      ])
+      const future = new Date(Date.now() + 60_000).toISOString()
+      expect((await store.listSessions({ since: future })).total).toBe(0)
     })
 
     test("renameSession swaps the title only while it is still the one given", async () => {

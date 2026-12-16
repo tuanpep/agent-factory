@@ -32,29 +32,6 @@ export async function connect(name: string, server: Server): Promise<Connection>
   return { name, tools: listed.tools.map((remote) => adapt(name, client, remote)), close }
 }
 
-/**
- * Connects every server in parallel. A server that fails is skipped and reported on stderr by name, so the app
- * keeps running with the tools it did get.
- */
-export async function connectAll(
-  servers: Record<string, Server>,
-): Promise<{ tools: Tool.Info[]; close(): Promise<void> }> {
-  const settled = await Promise.all(
-    Object.entries(servers).map(([name, server]) =>
-      connect(name, server).catch((cause: unknown) => {
-        console.error(`[mcp:${name}] failed to connect, skipping: ${cause instanceof Error ? cause.message : cause}`)
-        return undefined
-      }),
-    ),
-  )
-  const connections = settled.filter((connection) => connection !== undefined)
-  return {
-    tools: connections.flatMap((connection) => connection.tools),
-    close: async () =>
-      void (await Promise.all(connections.map((connection) => connection.close().catch(() => undefined)))),
-  }
-}
-
 function transport(server: Server) {
   return "command" in server
     ? new StdioClientTransport({

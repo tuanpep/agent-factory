@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import type { Event } from "@xone/contracts/event";
 import { Sse } from "@xone/contracts/sse";
 
+import { sessionPage } from "./api";
 import { en } from "./messages";
 
 const agent = {
@@ -107,7 +108,8 @@ test("one status line follows the reply from sending to the answer", async ({
     if (path.endsWith("/artifacts")) return route.fulfill({ json: [] });
     if (path.endsWith("/cancel")) return route.fulfill({ status: 204 });
     if (path === "/api/agents") return route.fulfill({ json: [agent] });
-    if (path === "/api/sessions") return route.fulfill({ json: [session] });
+    if (path === "/api/sessions")
+      return route.fulfill({ json: sessionPage([session]) });
     if (path === `/api/sessions/${session.id}`)
       return route.fulfill({ json: { session, runs: [] } });
     if (path === `/api/runs/${child.id}`) return route.fulfill({ json: child });

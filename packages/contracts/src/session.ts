@@ -32,3 +32,30 @@ export const UpdateInput = z.object({
   archived: z.boolean().optional(),
 })
 export type UpdateInput = z.infer<typeof UpdateInput>
+
+export const TimeRange = z.enum(["any", "today", "week", "month"])
+export type TimeRange = z.infer<typeof TimeRange>
+
+/** Filters and page window for the session list. String fields are URL query values. */
+export const ListQuery = z.object({
+  /** Matches the title or the agent name, ignoring case. */
+  q: z.string().trim().min(1).max(200).optional(),
+  /** Comma-separated agent IDs. A session matches any one of them. */
+  agentIDs: z.string().min(1).max(4000).optional(),
+  time: TimeRange.optional(),
+  archived: z.enum(["true", "false"]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+})
+export type ListQuery = z.infer<typeof ListQuery>
+
+/** One page of sessions, the total matching the filters, and the unfiltered active/archived counts. */
+export const Page = z.object({
+  items: z.array(Info),
+  total: z.number().int().nonnegative(),
+  counts: z.object({
+    active: z.number().int().nonnegative(),
+    archived: z.number().int().nonnegative(),
+  }),
+})
+export type Page = z.infer<typeof Page>

@@ -5,11 +5,9 @@
   "globalPassThroughEnv": [
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
-    "MODEL",
     "XONE_PORT",
     "XONE_HOST",
     "XONE_SERVER_URL",
-    "XONE_CONFIG",
     "XONE_DATABASE_URL",
     "XONE_TEST_DATABASE_URL"
   ],

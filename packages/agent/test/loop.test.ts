@@ -324,4 +324,93 @@ describe("Loop", () => {
     expect((await ctx.engine.run({ task: "t" })).status).toBe("completed")
     expect(ctx.events.some((event) => event.type === "context.compacted")).toBe(false)
   })
+
+  test("parse failures keep the tool pin in tool.finished audit metadata", async () => {
+    const pin = {
+      toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
+      toolboxVersion: 1,
+      sourceID: "api",
+      toolName: "lookup_order",
+      definitionHash: "a".repeat(64),
+    }
+    const base = Tool.define({
+      name: "lookup_order",
+      description: "Look up one order.",
+      input: z.object({ id: z.string() }),
+      execute: async () => "ok",
+    })
+    const pinned: Tool.Info = {
+      ...base,
+      pin,
+      resources: (input) => [`host:${(input as { id: string }).id}`],
+    }
+    const ctx = setup(
+      [{ calls: [{ name: "lookup_order", arguments: { id: 5 } }] }, { text: "done" }],
+      [pinned],
+    )
+    await ctx.engine.run({ task: "t" })
+    const finished = ctx.events.find((event) => event.type === "tool.finished")
+    expect(finished).toMatchObject({
+      type: "tool.finished",
+      tool: "lookup_order",
+      pin,
+      resources: [],
+      approval: "none",
+      isError: true,
+    })
+    expect(ctx.events.some((event) => event.type === "permission.asked")).toBe(false)
+  })
+
+  test("cancelled calls record looked-up pin and resources when arguments are valid", async () => {
+    const pin = {
+      toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
+      toolboxVersion: 1,
+      sourceID: "api",
+      toolName: "lookup_order",
+      definitionHash: "a".repeat(64),
+    }
+    const base = Tool.define({
+      name: "lookup_order",
+      description: "Look up one order.",
+      input: z.object({ id: z.string() }),
+      execute: async () => "ok",
+    })
+    const pinned: Tool.Info = {
+      ...base,
+      pin,
+      resources: (input) => [`host:${(input as { id: string }).id}`],
+    }
+    const hang = tool(
+      "hang",
+      (signal) =>
+        new Promise<string>((resolve) =>
+          signal?.aborted ? resolve("stopped") : signal?.addEventListener("abort", () => resolve("stopped")),
+        ),
+    )
+    const ctx = setup(
+      [{ calls: [call("hang"), { name: "lookup_order", arguments: { id: "7" } }] }],
+      [hang, pinned],
+    )
+    const info = await ctx.engine.start({ task: "t" })
+    ctx.engine.subscribe(
+      info.id,
+      0,
+      (event) =>
+        event.type === "tool.called" &&
+        event.tool === "hang" &&
+        queueMicrotask(() => ctx.engine.cancel(info.id)),
+    )
+    await new Promise<void>((resolve) =>
+      ctx.engine.subscribeAll((event) => event.type === "run.finished" && resolve()),
+    )
+    const finished = ctx.events.find((event) => event.type === "tool.finished" && event.tool === "lookup_order")
+    expect(finished).toMatchObject({
+      type: "tool.finished",
+      tool: "lookup_order",
+      pin,
+      resources: ["host:7"],
+      approval: "none",
+    })
+    expect(finished?.type === "tool.finished" && finished.output).toContain("Cancelled")
+  })
 })

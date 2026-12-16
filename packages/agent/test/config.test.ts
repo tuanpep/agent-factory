@@ -3,46 +3,46 @@ import { expect, test } from "bun:test"
 import { Config } from "../src/config"
 import { tmpProject } from "./lib/project"
 
-test("finds xone.json walking up and resolves paths from it", async () => {
-  await using project = await tmpProject({ maxSteps: 3 })
-  const config = await Config.load({ directory: `${project.directory}/workspace`, env: { OPENAI_API_KEY: "sk" } })
-  expect(config.directory).toBe(project.directory)
-  expect(config.info.maxSteps).toBe(3)
-  expect(config.workspaceDir).toBe(`${project.directory}/workspace`)
-})
-
-test("MODEL overrides xone.json and blank values count as unset", async () => {
-  await using project = await tmpProject({ model: "a" })
-  const config = await Config.load({
-    directory: project.directory,
-    env: { OPENAI_API_KEY: "sk", MODEL: "b", OPENAI_BASE_URL: " " },
-  })
-  expect(config.model).toBe("b")
-  expect(config.baseURL).toBeUndefined()
-})
-
-test("explains a missing key and an invalid file", async () => {
+test("loads bootstrap settings and resolves the working directory", async () => {
   await using project = await tmpProject()
-  await expect(Config.load({ directory: project.directory, env: {} })).rejects.toThrow("OPENAI_API_KEY")
-  await Bun.write(`${project.directory}/xone.json`, JSON.stringify({ maxSteps: -1 }))
-  await expect(Config.load({ directory: project.directory, env: { OPENAI_API_KEY: "sk" } })).rejects.toThrow("maxSteps")
-})
-
-test("defaultAgent is optional", async () => {
-  await using project = await tmpProject({ defaultAgent: "helper" })
-  const config = await Config.load({ directory: project.directory, env: { OPENAI_API_KEY: "sk" } })
-  expect(config.info.defaultAgent).toBe("helper")
-  await using plain = await tmpProject()
-  const other = await Config.load({ directory: plain.directory, env: { OPENAI_API_KEY: "sk" } })
-  expect(other.info.defaultAgent).toBeUndefined()
-})
-
-test("mcp servers are optional and accept a command or a url", async () => {
-  await using plain = await tmpProject()
-  expect(plain.config.info.mcp).toEqual({})
-  await using project = await tmpProject({
-    mcp: { files: { command: "bunx", args: ["server"], env: { A: "b" } }, web: { url: "https://example.com/mcp" } },
+  const config = await Config.load({
+    directory: `${project.directory}/workspace`,
+    env: {
+      OPENAI_API_KEY: "sk",
+      OPENAI_BASE_URL: "http://localhost:11434/v1",
+      XONE_PORT: "4321",
+      XONE_DATABASE_URL: "postgres://example/xone",
+      XONE_S3_ENDPOINT: "http://minio:9000",
+      XONE_S3_BUCKET: "bucket",
+      XONE_S3_ACCESS_KEY: "key",
+      XONE_S3_SECRET_KEY: "secret",
+    },
   })
-  expect(project.config.info.mcp.files).toEqual({ command: "bunx", args: ["server"], env: { A: "b" } })
-  expect(project.config.info.mcp.web).toEqual({ url: "https://example.com/mcp" })
+  expect(config).toEqual({
+    directory: expect.stringContaining("workspace"),
+    apiKey: "sk",
+    baseURL: "http://localhost:11434/v1",
+    port: 4321,
+    databaseURL: "postgres://example/xone",
+    files: {
+      endpoint: "http://minio:9000",
+      bucket: "bucket",
+      accessKeyId: "key",
+      secretAccessKey: "secret",
+    },
+  })
+})
+
+test("uses bootstrap defaults and treats blank env values as unset", async () => {
+  const config = await Config.load({
+    directory: ".",
+    env: { OPENAI_API_KEY: "sk", OPENAI_BASE_URL: " ", XONE_PORT: "" },
+  })
+  expect(config.baseURL).toBeUndefined()
+  expect(config.port).toBe(3001)
+  expect(config.databaseURL).toBe("postgres://xone:xone@127.0.0.1:5433/xone")
+})
+
+test("explains a missing key", async () => {
+  await expect(Config.load({ directory: ".", env: {} })).rejects.toThrow("OPENAI_API_KEY")
 })

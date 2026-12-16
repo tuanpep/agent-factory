@@ -5,20 +5,48 @@ import { isIP } from "node:net"
 
 import { Tool } from "@xone/agent/tool"
 
+export interface Policy {
+  /** Author restriction: when set, the host must match. It never approves an internal address. */
+  allowHosts?: readonly string[]
+  /** Operator-managed approval records for internal destinations. Authors cannot set this. */
+  approvedInternalHosts?: readonly string[]
+}
+
+export interface Pinned {
+  host: string
+  /** Every validated A and AAAA address, for a connection adapter to pin. */
+  addresses: { address: string; family: 4 | 6 }[]
+}
+
 /**
- * Refuses URLs that resolve to loopback, link-local (cloud metadata), private or otherwise internal addresses.
- * A host the caller lists in `allowHosts` is trusted and skips the address check.
- *
- * Known gap: the name is resolved here and again when the request connects, so DNS rebinding between the two can
- * still reach an internal address. Closing it needs a pinned connection, which `fetch` does not offer.
+ * Validates a URL and resolves every address it may connect to. An author allowlist only narrows destinations;
+ * internal addresses are refused unless an operator approval record matches the host. The caller must connect to
+ * the returned addresses instead of resolving the name again, which closes the DNS rebinding gap.
  */
-export async function check(url: URL, allowHosts?: string[]): Promise<void> {
+export async function inspect(url: URL, policy: Policy = {}): Promise<Pinned> {
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new Tool.Error(`Only http and https URLs work, not '${url.protocol}'.`)
   const host = bare(url.hostname)
-  if (allowHosts?.some((pattern) => matches(pattern, host))) return
-  if (host === "localhost" || host.endsWith(".localhost")) throw refused(host, "it is the local machine")
-  const addresses = isIP(host) ? [host] : await resolve(host)
-  const internal = addresses.find(blocked)
-  if (internal) throw refused(host, `it resolves to the internal address ${internal}`)
+  if (!host) throw new Tool.Error("The URL has no host.")
+  if (policy.allowHosts?.length && !policy.allowHosts.some((pattern) => matches(pattern, host)))
+    throw new Tool.Error(`Host '${host}' is not allowed. Allowed hosts: ${policy.allowHosts.join(", ")}.`)
+  const approved = policy.approvedInternalHosts?.some((pattern) => matches(pattern, host)) ?? false
+  const localName = host === "localhost" || host.endsWith(".localhost")
+  if (localName && !approved) throw refused(host, "it is the local machine")
+  const literal = isIP(host)
+  const addresses: { address: string; family: 4 | 6 }[] = literal
+    ? [{ address: host, family: literal as 4 | 6 }]
+    : await resolveAll(host)
+  if (!addresses.length) throw new Tool.Error(`Could not resolve host '${host}'.`)
+  // Every A and AAAA answer is classified: one internal answer refuses the whole destination.
+  const internal = addresses.find((entry) => blocked(entry.address))
+  if (internal && !approved) {
+    throw refused(
+      host,
+      localName ? "it is the local machine" : `it resolves to the internal address ${internal.address}`,
+    )
+  }
+  return { host, addresses }
 }
 
 /** True when the IP literal is in a loopback, private, link-local, reserved, multicast or unspecified range. */
@@ -59,13 +87,15 @@ function blockedV4([a, b, c]: number[]) {
   )
 }
 
-async function resolve(host: string) {
+/** `all: true` returns every IPv4 and IPv6 answer the system resolver knows for the name. */
+async function resolveAll(host: string): Promise<{ address: string; family: 4 | 6 }[]> {
   const found = await lookup(host, { all: true }).catch((error: unknown) => {
     throw new Tool.Error(
       `Could not resolve host '${host}': ${error instanceof Error ? error.message : String(error)}. Check the address.`,
     )
   })
-  return found.map((entry) => entry.address)
+  const list = Array.isArray(found) ? found : [found]
+  return list.map((entry) => ({ address: entry.address, family: entry.family === 6 ? 6 : 4 }))
 }
 
 function refused(host: string, reason: string) {

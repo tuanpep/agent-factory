@@ -19,17 +19,32 @@ import { Title } from "./title"
 import { Tool } from "./tool"
 import { TaskTool } from "./tool/task"
 
-export interface Options {
-  /** The model every agent uses. */
+/** Behavior a run snapshots at start. Settings updates apply to later runs, not active ones. */
+export interface Behavior {
   model: Model.Info
-  agents: Agent.Registry
-  store: Store.Store
-  /** The base rules. An agent's own rules are layered over them. */
   ruleset: PermissionContract.Ruleset
   permissionTimeoutMs: number
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
+  leaseMs?: number
+  maxResumes?: number
+  titles?: boolean
+}
+
+export interface Options {
+  /** Static snapshot when `settings` is absent (mostly tests). */
+  model?: Model.Info
+  agents: Agent.Registry
+  store: Store.Store
+  /** The base rules. An agent's own rules are layered over them. */
+  ruleset?: PermissionContract.Ruleset
+  permissionTimeoutMs?: number
+  compaction?: { triggerTokens: number; keepRecent: number }
+  toolOutputMaxChars?: number
+  repeatLimit?: number
+  /** Live behavior provider; each new run and recovery snapshot current values. */
+  settings?: () => Behavior
   /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
   owner?: string
   /** How long the owner's lease lasts: runs of an owner that has not called `heartbeat` for this long are orphans. */
@@ -62,11 +77,16 @@ export interface StartInput {
 /** What a child inherits from the run that started it. */
 type Parent = { runID: string; rules?: PermissionContract.Ruleset; depth: number }
 /** What `launch` needs besides the stored run. */
-type Launch = { tools: Tool.Registry; parent?: Parent; history?: Model.Message[]; resume?: Loop.Checkpoint }
+type Launch = {
+  tools: Tool.Registry
+  parent?: Parent
+  history?: Model.Message[]
+  resume?: Loop.Checkpoint
+  settings: Behavior
+}
 
 /** The title of a session until its first task names it. */
 export const DEFAULT_TITLE = "New session"
-const TITLE_MAX = 80
 
 /** The request cannot be served in the current state: the session's agent differs, or its last run is still going. */
 export class ConflictError extends Error {
@@ -89,8 +109,6 @@ export function create(options: Options) {
   const active = new Map<string, { controller: AbortController; finishing?: true }>()
   const maxDepth = options.maxDepth ?? 2
   const owner = options.owner ?? Id.create("process")
-  const leaseMs = options.leaseMs ?? 30_000
-  const maxResumes = options.maxResumes ?? 3
   const now = options.now ?? Date.now
   const heartbeat = () => options.store.heartbeat(owner, now())
   // One task at a time per run. Storing an event and telling listeners is one task, and so is catching up and
@@ -104,6 +122,7 @@ export function create(options: Options) {
   const children = new Map<string, Set<string>>()
   const childUsage = new Map<string, TokenUsage.Info>()
   const rulesets = new Map<string, PermissionContract.Ruleset>()
+  const runSettings = new Map<string, Behavior>()
 
   function notify(event: Event.Streamed) {
     listeners.get(event.runID)?.forEach((listener) => listener(event))
@@ -140,9 +159,10 @@ export function create(options: Options) {
     checkSubagents(agent)
   })
 
+  const initial = snapshot(options)
   const permission = Permission.create({
-    ruleset: options.ruleset,
-    timeoutMs: options.permissionTimeoutMs,
+    ruleset: initial.ruleset,
+    timeoutMs: initial.permissionTimeoutMs,
     publish,
     saved: { list: () => options.store.savedRules(), add: (rule) => options.store.saveRule(rule) },
   })
@@ -181,7 +201,10 @@ export function create(options: Options) {
         `Delegation is limited to ${maxDepth} levels and this run is at level ${depth}. Do the work yourself.`,
       )
     }
-    const { info: child, done } = await begin({ task: call.prompt, agentID: call.agentID, parentRunID: call.runID })
+    const { info: child, done } = await begin(
+      { task: call.prompt, agentID: call.agentID, parentRunID: call.runID },
+      runSettings.get(call.runID),
+    )
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
     if (call.signal?.aborted) stop()
@@ -229,7 +252,8 @@ export function create(options: Options) {
   }
 
   /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
-  async function begin(input: StartInput) {
+  async function begin(input: StartInput, inheritedSettings?: Behavior) {
+    const settings = inheritedSettings ?? snapshot(options)
     // Taken now: while the run is being stored its parent can end, and with it what the child must inherit.
     const parent: Parent | undefined =
       input.parentRunID === undefined
@@ -254,35 +278,47 @@ export function create(options: Options) {
     const history = previous ? ((await conversation(previous.id)) ?? []) : []
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
+    const pins = agent.tools.flatMap((tool) => (tool.pin ? [tool.pin] : []))
     const run = {
       id: Id.create("run"),
       task: input.task,
       agentID: agent.id,
       agent: agent.name,
       parentRunID: input.parentRunID,
-      model: options.model.id,
+      model: settings.model.id,
       owner,
+      ...(pins.length ? { pins } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
+    const collapsed = input.task.replace(/\s+/g, " ").trim()
     const fallback =
-      session?.title === DEFAULT_TITLE ? input.task.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) : undefined
+      session?.title === DEFAULT_TITLE && collapsed !== "" ? collapsed.slice(0, Title.MAX_LENGTH) : undefined
     const info = session
       ? await options.store.continueSession({ ...run, sessionID: session.id }, session.lastRunID, fallback)
       : await options.store.create(run)
     // Another request continued the session since it was read.
     if (!info) throw stillRunning()
-    if (session && fallback && options.titles) void nameSession(session.id, fallback, input.task)
-    return { info, done: launch(info, agent, { tools, parent, history }) }
+    if (session && fallback && settings.titles)
+      void nameSession(session.id, fallback, input.task, settings.model).catch((cause: unknown) => console.error(cause))
+    return { info, done: launch(info, agent, { tools, parent, history, settings }) }
   }
 
   /** Replaces the fallback title with the model's. Best effort: any failure, or a title set meanwhile, keeps what is there. */
-  async function nameSession(sessionID: string, fallback: string, task: string) {
-    const title = await Title.generate(options.model, task)
+  async function nameSession(sessionID: string, fallback: string, task: string, model: Model.Info) {
+    const title = await Title.generate(model, task)
     if (title && title !== fallback) await options.store.renameSession(sessionID, fallback, title)
   }
 
   function stillRunning() {
     return new ConflictError("The session's previous run is still running: wait for the previous run to finish")
+  }
+
+  function sessionSince(time: Session.TimeRange | undefined): string | undefined {
+    if (!time || time === "any") return undefined
+    const now = new Date()
+    if (time === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
+    const days = time === "week" ? 7 : 30
+    return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString()
   }
 
   /** The messages a follow-up continues from, without any system prompt. */
@@ -300,11 +336,12 @@ export function create(options: Options) {
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */
-  function launch(info: Run.Info, agent: Agent.Info, { tools, parent, history, resume }: Launch) {
-    const own = PermissionPolicy.merge(options.ruleset, agent.permission)
+  function launch(info: Run.Info, agent: Agent.Info, { tools, parent, history, resume, settings }: Launch) {
+    const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
     rulesets.set(info.id, rules)
+    runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
     // A parent that ended meanwhile is not in `active`: `delegate` stops the child itself.
     if (parent && active.has(parent.runID)) {
@@ -324,13 +361,13 @@ export function create(options: Options) {
       runID: info.id,
       task: info.task,
       agent: agent.name,
-      model: options.model,
+      model: settings.model,
       tools,
-      permission: permission.scoped(rules, agent.id, agent.noRemember),
+      permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs),
       maxSteps: agent.maxSteps,
-      compaction: options.compaction,
-      toolOutputMaxChars: options.toolOutputMaxChars,
-      repeatLimit: options.repeatLimit,
+      compaction: settings.compaction,
+      toolOutputMaxChars: settings.toolOutputMaxChars,
+      repeatLimit: settings.repeatLimit,
       systemPrompt: agent.prompt,
       budget: agent.budget,
       history,
@@ -357,7 +394,7 @@ export function create(options: Options) {
           ...outcome,
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
-        ;[depths, children, childUsage, rulesets].forEach((map) => map.delete(info.id))
+        ;[depths, children, childUsage, rulesets, runSettings].forEach((map) => map.delete(info.id))
         if (parent) children.get(parent.runID)?.delete(info.id)
         await close(info.id, total).catch((cause: unknown) => {
           console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)
@@ -371,14 +408,33 @@ export function create(options: Options) {
   }
 
   return {
-    model: options.model,
+    get model() {
+      return snapshot(options).model
+    },
     agents: options.agents,
     store: options.store,
     permission,
     start,
     createSession,
     getSession: (sessionID: string) => options.store.getSession(sessionID),
-    listSessions: (limit?: number) => options.store.listSessions(limit),
+    listSessions: (query: Session.ListQuery = {}) => {
+      const since = sessionSince(query.time)
+      return options.store.listSessions({
+        ...(query.q ? { q: query.q.trim() } : {}),
+        ...(query.agentIDs
+          ? {
+              agentIDs: query.agentIDs
+                .split(",")
+                .map((id) => id.trim())
+                .filter(Boolean),
+            }
+          : {}),
+        ...(query.archived === undefined ? {} : { archived: query.archived === "true" }),
+        ...(since ? { since } : {}),
+        ...(query.limit === undefined ? {} : { limit: query.limit }),
+        ...(query.offset === undefined ? {} : { offset: query.offset }),
+      })
+    },
     updateSession: (sessionID: string, input: Session.UpdateInput) => options.store.updateSession(sessionID, input),
     deleteSession: (sessionID: string) => options.store.deleteSession(sessionID),
     /** A session's runs, oldest first. */
@@ -394,7 +450,7 @@ export function create(options: Options) {
         name: agent.name,
         description: agent.description,
         mode: agent.mode,
-        model: options.model.id,
+        model: snapshot(options).model.id,
         tools: toolsFor(agent).names(),
       }))
     },
@@ -462,6 +518,10 @@ export function create(options: Options) {
       for (const [runID, outcome] of [...unrecorded]) await close(runID, outcome)
       const resumed: string[] = []
       const interrupted: string[] = []
+      const refused: { runID: string; errors: { path: (string | number)[]; message: string }[] }[] = []
+      const current = snapshot(options)
+      const leaseMs = current.leaseMs ?? options.leaseMs ?? 30_000
+      const maxResumes = current.maxResumes ?? options.maxResumes ?? 3
       for (const { runID, owner: stale } of await options.store.orphans(now() - leaseMs)) {
         // Everything is read before the run is claimed, so a failing read leaves it an orphan for the next sweep.
         const info = (await options.store.get(runID))!
@@ -471,9 +531,26 @@ export function create(options: Options) {
         const messages = (await options.store.messages(runID)) ?? checkpoint?.messages ?? []
         // Another process may have found the same orphan, and only one may continue or close it.
         if (!(await options.store.adopt(runID, stale, owner))) continue
-        const agent = options.agents.get(info.agentID)
+        const resolved = options.agents.recover ? options.agents.recover(info) : options.agents.get(info.agentID)
+        if (resolved && "errors" in resolved) {
+          const errors = resolved.errors
+          const outcome: Store.Outcome = {
+            status: "failed",
+            answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+            steps: info.steps,
+            toolCalls: info.toolCalls,
+            toolErrors: info.toolErrors,
+            usage: info.usage,
+            messages,
+          }
+          unrecorded.set(runID, outcome)
+          await close(runID, outcome)
+          refused.push({ runID, errors })
+          continue
+        }
+        const agent = resolved
         if (recovery.resume && !exhausted && checkpoint && agent && info.parentRunID === null) {
-          void launch(info, agent, { tools: toolsFor(agent), resume: checkpoint })
+          void launch(info, agent, { tools: toolsFor(agent), resume: checkpoint, settings: current })
           resumed.push(runID)
           continue
         }
@@ -494,11 +571,28 @@ export function create(options: Options) {
         await close(runID, outcome)
         interrupted.push(runID)
       }
-      return { resumed, interrupted }
+      return { resumed, interrupted, ...(refused.length ? { refused } : {}) }
     },
   }
 }
 export type Engine = ReturnType<typeof create>
+
+function snapshot(options: Options): Behavior {
+  if (options.settings) return options.settings()
+  if (!options.model || !options.ruleset || options.permissionTimeoutMs === undefined)
+    throw new globalThis.Error("Engine needs model, ruleset and permissionTimeoutMs, or a settings provider")
+  return {
+    model: options.model,
+    ruleset: options.ruleset,
+    permissionTimeoutMs: options.permissionTimeoutMs,
+    compaction: options.compaction,
+    toolOutputMaxChars: options.toolOutputMaxChars,
+    repeatLimit: options.repeatLimit,
+    leaseMs: options.leaseMs,
+    maxResumes: options.maxResumes,
+    titles: options.titles,
+  }
+}
 
 /** The registry with one more tool that is not part of the engine's pool. */
 function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
@@ -507,6 +601,7 @@ function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
   return {
     names: () => [...base.names(), task.name],
     definitions: () => [...base.definitions(), ...extra.definitions()],
+    lookup: (name) => (mine(name) ? extra : base).lookup(name),
     prepare: (name, raw) => (mine(name) ? extra : base).prepare(name, raw),
     execute: (prepared, context) => (mine(prepared.tool.name) ? extra : base).execute(prepared, context),
   }

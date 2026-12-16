@@ -65,9 +65,3 @@ test("close stops the server process", async () => {
   await expect(find(connection, "echo_echo").execute({ text: "x" }, context)).rejects.toBeInstanceOf(Tool.Error)
 })
 
-test("connectAll skips a server that fails and keeps the others", async () => {
-  const all = await McpTools.connectAll({ good: echo, bad: { command: "/nonexistent/xone-mcp" } })
-  cleanup.push(() => all.close())
-  expect(all.tools.map((tool) => tool.name)).toContain("good_echo")
-  expect(all.tools.some((tool) => tool.name.startsWith("bad_"))).toBe(false)
-})

@@ -71,8 +71,8 @@ export const PromptSpec = z.object({ body: z.string().min(1) })
 export type PromptSpec = z.infer<typeof PromptSpec>
 
 /**
- * Starts a local command, so only `xone.json` (`mcp`) can define one. Stored items may still hold one from before the
- * API refused them; those are never started.
+ * Legacy stdio MCP transport. Stored items may still hold one from before the API refused them; those are never
+ * started and new ones are refused.
  */
 export const Stdio = z.object({
   type: z.literal("stdio"),
@@ -82,7 +82,7 @@ export const Stdio = z.object({
 })
 export type Stdio = z.infer<typeof Stdio>
 
-/** `${env:NAME}` in a header value is filled from the server's environment when `xone.json` allows NAME. */
+/** `${env:NAME}` in a header value is filled from the server's environment when settings `registry.allowEnv` allows NAME. */
 export const ENV_REFERENCE = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
 
 export const Http = z.object({
@@ -96,7 +96,7 @@ export type Http = z.infer<typeof Http>
 const StdioRefused = z.looseObject({ type: z.literal("stdio") }).transform((_, ctx) => {
   ctx.addIssue({
     code: "custom",
-    message: "Stdio MCP servers cannot be added through the API; define them in xone.json (mcp)",
+    message: "Stdio MCP servers cannot be added through the API; use an HTTP MCP server instead",
   })
   return z.NEVER
 })
@@ -176,7 +176,7 @@ export const McpTest = z.object({
 })
 export type McpTest = z.infer<typeof McpTest>
 
-/** The policy every agent's rules are capped by. `null`: the `permission` of xone.json. */
+/** The policy every agent's rules are capped by. `null`: the platform settings `permission`. */
 export const Ceiling = z.object({ policyID: Id.Policy.nullable() })
 export type Ceiling = z.infer<typeof Ceiling>
 

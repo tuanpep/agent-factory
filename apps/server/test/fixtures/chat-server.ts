@@ -15,7 +15,6 @@ import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Server } from "../../src/server"
 
 const directory = await mkdtemp(path.join(tmpdir(), "xone-chat-e2e-"))
-await Bun.write(path.join(directory, "xone.json"), "{}")
 const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
 const files = FileStore.memory()
 const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })

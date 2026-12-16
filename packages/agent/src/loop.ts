@@ -335,11 +335,15 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
   await flush()
 }
 
+type Approval = "allowed" | "denied" | "rejected" | "none"
+type Audit = { pin?: Tool.Info["pin"]; resources: string[]; approval: Approval }
+
 type Running = {
   call: Model.ToolCall
   started: number
   outcome: Promise<Tool.Outcome>
   parallel: boolean
+  audit: Audit
 }
 
 /** A call that passed parsing and permission (or was refused), not yet started. */
@@ -359,9 +363,15 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     tool: call.name,
     arguments: call.arguments,
   })
-  const refused = (outcome: Tool.Outcome): Approved => ({ call, run: () => Promise.resolve(outcome), parallel: false })
+  const refused = (outcome: Tool.Outcome, audit: Audit = { resources: [], approval: "none" }): Approved => ({
+    call,
+    run: () => Promise.resolve(outcome),
+    parallel: false,
+    audit,
+  })
   const prepared = options.tools.prepare(call.name, call.arguments)
-  if ("error" in prepared) return refused(Tool.failure(prepared.error))
+  if ("error" in prepared) return refused(Tool.failure(prepared.error), lookedUpAudit(options, call, false))
+  const audit = { pin: prepared.tool.pin, resources: prepared.resources, approval: "none" as Approval }
   const decision = await options.permission.ask(
     {
       runID: options.runID,
@@ -377,13 +387,17 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       Tool.failure(
         `The permission policy does not allow ${prepared.tool.name} on ${prepared.resources.join(", ") || "this input"}.`,
       ),
+      { ...audit, approval: "denied" },
     )
   }
   if (!decision.allowed) {
-    return refused({
-      output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
-      isError: false,
-    })
+    return refused(
+      {
+        output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+        isError: false,
+      },
+      { ...audit, approval: "rejected" },
+    )
   }
   const run = () =>
     options.tools.execute(prepared, {
@@ -392,7 +406,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       step,
       signal: options.signal,
     })
-  return { call, run, parallel: prepared.tool.readOnly === true }
+  return { call, run, parallel: prepared.tool.readOnly === true, audit: { ...audit, approval: "allowed" } }
 }
 
 async function cancelled(options: Options, step: number, call: Model.ToolCall): Promise<Running> {
@@ -408,7 +422,18 @@ async function cancelled(options: Options, step: number, call: Model.ToolCall): 
     started: performance.now(),
     outcome: Promise.resolve({ output: CANCELLED, isError: false }),
     parallel: false,
+    audit: lookedUpAudit(options, call, true),
   }
+}
+
+function lookedUpAudit(options: Options, call: Model.ToolCall, includeResources: boolean): Audit {
+  const tool = options.tools.lookup(call.name)
+  if (!tool) return { resources: [], approval: "none" }
+  if (!includeResources)
+    return { ...(tool.pin ? { pin: tool.pin } : {}), resources: [], approval: "none" }
+  const parsed = tool.input.safeParse(parse(call.arguments))
+  const resources = parsed.success ? (tool.resources?.(parsed.data) ?? []) : []
+  return { ...(tool.pin ? { pin: tool.pin } : {}), resources, approval: "none" }
 }
 
 async function finish(options: Options, state: State, running: Running) {
@@ -424,6 +449,9 @@ async function finish(options: Options, state: State, running: Running) {
     output: outcome.output,
     isError: outcome.isError,
     durationMs: Math.round(performance.now() - running.started),
+    ...(running.audit.pin ? { pin: running.audit.pin } : {}),
+    resources: running.audit.resources,
+    approval: running.audit.approval,
   })
   state.toolCalls++
   if (outcome.isError) state.toolErrors++

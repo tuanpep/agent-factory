@@ -1,12 +1,11 @@
-export * as Config from "./config"
+export * as Settings from "./settings"
 
 import { z } from "zod"
 
 import { Permission } from "./permission"
 
-/** xone.json: behavior settings. Secrets such as the API key stay in the environment. */
+/** Persisted platform behavior settings, managed through the admin settings API. Secrets stay in the environment. */
 export const Info = z.object({
-  $schema: z.string().optional(),
   model: z.string().min(1).default("gpt-4.1-mini"),
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
@@ -32,30 +31,22 @@ export const Info = z.object({
       maxMs: z.number().int().positive().default(30000),
     })
     .prefault({}),
-  /** The only folder file tools may touch, relative to xone.json. */
+  /** The only folder file tools may touch, relative to the server working directory. */
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
   permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
-  /** MCP servers whose tools join the tool pool, named `<server>_<tool>`. */
-  mcp: z
-    .record(
-      z.string().regex(/^[a-z0-9_-]+$/i),
-      z.union([
-        z.object({
-          command: z.string().min(1),
-          args: z.array(z.string()).default([]),
-          env: z.record(z.string(), z.string()).optional(),
-        }),
-        z.object({ url: z.url(), headers: z.record(z.string(), z.string()).optional() }),
-      ]),
-    )
-    .default({}),
   /**
-   * Registry items (MCP servers) may fill `${env:NAME}` in header values from the server's environment, but only for
-   * the names listed here. Empty: none. Never list a name that holds a secret the item's author should not see used.
+   * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
+   * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.
    */
   registry: z.object({ allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]) }).prefault({}),
+  /** Operator-managed outbound destination approvals, separate from any author or agent allowlist. */
+  egress: z
+    .object({
+      approvedInternalHosts: z.array(z.string().trim().min(1)).default([]),
+    })
+    .prefault({}),
   /** Runs whose process died, found by an expired lease. */
   recovery: z
     .object({

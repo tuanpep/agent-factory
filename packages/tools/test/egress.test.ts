@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test"
 
 import { Egress } from "../src/egress"
 
-const check = (url: string, allowHosts?: string[]) => Egress.check(new URL(url), allowHosts)
-
 describe("Egress.blocked", () => {
   test.each([
     "0.0.0.0",
@@ -57,8 +55,19 @@ describe("Egress.blocked", () => {
   ])("allows %s", (address) => expect(Egress.blocked(address)).toBe(false))
 })
 
-describe("Egress.check", () => {
-  test("refuses IP literals, including bracketed and mapped IPv6", async () => {
+describe("Egress.matches", () => {
+  test("wildcards match subdomains only and exact hosts ignore case", () => {
+    expect(Egress.matches("api.example.com", "API.example.com")).toBe(true)
+    expect(Egress.matches("*.example.com", "api.example.com")).toBe(true)
+    expect(Egress.matches("*.example.com", "example.com")).toBe(false)
+    expect(Egress.matches("*.example.com", "evilexample.com")).toBe(false)
+  })
+})
+
+describe("Egress.inspect", () => {
+  const inspect = (url: string, policy?: Egress.Policy) => Egress.inspect(new URL(url), policy)
+
+  test("refuses internal IP literals, including bracketed and mapped IPv6", async () => {
     for (const url of [
       "http://127.0.0.1/",
       "http://[::1]:8080/",
@@ -66,29 +75,56 @@ describe("Egress.check", () => {
       "http://169.254.169.254/latest/meta-data",
       "http://2130706433/",
       "http://[fe80::1]/",
-    ])
-      expect(check(url)).rejects.toThrow("refused")
+    ]) {
+      await expect(inspect(url)).rejects.toThrow("refused")
+    }
   })
 
   test("refuses localhost and subdomains of it", async () => {
-    expect(check("http://localhost:3000/")).rejects.toThrow("local machine")
-    expect(check("http://app.localhost/")).rejects.toThrow("refused")
+    await expect(inspect("http://localhost:3000/")).rejects.toThrow("local machine")
+    await expect(inspect("http://app.localhost/")).rejects.toThrow("refused")
   })
 
-  test("allows public IP literals", async () => {
-    await check("https://8.8.8.8/")
-    await check("https://[2606:4700:4700::1111]/")
+  test("allows public IP literals and returns their classified addresses", async () => {
+    await expect(inspect("https://8.8.8.8/")).resolves.toEqual({
+      host: "8.8.8.8",
+      addresses: [{ address: "8.8.8.8", family: 4 }],
+    })
+    await expect(inspect("https://[2606:4700:4700::1111]/")).resolves.toMatchObject({
+      addresses: [{ address: "2606:4700:4700::1111", family: 6 }],
+    })
   })
 
-  test("an allowed host skips the address check, exact or by wildcard", async () => {
-    await check("http://127.0.0.1:1/", ["127.0.0.1"])
-    await check("http://localhost/", ["localhost"])
-    await check("http://[::1]/", ["[::1]"])
-    await check("http://a.localhost/", ["*.localhost"])
-    expect(check("http://127.0.0.1/", ["example.com"])).rejects.toThrow("refused")
+  test("allowHosts narrows public hosts and never approves internal addresses", async () => {
+    await expect(inspect("http://127.0.0.1:1/", { allowHosts: ["127.0.0.1"] })).rejects.toThrow("refused")
+    await expect(inspect("http://localhost/", { allowHosts: ["localhost"] })).rejects.toThrow("local machine")
+    await expect(inspect("http://[::1]/", { allowHosts: ["[::1]"] })).rejects.toThrow("refused")
+    await expect(inspect("http://a.localhost/", { allowHosts: ["*.localhost"] })).rejects.toThrow("refused")
+    await expect(inspect("http://127.0.0.1/", { allowHosts: ["example.com"] })).rejects.toThrow("is not allowed")
+    await expect(inspect("https://8.8.8.8/", { allowHosts: ["example.com"] })).rejects.toThrow("is not allowed")
+  })
+
+  test("approvedInternalHosts is the operator-only way to reach internal hosts", async () => {
+    await expect(inspect("http://127.0.0.1:1/", { approvedInternalHosts: ["127.0.0.1"] })).resolves.toMatchObject({
+      addresses: [{ address: "127.0.0.1", family: 4 }],
+    })
+    await expect(inspect("http://localhost/", { approvedInternalHosts: ["localhost"] })).resolves.toMatchObject({
+      host: "localhost",
+    })
+    await expect(inspect("http://[::1]/", { approvedInternalHosts: ["[::1]"] })).resolves.toMatchObject({
+      addresses: [{ address: "::1", family: 6 }],
+    })
+    // Approval does not bypass an author's host restriction.
+    await expect(
+      inspect("http://127.0.0.1:1/", { allowHosts: ["example.com"], approvedInternalHosts: ["127.0.0.1"] }),
+    ).rejects.toThrow("is not allowed")
   })
 
   test("a name that does not resolve is an error the model can act on", async () => {
-    expect(check("http://nonexistent.invalid/")).rejects.toThrow("Could not resolve")
+    await expect(inspect("http://nonexistent.invalid/")).rejects.toThrow("Could not resolve")
+  })
+
+  test("refuses schemes other than http and https", async () => {
+    await expect(inspect("file:///etc/passwd")).rejects.toThrow("Only http and https")
   })
 })

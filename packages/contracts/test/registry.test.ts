@@ -33,7 +33,7 @@ describe("Registry.Input", () => {
     })
     expect(result.success).toBe(false)
     expect(!result.success && result.error.issues.map((issue) => issue.message)).toEqual([
-      "Stdio MCP servers cannot be added through the API; define them in xone.json (mcp)",
+      "Stdio MCP servers cannot be added through the API; use an HTTP MCP server instead",
     ])
     expect(!result.success && result.error.issues[0]?.path).toEqual(["spec", "transport"])
   })

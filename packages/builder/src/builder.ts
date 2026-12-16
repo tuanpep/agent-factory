@@ -6,20 +6,29 @@ import type { Config } from "@xone/agent/config"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import type { Pack } from "@xone/agent/pack"
+import { PermissionPolicy } from "@xone/agent/permission/policy"
 import type { Store } from "@xone/agent/store"
+import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Catalog } from "@xone/contracts/catalog"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
+import type { Preferences } from "@xone/contracts/preferences"
 import type { Registry } from "@xone/contracts/registry"
+import { Settings } from "@xone/contracts/settings"
+import { Toolbox } from "@xone/contracts/toolbox"
+import { HttpOperation } from "@xone/tools/http-operation"
 import { z } from "zod"
 
 import type { AgentStore } from "./agent-store"
 import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
+import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
+import { Secrets } from "./secrets"
+import { ToolboxStore } from "./toolbox-store"
 
 export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
@@ -30,10 +39,16 @@ export interface Options {
   files: FileStore.Store
   packs: Pack.Info[]
   /**
-   * Fills `${env:NAME}` in MCP server header values, for the names in `registry.allowEnv` of xone.json. The app passes
+   * Fills `${env:NAME}` in MCP server header values, for the names in settings `registry.allowEnv`. The app passes
    * `process.env`; this package never reads it.
    */
   env?: Record<string, string | undefined>
+  /** Versioned toolbox storage. Defaults to memory (tests and when nothing should be kept). */
+  toolboxes?: ToolboxStore.Store
+  /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
+  secrets?: Secrets.Resolver
+  /** How long a redacted test preview token stays valid. Defaults to five minutes. */
+  confirmationTtlMs?: number
   /** In place of the model the config names, for tests. */
   model?: Model.Info
 }
@@ -41,6 +56,7 @@ export interface Options {
 type FieldError = AgentSpecContract.FieldError
 export type Saved = { spec: AgentSpecContract.Info } | { errors: FieldError[] }
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] }
+export type SavedToolbox = { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -88,7 +104,37 @@ export interface Info extends Host.Info {
     get(): Registry.Ceiling
     set(input: Registry.Ceiling): Promise<Registry.Ceiling | { errors: FieldError[] }>
   }
+  /** Chat preferences stored on the server, so every browser sees the same pins. */
+  preferences: {
+    get(): Promise<Preferences.Info>
+    update(input: Preferences.UpdateInput): Promise<Preferences.Info>
+  }
+  /** Persisted platform behavior settings, managed through the admin settings API. */
+  settings: {
+    get(): Settings.Info
+    update(input: Settings.Info): Promise<Settings.Info>
+    /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
+    current(): Settings.Info
+  }
+  /** Versioned API toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
+  toolboxes: {
+    list(): Toolbox.Summary[]
+    get(id: string): Toolbox.Detail | undefined
+    create(input: Toolbox.Input): Promise<SavedToolbox>
+    update(id: string, input: Toolbox.Input): Promise<SavedToolbox | undefined>
+    remove(id: string): Promise<Removed>
+    validate(id: string): Toolbox.Validation | undefined
+    test(
+      id: string,
+      input: Toolbox.TestInput,
+    ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] } | undefined>
+    publish(id: string, input?: Toolbox.PublishInput): Promise<SavedToolbox | undefined>
+    versions(id: string): Toolbox.VersionSummary[] | undefined
+    version(id: string, version: number): Toolbox.VersionDetail | undefined
+    rollback(id: string, input: Toolbox.RollbackInput): Promise<SavedToolbox | undefined>
+  }
   packs(): Catalog.Pack[]
+  catalogTools(): Catalog.Tool[]
   /** Closes the MCP connections. */
   close(): Promise<void>
 }
@@ -96,8 +142,40 @@ export interface Info extends Host.Info {
 export async function create(config: Config.Resolved, options: Options): Promise<Info> {
   const specs = new Map((await options.agents.list()).map((spec) => [spec.id, spec]))
   const items = new Map((await options.registry.list()).map((item) => [item.id, item]))
-  const state = { ceiling: await options.registry.ceiling() }
-  const mcp = McpServers.pool(options.env ?? {}, config.info.registry.allowEnv)
+  const state = { ceiling: await options.registry.ceiling(), settings: await options.registry.settings() }
+  const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
+  const toolboxStore = options.toolboxes ?? ToolboxStore.memory()
+  const toolboxState = await toolboxStore.load()
+  const toolboxHeads = new Map(toolboxState.heads.map((head) => [head.id, head]))
+  const toolboxVersions = new Map<string, ToolboxStore.VersionRecord[]>()
+  const toolboxSnapshots = new Map<string, ToolboxStore.SnapshotRecord[]>()
+  const toolboxTests = [...toolboxState.tests]
+  const confirmationTtlMs = options.confirmationTtlMs ?? 5 * 60_000
+  const confirmations = new Map<string, { binding: string; expiresAt: number }>()
+  const snapshotKey = (id: string, version: number) => `${id}:${version}`
+  for (const version of toolboxState.versions) {
+    const list = toolboxVersions.get(version.id) ?? []
+    list.push(version)
+    list.sort((a, b) => a.version - b.version)
+    toolboxVersions.set(version.id, list)
+  }
+  for (const snapshot of toolboxState.snapshots) {
+    const key = snapshotKey(snapshot.toolboxID, snapshot.version)
+    toolboxSnapshots.set(key, [...(toolboxSnapshots.get(key) ?? []), snapshot])
+  }
+  const secretNames = () => [
+    ...state.settings.registry.allowEnv,
+    ...[...toolboxVersions.values()]
+      .flat()
+      .flatMap((version) => version.spec.sources)
+      .flatMap((source) => source.credentials.map((credential) => credential.secret)),
+  ]
+  const secrets = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
+  const mcp = McpServers.pool(
+    options.env ?? {},
+    () => state.settings.registry.allowEnv,
+    () => secrets.values(),
+  )
   await Promise.all(mcpItems().map((item) => mcp.start(item)))
   const compiled = new Map<string, Exclude<ReturnType<typeof compile>, { errors: FieldError[] }>>()
   const broken = new Map<string, FieldError[]>()
@@ -110,10 +188,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     list: () => [...specs.keys()].flatMap((id) => compiled.get(id)?.agent ?? []),
     default() {
       const primary = registry.list().filter((agent) => agent.mode !== "subagent")
-      return primary.find((agent) => agent.name === config.info.defaultAgent) ?? primary[0]
+      return primary.find((agent) => agent.name === state.settings.defaultAgent) ?? primary[0]
+    },
+    recover(info) {
+      return recoverAgent(info)
     },
   }
-  const host = Host.create(config, registry, { store: options.runs, model: options.model })
+  const host = Host.create(config, registry, {
+    store: options.runs,
+    model: options.model,
+    settings: () => state.settings,
+  })
 
   return {
     ...host,
@@ -140,7 +225,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             tools: host.engine.toolNames(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
-            ...(options.model ? {} : { completionTokenLimit: { value: config.info.maxTokens, source: "server" } }),
+            ...(options.model ? {} : { completionTokenLimit: { value: state.settings.maxTokens, source: "server" } }),
             ceiling: ceilingSource,
           },
         }
@@ -275,6 +360,88 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return { policyID: state.ceiling }
         }),
     },
+    preferences: {
+      get: () => options.registry.preferences(),
+      update: (input) =>
+        serialize(async () => {
+          const current = await options.registry.preferences()
+          const next = { pinnedAgentIDs: input.pinnedAgentIDs ?? current.pinnedAgentIDs }
+          await options.registry.setPreferences(next)
+          return next
+        }),
+    },
+    settings: {
+      get: () => structuredClone(state.settings),
+      update: (input) =>
+        serialize(async () => {
+          const next = Settings.Info.parse(input)
+          await options.registry.setSettings(next)
+          state.settings = next
+          refresh()
+          return structuredClone(next)
+        }),
+      current: () => structuredClone(state.settings),
+    },
+    toolboxes: {
+      list: () =>
+        [...toolboxHeads.values()]
+          .filter((head) => !head.deletedAt)
+          .map(summarizeToolbox)
+          .toSorted((a, b) => a.name.localeCompare(b.name)),
+      get: (id) => {
+        const head = activeHead(id)
+        return head && detailOf(head)
+      },
+      create: (input) => serialize(() => saveToolbox(input)),
+      update: (id, input) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          return head ? saveToolbox(input, head) : undefined
+        }),
+      remove: (id) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return false
+          const users = [...specs.values()].filter((spec) =>
+            spec.tools.some((ref) => "toolbox" in ref && ref.toolbox === id),
+          )
+          if (users.length) return inUse(["id"], "Used by", users)
+          const now = new Date().toISOString()
+          const removed = { ...head, deletedAt: now, updatedAt: now }
+          await toolboxStore.remove(removed)
+          toolboxHeads.set(id, removed)
+          refresh()
+          return true
+        }),
+      validate: (id) => {
+        const head = activeHead(id)
+        return head && validateToolbox(head)
+      },
+      test: async (id, input) => {
+        const head = activeHead(id)
+        return head && testToolbox(head, input)
+      },
+      publish: (id, input = {}) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          return head ? publishToolbox(head, input) : undefined
+        }),
+      versions: (id) => {
+        const head = activeHead(id)
+        return head && versionsOf(id).map(toVersionSummary)
+      },
+      version: (id, version) => {
+        const head = activeHead(id)
+        if (!head) return undefined
+        const record = versionsOf(id).find((entry) => entry.version === version)
+        return record && versionDetail(record)
+      },
+      rollback: (id, input) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          return head ? rollbackToolbox(head, input) : undefined
+        }),
+    },
     packs: () =>
       options.packs.map((pack) => ({
         name: pack.name,
@@ -283,6 +450,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         options: z.toJSONSchema(pack.options) as Record<string, unknown>,
         defaults: {},
       })),
+    catalogTools: () => buildCatalogTools(),
     close: () => mcp.closeAll(),
   }
 
@@ -318,11 +486,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
       if (others.some((item) => item.kind === "mcp" && item.spec.prefix === input.spec.prefix))
         return fail(["spec", "prefix"], `Another MCP server uses the prefix '${input.spec.prefix}'`)
-      const [name] = McpServers.refused(input.spec.transport, config.info.registry.allowEnv)
+      const [name] = McpServers.refused(input.spec.transport, state.settings.registry.allowEnv)
       if (name)
         return fail(
           ["spec", "transport", "headers"],
-          `Environment variable ${name} is not allowed; list it in xone.json registry.allowEnv`,
+          `Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`,
         )
     }
     const now = new Date().toISOString()
@@ -359,34 +527,702 @@ export async function create(config: Config.Resolved, options: Options): Promise
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
         item: (id) => items.get(id),
         mcp: (id) => mcp.get(id),
+        toolbox: (id, version) => toolboxCatalog(id, version),
         readFile: async (skillID, fileID) => {
           const blob = await options.files.get(keys(skillID, fileID)[1]!)
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
           return blob.text()
         },
       },
-      { maxSteps: config.info.maxSteps, ...defaults },
+      { maxSteps: state.settings.maxSteps, ...defaults },
     )
     return "errors" in result ? result : { ...result, ceilingSource }
   }
 
   /**
    * The ruleset that caps every agent, and its tools that are never remembered. A registry ceiling also covers every
-   * key of xone.json's `permission`, which the engine layers under each agent: otherwise a key only xone.json sets
-   * would decide calls the ceiling leaves to its `*`.
+   * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
+   * decide calls the ceiling leaves to its `*`.
    */
   function ceiling(): { policy: Permission.Ruleset; noRemember: string[]; source: AgentContract.Effective["ceiling"] } {
     const chosen = state.ceiling ? items.get(state.ceiling) : undefined
     if (chosen?.kind !== "policy")
-      return { policy: config.info.permission, noRemember: [], source: { source: "server" } }
+      return { policy: state.settings.permission, noRemember: [], source: { source: "server" } }
     const rules = chosen.spec.rules
     const fallback = rules["*"] ?? "ask"
-    const covered = Object.fromEntries(Object.keys(config.info.permission).map((key) => [key, rules[key] ?? fallback]))
+    const covered = Object.fromEntries(Object.keys(state.settings.permission).map((key) => [key, rules[key] ?? fallback]))
     return {
       policy: { ...covered, ...rules, "*": fallback },
       noRemember: chosen.spec.noRemember,
       source: { source: "registry", name: chosen.name },
     }
+  }
+
+  function versionsOf(id: string) {
+    return toolboxVersions.get(id) ?? []
+  }
+
+  function draftOf(head: ToolboxStore.HeadRecord) {
+    return versionsOf(head.id).find((version) => version.version === head.draftVersion)
+  }
+
+  function publishedOf(head: ToolboxStore.HeadRecord) {
+    return head.publishedVersion === null
+      ? undefined
+      : versionsOf(head.id).find((version) => version.version === head.publishedVersion)
+  }
+
+  function activeHead(id: string) {
+    const head = toolboxHeads.get(id)
+    return head && !head.deletedAt ? head : undefined
+  }
+
+  /** The head always materializes name and enabled from the active version's spec. */
+  function withActiveSpec(
+    head: ToolboxStore.HeadRecord,
+    spec: Toolbox.Spec,
+    patch: Partial<ToolboxStore.HeadRecord> = {},
+  ): ToolboxStore.HeadRecord {
+    return { ...head, ...patch, name: spec.name, enabled: spec.enabled }
+  }
+
+  function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
+    const draft = draftOf(head)
+    const published = publishedOf(head)
+    return {
+      id: head.id as Toolbox.Summary["id"],
+      name: draft?.spec.name ?? head.name,
+      description: draft?.spec.description ?? "",
+      category: draft?.spec.category ?? "common",
+      prefix: draft?.spec.prefix ?? "",
+      enabled: head.enabled,
+      draftVersion: head.draftVersion,
+      publishedVersion: head.publishedVersion,
+      publishedOperations: published?.spec.sources[0]?.operations.map((operation) => operation.name) ?? [],
+      updatedAt: head.updatedAt,
+    }
+  }
+
+  function detailOf(head: ToolboxStore.HeadRecord): Toolbox.Detail {
+    const draft = draftOf(head)
+    if (!draft) throw new Error(`Toolbox ${head.id} has no draft version ${head.draftVersion}`)
+    const published = publishedOf(head)
+    const lastTest =
+      toolboxTests
+        .filter((test) => test.toolboxID === head.id && test.version === head.draftVersion)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .at(-1) ?? null
+    return {
+      id: head.id as Toolbox.Detail["id"],
+      spec: draft.spec,
+      draftVersion: draft.version,
+      draftHash: draft.hash,
+      publishedVersion: published?.version ?? null,
+      publishedHash: published?.hash ?? null,
+      publishedAt: published?.publishedAt ?? null,
+      lastTest,
+      createdAt: head.createdAt,
+      updatedAt: head.updatedAt,
+    }
+  }
+
+  function toVersionSummary(record: ToolboxStore.VersionRecord): Toolbox.VersionSummary {
+    return {
+      id: record.id as Toolbox.VersionSummary["id"],
+      version: record.version,
+      status: record.status,
+      hash: record.hash,
+      note: record.note,
+      revertedFrom: record.revertedFrom,
+      createdAt: record.createdAt,
+      publishedAt: record.publishedAt,
+    }
+  }
+
+  function versionDetail(record: ToolboxStore.VersionRecord): Toolbox.VersionDetail {
+    const snapshots = toolboxSnapshots.get(snapshotKey(record.id, record.version)) ?? []
+    return {
+      ...toVersionSummary(record),
+      spec: record.spec,
+      tools: snapshots.map((snapshot) => ({
+        toolName: snapshot.toolName,
+        definition: snapshot.definition,
+        hash: snapshot.hash,
+      })),
+      tests: toolboxTests
+        .filter(
+          (test) =>
+            test.toolboxID === record.id &&
+            versionsOf(record.id).some((entry) => entry.version === test.version && entry.hash === record.hash),
+        )
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    }
+  }
+
+  function resolveSecretValue(name: string) {
+    try {
+      return secrets.resolve(name)
+    } catch (cause) {
+      throw new Tool.Error(message(cause))
+    }
+  }
+
+  function compileTools(spec: Toolbox.Spec, toolboxID?: string, toolboxVersion?: number): Tool.Info[] {
+    const source = spec.sources[0]
+    if (!source) throw new Error("Toolbox has no API source")
+    return HttpOperation.tools({
+      ...(toolboxID === undefined ? {} : { toolboxID }),
+      ...(toolboxVersion === undefined ? {} : { toolboxVersion }),
+      prefix: spec.prefix,
+      source,
+      resolveSecret: resolveSecretValue,
+      approvedInternalHosts: approvedInternalHosts(),
+      knownSecrets: secrets.values(),
+    })
+  }
+
+  function snapshotsOf(spec: Toolbox.Spec, toolboxID: string, version: number): ToolboxStore.SnapshotRecord[] {
+    return compileTools(spec, toolboxID, version).map((tool) => ({
+      toolboxID,
+      version,
+      toolName: tool.name,
+      definition: Tool.definition(tool),
+      hash: Tool.hash(tool),
+    }))
+  }
+
+  function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
+    const errors = HttpOperation.validateSpec(spec)
+    if (errors.length) return errors
+    try {
+      compileTools(spec)
+    } catch (cause) {
+      return [{ path: ["sources"], message: message(cause) }]
+    }
+    return []
+  }
+
+  async function saveToolbox(input: Toolbox.Input, previous?: ToolboxStore.HeadRecord): Promise<SavedToolbox> {
+    const parsed = Toolbox.Input.safeParse(input)
+    if (!parsed.success)
+      return {
+        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
+      }
+    const spec = parsed.data
+    const errors: Toolbox.FieldError[] = []
+    const others = [...toolboxHeads.values()].filter((head) => !head.deletedAt && head.id !== previous?.id)
+    if (others.some((head) => head.name.toLowerCase() === spec.name.toLowerCase())) {
+      errors.push({ path: ["name"], message: `A toolbox named '${spec.name}' already exists` })
+    }
+    const previousSpec = previous && draftOf(previous)?.spec
+    if (previous && previousSpec && previousSpec.prefix !== spec.prefix) {
+      errors.push({ path: ["prefix"], message: "The prefix cannot change: policies name its tools by it" })
+    }
+    if (others.some((head) => draftOf(head)?.spec.prefix === spec.prefix)) {
+      errors.push({ path: ["prefix"], message: `Another toolbox uses the prefix '${spec.prefix}'` })
+    }
+    errors.push(...validateSpec(spec))
+    if (errors.length) return { errors }
+    const now = new Date().toISOString()
+    const id = previous?.id ?? Id.create("toolbox")
+    const versionNumber = Math.max(0, ...versionsOf(id).map((entry) => entry.version)) + 1
+    const baseHead: ToolboxStore.HeadRecord = previous ?? {
+      id,
+      name: "",
+      enabled: false,
+      draftVersion: versionNumber,
+      publishedVersion: null,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    }
+    const head = withActiveSpec(baseHead, spec, {
+      id,
+      draftVersion: versionNumber,
+      publishedVersion: previous?.publishedVersion ?? null,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+      deletedAt: null,
+    })
+    const version: ToolboxStore.VersionRecord = {
+      id,
+      version: versionNumber,
+      spec,
+      hash: Hash.sha256(spec),
+      status: "draft",
+      note: null,
+      revertedFrom: null,
+      createdAt: now,
+      publishedAt: null,
+    }
+    if (previous) await toolboxStore.save(head, version)
+    else await toolboxStore.create(head, version)
+    toolboxHeads.set(id, head)
+    toolboxVersions.set(
+      id,
+      [...versionsOf(id), version].sort((a, b) => a.version - b.version),
+    )
+    refresh()
+    return { detail: detailOf(head) }
+  }
+
+  function validateToolbox(head: ToolboxStore.HeadRecord): Toolbox.Validation {
+    const draft = draftOf(head)
+    if (!draft) return { ok: false, errors: [{ path: ["id"], message: "The toolbox has no draft" }], tools: [] }
+    const errors = validateSpec(draft.spec)
+    const tools = errors.length
+      ? []
+      : snapshotsOf(draft.spec, head.id, draft.version).map((snapshot) => ({
+          toolName: snapshot.toolName,
+          definition: snapshot.definition,
+          hash: snapshot.hash,
+        }))
+    return { ok: errors.length === 0, errors, tools }
+  }
+
+  async function testToolbox(
+    head: ToolboxStore.HeadRecord,
+    rawInput: Toolbox.TestInput,
+  ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] }> {
+    const input = Toolbox.TestInput.parse(rawInput)
+    const values = secrets.values()
+    const draft = draftOf(head)
+    const source = draft?.spec.sources[0]
+    const baseRequest: Toolbox.TestRequest = {
+      method: "GET",
+      url: redactText(source?.baseUrl ?? "", values),
+      headers: {},
+    }
+    if (!draft || !source) {
+      return {
+        passed: false,
+        confirmationRequired: false,
+        operation: input.operation,
+        request: baseRequest,
+        error: "The toolbox has no API source",
+      }
+    }
+    const operation = source.operations.find((entry) => entry.name === input.operation)
+    if (!operation) {
+      return {
+        passed: false,
+        confirmationRequired: false,
+        operation: input.operation,
+        request: { ...baseRequest, method: "GET" },
+        error: `Unknown operation '${input.operation}'`,
+      }
+    }
+    let request: Toolbox.TestRequest
+    try {
+      request = HttpOperation.preview(
+        { prefix: draft.spec.prefix, source, operation, knownSecrets: values },
+        input.arguments,
+      )
+    } catch (cause) {
+      const result: Toolbox.TestResult = {
+        passed: false,
+        confirmationRequired: false,
+        operation: input.operation,
+        request: { ...baseRequest, method: operation.method },
+        error: redactText(message(cause), values),
+      }
+      await recordTest(head, draft.version, input, result)
+      return result
+    }
+    const binding = Hash.sha256({
+      toolboxID: head.id,
+      draftVersion: draft.version,
+      draftHash: draft.hash,
+      operation: operation.name,
+      arguments: input.arguments,
+      risk: operation.risk,
+      request,
+    })
+    let confirmed = false
+    if (operation.risk === "read") {
+      if (input.confirmationToken !== undefined) {
+        const errors = verifyConfirmation(input.confirmationToken, binding)
+        if (errors.length) return { errors }
+        confirmations.delete(input.confirmationToken)
+      }
+      confirmed = true
+    } else if (!input.confirm) {
+      const token = crypto.randomUUID()
+      pruneConfirmations()
+      confirmations.set(token, { binding, expiresAt: Date.now() + confirmationTtlMs })
+      return {
+        passed: false,
+        confirmationRequired: true,
+        confirmationToken: token,
+        operation: input.operation,
+        request,
+      }
+    } else {
+      const errors = verifyConfirmation(input.confirmationToken, binding)
+      if (errors.length) return { errors }
+      confirmations.delete(input.confirmationToken!)
+      confirmed = true
+    }
+    if (!confirmed) return { passed: false, confirmationRequired: false, operation: input.operation, request }
+    const tool = HttpOperation.create({
+      toolboxID: head.id,
+      toolboxVersion: draft.version,
+      prefix: draft.spec.prefix,
+      source,
+      operation,
+      resolveSecret: resolveSecretValue,
+      approvedInternalHosts: approvedInternalHosts(),
+      knownSecrets: values,
+    })
+    const registry = Tool.registry([tool])
+    const prepared = registry.prepare(tool.name, JSON.stringify(input.arguments))
+    const result: Toolbox.TestResult =
+      "error" in prepared
+        ? {
+            passed: false,
+            confirmationRequired: false,
+            operation: input.operation,
+            request,
+            error: prepared.error,
+          }
+        : await registry
+            .execute(prepared, { runID: "toolbox_test", callID: Id.create("toolboxTest"), step: 1 })
+            .then((outcome) => ({
+              passed: !outcome.isError,
+              confirmationRequired: false,
+              operation: input.operation,
+              request,
+              ...(outcome.isError ? { error: outcome.output } : { output: outcome.output }),
+            }))
+    await recordTest(head, draft.version, input, result)
+    return result
+  }
+
+  function verifyConfirmation(token: string | undefined, binding: string): Toolbox.FieldError[] {
+    if (!token)
+      return [
+        { path: ["confirmationToken"], message: "Preview the request first; confirmationToken is required." },
+      ]
+    const entry = confirmations.get(token)
+    if (!entry)
+      return [
+        { path: ["confirmationToken"], message: "Unknown confirmation token; preview the test again." },
+      ]
+    if (entry.expiresAt <= Date.now()) {
+      confirmations.delete(token)
+      return [{ path: ["confirmationToken"], message: "Confirmation expired; preview the test again." }]
+    }
+    if (entry.binding !== binding)
+      return [
+        {
+          path: ["confirmationToken"],
+          message: "The draft or arguments changed since the preview; preview the test again.",
+        },
+      ]
+    return []
+  }
+
+  function pruneConfirmations() {
+    const now = Date.now()
+    for (const [token, entry] of confirmations) if (entry.expiresAt <= now) confirmations.delete(token)
+  }
+
+  async function recordTest(
+    head: ToolboxStore.HeadRecord,
+    version: number,
+    input: Toolbox.TestInput,
+    result: Toolbox.TestResult,
+  ) {
+    const values = secrets.values()
+    const record: Toolbox.TestRecord = {
+      id: Id.create("toolboxTest") as Toolbox.TestRecord["id"],
+      toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
+      version,
+      operation: input.operation,
+      input: redactValue(input.arguments, values) as Record<string, unknown>,
+      result: redactValue(result, values) as Toolbox.TestResult,
+      passed: result.passed,
+      createdAt: new Date().toISOString(),
+    }
+    await toolboxStore.addTest(record)
+    toolboxTests.push(record)
+  }
+
+  async function publishToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.PublishInput): Promise<SavedToolbox> {
+    const draft = draftOf(head)
+    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    const errors = validateSpec(draft.spec)
+    if (errors.length) return { errors }
+    const now = new Date().toISOString()
+    const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
+    const version: ToolboxStore.VersionRecord = {
+      id: head.id,
+      version: versionNumber,
+      spec: draft.spec,
+      hash: Hash.sha256(draft.spec),
+      status: "published",
+      note: input.note ?? null,
+      revertedFrom: null,
+      createdAt: now,
+      publishedAt: now,
+    }
+    const snapshots = snapshotsOf(draft.spec, head.id, versionNumber)
+    const updated = withActiveSpec(head, draft.spec, { publishedVersion: versionNumber, updatedAt: now })
+    await toolboxStore.publish(updated, version, snapshots)
+    toolboxHeads.set(head.id, updated)
+    toolboxVersions.set(
+      head.id,
+      [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
+    )
+    toolboxSnapshots.set(snapshotKey(head.id, versionNumber), snapshots)
+    refresh()
+    return { detail: detailOf(updated) }
+  }
+
+  async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
+    const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
+    if (!target)
+      return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
+    const errors = validateSpec(target.spec)
+    if (errors.length) return { errors }
+    const now = new Date().toISOString()
+    const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
+    const version: ToolboxStore.VersionRecord = {
+      id: head.id,
+      version: versionNumber,
+      spec: target.spec,
+      hash: Hash.sha256(target.spec),
+      status: "published",
+      note: null,
+      revertedFrom: target.version,
+      createdAt: now,
+      publishedAt: now,
+    }
+    const snapshots = snapshotsOf(target.spec, head.id, versionNumber)
+    const updated = withActiveSpec(head, target.spec, { publishedVersion: versionNumber, updatedAt: now })
+    await toolboxStore.publish(updated, version, snapshots)
+    toolboxHeads.set(head.id, updated)
+    toolboxVersions.set(
+      head.id,
+      [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
+    )
+    toolboxSnapshots.set(snapshotKey(head.id, versionNumber), snapshots)
+    refresh()
+    return { detail: detailOf(updated) }
+  }
+
+  function toolboxCatalog(
+    id: string,
+    version: number,
+  ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string } {
+    const head = toolboxHeads.get(id)
+    if (!head || head.deletedAt) return { error: `Unknown toolbox '${id}'` }
+    if (!head.enabled) return { error: `Toolbox '${head.name}' is disabled` }
+    const record = versionsOf(id).find((entry) => entry.version === version && entry.status === "published")
+    if (!record) return { error: `Toolbox '${head.name}' has no published version ${version}` }
+    const source = record.spec.sources[0]
+    if (!source) return { error: `Toolbox '${head.name}' has no API source` }
+    try {
+      const tools = compileTools(record.spec, id, version)
+      const operations = Object.fromEntries(
+        tools.map((tool) => {
+          const operation = source.operations.find((entry) => `${record.spec.prefix}_${entry.name}` === tool.name)
+          return [tool.name, operation?.name ?? ""]
+        }),
+      )
+      return { name: head.name, tools, operations }
+    } catch (cause) {
+      return { error: `Toolbox '${head.name}' cannot compile: ${message(cause)}` }
+    }
+  }
+
+  function recoverPins(pins: Toolbox.ToolPin[]): { path: (string | number)[]; message: string }[] {
+    const errors: { path: (string | number)[]; message: string }[] = []
+    pins.forEach((pin, index) => {
+      if (!pin.toolboxID) return
+      const at = ["pins", index]
+      if (pin.toolboxVersion === undefined) {
+        errors.push({ path: [...at, "toolboxVersion"], message: `Tool '${pin.toolName}' has no toolbox version` })
+        return
+      }
+      const head = toolboxHeads.get(pin.toolboxID)
+      if (!head || head.deletedAt) {
+        errors.push({ path: [...at, "toolboxID"], message: `Toolbox '${pin.toolboxID}' is missing` })
+        return
+      }
+      if (!head.enabled) {
+        errors.push({ path: [...at, "toolboxID"], message: `Toolbox '${head.name}' is disabled` })
+        return
+      }
+      const version = versionsOf(pin.toolboxID).find(
+        (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
+      )
+      if (!version) {
+        errors.push({
+          path: [...at, "toolboxVersion"],
+          message: `Toolbox '${head.name}' has no published version ${pin.toolboxVersion}`,
+        })
+        return
+      }
+      const source = version.spec.sources[0]
+      const operation = source?.operations.find((entry) => `${version.spec.prefix}_${entry.name}` === pin.toolName)
+      if (!source || !operation) {
+        errors.push({
+          path: [...at, "toolName"],
+          message: `Tool '${pin.toolName}' is no longer in toolbox '${head.name}' version ${pin.toolboxVersion}`,
+        })
+        return
+      }
+      try {
+        const tool = HttpOperation.create({
+          toolboxID: pin.toolboxID,
+          toolboxVersion: pin.toolboxVersion,
+          prefix: version.spec.prefix,
+          source,
+          operation,
+          resolveSecret: resolveSecretValue,
+          approvedInternalHosts: approvedInternalHosts(),
+          knownSecrets: secrets.values(),
+        })
+        const hash = Tool.hash(tool)
+        const snapshot = toolboxSnapshots
+          .get(snapshotKey(pin.toolboxID, pin.toolboxVersion))
+          ?.find((entry) => entry.toolName === pin.toolName)
+        if (!snapshot)
+          errors.push({
+            path: [...at, "toolName"],
+            message: `Tool '${pin.toolName}' has no definition snapshot in toolbox '${head.name}' version ${pin.toolboxVersion}`,
+          })
+        else if (hash !== pin.definitionHash || snapshot.hash !== hash)
+          errors.push({
+            path: [...at, "definitionHash"],
+            message: `Tool '${pin.toolName}' is incompatible: its definition hash changed`,
+          })
+      } catch (cause) {
+        errors.push({ path: at, message: `Tool '${pin.toolName}' cannot recompile: ${message(cause)}` })
+      }
+    })
+    return errors
+  }
+
+  function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[] }) {
+    const pins = info.pins ?? []
+    const errors = recoverPins(pins)
+    if (errors.length) return { errors }
+    const spec = specs.get(info.agentID)
+    if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
+    const live = compiled.get(info.agentID)
+    if (!live) {
+      const brokenErrors = broken.get(info.agentID)
+      return brokenErrors
+        ? { errors: brokenErrors }
+        : { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' cannot compile` }] }
+    }
+    const pinnedByToolbox = new Map<string, { version: number; operations: string[] }>()
+    for (const pin of pins) {
+      if (!pin.toolboxID || pin.toolboxVersion === undefined) continue
+      const version = versionsOf(pin.toolboxID).find(
+        (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
+      )
+      const operation = version?.spec.sources[0]?.operations.find(
+        (entry) => `${version.spec.prefix}_${entry.name}` === pin.toolName,
+      )
+      if (!version || !operation) continue
+      const existing = pinnedByToolbox.get(pin.toolboxID)
+      if (existing) {
+        if (existing.version !== pin.toolboxVersion)
+          return {
+            errors: [
+              {
+                path: ["pins"],
+                message: `Toolbox '${pin.toolboxID}' has conflicting pinned versions`,
+              },
+            ],
+          }
+        if (!existing.operations.includes(operation.name)) existing.operations.push(operation.name)
+      } else {
+        pinnedByToolbox.set(pin.toolboxID, { version: pin.toolboxVersion, operations: [operation.name] })
+      }
+    }
+    if (!pinnedByToolbox.size) return live.agent
+    const liveToolNames = new Set(live.agent.tools.map((tool) => tool.name))
+    const mismatched = pins
+      .map((pin, index) => ({ pin, index }))
+      .filter(({ pin }) => pin.toolboxID && !liveToolNames.has(pin.toolName))
+    if (mismatched.length)
+      return {
+        errors: mismatched.map(({ pin, index }) => ({
+          path: ["pins", index, "toolName"],
+          message: `Agent '${spec.name}' no longer includes pinned tool '${pin.toolName}'`,
+        })),
+      }
+    const seen = new Set<string>()
+    const tools = spec.tools.flatMap((ref): AgentSpecContract.ToolRef[] => {
+      if (!("toolbox" in ref)) return [ref]
+      const pinned = pinnedByToolbox.get(ref.toolbox)
+      if (!pinned) return [ref]
+      seen.add(ref.toolbox)
+      return [{ toolbox: ref.toolbox, version: pinned.version, tools: pinned.operations }]
+    })
+    for (const [toolboxID, pinned] of pinnedByToolbox) {
+      if (!seen.has(toolboxID))
+        tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
+    }
+    const result = compile({ ...spec, tools })
+    return "errors" in result ? { errors: result.errors } : result.agent
+  }
+
+  function buildCatalogTools(): Catalog.Tool[] {
+    const ruleset = ceiling().policy
+    const tools: Catalog.Tool[] = []
+    for (const head of toolboxHeads.values()) {
+      if (head.deletedAt || !head.enabled) continue
+      const published = publishedOf(head)
+      if (!published) continue
+      const source = published.spec.sources[0]
+      if (!source) continue
+      for (const tool of compileTools(published.spec, head.id, published.version)) {
+        const risk = tool.risk ?? "read"
+        const host = new URL(source.baseUrl).hostname
+        const pin = tool.pin
+        if (!pin) continue
+        tools.push({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          strict: tool.strict ?? true,
+          source: {
+            type: "toolbox",
+            toolboxID: head.id,
+            toolboxVersion: published.version,
+            toolboxName: head.name,
+            sourceID: pin.sourceID,
+          },
+          risk,
+          pin,
+          permission: {
+            default: risk === "read" ? "allow" : "ask",
+            patterns: permissionPatterns(ruleset, tool.name, host),
+          },
+        })
+      }
+    }
+    return tools.toSorted((a, b) => a.name.localeCompare(b.name))
+  }
+
+  function permissionPatterns(ruleset: Permission.Ruleset, toolName: string, resource: string) {
+    const patterns: Catalog.Tool["permission"]["patterns"] = []
+    for (const key of [toolName, "*"]) {
+      const rule = ruleset[key]
+      if (rule === undefined) continue
+      if (typeof rule === "string") patterns.push({ tool: key, pattern: "*", action: rule })
+      else {
+        for (const [pattern, action] of Object.entries(rule)) {
+          if (PermissionPolicy.matches(pattern, resource)) patterns.push({ tool: key, pattern, action })
+        }
+      }
+    }
+    return patterns
   }
 
   /** Recompiles everything: a rename or an item edit changes what agents see. */
@@ -445,4 +1281,24 @@ function inUse(path: FieldError["path"], label: string, users: { name: string }[
 
 function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+function redactText(text: string, secrets: readonly string[]) {
+  return secrets
+    .filter((secret) => secret.length > 0)
+    .toSorted((a, b) => b.length - a.length)
+    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
+}
+
+function redactValue(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === "string") return redactText(value, secrets)
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets))
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        redactText(key, secrets),
+        redactValue(item, secrets),
+      ]),
+    )
+  return value
 }

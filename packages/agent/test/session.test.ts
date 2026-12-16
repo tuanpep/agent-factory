@@ -109,6 +109,42 @@ describe("sessions", () => {
     expect(titles.requests).toHaveLength(1)
   })
 
+  test("a whitespace-only task leaves the default title", async () => {
+    const ctx = setup([{ text: "ok" }])
+    const session = await ctx.engine.createSession()
+    await ctx.engine.run({ task: "   ", sessionID: session.id })
+    expect((await ctx.engine.getSession(session.id))!.title).toBe(Engine.DEFAULT_TITLE)
+  })
+
+  test("with titles on, a failed rename keeps the fallback", async () => {
+    const titles = ScriptedModel.create([{ text: "Better title" }])
+    const run = ScriptedModel.create([{ text: "ok" }])
+    const store = Store.memory()
+    const broken = {
+      ...store,
+      renameSession: async () => {
+        throw new Error("store down")
+      },
+    }
+    const engine = Engine.create({
+      model: {
+        id: "scripted",
+        generate: (request) =>
+          (request.messages[0]?.content === Prompts.TITLE ? titles.model : run.model).generate(request),
+      },
+      agents: Agent.registry([assistant]),
+      store: broken,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      titles: true,
+    })
+    const session = await engine.createSession()
+    await engine.run({ task: "keep this one", sessionID: session.id })
+    await until(async () => titles.requests.length === 1)
+    await Bun.sleep(10)
+    expect((await engine.getSession(session.id))!.title).toBe("keep this one")
+  })
+
   test("with titles on, a failing title call leaves the cut-off task as the title", async () => {
     const titles = ScriptedModel.create([{ error: new Model.Error("provider", "down") }])
     const run = ScriptedModel.create([{ text: "ok" }])
@@ -155,10 +191,11 @@ describe("sessions", () => {
     const ctx = setup([{ text: "ok" }])
     const a = await ctx.engine.createSession({ title: "a" })
     const b = await ctx.engine.createSession({ title: "b" })
-    expect((await ctx.engine.listSessions()).map((session) => session.id)).toEqual([b.id, a.id])
+    expect((await ctx.engine.listSessions()).items.map((session) => session.id)).toEqual([b.id, a.id])
     await Bun.sleep(5)
     await ctx.engine.run({ task: "x", sessionID: a.id })
-    expect((await ctx.engine.listSessions()).map((session) => session.id)).toEqual([a.id, b.id])
+    expect((await ctx.engine.listSessions()).items.map((session) => session.id)).toEqual([a.id, b.id])
+    expect((await ctx.engine.listSessions({ limit: 1, offset: 1 })).items.map((session) => session.id)).toEqual([b.id])
   })
 })
 

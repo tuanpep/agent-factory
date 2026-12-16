@@ -59,7 +59,6 @@ test.skipIf(!url)(
         cwd: project.directory,
         env: {
           ...process.env,
-          XONE_CONFIG: path.join(project.directory, "xone.json"),
           XONE_DATABASE_URL: database.url,
           OPENAI_API_KEY: "sk-test",
           XONE_HOST: "127.0.0.1",

@@ -32,9 +32,9 @@ function ForecastCard({ forecast }: { forecast: Weather.Forecast }) {
       component="section"
       aria-label={t("forecast", { location })}
       withBorder
-      padding="sm"
+      padding="md"
     >
-      <Stack gap="sm">
+      <Stack gap="md">
         <Title order={3} size="h4" style={{ overflowWrap: "anywhere" }}>
           {location}
         </Title>

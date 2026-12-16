@@ -10,9 +10,9 @@ docker compose up -d postgres minio minio-init                  # runs, agents a
 bun run dev                                                     # server :3001, Chat :3000, Studio :3002
 ```
 
-Behavior lives in [xone.json](xone.json) (model, step limit, compaction, tool output cap, loop guard, retries, workspace,
-permission rules, MCP servers, registry env allowlist, recovery). Secrets live in
-`.env`.
+Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
+model, step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist,
+egress approvals and recovery. Secrets live in `.env`.
 
 ## Docker
 
@@ -26,8 +26,8 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
 `/api/*` on the site, which forwards it to `http://server:3001` over the compose network; that URL is fixed at build time
 (`XONE_SERVER_URL` build argument).
 
-- Secrets come from `.env` through `env_file`; they never enter an image. `xone.json` is baked into the server image,
-  so rebuild after changing it.
+- Secrets come from `.env` through `env_file`; they never enter an image. Behavior settings are stored in PostgreSQL
+  and changed through the admin settings API, so no image rebuild is needed.
 - `./workspace` is mounted into the server for local inputs and saved notes. Generated files do not go there.
 - Runs, agents and the registry live in the `xone-pg` volume, skill files in `xone-files`.
   `docker compose down -v` deletes both.
@@ -38,13 +38,12 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
 
 ### Enable generated files in Chat
 
-`write_file` is disabled by default. Set `"artifactWrites": true` in `xone.json`. For local development, restart
-the server. For Compose, rebuild and recreate it with `docker compose up -d --build server`; `xone.json` is baked
-into the image, so a restart alone won't apply changes. The server indexes generated files in PostgreSQL and
+`write_file` is disabled by default. Set `artifactWrites` to `true` in the platform settings (`PUT /api/settings`);
+the change applies to later writes without restarting the server. The server indexes generated files in PostgreSQL and
 stores their bytes in the existing private MinIO bucket. In Chat, download a file from the run that created it.
 For a child run, open its activity details. Existing workspace files are not moved.
 
-Set `"artifactWrites": false` and apply it the same way to stop new writes without removing access to saved artifacts. Keep the
+Set `artifactWrites` to `false` through the settings API to stop new writes without removing access to saved artifacts. Keep the
 bucket private and the apps local or behind trusted access: the API checks run IDs, not caller ownership.
 Ready files are retained indefinitely by default. Agree on retention and quotas before wider deployment; don't
 expire objects independently of the index. Server `artifact` logs report stored bytes, failed writes, abandoned
@@ -66,7 +65,7 @@ The server does not import SQLite run history. Keep any old SQLite files if you 
 When upgrading PostgreSQL, startup checks all store schema versions before applying changes in one transaction.
 Agent and registry policies now retain the order in which patterns are saved. The upgrade preserves the order currently
 stored in PostgreSQL, but cannot recover the author order that `JSONB` discarded. If you need to review policies in
-Studio, set `recovery.resume` to `false` in `xone.json` for the first startup and keep Chat and other clients offline.
+Studio, set `recovery.resume` to `false` in the persisted platform settings for the first startup and keep Chat and other clients offline.
 This closes orphaned runs as interrupted instead of resuming them under unreviewed policies. Review agent rules and
 registry policies (including the ceiling) against a trusted copy, re-save them in the intended order, and verify the
 overlapping patterns: the last match wins. Restore your recovery setting before reopening access.
@@ -81,7 +80,7 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 | `apps/studio`        | Xone Studio: agents, the registry and the permission ceiling.                             |
 | `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.               |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.    |
-| `packages/agent`     | Generic agent engine. Agents, ports, adapters, config loading and `Host` (engine wiring). |
+| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring). |
 | `packages/tools`     | Standard tools any agent can use: workspace files, notes, time, HTTP fetch.               |
 | `packages/packs`     | Contributed tool packs for one product or service. [How to add one](packages/packs/AGENTS.md). |
 | `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                          |
@@ -118,7 +117,7 @@ curl -X POST localhost:3001/api/agents -H 'content-type: application/json' -d '{
 
 Before switching an existing agent, explicitly approve the new `weather_forecast` permission scope. Add equivalent
 or stricter `weather_forecast` rules alongside the existing `http_fetch` rules in the agent's inline or reused
-policies and in the active ceiling (`xone.json` or the registry ceiling policy, as applicable). Do not remove the
+policies and in the active ceiling (platform settings or the registry ceiling policy, as applicable). Do not remove the
 old rules or depend on `*`: a tool-specific `http_fetch` rule does not cover `weather_forecast`. The new tool asks
 for both `geocoding-api.open-meteo.com` and `api.open-meteo.com` in one call; set a decision for each host. If either
 host is denied, the whole call is denied; if either requires approval, approve the combined scope before it runs.
@@ -128,10 +127,10 @@ Once approved, edit the same agent in Studio or with `PUT /api/agents/:agentID`.
 weather `http` pack with `weather`, and update the prompt as shown above. Chat shows an OpenUI card only when the
 model selects a single usable forecast as its full answer. Plain text remains available for copy and fallback.
 
-`GET /api/catalog/packs` lists the tool packs (`files`, `notes`, `time`, `http`, `weather`, and `mcp` when `xone.json` connects
-MCP servers) with their option schemas. A change applies to the next run, without a restart. The `permission` rules in
-`xone.json` are a ceiling: an agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent
-IDs), `limits.maxSteps`, `limits.budget` and `mode`. Every agent uses the model from `xone.json`.
+`GET /api/catalog/packs` lists the tool packs (`files`, `notes`, `time`, `http`, `weather`) with their option schemas.
+A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
+agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
+`limits.budget` and `mode`. Every agent uses the model from platform settings.
 
 ## How a run flows
 
@@ -161,7 +160,7 @@ sequenceDiagram
 
 1. Each step is one model call. Every tool call it asks for is answered, matched by ID, before the next step.
 2. Before a tool runs: parse the arguments, check permission, then execute.
-3. Permission follows `xone.json`. `allow` runs the tool. `deny` returns an error to the model. `ask` publishes
+3. Permission follows platform settings. `allow` runs the tool. `deny` returns an error to the model. `ask` publishes
    `permission.asked` and waits for `once`, `always` (the same resources for the rest of this run) or `reject`.
 4. Every fact is an event with a per-run `seq`. The engine stores it first, then pushes it to listeners.
 5. `subscribe(runID, after)` replays stored events after `after`, then follows live ones.
@@ -213,7 +212,8 @@ field is the agent's name at the time, for display.
 | `GET /api/runs/:runID/artifacts/:artifactID/download` | Private file download as an attachment.                                                                |
 | `GET /api/runs/:runID/events`                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                      |
 | `POST /api/runs/:runID/cancel`                 | Cancel a running run.                                                                                       |
-| `GET /api/sessions`                            | Sessions, newest first.                                                                                     |
+| `GET /api/sessions`                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`. |
+| `GET /api/search`                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                        |
 | `POST /api/sessions`                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                |
 | `GET /api/sessions/:sessionID`                 | `{ session, runs }`.                                                                                        |
 | `GET /api/registry`                            | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                    |
@@ -228,8 +228,12 @@ field is the agent's name at the time, for display.
 | `GET /api/registry/:itemID/files/:fileID`      | Download the original file.                                                                                 |
 | `GET /api/registry/:itemID/files/:fileID/text` | The extracted text the model reads.                                                                         |
 | `DELETE /api/registry/:itemID/files/:fileID`   | Remove a file from a skill.                                                                                 |
-| `GET /api/settings/ceiling`                    | The policy that caps every agent's permissions (`{ policyID }`, null: the rules of `xone.json`).            |
+| `GET /api/settings`                            | Persisted platform behavior settings (`Settings.Info`).                                                     |
+| `PUT /api/settings`                            | Replace platform settings. Applies to later compiles, runs and live tool behavior without restart.          |
+| `GET /api/settings/ceiling`                    | The policy that caps every agent's permissions (`{ policyID }`, null: the platform settings `permission`).  |
 | `PUT /api/settings/ceiling`                    | Set or clear the ceiling. Recompiles every agent.                                                           |
+| `GET /api/settings/preferences`                | Chat preferences stored on the server: `{ pinnedAgentIDs }`.                                                |
+| `PATCH /api/settings/preferences`              | Update Chat preferences. Omitted fields keep their value.                                                   |
 | `GET /api/permissions`                         | Pending approval requests.                                                                                  |
 | `POST /api/permissions/:requestID/reply`       | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.  |
 | `GET /api/permissions/rules`                   | Saved approvals.                                                                                            |
@@ -237,13 +241,12 @@ field is the agent's name at the time, for display.
 
 ## MCP servers and secrets
 
-MCP servers join the tool pool in two ways. `mcp` in `xone.json` is operator-owned and may start a local command
-(`command`, `args`, `env`) or reach a URL. The registry (Studio, `POST /api/registry`) accepts only URL servers
-(`type: "http"`): the API has no login, so it never starts a command. A stdio server stored by an older version is
-not started and its agents report why.
+MCP servers join the tool pool through the registry (Studio, `POST /api/registry`). Only URL servers (`type: "http"`)
+are accepted: the API has no login, so it never starts a command. A stdio server stored by an older version is not
+started and its agents report why.
 
 A registry server's header values may contain `${env:NAME}`, filled from the server's environment, but only for names
-listed in `registry.allowEnv` in `xone.json` (default none). A URL never takes `${env:NAME}`.
+listed in `registry.allowEnv` in platform settings (default none). A URL never takes `${env:NAME}`.
 
 ```json
 { "registry": { "allowEnv": ["FLIGHTS_API_TOKEN"] } }
@@ -271,8 +274,8 @@ rewrite sends the server its own name (`server:3001` in Docker), so [docker-comp
 }
 ```
 
-The current [xone.json](xone.json) allows every tool except `write_file`, which asks. A pattern map with no match
-asks. `permissionTimeoutSeconds` (default 600) sets how long an `ask` waits.
+The default platform settings allow every tool except `write_file`, which asks. A pattern map with no match asks.
+`permissionTimeoutSeconds` (default 600) sets how long an `ask` waits.
 
 ## Scripts
 

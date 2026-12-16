@@ -260,7 +260,7 @@ const S = antdSizeVars;
 
 /**
  * Ant component token names. Colors and sizes are CSS variables so they follow
- * the color scheme and density.
+ * the color scheme.
  */
 export const antdComponentTokens = {
   Button: {

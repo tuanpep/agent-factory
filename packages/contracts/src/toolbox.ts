@@ -1,0 +1,268 @@
+export * as Toolbox from "./toolbox"
+
+import { z } from "zod"
+
+import { Id } from "./id"
+
+/** What an operation can do. Write and destructive operations default to `ask`; destructive ones are never remembered. */
+export const Risk = z.enum(["read", "write", "destructive"])
+export type Risk = z.infer<typeof Risk>
+
+/** One problem in a toolbox definition, at a path such as `["sources", 0, "operations", 1, "path"]`. */
+export const FieldError = z.object({
+  path: z.array(z.union([z.string(), z.number()])),
+  message: z.string(),
+})
+export type FieldError = z.infer<typeof FieldError>
+
+/** A secret is referenced by name only. Its value is resolved at the edge that sends a request. */
+export const SecretName = z.string().regex(/^[A-Z][A-Z0-9_]*$/, "Use a secret name such as ORDERS_TOKEN")
+export const OperationName = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]*$/, "Use lowercase letters, digits and _")
+  .max(48)
+export const Prefix = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(24)
+
+/** A credential header bound to one exact approved host and scheme. The stored definition holds only the secret name. */
+export const Credential = z.strictObject({
+  secret: SecretName,
+  header: z.string().regex(/^[A-Za-z0-9-]+$/, "Use an HTTP header name such as Authorization"),
+  prefix: z.string().default(""),
+  host: z.string().min(1),
+  scheme: z.enum(["http", "https"]),
+})
+export type Credential = z.infer<typeof Credential>
+
+/** Limits a source applies to every operation. */
+export const Limits = z
+  .object({
+    timeoutMs: z.number().int().positive().default(10_000),
+    maxRequestBytes: z
+      .number()
+      .int()
+      .positive()
+      .default(64 * 1024),
+    maxResponseBytes: z.number().int().positive().default(20_000),
+    maxRedirects: z.number().int().nonnegative().default(5),
+    /** Retries only apply to idempotent GET requests. */
+    retries: z.number().int().nonnegative().default(0),
+    /** Zero means no rate limit. */
+    rateLimitPerMinute: z.number().int().nonnegative().default(60),
+  })
+  .prefault({})
+export type Limits = z.infer<typeof Limits>
+
+export const HttpMethod = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"])
+export type HttpMethod = z.infer<typeof HttpMethod>
+
+/** The fixed query parameters the API source adds to every call of this operation. */
+export const Fixed = z
+  .strictObject({
+    query: z.record(z.string(), z.string()).default({}),
+  })
+  .prefault({})
+export type Fixed = z.infer<typeof Fixed>
+
+export const ResponseSpec = z
+  .strictObject({
+    /** Top-level response fields the model sees. Unset returns the text body. */
+    select: z.array(z.string().min(1)).optional(),
+    maxBytes: z.number().int().positive().max(1_000_000).optional(),
+  })
+  .prefault({})
+export type ResponseSpec = z.infer<typeof ResponseSpec>
+
+const emptyObjectSchema = () => ({ type: "object", additionalProperties: false, properties: {}, required: [] })
+
+/**
+ * One restricted HTTP operation. `parameters` is a strict JSON Schema object: the model supplies only these
+ * arguments, never a URL, authority or header name.
+ */
+export const HttpOperation = z.strictObject({
+  name: OperationName,
+  description: z.string().min(1),
+  method: HttpMethod,
+  path: z.string().min(1),
+  parameters: z.record(z.string(), z.unknown()).default(emptyObjectSchema),
+  fixed: Fixed,
+  response: ResponseSpec,
+  risk: Risk,
+})
+export type HttpOperation = z.infer<typeof HttpOperation>
+
+/** Operations that share a base origin, credential bindings and egress policy. */
+export const ApiSource = z.strictObject({
+  type: z.literal("api"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("api"),
+  name: z.string().min(1).max(80).default("API"),
+  baseUrl: z.string().min(1),
+  credentials: z.array(Credential).default([]),
+  /** Author restriction: when set, even an allowed public host must match this list. It never approves internal hosts. */
+  allowHosts: z.array(z.string().min(1)).default([]),
+  limits: Limits,
+  operations: z.array(HttpOperation).default([]),
+})
+export type ApiSource = z.infer<typeof ApiSource>
+
+/** Phase 1 stores one API source in a toolbox. The shape keeps the reference explicit for later source kinds. */
+export const ToolboxSourceRef = ApiSource
+export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
+
+export const Spec = z.object({
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _"),
+  description: z.string().default(""),
+  category: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+    .max(40)
+    .default("common"),
+  /** Tools are named `<prefix>_<operation>`. Immutable after creation because permission rules key on names. */
+  prefix: Prefix,
+  enabled: z.boolean().default(true),
+  sources: z.array(ToolboxSourceRef).default([]),
+})
+export type Spec = z.infer<typeof Spec>
+export type ToolboxSpec = Spec
+
+/** Create or replace a toolbox draft. The ID comes from the server or the path. */
+export const Input = Spec
+export type Input = z.infer<typeof Input>
+
+export const Summary = z.object({
+  id: Id.Toolbox,
+  name: z.string(),
+  description: z.string(),
+  category: z.string(),
+  prefix: z.string(),
+  enabled: z.boolean(),
+  draftVersion: z.number().int().positive(),
+  publishedVersion: z.number().int().positive().nullable(),
+  /** Operations of the latest published version, for the agent picker. */
+  publishedOperations: z.array(z.string()).default([]),
+  updatedAt: z.string(),
+})
+export type Summary = z.infer<typeof Summary>
+
+export const TestRequest = z.object({
+  method: HttpMethod,
+  url: z.string(),
+  headers: z.record(z.string(), z.string()),
+  body: z.unknown().optional(),
+})
+export type TestRequest = z.infer<typeof TestRequest>
+
+export const TestResult = z.object({
+  passed: z.boolean(),
+  /** True when a write or destructive test paused before sending; send the same input with `confirm: true`. */
+  confirmationRequired: z.boolean().default(false),
+  /** Opaque token bound to this previewed request and draft; required to confirm a write or destructive test. */
+  confirmationToken: z.string().min(1).optional(),
+  operation: z.string(),
+  request: TestRequest,
+  output: z.string().optional(),
+  error: z.string().optional(),
+})
+export type TestResult = z.infer<typeof TestResult>
+
+export const TestRecord = z.object({
+  id: Id.ToolboxTest,
+  toolboxID: Id.Toolbox,
+  version: z.number().int().positive(),
+  operation: z.string(),
+  input: z.record(z.string(), z.unknown()),
+  result: TestResult,
+  passed: z.boolean(),
+  createdAt: z.string(),
+})
+export type TestRecord = z.infer<typeof TestRecord>
+
+export const TestInput = z.object({
+  operation: OperationName,
+  arguments: z.record(z.string(), z.unknown()).default({}),
+  /** Required to run a write or destructive test. */
+  confirm: z.boolean().default(false),
+  /** The token returned by the preview; it must match the current draft, operation and arguments. */
+  confirmationToken: z.string().min(1).optional(),
+})
+export type TestInput = z.infer<typeof TestInput>
+
+export const Detail = z.object({
+  id: Id.Toolbox,
+  spec: Spec,
+  draftVersion: z.number().int().positive(),
+  draftHash: z.string(),
+  publishedVersion: z.number().int().positive().nullable(),
+  publishedHash: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  lastTest: TestRecord.nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Detail = z.infer<typeof Detail>
+
+export const VersionStatus = z.enum(["draft", "published"])
+export type VersionStatus = z.infer<typeof VersionStatus>
+
+export const VersionSummary = z.object({
+  id: Id.Toolbox,
+  version: z.number().int().positive(),
+  status: VersionStatus,
+  hash: z.string(),
+  note: z.string().nullable(),
+  revertedFrom: z.number().int().positive().nullable(),
+  createdAt: z.string(),
+  publishedAt: z.string().nullable(),
+})
+export type VersionSummary = z.infer<typeof VersionSummary>
+
+export const Snapshot = z.object({
+  toolName: z.string(),
+  definition: z.object({
+    name: z.string(),
+    description: z.string(),
+    parameters: z.record(z.string(), z.unknown()),
+    strict: z.boolean(),
+  }),
+  hash: z.string(),
+})
+export type Snapshot = z.infer<typeof Snapshot>
+
+export const VersionDetail = VersionSummary.extend({
+  spec: Spec,
+  tools: z.array(Snapshot),
+  tests: z.array(TestRecord),
+})
+export type VersionDetail = z.infer<typeof VersionDetail>
+
+/** Preserved from compilation through catalog, audit and recovery. */
+export const ToolPin = z.object({
+  toolboxID: Id.Toolbox.optional(),
+  toolboxVersion: z.number().int().positive().optional(),
+  sourceID: z.string(),
+  toolName: z.string(),
+  definitionHash: z.string(),
+})
+export type ToolPin = z.infer<typeof ToolPin>
+
+export const Validation = z.object({
+  ok: z.boolean(),
+  errors: z.array(FieldError),
+  tools: z.array(Snapshot),
+})
+export type Validation = z.infer<typeof Validation>
+
+export const PublishInput = z.object({
+  note: z.string().trim().max(500).optional(),
+})
+export type PublishInput = z.infer<typeof PublishInput>
+
+export const RollbackInput = z.object({
+  version: z.number().int().positive(),
+})
+export type RollbackInput = z.infer<typeof RollbackInput>

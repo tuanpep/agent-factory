@@ -6,6 +6,7 @@ import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
 import { TokenUsage } from "./token-usage"
+import { Toolbox } from "./toolbox"
 
 /** `seq` orders a run's events from 1; a client resumes a stream from the last `seq` it saw. */
 const base = { runID: z.string(), seq: z.number().int().positive(), time: z.string() }
@@ -64,6 +65,12 @@ export const Info = z.discriminatedUnion("type", [
     output: z.string(),
     isError: z.boolean(),
     durationMs: z.number(),
+    /** Source identity of the compiled tool, for audit and trace. */
+    pin: Toolbox.ToolPin.optional(),
+    /** Target resources the permission check saw. */
+    resources: z.array(z.string()).optional(),
+    /** Outcome of the permission gate for this call. */
+    approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
   }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
   z.object({

@@ -113,7 +113,7 @@ export function ChatThread({
             {t("noStandaloneRuns")}
           </Text>
         ) : state.agents.length > 0 || session ? (
-          <Group justify="center" gap="xs" wrap="nowrap">
+          <Group justify="center" gap="sm" wrap="nowrap">
             <ThemeIcon variant="transparent" size="lg">
               <IconSparkles size={28} aria-hidden />
             </ThemeIcon>
@@ -123,7 +123,7 @@ export function ChatThread({
           </Group>
         ) : (
           !state.error && (
-            <Stack align="center" gap="xs">
+            <Stack align="center" gap="sm">
               <Title order={2} size="h3">
                 {t("noAgents")}
               </Title>

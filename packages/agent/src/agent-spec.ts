@@ -8,7 +8,7 @@ import type { Registry } from "@xone/contracts/registry"
 import { Agent } from "./agent"
 import type { Pack } from "./pack"
 import { PermissionPolicy } from "./permission/policy"
-import type { Tool } from "./tool"
+import { Tool } from "./tool"
 import { SkillTool } from "./tool/skill"
 import { TaskTool } from "./tool/task"
 
@@ -20,6 +20,14 @@ export interface Catalog {
   item(id: string): Registry.Item | undefined
   /** The tools of a registry MCP server, or why it has none. */
   mcp(id: string): { tools: Tool.Info[] } | { error: string }
+  /**
+   * Every tool of one published toolbox version, with its pin metadata, and a map from tool name to operation name
+   * so a ref can select operations by name.
+   */
+  toolbox(
+    id: string,
+    version: number,
+  ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
 }
@@ -51,6 +59,14 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const skills = spec.skills.flatMap((id, index) => resolve("skill", id, ["skills", index]))
   const policies = spec.policies.flatMap((id, index) => resolve("policy", id, ["policies", index]))
 
+  const pinTool = (tool: Tool.Info, fallback: { sourceID: string }): Tool.Info => {
+    const pin = tool.pin ?? {
+      sourceID: fallback.sourceID,
+      toolName: tool.name,
+      definitionHash: "",
+    }
+    return { ...tool, pin: { ...pin, toolName: tool.name, definitionHash: Tool.hash(tool) } }
+  }
   const tools = spec.tools.flatMap((ref, index): Tool.Info[] => {
     const fail = (message: string, ...path: (string | number)[]) => {
       errors.push({ path: ["tools", index, ...path], message })
@@ -65,7 +81,25 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       const wanted = ref.tools?.map((name) => `${server.spec.prefix}_${name}`)
       const missing = (wanted ?? []).filter((name) => !connected.tools.some((tool) => tool.name === name))
       if (missing.length) return fail(`MCP server '${server.name}' has no tool ${missing.join(", ")}`, "tools")
-      return wanted ? connected.tools.filter((tool) => wanted.includes(tool.name)) : connected.tools
+      const offered = wanted ? connected.tools.filter((tool) => wanted.includes(tool.name)) : connected.tools
+      return offered.map((tool) => pinTool(tool, { sourceID: ref.mcp }))
+    }
+    if ("toolbox" in ref) {
+      const found = catalog.toolbox(ref.toolbox, ref.version)
+      if ("error" in found) return fail(found.error, "toolbox")
+      const operationNames = new Set(Object.values(found.operations))
+      const missing = (ref.tools ?? []).filter((name) => !operationNames.has(name))
+      if (missing.length) return fail(`Toolbox '${found.name}' has no operation ${missing.join(", ")}`, "tools")
+      const wanted =
+        ref.tools === undefined
+          ? undefined
+          : new Set(
+              Object.entries(found.operations)
+                .filter(([, operation]) => ref.tools!.includes(operation))
+                .map(([toolName]) => toolName),
+            )
+      const offered = wanted ? found.tools.filter((tool) => wanted.has(tool.name)) : found.tools
+      return offered.map((tool) => pinTool(tool, { sourceID: `toolbox:${ref.toolbox}` }))
     }
     const pack = catalog.pack(ref.pack)
     if (!pack) return fail(`Unknown tool pack '${ref.pack}'`, "pack")
@@ -74,7 +108,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     const offered = pack.tools(options.data)
     const missing = (ref.tools ?? []).filter((name) => !offered.some((tool) => tool.name === name))
     if (missing.length) return fail(`Pack '${ref.pack}' has no tool ${missing.join(", ")}`, "tools")
-    return ref.tools ? offered.filter((tool) => ref.tools!.includes(tool.name)) : offered
+    const picked = ref.tools ? offered.filter((tool) => ref.tools!.includes(tool.name)) : offered
+    return picked.map((tool) => pinTool(tool, { sourceID: ref.pack }))
   })
   const loadable = skills.map((skill) => ({
     name: skill.name,
@@ -89,7 +124,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const all = loadable.length ? [...tools, SkillTool.create(loadable)] : tools
   const names = all.map((tool) => tool.name)
   const repeated = names.filter((name, index) => names.indexOf(name) !== index)
-  if (repeated.length) errors.push({ path: ["tools"], message: `Tool listed twice: ${repeated.join(", ")}` })
+  if (repeated.length) errors.push({ path: ["tools"], message: `Tool name collision: ${repeated.join(", ")}` })
 
   const subagents = spec.subagents.flatMap((id, index) => {
     const found = catalog.agent(id)
@@ -102,12 +137,21 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
 
   if (errors.length) return { errors }
-  // Policies in order, then the agent's own rules: later keys replace earlier ones. The ceiling caps the result.
-  const own = [...policies.map((policy) => policy.spec.rules), spec.permission].reduce(
+  // Operations that change data default to ask, below policies and the agent's own rules. Destructive tools are never remembered by default.
+  const toolboxRules: Permission.Ruleset = Object.fromEntries(
+    all
+      .filter((tool) => tool.risk === "write" || tool.risk === "destructive")
+      .map((tool) => [tool.name, "ask" as const]),
+  )
+  const toolboxNoRemember = all.filter((tool) => tool.risk === "destructive").map((tool) => tool.name)
+  // Toolbox defaults, then policies in order, then the agent's own rules: later keys replace earlier ones.
+  const own = [toolboxRules, ...policies.map((policy) => policy.spec.rules), spec.permission].reduce(
     (merged, rules) => PermissionPolicy.merge(merged, rules),
     {},
   )
-  const noRemember = [...new Set([...defaults.noRemember, ...policies.flatMap((policy) => policy.spec.noRemember)])]
+  const noRemember = [
+    ...new Set([...defaults.noRemember, ...toolboxNoRemember, ...policies.flatMap((policy) => policy.spec.noRemember)]),
+  ]
   const parts: PromptPart[] = [
     ...prompts.map((block): PromptPart => ({
       text: block.spec.body,

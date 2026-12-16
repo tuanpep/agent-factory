@@ -149,6 +149,45 @@ describe("Engine", () => {
     expect(failing.events.some((event) => event.type === "run.failed")).toBe(true)
   })
 
+  test("active runs keep their start settings while new runs use the current snapshot", async () => {
+    const store = Store.memory()
+    const firstStarted = Promise.withResolvers<void>()
+    const releaseFirst = Promise.withResolvers<void>()
+    const oldScripted = ScriptedModel.create([{ text: "old done." }])
+    const newScripted = ScriptedModel.create([{ text: "new done." }])
+    const oldModel = {
+      id: "old",
+      async generate(request: Parameters<typeof oldScripted.model.generate>[0]) {
+        firstStarted.resolve()
+        await releaseFirst.promise
+        return oldScripted.model.generate(request)
+      },
+    }
+    let current: Engine.Behavior = {
+      model: oldModel,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+    }
+    const engine = Engine.create({
+      settings: () => current,
+      agents: Agent.registry([
+        Agent.define({ name: "assistant", description: "Does tasks.", prompt: "You help.", tools: [] }),
+      ]),
+      store,
+    })
+    const firstResult = engine.run({ task: "first" })
+    await firstStarted.promise
+    current = { ...current, model: { ...newScripted.model, id: "new" } }
+    const second = await engine.run({ task: "second" })
+    expect(second).toMatchObject({ status: "completed", answer: "new done." })
+    expect(engine.model.id).toBe("new")
+    releaseFirst.resolve()
+    const first = await firstResult
+    expect(first).toMatchObject({ status: "completed", answer: "old done." })
+    expect(await store.get(first.runID)).toMatchObject({ model: "old" })
+    expect(await store.get(second.runID)).toMatchObject({ model: "new" })
+  })
+
   test("recover closes runs whose process died", async () => {
     const store = Store.memory()
     await store.create({

@@ -49,18 +49,25 @@ export function RunCard({
   const plan = currentPlan(run);
 
   return (
-    <Stack component="article" id={`run-${run.runID}`} gap="sm">
+    <Stack component="article" id={`run-${run.runID}`} gap="md">
       <Stack gap={4} align="end" className={classes.message}>
         <VisuallyHidden>{t("you")}</VisuallyHidden>
-        <Paper px="md" py="xs" radius="lg" className={classes.prompt}>
+        <Paper
+          px="md"
+          py="sm"
+          radius="lg"
+          withBorder={false}
+          bg="var(--chat-prompt)"
+          className={classes.prompt}
+        >
           <Text className={classes.text}>{run.task}</Text>
         </Paper>
         <Group className={classes.actions}>
           <CopyAction text={run.task} label={t("copyMessage")} />
         </Group>
       </Stack>
-      <Stack gap="sm" className={classes.message}>
-        <Group gap="xs" wrap="nowrap">
+      <Stack gap="md" className={classes.message}>
+        <Group gap="sm" wrap="nowrap">
           <AgentAvatar name={run.agent} size={22} />
           <Text size="xs" fw={600} className={classes["answer-author"]}>
             {run.agent}

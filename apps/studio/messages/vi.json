@@ -7,7 +7,9 @@
     "nav": {
       "agents": "Trợ lý",
       "registry": "Thư viện",
-      "ceiling": "Giới hạn"
+      "ceiling": "Giới hạn",
+      "toolboxes": "Hộp công cụ",
+      "catalog": "Danh mục"
     }
   },
   "Common": {
@@ -91,7 +93,9 @@
       "registryCeiling": "Chính sách trong danh mục: {name}",
       "permissionNote": "Các nguồn này không cho biết một lần gọi công cụ cụ thể có được phép hay không.",
       "none": "Không có"
-    }
+    },
+    "toolboxes": "Hộp công cụ",
+    "toolbox": "Hộp công cụ: {name}"
   },
   "Registry": {
     "title": "Thư viện",
@@ -127,7 +131,7 @@
     "noRememberHint": "Công cụ không bao giờ lưu phê duyệt.",
     "prefix": "Tiền tố tên công cụ",
     "headers": "Header",
-    "secretHint": "TÊN=giá trị, mỗi dòng một mục. $'{'env:TÊN'}' chỉ dùng được cho tên trong registry.allowEnv của xone.json.",
+    "secretHint": "TÊN=giá trị, mỗi dòng một mục. $'{'env:TÊN'}' chỉ dùng được cho tên trong registry.allowEnv của cài đặt nền tảng.",
     "test": "Kiểm tra kết nối",
     "toolCount": "{count} công cụ",
     "files": "Tệp",
@@ -140,6 +144,106 @@
     "title": "Giới hạn quyền",
     "policy": "Chính sách giới hạn",
     "hint": "Không trợ lý nào được rộng quyền hơn mức này.",
-    "fromConfig": "Quy tắc trong xone.json"
+    "fromSettings": "Quy tắc trong cài đặt nền tảng"
+  },
+  "Toolboxes": {
+    "title": "Hộp công cụ",
+    "new": "Hộp công cụ mới",
+    "empty": "Chưa có hộp công cụ nào.",
+    "name": "Tên",
+    "prefix": "Tiền tố công cụ",
+    "description": "Mô tả",
+    "category": "Nhóm",
+    "enabled": "Bật",
+    "yes": "Có",
+    "no": "Không",
+    "source": "Nguồn API",
+    "sourceName": "Tên nguồn",
+    "destination": "URL gốc đích",
+    "allowHosts": "Máy chủ được phép",
+    "timeoutMs": "Thời gian chờ (ms)",
+    "maxRequestBytes": "Giới hạn byte yêu cầu",
+    "maxResponseBytes": "Giới hạn byte phản hồi",
+    "maxRedirects": "Giới hạn chuyển hướng",
+    "retries": "Số lần thử lại",
+    "rateLimit": "Giới hạn lượt / phút",
+    "credentials": "Thông tin xác thực",
+    "credentialHint": "Chỉ tham chiếu bí mật. Giá trị bí mật không bao giờ được hiển thị hoặc lưu ở đây.",
+    "credential": "Thông tin xác thực",
+    "removeCredential": "Bỏ thông tin xác thực",
+    "secretName": "Tên thông tin xác thực (tham chiếu bí mật)",
+    "header": "Header",
+    "headerPrefix": "Tiền tố giá trị",
+    "credentialHost": "Máy chủ được duyệt",
+    "scheme": "Giao thức",
+    "addCredential": "Thêm thông tin xác thực",
+    "operations": "Thao tác",
+    "operation": "Thao tác",
+    "removeOperation": "Bỏ thao tác",
+    "operationName": "Tên thao tác",
+    "operationPath": "Đường dẫn",
+    "operationDescription": "Mô tả cho mô hình",
+    "method": "Phương thức",
+    "risk": "Rủi ro",
+    "permissionDefault": "Mặc định quyền",
+    "destructiveNeverRemembered": "Thao tác phá hủy không bao giờ được ghi nhớ mặc định.",
+    "parameters": "Tham số (JSON Schema nghiêm ngặt)",
+    "fixedQuery": "Query cố định (JSON)",
+    "select": "Trường phản hồi được chọn",
+    "maxBytes": "Giới hạn byte phản hồi",
+    "addOperation": "Thêm thao tác",
+    "validate": "Kiểm tra",
+    "publish": "Xuất bản",
+    "valid": "Hợp lệ",
+    "invalid": "Không hợp lệ",
+    "testTitle": "Kiểm thử bản nháp",
+    "testOperation": "Thao tác",
+    "testArguments": "Đối số (JSON)",
+    "test": "Kiểm thử",
+    "confirmRequest": "Xác nhận yêu cầu",
+    "confirmHint": "Xem lại yêu cầu đã che bí mật trước khi gửi.",
+    "confirmTest": "Gửi yêu cầu đã xác nhận",
+    "passed": "Đạt",
+    "failed": "Không đạt",
+    "versions": "Phiên bản",
+    "revertedFrom": "khôi phục từ",
+    "rollback": "Khôi phục",
+    "published": "Đã xuất bản phiên bản v{value}",
+    "publishedHash": "Hash đã xuất bản",
+    "draftHash": "Hash bản nháp",
+    "matchesPublished": "Bản nháp khớp với phiên bản đã xuất bản.",
+    "definitionChanges": "Định nghĩa đã thay đổi kể từ khi xuất bản.",
+    "lastTest": "Lần kiểm thử gần nhất",
+    "publishedVersion": "Đã xuất bản",
+    "unpublished": "Chưa xuất bản",
+    "risks": {
+      "read": "Đọc",
+      "write": "Ghi",
+      "destructive": "Phá hủy"
+    },
+    "actions": {
+      "allow": "Cho phép",
+      "ask": "Hỏi",
+      "deny": "Từ chối"
+    },
+    "sourceID": "Mã nguồn"
+  },
+  "Catalog": {
+    "title": "Danh mục công cụ",
+    "empty": "Chưa có công cụ hộp công cụ nào được xuất bản.",
+    "source": "Nguồn: {name} v{value}",
+    "pin": "Hash định nghĩa",
+    "defaultAction": "Mặc định quyền",
+    "parameters": "Tham số dành cho mô hình",
+    "risks": {
+      "read": "Đọc",
+      "write": "Ghi",
+      "destructive": "Phá hủy"
+    },
+    "actions": {
+      "allow": "Cho phép",
+      "ask": "Hỏi",
+      "deny": "Từ chối"
+    }
   }
 }

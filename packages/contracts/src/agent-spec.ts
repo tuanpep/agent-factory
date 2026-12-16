@@ -23,7 +23,15 @@ export const McpRef = z.strictObject({
 })
 export type McpRef = z.infer<typeof McpRef>
 
-export const ToolRef = z.union([PackRef, McpRef])
+/** One published version of a toolbox, with the operations it offers (all when unset), named by operation. */
+export const ToolboxRef = z.strictObject({
+  toolbox: Id.Toolbox,
+  version: z.number().int().positive(),
+  tools: z.array(z.string().min(1)).optional(),
+})
+export type ToolboxRef = z.infer<typeof ToolboxRef>
+
+export const ToolRef = z.union([PackRef, McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
 /** Unset fields fall back to the settings. */

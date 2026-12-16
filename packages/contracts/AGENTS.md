@@ -7,8 +7,6 @@ parsing and framing.
 
 - Browser-safe only. No `node:*`, no `Bun.*`, no filesystem, no env. It must run in a browser bundle.
 - Depends on `zod` only. Imports no other `@xone/*` package.
-- After changing `src/config.ts`, run `bun run generate` here. It rewrites `config.schema.json`, which editors use for
-  `xone.json`. Commit the result.
 - Adding an event type to `src/event.ts` requires handling it in `apps/chat/modules/agent/lib/run-state.ts`. Name
   it `<domain>.<fact>`.
 - A new route goes in `src/api.ts` first. The server handler and the client method read it from there.
@@ -21,13 +19,16 @@ parsing and framing.
 | `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`.       |
 | `run.ts`         | `Run.Info`, `Run.Status`, `Run.CreateInput`.                                                                   |
 | `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                   |
-| `session.ts`     | `Session.Info`, `Session.CreateInput`.                                                                         |
+| `session.ts`     | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                     |
+| `search.ts`      | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.               |
 | `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.               |
+| `preferences.ts` | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                     |
+| `settings.ts`    | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.   |
+| `toolbox.ts`     | `Toolbox.Spec`, API source, HTTP operation, versions, snapshots, tests, `ToolPin`, `FieldError`.               |
 | `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                           |
 | `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `PackRef`, `McpRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`. |
 | `registry.ts`    | `Registry.Item`/`Input`: reusable policies, skills, MCP servers and prompts. `Summary`, `Usage`, `Ceiling`.    |
-| `catalog.ts`     | `Catalog.Pack`: a tool pack and its option schema.                                                             |
-| `config.ts`      | `Config.Info`: the shape of `xone.json`.                                                                       |
+| `catalog.ts`     | `Catalog.Pack`, `Catalog.Tool`: tool packs and compiled model-facing tools with source, risk, pin and permissions. |
 | `health.ts`      | `Health.Info`.                                                                                                 |
 | `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                               |
 | `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                             |
@@ -38,9 +39,8 @@ parsing and framing.
 | `json-schema.ts` | `JsonSchema.Info`: any JSON Schema object.                                                                     |
 | `identifier.ts`  | `Identifier.ascending(prefix)`: prefixed UUIDv7. Only `id.ts` calls it.                                        |
 
-`script/generate.ts` writes `config.schema.json`.
-
 ## Tests
 
 `test/contracts.test.ts`: schemas, SSE framing, route paths. No server needed. `test/agent-spec.test.ts`: agent IDs
-and specs. `test/registry.test.ts`: registry items and routes.
+and specs. `test/registry.test.ts`: registry items and routes. `test/toolbox.test.ts` and `test/settings.test.ts`:
+toolbox and platform settings schemas and routes.

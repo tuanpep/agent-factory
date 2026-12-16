@@ -2,6 +2,7 @@ export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { Permission } from "@xone/contracts/permission"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { Tool } from "./tool"
 
@@ -46,11 +47,16 @@ export function define(input: Input): Info {
   }
 }
 
+export type RecoveryErrors = { path: (string | number)[]; message: string }[]
+export type Recovery = Info | { errors: RecoveryErrors }
+
 export interface Registry {
   get(id: string): Info | undefined
   list(): Info[]
   /** The first agent that takes tasks from people. Undefined while there is none. */
   default(): Info | undefined
+  /** Recompiles a stored run's pinned dependencies when the registry supports pins. */
+  recover?(input: { id: string; agentID: string; pins?: Toolbox.ToolPin[] }): Recovery | undefined
 }
 
 /** Throws on duplicate IDs or names, and when no agent can take a task from a person. */

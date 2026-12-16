@@ -13,7 +13,7 @@ describe("workspace sandbox", () => {
   test("resolve refuses parent paths, absolute paths and the folder itself", async () => {
     await using project = await tmpWorkspace()
     const dir = project.workspaceDir
-    expect(() => Workspace.resolve(dir, "../xone.json")).toThrow("outside the workspace")
+    expect(() => Workspace.resolve(dir, "../secret.txt")).toThrow("outside the workspace")
     expect(() => Workspace.resolve(dir, "/etc/passwd")).toThrow("outside the workspace")
     expect(() => Workspace.resolve(dir, "a/../../b")).toThrow("outside the workspace")
     expect(() => Workspace.resolve(dir, ".")).toThrow("outside the workspace")
@@ -58,7 +58,7 @@ describe("file tools", () => {
   test("the workspace refuses paths outside it", async () => {
     await using project = await tmpWorkspace()
     const tools = Files.tools(project)
-    const outcome = await call(tools, "read_file", { filename: "../xone.json" })
+    const outcome = await call(tools, "read_file", { filename: "../secret.txt" })
     expect(outcome.isError).toBe(true)
     expect(outcome.output).toContain("outside the workspace")
     expect((await call(tools, "write_file", { filename: "/tmp/x", content: "a" })).isError).toBe(true)

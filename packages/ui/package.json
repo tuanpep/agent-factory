@@ -5,6 +5,7 @@
   "type": "module",
   "description": "What both sites share: theme, language and appearance settings, and the page shell.",
   "exports": {
+    "./antd.css": "./src/antd.css",
     "./components/*": "./src/components/*.tsx",
     "./theme/*": "./src/theme/*.ts",
     "./i18n/*": "./src/i18n/*.ts",

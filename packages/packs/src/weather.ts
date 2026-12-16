@@ -6,8 +6,8 @@ import { Weather } from "@xone/contracts/weather"
 import { Http } from "@xone/tools/http"
 import { z } from "zod"
 
-const GEOCODING = "geocoding-api.open-meteo.com"
-const FORECAST = "api.open-meteo.com"
+const GEOCODING_ORIGIN = "https://geocoding-api.open-meteo.com"
+const FORECAST_ORIGIN = "https://api.open-meteo.com"
 // Search up to the provider's maximum, then refuse to infer uniqueness from a full page.
 const LIMIT = 100
 const MAX_BYTES = 96 * 1024
@@ -70,9 +70,25 @@ const forecast = z.object({
   }),
 })
 
-export function create(send?: typeof fetch): Pack.Info {
-  const hosts = [GEOCODING, FORECAST]
-  const http = Tool.registry(Http.tools({ allowHosts: hosts, maxBytes: MAX_BYTES, fetch: send }))
+export interface Options {
+  /** Base origins for the two Open-Meteo services. Tests point them at a local server. */
+  geocodingOrigin?: string
+  forecastOrigin?: string
+  /** Operator-managed internal destination approvals, read live from the admin setting. */
+  approvedInternalHosts?: () => readonly string[]
+}
+
+export function create(options: Options = {}): Pack.Info {
+  const geocodingOrigin = options.geocodingOrigin ?? GEOCODING_ORIGIN
+  const forecastOrigin = options.forecastOrigin ?? FORECAST_ORIGIN
+  const hosts = [new URL(geocodingOrigin).hostname, new URL(forecastOrigin).hostname]
+  const http = Tool.registry(
+    Http.tools({
+      allowHosts: hosts,
+      maxBytes: MAX_BYTES,
+      approvedInternalHosts: options.approvedInternalHosts,
+    }),
+  )
   return Pack.define({
     name: "weather",
     description: "Look up current conditions and a 3-day Open-Meteo forecast for a single location.",
@@ -89,7 +105,7 @@ export function create(send?: typeof fetch): Pack.Info {
         async execute({ city, region, countryCode }, context) {
           const search = new URLSearchParams({ name: region ? `${city}, ${region}` : city, count: String(LIMIT) })
           if (countryCode) search.set("countryCode", countryCode)
-          const { results = [] } = await read(GEOCODING, "search", search, places, context)
+          const { results = [] } = await read(geocodingOrigin, "search", search, places, context)
           // Open-Meteo applies the region filter before limiting results and accepts aliases.
           const matches = results.filter(
             (place) =>
@@ -115,7 +131,7 @@ export function create(send?: typeof fetch): Pack.Info {
             current: "temperature_2m,apparent_temperature,wind_speed_10m",
             daily: "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
           })
-          const { current, daily, timezone } = await read(FORECAST, "forecast", params, forecast, context)
+          const { current, daily, timezone } = await read(forecastOrigin, "forecast", params, forecast, context)
           const day = (index: 0 | 1 | 2) => ({
             date: daily.time[index],
             high: daily.temperature_2m_max[index] ?? undefined,
@@ -145,13 +161,15 @@ export function create(send?: typeof fetch): Pack.Info {
   })
 
   async function read<T>(
-    host: string,
+    origin: string,
     endpoint: string,
     params: URLSearchParams,
     schema: z.ZodType<T>,
     context: Tool.Context,
   ) {
-    const prepared = http.prepare("http_fetch", JSON.stringify({ url: `https://${host}/v1/${endpoint}?${params}` }))
+    const url = new URL(`/v1/${endpoint}`, origin)
+    url.search = params.toString()
+    const prepared = http.prepare("http_fetch", JSON.stringify({ url: url.toString() }))
     if ("error" in prepared) throw new Tool.Error(prepared.error)
     const result = await http.execute(prepared, context)
     if (result.isError) throw new Tool.Error(`Open-Meteo ${endpoint} is unavailable. Try again later.`)

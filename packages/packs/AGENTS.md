@@ -37,7 +37,8 @@ Contributed tool packs: tools for one product or service, such as weather. An ag
 
 2. Add it to the list in `src/contributed.ts`. Nothing else needs wiring: the catalog, Studio and the permission policy
    pick it up by name.
-3. Test it in `test/<name>.test.ts`, without the network: `create` takes a `fetch` to replace (see `weather.ts`).
+3. Test it in `test/<name>.test.ts` against a real local `Bun.serve` server; `create` takes origins and the live
+   operator approvals it needs (see `weather.ts`).
 4. Run `bun typecheck` and `bun test` here.
 
 No code needed? A service that already has an MCP server goes into the registry from Studio instead.
@@ -53,7 +54,8 @@ No code needed? A service that already has an MCP server goes into the registry 
   do not rename a tool that has shipped.
 - `readOnly: true` only if the tool never changes anything: such calls may run at the same time.
 - Declare `resources` (hosts, file names) so the permission policy can match them.
-- HTTP goes through `Http.tools({ allowHosts })` from `@xone/tools/http`, which refuses internal addresses.
+- HTTP goes through `Http.tools({ allowHosts, approvedInternalHosts })` from `@xone/tools/http`, which uses the
+  shared pinned transport and refuses internal addresses unless the live operator setting approves the host.
 - `Tool.Error` for what the model can act on. Text from outside is data: say so in the description.
 - Options must accept `{}`, because the catalog lists a pack's tools before anyone has set them.
 - Do not read `process.env`. `create` takes what the pack needs, and the server passes it in.
@@ -63,6 +65,6 @@ No code needed? A service that already has an MCP server goes into the registry 
 | Module           | Owns                                                                                    |
 | ---------------- | --------------------------------------------------------------------------------------- |
 | `contributed.ts` | `Contributed.all()`: the packs the server offers.                                       |
-| `weather.ts`     | `WeatherPack.create(fetch?)`: `weather_forecast`, from Open-Meteo, with a card in Chat. |
+| `weather.ts`     | `WeatherPack.create(options?)`: `weather_forecast`, from Open-Meteo, with a card in Chat; tests point origins at a local server. |
 
 A pack that outgrows one file gets a folder next to it, `src/<name>/`.

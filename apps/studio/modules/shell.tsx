@@ -14,6 +14,8 @@ import type { ReactNode } from "react";
 
 const navigation: NavigationItem[] = [
   { href: "/agents", label: "agents", icon: IconRobot },
+  { href: "/toolboxes", label: "toolboxes", icon: IconTool },
+  { href: "/catalog", label: "catalog", icon: IconBooks },
   { href: "/registry", label: "registry", icon: IconBooks },
   { href: "/ceiling", label: "ceiling", icon: IconShieldLock },
 ];

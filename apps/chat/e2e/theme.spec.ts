@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { sessionPage } from "./api";
 import { en } from "./messages";
 import { contrast } from "./colors";
 
@@ -26,13 +27,19 @@ for (const colorScheme of ["light", "dark"] as const) {
         ],
       }),
     );
-    await page.route(/\/api\/(runs|sessions)$/, (route) =>
-      route.fulfill({ json: [] }),
+    await page.route(/\/api\/(runs|sessions)(\?|$)/, (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).pathname.endsWith("/sessions")
+          ? sessionPage([])
+          : [],
+      }),
     );
     await page.goto("/");
 
     await expect(
-      page.getByRole("combobox", { name: en.Agent.agent }),
+      page.getByRole("button", {
+        name: en.Agent.agentChoice.replace("{name}", "Assistant"),
+      }),
     ).toBeVisible();
     const task = page.getByRole("textbox", { name: en.Agent.task });
     await task.fill("List the workspace files");
@@ -86,6 +93,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     page,
   }) => {
     await page.emulateMedia({ colorScheme });
+    await page.route(/\/api\/(agents|sessions|runs)(\?|$)/, (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).pathname.endsWith("/sessions")
+          ? sessionPage([])
+          : [],
+      }),
+    );
     await page.goto("/");
 
     const selector = page.getByRole("button", {

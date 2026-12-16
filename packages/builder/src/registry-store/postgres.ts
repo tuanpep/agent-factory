@@ -1,12 +1,16 @@
 export * as PostgresRegistryStore from "./postgres"
 
 import { Migrations } from "@xone/agent/store/migrations"
+import { Preferences } from "@xone/contracts/preferences"
 import { Registry } from "@xone/contracts/registry"
+import { Settings } from "@xone/contracts/settings"
 import { SQL } from "bun"
 
 import type { RegistryStore } from "../registry-store"
 
 const CEILING = "ceiling_policy_id"
+const PREFERENCES = "preferences"
+const SETTINGS = "settings"
 
 /** The first step predates versions, so it may find its tables in place. */
 const STEPS = [
@@ -63,6 +67,22 @@ export function connect(sql: SQL): RegistryStore.Store {
     },
     async setCeiling(policyID) {
       await sql`INSERT INTO setting (key, value) VALUES (${CEILING}, ${{ policyID }}::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
+    },
+    async preferences() {
+      const rows: { value: string }[] = await sql`SELECT value::text AS value FROM setting WHERE key = ${PREFERENCES}`
+      return Preferences.Info.parse(JSON.parse(rows[0]?.value ?? '{"pinnedAgentIDs":[]}'))
+    },
+    async setPreferences(preferences) {
+      await sql`INSERT INTO setting (key, value) VALUES (${PREFERENCES}, ${JSON.stringify(preferences)}::text::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
+    },
+    async settings() {
+      const rows: { value: string }[] = await sql`SELECT value::text AS value FROM setting WHERE key = ${SETTINGS}`
+      return Settings.Info.parse(JSON.parse(rows[0]?.value ?? "{}"))
+    },
+    async setSettings(settings) {
+      await sql`INSERT INTO setting (key, value) VALUES (${SETTINGS}, ${JSON.stringify(settings)}::text::jsonb)
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
     },
     close: async () => {},

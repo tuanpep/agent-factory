@@ -7,7 +7,9 @@
     "nav": {
       "agents": "Agents",
       "registry": "Registry",
-      "ceiling": "Ceiling"
+      "ceiling": "Ceiling",
+      "toolboxes": "Toolboxes",
+      "catalog": "Catalog"
     }
   },
   "Common": {
@@ -91,7 +93,9 @@
       "registryCeiling": "Registry policy: {name}",
       "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
       "none": "None"
-    }
+    },
+    "toolboxes": "Toolboxes",
+    "toolbox": "Toolbox: {name}"
   },
   "Registry": {
     "title": "Registry",
@@ -127,7 +131,7 @@
     "noRememberHint": "Tools whose approval is never saved.",
     "prefix": "Tool name prefix",
     "headers": "Headers",
-    "secretHint": "NAME=value, one per line. $'{'env:NAME'}' works only for names in xone.json registry.allowEnv.",
+    "secretHint": "NAME=value, one per line. $'{'env:NAME'}' works only for names in platform settings registry.allowEnv.",
     "test": "Test connection",
     "toolCount": "{count} tools",
     "files": "Files",
@@ -140,6 +144,106 @@
     "title": "Permission ceiling",
     "policy": "Ceiling policy",
     "hint": "No agent can be looser than this.",
-    "fromConfig": "The rules in xone.json"
+    "fromSettings": "The rules in platform settings"
+  },
+  "Toolboxes": {
+    "title": "Toolboxes",
+    "new": "New toolbox",
+    "empty": "No toolboxes yet.",
+    "name": "Name",
+    "prefix": "Tool prefix",
+    "description": "Description",
+    "category": "Category",
+    "enabled": "Enabled",
+    "yes": "Yes",
+    "no": "No",
+    "source": "API source",
+    "sourceName": "Source name",
+    "destination": "Destination base URL",
+    "allowHosts": "Allowed hosts",
+    "timeoutMs": "Timeout (ms)",
+    "maxRequestBytes": "Max request bytes",
+    "maxResponseBytes": "Max response bytes",
+    "maxRedirects": "Max redirects",
+    "retries": "Retries",
+    "rateLimit": "Rate limit / minute",
+    "credentials": "Credentials",
+    "credentialHint": "Secret references only. Secret values are never shown or stored here.",
+    "credential": "Credential",
+    "removeCredential": "Remove credential",
+    "secretName": "Credential name (secret reference)",
+    "header": "Header",
+    "headerPrefix": "Value prefix",
+    "credentialHost": "Approved host",
+    "scheme": "Scheme",
+    "addCredential": "Add credential",
+    "operations": "Operations",
+    "operation": "Operation",
+    "removeOperation": "Remove operation",
+    "operationName": "Operation name",
+    "operationPath": "Path",
+    "operationDescription": "Description for the model",
+    "method": "Method",
+    "risk": "Risk",
+    "permissionDefault": "Permission default",
+    "destructiveNeverRemembered": "Destructive operations are never remembered by default.",
+    "parameters": "Parameters (strict JSON Schema)",
+    "fixedQuery": "Fixed query (JSON)",
+    "select": "Selected response fields",
+    "maxBytes": "Max response bytes",
+    "addOperation": "Add operation",
+    "validate": "Validate",
+    "publish": "Publish",
+    "valid": "Valid",
+    "invalid": "Invalid",
+    "testTitle": "Test draft",
+    "testOperation": "Operation",
+    "testArguments": "Arguments (JSON)",
+    "test": "Test",
+    "confirmRequest": "Confirm request",
+    "confirmHint": "Review the exact redacted request before sending it.",
+    "confirmTest": "Send confirmed request",
+    "passed": "Passed",
+    "failed": "Failed",
+    "versions": "Versions",
+    "revertedFrom": "reverted from",
+    "rollback": "Roll back",
+    "published": "Published version v{value}",
+    "publishedHash": "Published hash",
+    "draftHash": "Draft hash",
+    "matchesPublished": "Draft matches the published version.",
+    "definitionChanges": "Definition changes since publication.",
+    "lastTest": "Last test",
+    "publishedVersion": "Published",
+    "unpublished": "Not published",
+    "risks": {
+      "read": "Read",
+      "write": "Write",
+      "destructive": "Destructive"
+    },
+    "actions": {
+      "allow": "Allow",
+      "ask": "Ask",
+      "deny": "Deny"
+    },
+    "sourceID": "Source ID"
+  },
+  "Catalog": {
+    "title": "Tool catalog",
+    "empty": "No published toolbox tools yet.",
+    "source": "Source: {name} v{value}",
+    "pin": "Definition hash",
+    "defaultAction": "Permission default",
+    "parameters": "Model-facing parameters",
+    "risks": {
+      "read": "Read",
+      "write": "Write",
+      "destructive": "Destructive"
+    },
+    "actions": {
+      "allow": "Allow",
+      "ask": "Ask",
+      "deny": "Deny"
+    }
   }
 }

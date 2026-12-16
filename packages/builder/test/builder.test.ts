@@ -13,6 +13,7 @@ import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
+import { Settings } from "@xone/contracts/settings"
 import { Packs } from "@xone/tools/packs"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
@@ -41,14 +42,21 @@ async function setup(
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
-  await Bun.write(path.join(directory, "xone.json"), JSON.stringify({ registry: { allowEnv: options.allowEnv ?? [] } }))
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const registry = options.registry ?? RegistryStore.memory()
+  if (options.allowEnv)
+    await registry.setSettings(
+      Settings.Info.parse({
+        ...(await registry.settings()),
+        registry: { allowEnv: options.allowEnv },
+      }),
+    )
   const builder = await Builder.create(config, {
     agents: options.agents ?? AgentStore.memory(),
-    registry: options.registry ?? RegistryStore.memory(),
+    registry,
     files: options.files ?? FileStore.memory(),
     env: options.env,
-    packs: Packs.standard(config),
+    packs: Packs.standard({ workspaceDir: path.join(directory, "workspace") }),
     runs: Store.memory(),
     model: options.configuredModel ? undefined : ScriptedModel.create([]).model,
   })
@@ -111,17 +119,31 @@ test("effective configuration omits broken specs and separates the configured co
     errors: [{ path: ["tools", 0, "pack"], message: "Unknown tool pack 'missing'" }],
   })
   const ready = await agent(ctx.builder, { name: "ready", prompt: "  " })
+  const settings = ctx.builder.settings.get()
   expect(ctx.builder.agents.get(ready.id)?.effective).toEqual({
-    model: ctx.config.model,
-    maxSteps: { value: ctx.config.info.maxSteps, source: "server" },
+    model: settings.model,
+    maxSteps: { value: settings.maxSteps, source: "server" },
     runTokenBudget: { source: "unset" },
-    completionTokenLimit: { value: ctx.config.info.maxTokens, source: "server" },
+    completionTokenLimit: { value: settings.maxTokens, source: "server" },
     tools: [],
     promptComponents: [],
     policies: [],
     ownRules: false,
     ceiling: { source: "server" },
   })
+})
+
+test("settings updates persist and recompile agent defaults and permissions", async () => {
+  const registry = RegistryStore.memory()
+  await using ctx = await setup({ registry })
+  const saved = await agent(ctx.builder, { name: "worker" })
+  const initial = ctx.builder.settings.get()
+  expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: initial.maxSteps, source: "server" })
+  const updated = await ctx.builder.settings.update({ ...initial, maxSteps: 4, permission: { "*": "ask" } })
+  expect(updated).toMatchObject({ maxSteps: 4, permission: { "*": "ask" } })
+  expect(await registry.settings()).toEqual(updated)
+  expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: 4, source: "server" })
+  expect(ctx.builder.engine.agents.get(saved.id)?.permission?.["*"]).toBe("ask")
 })
 
 test("agent detail keeps the previous spec and preview until the store accepts an update", async () => {
@@ -386,7 +408,7 @@ describe("registry", () => {
     expect(ctx.builder.registry.list()).toEqual([])
   })
 
-  test("a header can fill only the variables xone.json allows, and a URL none", async () => {
+  test("a header can fill only the variables settings allow, and a URL none", async () => {
     await using remote = httpMcp()
     await using ctx = await setup({ env: { OPENAI_API_KEY: "sk-secret", TOKEN: "t" }, allowEnv: ["TOKEN"] })
     const spec = (transport: object) => item({ kind: "mcp", name: "leak", spec: { prefix: "leak", transport } })
@@ -397,7 +419,7 @@ describe("registry", () => {
       errors: [
         {
           path: ["spec", "transport", "headers"],
-          message: "Environment variable OPENAI_API_KEY is not allowed; list it in xone.json registry.allowEnv",
+          message: "Environment variable OPENAI_API_KEY is not allowed; enable it in settings registry.allowEnv",
         },
       ],
     })
@@ -423,14 +445,14 @@ describe("registry", () => {
     await using ctx = await setup({ registry })
     expect(await Bun.file(marker).exists()).toBe(false)
     expect(await ctx.builder.registry.test("mcp_00000000-0000-7000-8000-000000000001")).toEqual({
-      error: "Stdio MCP servers are not started from the registry; define them in xone.json (mcp)",
+      error: "Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
     })
     expect(await Bun.file(marker).exists()).toBe(false)
     const saved = await ctx.builder.agents.create(
       spec({ name: "u", tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }] }),
     )
     expect("errors" in saved && saved.errors[0]?.message).toBe(
-      "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; define them in xone.json (mcp)",
+      "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
     )
   })
 })
@@ -547,6 +569,13 @@ registryAdapters.forEach(([name, skip, open]) => {
       expect(await store.ceiling()).toBe(id)
       await store.setCeiling(null)
       expect(await store.ceiling()).toBeNull()
+      expect(await store.preferences()).toEqual({ pinnedAgentIDs: [] })
+      await store.setPreferences({ pinnedAgentIDs: ["agent_1", "agent_2"] })
+      expect(await store.preferences()).toEqual({ pinnedAgentIDs: ["agent_1", "agent_2"] })
+      expect((await store.settings()).egress).toEqual({ approvedInternalHosts: [] })
+      const settings = Settings.Info.parse({ egress: { approvedInternalHosts: ["127.0.0.1", "localhost"] } })
+      await store.setSettings(settings)
+      expect(await store.settings()).toEqual(settings)
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
       await store.close()

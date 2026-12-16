@@ -3,6 +3,7 @@ export * as Tool from "./tool"
 import type { z } from "zod"
 
 import { Presentation } from "@xone/contracts/presentation"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { Model } from "./model"
 import { Parameters } from "./tool/parameters"
@@ -33,6 +34,10 @@ export interface Info<Input = unknown> {
   timeoutMs?: number
   /** Strict-mode schema (the default). MCP tools set false: their schemas are not strict-compatible. */
   strict?: boolean
+  /** Source identity carried from compilation through catalog, audit and recovery. */
+  pin?: Toolbox.ToolPin
+  /** Explicit risk metadata for data-defined toolbox operations. */
+  risk?: Toolbox.Risk
 }
 
 /** An error whose message the model can act on. Any other throw is reported as unexpected. */
@@ -60,6 +65,8 @@ export type Outcome = { output: string; isError: boolean; visual?: Visual }
 export interface Registry {
   names(): string[]
   definitions(): Model.ToolDefinition[]
+  /** The tool definition by name, without parsing arguments, for audit metadata on parse failure or cancellation. */
+  lookup(name: string): Info | undefined
   /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
   prepare(name: string, raw: string): Prepared | { error: string }
   /** Never throws: every failure becomes text the model reads. */
@@ -80,6 +87,8 @@ export function registry(tools: Info[]): Registry {
         parameters: tool.parameters,
         strict: tool.strict ?? true,
       })),
+
+    lookup: (name) => byName.get(name),
 
     /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
     prepare(name: string, raw: string): Prepared | { error: string } {
@@ -119,6 +128,30 @@ export function registry(tools: Info[]): Registry {
       return Promise.race([run, ...(timer ? [timer.expired] : [])]).finally(() => timer?.clear())
     },
   }
+}
+
+/** The model-facing definition of a tool, which the definition hash covers. */
+export function definition(tool: Pick<Info, "name" | "description" | "parameters" | "strict">) {
+  return {
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    strict: tool.strict ?? true,
+  }
+}
+
+/** SHA-256 of the canonical JSON of a tool's model-facing definition. */
+export function hash(tool: Pick<Info, "name" | "description" | "parameters" | "strict">): string {
+  return new Bun.CryptoHasher("sha256").update(canonical(definition(tool))).digest("hex")
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined"
+  const entries = Object.entries(value)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
+  return `{${entries.join(",")}}`
 }
 
 /** Keeps the head and the tail of a long output, which is where tools put the command and the verdict. */

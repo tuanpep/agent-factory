@@ -18,7 +18,8 @@ export interface Artifacts {
 }
 
 export interface Options {
-  workspaceDir: string
+  /** Operator workspace path; a provider lets settings updates apply without rebuilding tools. */
+  workspaceDir: string | (() => string)
   artifacts?: Artifacts
 }
 
@@ -26,7 +27,7 @@ const selector = z.string().min(1).nullish()
 
 /** `list_files`, `read_file` and `write_file`, bound to local inputs and run artifacts. */
 export function tools(options: Options) {
-  const dir = options.workspaceDir
+  const dir = () => (typeof options.workspaceDir === "function" ? options.workspaceDir() : options.workspaceDir)
   const artifacts = options.artifacts
   return [
     Tool.define({
@@ -35,7 +36,10 @@ export function tools(options: Options) {
       description: "List local workspace inputs and downloadable artifacts from this run, separately.",
       input: z.object({}),
       async execute(_, { runID, signal }) {
-        const [localInputs, runArtifacts] = await Promise.all([Workspace.list(dir), artifacts?.list(runID, signal)])
+        const [localInputs, runArtifacts] = await Promise.all([
+          Workspace.list(dir()),
+          artifacts?.list(runID, signal),
+        ])
         return JSON.stringify({ localInputs, runArtifacts: runArtifacts ?? [] })
       },
     }),
@@ -58,7 +62,7 @@ export function tools(options: Options) {
       async execute(input, { runID, signal }) {
         const text = input.artifactID
           ? await artifacts?.read(runID, input.artifactID, signal)
-          : await readLocal(dir, input.filename!)
+          : await readLocal(dir(), input.filename!)
         if (text === undefined) throw new Tool.Error("No ready artifact with that ID in this run.")
         const lines = text.split("\n")
         if (lines.length <= MAX_LINES) return lines.join("\n")

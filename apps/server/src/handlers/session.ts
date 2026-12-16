@@ -8,7 +8,12 @@ import { Http } from "../http"
 export function sessionHandlers(app: Builder.Info) {
   const engine = app.engine
   return new Hono()
-    .get(Api.routes.session.list.path, async () => Http.json(await engine.listSessions()))
+    .get(Api.routes.session.list.path, async (c) => {
+      const query = Api.routes.session.list.query.safeParse(c.req.query())
+      if (!query.success)
+        return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+      return Http.json(await engine.listSessions(query.data))
+    })
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)
       if ("response" in input) return input.response

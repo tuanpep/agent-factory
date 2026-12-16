@@ -48,8 +48,25 @@ describe("artifacts", () => {
     const rollback = Artifacts.create({ ...f, writes: false })
     await expect(rollback.write(f.input, { ...f.context, step: 3 })).rejects.toThrow("disabled")
     expect(await rollback.read(f.runID, saved.id)).toBe(f.input.content)
+    const found = await rollback.search({ q: "DRAFT" })
+    expect(found.total).toBe(2)
+    expect(found.items.map((item) => item.runID)).toEqual([f.runID, f.runID])
+    expect((await rollback.search({ q: "missing" })).items).toEqual([])
+    expect((await rollback.search({ limit: 1, offset: 1 })).total).toBe(2)
     await f.files.remove([`artifacts/${f.runID}/${saved.id}`])
     await expect(rollback.download(f.runID, saved.id)).rejects.toThrow("bytes are unavailable")
+  })
+
+  test("artifact writes follow a live settings provider without restart", async () => {
+    const f = fixture(ArtifactStore.memory(), FileStore.memory())
+    let allowed = false
+    const service = Artifacts.create({ ...f, writes: () => allowed })
+    await expect(service.write(f.input, f.context)).rejects.toThrow("disabled")
+    allowed = true
+    const saved = await service.write(f.input, f.context)
+    expect(saved.filename).toBe(f.input.filename)
+    allowed = false
+    await expect(service.write({ ...f.input, content: "new" }, { ...f.context, step: 2 })).rejects.toThrow("disabled")
   })
 
   test.skipIf(!real)("PostgreSQL and private MinIO retain exact bytes across a new connection", async () => {

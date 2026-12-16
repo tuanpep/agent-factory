@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { sessionPage } from "./api";
 import { vi } from "./messages";
 
 const time = "2026-01-01T00:00:00.000Z";
@@ -32,7 +33,8 @@ test("session actions stay on the conversation and use dialogs, not browser prom
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/agents") return route.fulfill({ json: [agent] });
-    if (path === "/api/sessions") return route.fulfill({ json: [session] });
+    if (path === "/api/sessions")
+      return route.fulfill({ json: sessionPage([session]) });
     if (path === `/api/sessions/${session.id}`) {
       if (request.method() === "PATCH") {
         const body = request.postDataJSON() as Record<string, unknown>;

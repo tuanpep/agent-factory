@@ -4,10 +4,12 @@ import { Registry } from "@xone/contracts/registry";
 import { type Issues, toIssues } from "../lib/issues";
 import { type RuleRow, toRows, toRuleset } from "../rules/rules";
 
-/** A tool pack or MCP server the agent takes. No tools listed means all of them. */
+/** A tool pack, MCP server or published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {
-  source: "pack" | "mcp";
+  source: "pack" | "mcp" | "toolbox";
   ref: string;
+  /** Set for a toolbox ref: the immutable published version. */
+  version?: number;
   tools: string[];
   /** A pack's options as JSON text. */
   options: string;
@@ -44,8 +46,14 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
   return {
     ...rest,
     tools: tools.map((tool) => ({
-      source: "mcp" in tool ? "mcp" : "pack",
-      ref: "mcp" in tool ? tool.mcp : tool.pack,
+      source: "toolbox" in tool ? "toolbox" : "mcp" in tool ? "mcp" : "pack",
+      ref:
+        "toolbox" in tool
+          ? tool.toolbox
+          : "mcp" in tool
+            ? tool.mcp
+            : tool.pack,
+      ...("toolbox" in tool ? { version: tool.version } : {}),
       tools: tool.tools ?? [],
       options:
         "options" in tool && tool.options
@@ -79,13 +87,14 @@ export function toInput(
     category: category || Registry.DEFAULT_CATEGORY,
     tools: tools.map((tool, index) => {
       const picked = tool.tools.length ? { tools: tool.tools } : {};
-      return tool.source === "mcp"
-        ? { mcp: tool.ref, ...picked }
-        : {
-            pack: tool.ref,
-            ...picked,
-            ...(options[index] && { options: options[index] }),
-          };
+      if (tool.source === "toolbox")
+        return { toolbox: tool.ref, version: tool.version ?? 0, ...picked };
+      if (tool.source === "mcp") return { mcp: tool.ref, ...picked };
+      return {
+        pack: tool.ref,
+        ...picked,
+        ...(options[index] && { options: options[index] }),
+      };
     }),
     permission: "rules" in ruleset ? ruleset.rules : {},
     limits: {
