@@ -135,7 +135,11 @@ test("sidebar session filter combines text, agents and time in a popover", async
 
   const search = dialog.getByRole("searchbox", { name: en.Agent.filterSearch });
   await search.fill("  RESEARCH ");
-  await expect.poll(() => requests.some((url) => url.searchParams.get("q") === "RESEARCH")).toBe(true);
+  await expect
+    .poll(() =>
+      requests.some((url) => url.searchParams.get("q") === "RESEARCH"),
+    )
+    .toBe(true);
   await expect(link(week.title)).toBeVisible();
   await expect(link(old.title)).toBeVisible();
   await expect(link(today.title)).toHaveCount(0);

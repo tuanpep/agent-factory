@@ -1,0 +1,83 @@
+{
+  "numTotalTestSuites": 1,
+  "numPassedTestSuites": 0,
+  "numFailedTestSuites": 1,
+  "numPendingTestSuites": 0,
+  "numTotalTests": 4,
+  "numPassedTests": 0,
+  "numFailedTests": 1,
+  "numPendingTests": 3,
+  "numTodoTests": 0,
+  "snapshot": {
+    "added": 0,
+    "failure": false,
+    "filesAdded": 0,
+    "filesRemoved": 0,
+    "filesRemovedList": [],
+    "filesUnmatched": 0,
+    "filesUpdated": 0,
+    "matched": 0,
+    "total": 0,
+    "unchecked": 0,
+    "uncheckedKeysByFile": [],
+    "unmatched": 0,
+    "updated": 0,
+    "didUpdate": false
+  },
+  "startTime": 1797498550488,
+  "success": false,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": [],
+          "fullName": "puts appearance and language in the General section using selects",
+          "status": "skipped",
+          "title": "puts appearance and language in the General section using selects",
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "switches to dark mode on this device",
+          "status": "skipped",
+          "title": "switches to dark mode on this device",
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "saves the language",
+          "status": "failed",
+          "title": "saves the language",
+          "duration": 1712.2970999999998,
+          "failureMessages": [
+            "Error: Unable to find role=\"option\" and name \"Tiếng Việt\"\n\nIgnored nodes: comments, script, style\n\u001b[36m<body>\u001b[39m\n  \u001b[36m<div>\u001b[39m\n    \u001b[36m<div\u001b[39m\n      \u001b[33mclass\u001b[39m=\u001b[32m\"_root_442363 m_89d60db1 mantine-Tabs-root\"\u001b[39m\n      \u001b[33mdata-orientation\u001b[39m=\u001b[32m\"vertical\"\u001b[39m\n      \u001b[33mdata-placement\u001b[39m=\u001b[32m\"left\"\u001b[39m\n      \u001b[33mdata-variant\u001b[39m=\u001b[32m\"pills\"\u001b[39m\n      \u001b[33mid\u001b[39m=\u001b[32m\"mantine-v7qz54vfh\"\u001b[39m\n      \u001b[33mstyle\u001b[39m=\u001b[32m\"--tabs-radius: 0rem; --tabs-color: var(--mantine-color-blue-filled); --tabs-text-color: var(--mantine-color-white);\"\u001b[39m\n    \u001b[36m>\u001b[39m\n      \u001b[36m<div\u001b[39m\n        \u001b[33maria-label\u001b[39m=\u001b[32m\"Settings\"\u001b[39m\n        \u001b[33maria-orientation\u001b[39m=\u001b[32m\"vertical\"\u001b[39m\n        \u001b[33mclass\u001b[39m=\u001b[32m\"_list_442363 m_89d33d6d mantine-Tabs-list\"\u001b[39m\n        \u001b[33mdata-orientation\u001b[39m=\u001b[32m\"vertical\"\u001b[39m\n        \u001b[33mdata-placement\u001b[39m=\u001b[32m\"left\"\u001b[39m\n        \u001b[33mdata-variant\u001b[39m=\u001b[32m\"pills\"\u001b[39m\n        \u001b[33mrole\u001b[39m=\u001b[32m\"tablist\"\u001b[39m\n      \u001b[36m>\u001b[39m\n        \u001b[36m<button\u001b[39m\n          \u001b[33maria-controls\u001b[39m=\u001b[32m\"mantine-v7qz54vfh-panel-general\"\u001b[39m\n          \u001b[33maria-selected\u001b[39m=\u001b[32m\"true\"\u001b[39m\n          \u001b[33mclass\u001b[39m=\u001b[32m\"mantine-focus-auto m_c3381914 _tab_442363 m_4ec4dce6 mantine-Tabs-tab m_87cf2631 mantine-UnstyledButton-root\"\u001b[39m\n          \u001b[33mdata-active\u001b[39m=\u001b[32m\"true\"\u001b[39m\n          \u001b[33mdata-orientation\u001b[39m=\u001b[32m\"vertical\"\u001b[39m\n          \u001b[33mdata-placement\u001b[39m=\u001b[32m\"left\"\u001b[39m\n          \u001b[33mdata-variant\u001b[39m=\u001b[32m\"pills\"\u001b[39m\n          \u001b[33mid\u001b[39m=\u001b[32m\"mantine-v7qz54vfh-tab-general\"\u001b[39m\n          \u001b[33mrole\u001b[39m=\u001b[32m\"tab\"\u001b[39m\n          \u001b[33mtabindex\u001b[39m=\u001b[32m\"0\"\u001b[39m\n          \u001b[33mtype\u001b[39m=\u001b[32m\"button\"\u001b[39m\n        \u001b[36m>\u001b[39m\n          \u001b[36m<span\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"m_fc420b1f mantine-Tabs-tabSection\"\u001b[39m\n            \u001b[33mdata-position\u001b[39m=\u001b[32m\"left\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[36m<svg\u001b[39m\n              \u001b[33maria-hidden\u001b[39m=\u001b[32m\"true\"\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"tabler-icon tabler-icon-adjustments\"\u001b[39m\n              \u001b[33mfill\u001b[39m=\u001b[32m\"none\"\u001b[39m\n              \u001b[33mheight\u001b[39m=\u001b[32m\"18\"\u001b[39m\n              \u001b[33mstroke\u001b[39m=\u001b[32m\"currentColor\"\u001b[39m\n              \u001b[33mstroke-linecap\u001b[39m=\u001b[32m\"round\"\u001b[39m\n              \u001b[33mstroke-linejoin\u001b[39m=\u001b[32m\"round\"\u001b[39m\n              \u001b[33mstroke-width\u001b[39m=\u001b[32m\"2\"\u001b[39m\n              \u001b[33mviewBox\u001b[39m=\u001b[32m\"0 0 24 24\"\u001b[39m\n              \u001b[33mwidth\u001b[39m=\u001b[32m\"18\"\u001b[39m\n              \u001b[33mxmlns\u001b[39m=\u001b[32m\"http://www.w3.org/2000/svg\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M4 10a2 2 0 1 0 4 0a2 2 0 0 0 -4 0\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M6 4v4\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M6 12v8\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M10 16a2 2 0 1 0 4 0a2 2 0 0 0 -4 0\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M12 4v10\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M12 18v2\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M16 7a2 2 0 1 0 4 0a2 2 0 0 0 -4 0\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M18 4v1\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<path\u001b[39m\n                \u001b[33md\u001b[39m=\u001b[32m\"M18 9v11\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n            \u001b[36m</svg>\u001b[39m\n          \u001b[36m</span>\u001b[39m\n          \u001b[36m<span\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"m_42bbd1ae mantine-Tabs-tabLabel\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[0mGeneral\u001b[0m\n          \u001b[36m</span>\u001b[39m\n        \u001b[36m</button>\u001b[39m\n      \u001b[36m</div>\u001b[39m\n      \u001b[36m<div\u001b[39m\n        \u001b[33maria-labelledby\u001b[39m=\u001b[32m\"mantine-v7qz54vfh-tab-general\"\u001b[39m\n        \u001b[33mclass\u001b[39m=\u001b[32m\"_panel_442363 m_b0c91715 mantine-Tabs-panel\"\u001b[39m\n        \u001b[33mdata-orientation\u001b[39m=\u001b[32m\"vertical\"\u001b[39m\n        \u001b[33mid\u001b[39m=\u001b[32m\"mantine-v7qz54vfh-panel-general\"\u001b[39m\n        \u001b[33mrole\u001b[39m=\u001b[32m\"tabpanel\"\u001b[39m\n      \u001b[36m>\u001b[39m\n        \u001b[36m<h3\u001b[39m\n          \u001b[33mclass\u001b[39m=\u001b[32m\"m_8a5d1357 mantine-Title-root\"\u001b[39m\n          \u001b[33mdata-order\u001b[39m=\u001b[32m\"3\"\u001b[39m\n          \u001b[33mstyle\u001b[39m=\u001b[32m\"--title-fw: var(--mantine-h3-font-weight); --title-lh: var(--mantine-h3-line-height); --title-fz: var(--mantine-h3-font-size);\"\u001b[39m\n        \u001b[36m>\u001b[39m\n          \u001b[0mGeneral\u001b[0m\n        \u001b[36m</h3>\u001b[39m\n        \u001b[36m<div\u001b[39m\n          \u001b[33mclass\u001b[39m=\u001b[32m\"m_6d731127 mantine-Stack-root\"\u001b[39m\n          \u001b[33mstyle\u001b[39m=\u001b[32m\"--stack-gap: var(--mantine-spacing-md); --stack-align: stretch; --stack-justify: flex-start; margin-top: var(--mantine-spacing-md); max-width: calc(22.5rem * var(--mantine-scale));\"\u001b[39m\n        \u001b[36m>\u001b[39m\n          \u001b[36m<div\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"m_46b77525 mantine-InputWrapper-root mantine-Select-root\"\u001b[39m\n            \u001b[33mdata-size\u001b[39m=\u001b[32m\"sm\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[36m<label\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"m_8fdc1311 mantine-InputWrapper-label mantine-Select-label\"\u001b[39m\n              \u001b[33mdata-size\u001b[39m=\u001b[32m\"sm\"\u001b[39m\n              \u001b[33mfor\u001b[39m=\u001b[32m\"mantine-a698sivri\"\u001b[39m\n              \u001b[33mid\u001b[39m=\u001b[32m\"mantine-a698sivri-label\"\u001b[39m\n              \u001b[33mstyle\u001b[39m=\u001b[32m\"--input-label-size: var(--mantine-font-size-sm);\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[0mAppearance\u001b[0m\n            \u001b[36m</label>\u001b[39m\n            \u001b[36m<div\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"m_6c018570 mantine-Input-wrapper mantine-Select-wrapper\"\u001b[39m\n              \u001b[33mdata-pointer\u001b[39m=\u001b[32m\"true\"\u001b[39m\n              \u001b[33mdata-size\u001b[39m=\u001b[32m\"sm\"\u001b[39m\n              \u001b[33mdata-variant\u001b[39m=\u001b[32m\"default\"\u001b[39m\n              \u001b[33mdata-with-right-section\u001b[39m=\u001b[32m\"true\"\u001b[39m\n              \u001b[33mstyle\u001b[39m=\u001b[32m\"--input-height-xs: var(--antd-control-height-sm); --input-height-sm: var(--antd-control-height); --input-height-md: var(--antd-control-height-lg); --input-height-lg: 48px; --input-height-xl: 56px; --input-padding: 7px; --input-bd: var(--antd-color-border); --input-bd-focus: var(--antd-color-primary); --input-height: var(--input-height-sm); --input-fz: var(--mantine-font-size-sm); --input-right-section-pointer-events: none;\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[36m<input\u001b[39m\n                \u001b[33maria-expanded\u001b[39m=\u001b[32m\"false\"\u001b[39m\n                \u001b[33maria-haspopup\u001b[39m=\u001b[32m\"listbox\"\u001b[39m\n                \u001b[33mautocomplete\u001b[39m=\u001b[32m\"off\"\u001b[39m\n                \u001b[33mclass\u001b[39m=\u001b[32m\"m_8fb7ebe7 mantine-Input-input mantine-Select-input\"\u001b[39m\n                \u001b[33mdata-variant\u001b[39m=\u001b[32m\"default\"\u001b[39m\n                \u001b[33mid\u001b[39m=\u001b[32m\"mantine-a698sivri\"\u001b[39m\n                \u001b[33mreadonly\u001b[39m=\u001b[32m\"\"\u001b[39m\n                \u001b[33mrole\u001b[39m=\u001b[32m\"combobox\"\u001b[39m\n                \u001b[33mvalue\u001b[39m=\u001b[32m\"Light\"\u001b[39m\n              \u001b[36m/>\u001b[39m\n              \u001b[36m<div\u001b[39m\n         ...\n    at waitForWrapper (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\@testing-library+dom@10.4.2\\node_modules\\@testing-library\\dom\\dist\\wait-for.js:163:31)\n    at <anonymous> (C:/Users/tuan.bt/cmc-ai/agent-playground/packages/ui/src/components/settings-panel.test.tsx:52:73)\n    at <anonymous> (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:1695:35)\n    at <anonymous> (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:2864:26)\n    at <anonymous> (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:3402:20)\n    at new Promise (native:1:11)\n    at runWithCancel (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:3397:14)\n    at <anonymous> (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:3381:20)\n    at new Promise (native:1:11)\n    at runWithTimeout (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:3339:14)\n    at async callAroundHooks (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:3703:9)\n    at async callAroundEachHooks (C:\\Users\\tuan.bt\\cmc-ai\\agent-playground\\node_modules\\.bun\\vitest@5.1.2+8408a3c7337d9419\\node_modules\\vitest\\dist\\chunks\\run.zBhXlcZQ.js:3830:8)"
+          ],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": [],
+          "fullName": "reports when the language could not be saved",
+          "status": "skipped",
+          "title": "reports when the language could not be saved",
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        }
+      ],
+      "startTime": 1797498555384,
+      "endTime": 1797498557096.297,
+      "status": "failed",
+      "message": "",
+      "name": "C:/Users/tuan.bt/cmc-ai/agent-playground/packages/ui/src/components/settings-panel.test.tsx"
+    }
+  ]
+}

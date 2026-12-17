@@ -31,6 +31,7 @@ export const emptyDraft = (): AgentDraft => ({
   category: Registry.DEFAULT_CATEGORY,
   mode: "primary",
   provider: undefined,
+  model: undefined,
   prompts: [],
   prompt: "",
   tools: [],
@@ -67,8 +68,16 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
 export function toInput(
   draft: AgentDraft,
 ): { input: AgentSpec.Input } | { issues: Issues } {
-  const { tools, rules, maxSteps, maxTokens, category, provider, ...rest } =
-    draft;
+  const {
+    tools,
+    rules,
+    maxSteps,
+    maxTokens,
+    category,
+    provider,
+    model,
+    ...rest
+  } = draft;
   const ruleset = toRuleset(rules);
   const local: Issues = {
     ...("error" in ruleset && { permission: ruleset.error }),
@@ -77,6 +86,7 @@ export function toInput(
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
     ...(provider ? { provider } : {}),
+    ...(model ? { model } : {}),
     category: category || Registry.DEFAULT_CATEGORY,
     tools: tools.map((tool) => {
       const picked = tool.tools.length ? { tools: tool.tools } : {};

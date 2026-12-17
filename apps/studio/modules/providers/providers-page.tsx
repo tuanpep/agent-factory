@@ -8,6 +8,7 @@ import {
   PasswordInput,
   Stack,
   Table,
+  TagsInput,
   Text,
   TextInput,
   Title,
@@ -20,7 +21,7 @@ import { useCallback, useState, type FormEvent } from "react";
 import { DeleteButton } from "../components/delete-button";
 import { LoadState } from "../components/load-state";
 import { client } from "../lib/client";
-import type { Issues } from "../lib/issues";
+import { issueAt, type Issues } from "../lib/issues";
 import { useAction, useLoad } from "../lib/use-request";
 import { createProviderInput, updateProviderInput } from "./lib";
 
@@ -32,7 +33,7 @@ export function ProvidersPage() {
   );
   const [editing, setEditing] = useState<Provider.Info>();
   const [name, setName] = useState("");
-  const [model, setModel] = useState("");
+  const [models, setModels] = useState<string[]>([]);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [issues, setIssues] = useState<Issues>({});
@@ -43,7 +44,7 @@ export function ProvidersPage() {
   function clearForm() {
     setEditing(undefined);
     setName("");
-    setModel("");
+    setModels([]);
     setBaseUrl("");
     setApiKey("");
     setIssues({});
@@ -53,7 +54,7 @@ export function ProvidersPage() {
     setSaved(false);
     setEditing(provider);
     setName(provider.name);
-    setModel(provider.model);
+    setModels(provider.models);
     setBaseUrl(provider.baseUrl ?? "");
     setApiKey("");
     setIssues({});
@@ -62,7 +63,7 @@ export function ProvidersPage() {
   async function save(event: FormEvent) {
     event.preventDefault();
     setSaved(false);
-    const form = { name, model, baseUrl, apiKey };
+    const form = { name, models, baseUrl, apiKey };
     if (editing) {
       const found = updateProviderInput(form);
       setIssues("issues" in found ? found.issues : {});
@@ -107,28 +108,27 @@ export function ProvidersPage() {
               {editing ? t("editTitle") : t("createTitle")}
             </Title>
             {saveAction.error && <Alert color="red">{saveAction.error}</Alert>}
-            <Group grow align="flex-start">
-              <TextInput
-                label={t("name")}
-                value={name}
-                onChange={(event) => {
-                  setName(event.currentTarget.value);
-                  setSaved(false);
-                }}
-                error={issues.name}
-                required
-              />
-              <TextInput
-                label={t("model")}
-                value={model}
-                onChange={(event) => {
-                  setModel(event.currentTarget.value);
-                  setSaved(false);
-                }}
-                error={issues.model}
-                required
-              />
-            </Group>
+            <TextInput
+              label={t("name")}
+              value={name}
+              onChange={(event) => {
+                setName(event.currentTarget.value);
+                setSaved(false);
+              }}
+              error={issues.name}
+              required
+            />
+            <TagsInput
+              label={t("models")}
+              description={t("modelsHint")}
+              value={models}
+              onChange={(value) => {
+                setModels(value);
+                setSaved(false);
+              }}
+              error={issueAt(issues, "models")}
+              required
+            />
             <TextInput
               label={t("baseUrl")}
               description={t("baseUrlHint")}
@@ -182,7 +182,7 @@ export function ProvidersPage() {
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>{t("name")}</Table.Th>
-                  <Table.Th>{t("model")}</Table.Th>
+                  <Table.Th>{t("models")}</Table.Th>
                   <Table.Th>{t("baseUrl")}</Table.Th>
                   <Table.Th>{t("updatedAt")}</Table.Th>
                   <Table.Th>{t("actions")}</Table.Th>
@@ -194,7 +194,7 @@ export function ProvidersPage() {
                     <Table.Td>{provider.name}</Table.Td>
                     <Table.Td>
                       <Text span ff="monospace">
-                        {provider.model}
+                        {provider.models.join(", ")}
                       </Text>
                     </Table.Td>
                     <Table.Td>

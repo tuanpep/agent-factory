@@ -18,7 +18,11 @@ describe("sessionListQuery", () => {
     });
     expect(
       sessionListQuery(
-        { query: "  research ", agentIDs: ["agent_a", "agent_b"], time: "week" },
+        {
+          query: "  research ",
+          agentIDs: ["agent_a", "agent_b"],
+          time: "week",
+        },
         true,
         25,
         25,

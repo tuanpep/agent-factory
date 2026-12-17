@@ -701,13 +701,13 @@ test("admin manages model providers, agents can select them and API keys stay wr
 
   const created = await ctx.admin.client.provider.create({
     name: "OpenAI",
-    model: "provider-model",
+    models: ["provider-model", "provider-model-2"],
     baseUrl: "http://127.0.0.1:1/v1",
     apiKey,
   })
   expect(created).toMatchObject({
     name: "OpenAI",
-    model: "provider-model",
+    models: ["provider-model", "provider-model-2"],
     baseUrl: "http://127.0.0.1:1/v1",
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
@@ -723,18 +723,18 @@ test("admin manages model providers, agents can select them and API keys stay wr
 
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
-    model: "provider-model-2",
+    models: ["provider-model-2"],
   })
-  expect(updated).toMatchObject({ id: created.id, name: "OpenAI updated", model: "provider-model-2" })
+  expect(updated).toMatchObject({ id: created.id, name: "OpenAI updated", models: ["provider-model-2"] })
   expect(updated).not.toHaveProperty("baseUrl")
   expect(JSON.stringify(updated)).not.toContain(apiKey)
 
   expect(await alice.client.provider.list()).toEqual([updated])
   expect(await alice.client.provider.get(created.id)).toEqual(updated)
   await expect(
-    alice.client.provider.create({ name: "Other", model: "m", apiKey: "sk-contributor-secret" }),
+    alice.client.provider.create({ name: "Other", models: ["m"], apiKey: "sk-contributor-secret" }),
   ).rejects.toMatchObject({ status: 403 })
-  await expect(alice.client.provider.update(created.id, { name: "Other", model: "m" })).rejects.toMatchObject({
+  await expect(alice.client.provider.update(created.id, { name: "Other", models: ["m"] })).rejects.toMatchObject({
     status: 403,
   })
   await expect(alice.client.provider.remove(created.id)).rejects.toMatchObject({ status: 403 })
@@ -746,9 +746,17 @@ test("admin manages model providers, agents can select them and API keys stay wr
     }),
   ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("Unknown model provider") })
 
-  const agent = await ctx.admin.client.agent.create({ name: "runner", provider: updated.id })
+  const agent = await ctx.admin.client.agent.create({
+    name: "runner",
+    provider: updated.id,
+    model: "provider-model-2",
+  })
   expect(agent.provider).toBe(updated.id)
-  expect(await ctx.admin.client.agent.get(agent.id)).toMatchObject({ errors: [], spec: { provider: updated.id } })
+  expect(agent.model).toBe("provider-model-2")
+  expect(await ctx.admin.client.agent.get(agent.id)).toMatchObject({
+    errors: [],
+    spec: { provider: updated.id, model: "provider-model-2" },
+  })
   await expect(ctx.admin.client.provider.remove(updated.id)).rejects.toMatchObject({
     status: 400,
     message: expect.stringContaining("Used by agents: runner"),

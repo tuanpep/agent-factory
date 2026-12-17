@@ -140,13 +140,11 @@ test("effective configuration omits broken specs and separates the configured co
   })
   expect(ctx.builder.agents.get(broken.id)).toEqual({
     spec: broken,
-    errors: [
-      { path: ["tools", 0, "toolbox"], message: "Unknown toolbox 'tbx_00000000-0000-7000-8000-000000000099'" },
-    ],
+    errors: [{ path: ["tools", 0, "toolbox"], message: "Unknown toolbox 'tbx_00000000-0000-7000-8000-000000000099'" }],
   })
   const provider = await ctx.builder.providers.create({
     name: "ready-provider",
-    model: "ready-model",
+    models: ["ready-model"],
     apiKey: "sk-ready-provider-key",
   })
   if (!("provider" in provider)) throw new Error(JSON.stringify(provider))

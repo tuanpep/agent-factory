@@ -406,11 +406,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!agent?.provider) return base
       const record = providerRecords.get(agent.provider)
       const apiKey = providerKeys.get(agent.provider)
-      if (!record || apiKey === undefined) return base
+      const model = agent.model ?? record?.info.models[0]
+      if (!record || apiKey === undefined || model === undefined) return base
       return {
         ...base,
         provider: {
-          model: record.info.model,
+          model,
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
         },
@@ -501,7 +502,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id,
             name: data.name,
-            model: data.model,
+            models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             createdAt: now,
             updatedAt: now,
@@ -545,7 +546,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
-            model: data.model,
+            models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             createdAt: previous.info.createdAt,
             updatedAt: new Date().toISOString(),
@@ -988,7 +989,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               error: providerKeyErrors.get(id) ?? `The API key for model provider '${record.info.name}' is unavailable`,
             }
-          return { name: record.info.name }
+          return { name: record.info.name, models: record.info.models }
         },
       },
       { maxSteps: state.settings.maxSteps, ...defaults },

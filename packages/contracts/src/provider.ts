@@ -13,6 +13,12 @@ const name = z
 
 const model = z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters")
 
+const models = z
+  .array(model)
+  .min(1, "Add at least one model")
+  .max(100, "Use at most 100 models")
+  .refine((values) => new Set(values).size === values.length, "List each model once")
+
 const baseUrl = z
   .string()
   .trim()
@@ -32,21 +38,22 @@ const baseUrl = z
     }
   }, "Use an http or https URL with a host and no credentials, query or fragment")
 
-/** A Studio-managed model provider. The API key is write-only and never part of this shape. */
+/** A Studio-managed model provider; one endpoint and key shared by its models. The API key is write-only. */
 export const Info = z.object({
   id: Id.Provider,
   name,
-  model,
+  /** Models this provider's key can call; the first is the default. */
+  models,
   baseUrl: baseUrl.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type Info = z.infer<typeof Info>
 
-/** Create or replace a provider's display settings. */
+/** Create or replace a provider's display settings and model list. */
 export const Input = z.object({
   name,
-  model,
+  models,
   baseUrl: baseUrl.optional(),
 })
 export type Input = z.infer<typeof Input>

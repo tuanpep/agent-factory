@@ -17,27 +17,38 @@ describe("Provider contracts", () => {
     expect(Id.Provider.safeParse(Id.create("agent")).success).toBe(false)
   })
 
-  test("validates names, models, base URLs and API keys", () => {
+  test("validates names, model lists, base URLs and API keys", () => {
     expect(
       Provider.CreateInput.parse({
         name: "  OpenAI  ",
-        model: "  gpt-4.1-mini ",
+        models: ["  gpt-4.1-mini ", "gpt-4.1"],
         baseUrl: " https://api.openai.com/v1 ",
         apiKey: "sk-valid-secret",
       }),
     ).toEqual({
       name: "OpenAI",
-      model: "gpt-4.1-mini",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
       baseUrl: "https://api.openai.com/v1",
       apiKey: "sk-valid-secret",
     })
-    expect(Provider.CreateInput.safeParse({ name: " ", model: "m", apiKey: "sk-valid-secret" }).success).toBe(false)
+    expect(Provider.CreateInput.safeParse({ name: " ", models: ["m"], apiKey: "sk-valid-secret" }).success).toBe(false)
     expect(
-      Provider.CreateInput.safeParse({ name: "n".repeat(101), model: "m", apiKey: "sk-valid-secret" }).success,
+      Provider.CreateInput.safeParse({ name: "n".repeat(101), models: ["m"], apiKey: "sk-valid-secret" }).success,
     ).toBe(false)
-    expect(Provider.CreateInput.safeParse({ name: "p", model: " ", apiKey: "sk-valid-secret" }).success).toBe(false)
+    expect(Provider.CreateInput.safeParse({ name: "p", models: [], apiKey: "sk-valid-secret" }).success).toBe(false)
+    expect(Provider.CreateInput.safeParse({ name: "p", models: [" "], apiKey: "sk-valid-secret" }).success).toBe(false)
     expect(
-      Provider.CreateInput.safeParse({ name: "p", model: "m".repeat(201), apiKey: "sk-valid-secret" }).success,
+      Provider.CreateInput.safeParse({ name: "p", models: ["m".repeat(201)], apiKey: "sk-valid-secret" }).success,
+    ).toBe(false)
+    expect(Provider.CreateInput.safeParse({ name: "p", models: ["m", "m"], apiKey: "sk-valid-secret" }).success).toBe(
+      false,
+    )
+    expect(
+      Provider.CreateInput.safeParse({
+        name: "p",
+        models: Array.from({ length: 101 }, (_, i) => `m${i}`),
+        apiKey: "sk-valid-secret",
+      }).success,
     ).toBe(false)
     for (const baseUrl of [
       "ftp://example.com/v1",
@@ -49,23 +60,23 @@ describe("Provider contracts", () => {
       `https://example.com/${"a".repeat(2048)}`,
     ]) {
       expect(
-        Provider.CreateInput.safeParse({ name: "p", model: "m", baseUrl, apiKey: "sk-valid-secret" }).success,
+        Provider.CreateInput.safeParse({ name: "p", models: ["m"], baseUrl, apiKey: "sk-valid-secret" }).success,
       ).toBe(false)
     }
-    expect(Provider.CreateInput.safeParse({ name: "p", model: "m", apiKey: "short" }).success).toBe(false)
-    expect(Provider.CreateInput.safeParse({ name: "p", model: "m" }).success).toBe(false)
-    expect(Provider.UpdateInput.parse({ name: "p", model: "m" })).toEqual({ name: "p", model: "m" })
-    expect(Provider.UpdateInput.parse({ name: "p", model: "m", apiKey: "sk-valid-secret" }).apiKey).toBe(
+    expect(Provider.CreateInput.safeParse({ name: "p", models: ["m"], apiKey: "short" }).success).toBe(false)
+    expect(Provider.CreateInput.safeParse({ name: "p", models: ["m"] }).success).toBe(false)
+    expect(Provider.UpdateInput.parse({ name: "p", models: ["m"] })).toEqual({ name: "p", models: ["m"] })
+    expect(Provider.UpdateInput.parse({ name: "p", models: ["m"], apiKey: "sk-valid-secret" }).apiKey).toBe(
       "sk-valid-secret",
     )
-    expect(Provider.UpdateInput.safeParse({ name: "p", model: "m", apiKey: "short" }).success).toBe(false)
+    expect(Provider.UpdateInput.safeParse({ name: "p", models: ["m"], apiKey: "short" }).success).toBe(false)
   })
 
   test("Info has no API key and strips unknown fields", () => {
     const info = Provider.Info.parse({
       id: providerID,
       name: "OpenAI",
-      model: "gpt-4.1-mini",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
       baseUrl: "https://api.openai.com/v1",
       createdAt: now,
       updatedAt: now,
@@ -74,7 +85,7 @@ describe("Provider contracts", () => {
     expect(info).toEqual({
       id: providerID,
       name: "OpenAI",
-      model: "gpt-4.1-mini",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
       baseUrl: "https://api.openai.com/v1",
       createdAt: now,
       updatedAt: now,
@@ -84,25 +95,34 @@ describe("Provider contracts", () => {
       Provider.Info.parse({
         id: providerID,
         name: "OpenAI",
-        model: "gpt-4.1-mini",
+        models: ["gpt-4.1-mini"],
         createdAt: now,
         updatedAt: now,
       }),
     ).not.toHaveProperty("baseUrl")
   })
 
-  test("agent specs round-trip their selected provider", () => {
+  test("agent specs round-trip their selected provider and model", () => {
     const spec = AgentSpec.Info.parse({
       id: "agt_00000000-0000-7000-8000-000000000001",
       name: "researcher",
       provider: providerID,
+      model: "gpt-4.1-mini",
     })
     expect(spec.provider).toBe(providerID)
+    expect(spec.model).toBe("gpt-4.1-mini")
     expect(
       AgentSpec.Info.safeParse({
         id: "agt_00000000-0000-7000-8000-000000000001",
         name: "researcher",
         provider: "not-a-provider",
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentSpec.Info.safeParse({
+        id: "agt_00000000-0000-7000-8000-000000000001",
+        name: "researcher",
+        model: " ",
       }).success,
     ).toBe(false)
     expect(
@@ -124,7 +144,7 @@ describe("Provider contracts", () => {
     const info = {
       id: providerID,
       name: "OpenAI",
-      model: "gpt-4.1-mini",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
       createdAt: now,
       updatedAt: now,
     }
@@ -145,11 +165,11 @@ describe("Provider contracts", () => {
     }) as typeof globalThis.fetch
     const client = Client.create({ baseUrl: "http://test.local", fetch })
     expect(await client.provider.list()).toEqual([info])
-    expect(await client.provider.create({ name: "OpenAI", model: "gpt-4.1-mini", apiKey: "sk-valid-secret" })).toEqual(
-      info,
-    )
+    expect(
+      await client.provider.create({ name: "OpenAI", models: ["gpt-4.1-mini", "gpt-4.1"], apiKey: "sk-valid-secret" }),
+    ).toEqual(info)
     expect(await client.provider.get(providerID)).toEqual(info)
-    expect(await client.provider.update(providerID, { name: "OpenAI", model: "gpt-4.1" })).toEqual(info)
+    expect(await client.provider.update(providerID, { name: "OpenAI", models: ["gpt-4.1"] })).toEqual(info)
     await client.provider.remove(providerID)
     expect(requests.map((request) => `${request.method} ${new URL(request.url).pathname}`)).toEqual([
       "GET /api/providers",
@@ -158,6 +178,10 @@ describe("Provider contracts", () => {
       `PUT /api/providers/${providerID}`,
       `DELETE /api/providers/${providerID}`,
     ])
-    expect(JSON.parse(requests[1]!.body!)).toMatchObject({ name: "OpenAI", apiKey: "sk-valid-secret" })
+    expect(JSON.parse(requests[1]!.body!)).toMatchObject({
+      name: "OpenAI",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
+      apiKey: "sk-valid-secret",
+    })
   })
 })

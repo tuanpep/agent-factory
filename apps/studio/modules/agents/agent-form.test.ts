@@ -80,21 +80,30 @@ it("reports a bad name", () => {
   expect(found).toHaveProperty("issues.name");
 });
 
-it("round-trips a selected provider and clears provider when unset", () => {
+it("round-trips a selected provider and model and clears them when unset", () => {
   const providerID = "prv_00000000-0000-7000-8000-000000000001";
   const spec = AgentSpec.Info.parse({
     id: "agt_00000000-0000-7000-8000-000000000001",
     name: "provider-agent",
     provider: providerID,
+    model: "gpt-4.1-mini",
   });
   const { id: _, ...input } = spec;
   expect(toInput(toDraft(spec))).toEqual({ input });
-  const cleared = toInput({ ...toDraft(spec), provider: "" });
+  const cleared = toInput({
+    ...toDraft(spec),
+    provider: "",
+    model: undefined,
+  });
   expect(cleared).toHaveProperty("input");
   if ("input" in cleared) {
     expect(cleared.input).not.toHaveProperty("provider");
+    expect(cleared.input).not.toHaveProperty("model");
   }
   const plain = toInput({ ...emptyDraft(), name: "plain" });
   expect(plain).toHaveProperty("input");
-  if ("input" in plain) expect(plain.input).not.toHaveProperty("provider");
+  if ("input" in plain) {
+    expect(plain.input).not.toHaveProperty("provider");
+    expect(plain.input).not.toHaveProperty("model");
+  }
 });

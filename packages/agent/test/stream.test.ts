@@ -49,6 +49,26 @@ describe("OpenAIModel.stream", () => {
       const body = (await req.json()) as { model: string }
       seen.body = body
       if (body.model === "bad-key") return Response.json({ error: { message: "bad key" } }, { status: 401 })
+      if (body.model === "no-index")
+        return sse([
+          chunk({
+            role: "assistant",
+            tool_calls: [
+              {
+                id: "call_1",
+                type: "function",
+                extra_content: { google: { thought_signature: "sig-1" } },
+                function: { name: "add", arguments: '{"a":1,' },
+              },
+            ],
+          }),
+          chunk({ tool_calls: [{ id: "call_1", function: { arguments: '"b":2}' } }] }),
+          chunk({
+            tool_calls: [{ id: "call_2", type: "function", function: { name: "sub", arguments: "{}" } }],
+          }),
+          chunk({}, "tool_calls"),
+          { data: "[DONE]" },
+        ])
       return sse([
         chunk({ role: "assistant", content: "Let " }),
         chunk({ content: "me look." }),
@@ -94,6 +114,35 @@ describe("OpenAIModel.stream", () => {
       usage: { input: 7, output: 3, total: 10 },
     })
     expect(seen.body).toMatchObject({ stream: true, stream_options: { include_usage: true } })
+  })
+
+  test("assembles tool-call chunks without an index and echoes extra_content", async () => {
+    const response = await model("no-index").stream!({ messages: [user("go")] }, () => {})
+    expect(response.message.toolCalls).toEqual([
+      {
+        id: "call_1",
+        name: "add",
+        arguments: '{"a":1,"b":2}',
+        extraContent: { google: { thought_signature: "sig-1" } },
+      },
+      { id: "call_2", name: "sub", arguments: "{}" },
+    ])
+    await model("m").stream!(
+      {
+        messages: [
+          user("go"),
+          response.message,
+          { role: "tool", callID: "call_1", content: "2" },
+        ],
+      },
+      () => {},
+    )
+    const messages = seen.body?.messages as Record<string, any>[]
+    expect(messages[1]?.tool_calls[0]).toMatchObject({
+      id: "call_1",
+      extra_content: { google: { thought_signature: "sig-1" } },
+    })
+    expect(messages[2]).toEqual({ role: "tool", tool_call_id: "call_1", content: "2" })
   })
 
   test("maps errors like generate", async () => {

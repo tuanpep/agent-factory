@@ -112,6 +112,6 @@ describe("AgentSpec.Info", () => {
   })
 
   test("drops fields it does not know, such as those of older specs", () => {
-    expect(AgentSpec.Info.parse({ ...minimal, model: null, hooks: [] })).not.toHaveProperty("hooks")
+    expect(AgentSpec.Info.parse({ ...minimal, legacy: null, hooks: [] })).not.toHaveProperty("hooks")
   })
 })

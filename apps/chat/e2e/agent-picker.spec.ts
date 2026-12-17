@@ -173,7 +173,5 @@ test("sidebar pin action saves agent pins through the preferences API", async ({
   await expect
     .poll(() => patches)
     .toEqual([{ pinnedAgentIDs: ["agent_1", "agent_3"] }]);
-  await expect(
-    history.getByRole("button", { name: agent.name }),
-  ).toBeVisible();
+  await expect(history.getByRole("button", { name: agent.name })).toBeVisible();
 });

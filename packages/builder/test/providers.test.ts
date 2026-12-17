@@ -60,7 +60,7 @@ async function setup(
   }
 }
 
-const createInput = (input: Partial<Provider.CreateInput> & { name: string; model: string; apiKey: string }) =>
+const createInput = (input: Partial<Provider.CreateInput> & { name: string; models: string[]; apiKey: string }) =>
   Provider.CreateInput.parse(input)
 
 function openAIStub(apiKey: string, seen: { model?: string; authorization: string | null; path: string }[]) {
@@ -171,7 +171,7 @@ describe("provider store contract", () => {
             info: Provider.Info.parse({
               id: idA,
               name: "Beta",
-              model: "model-b",
+              models: ["model-b", "model-b2"],
               baseUrl: "https://api.example.com/v1",
               createdAt,
               updatedAt: createdAt,
@@ -182,7 +182,7 @@ describe("provider store contract", () => {
             info: Provider.Info.parse({
               id: idB,
               name: "Alpha",
-              model: "model-a",
+              models: ["model-a"],
               createdAt,
               updatedAt: createdAt,
             }),
@@ -200,7 +200,7 @@ describe("provider store contract", () => {
           const nextInfo = Provider.Info.parse({
             id: a.info.id,
             name: "Beta renamed",
-            model: a.info.model,
+            models: ["model-b", "model-b2", "model-b3"],
             createdAt: a.info.createdAt,
             updatedAt: "2026-01-02T00:00:00.000Z",
           })
@@ -225,7 +225,7 @@ describe("managed model providers", () => {
   test("creating a provider needs a secret keyring", async () => {
     await using ctx = await setup()
     const refused = await ctx.builder.providers.create(
-      createInput({ name: "OpenAI", model: "gpt-4.1-mini", apiKey: "sk-provider-secret" }),
+      createInput({ name: "OpenAI", models: ["gpt-4.1-mini"], apiKey: "sk-provider-secret" }),
     )
     expect(refused).toMatchObject({
       errors: [{ path: ["apiKey"], message: expect.stringContaining("keyring") }],
@@ -238,7 +238,7 @@ describe("managed model providers", () => {
     const id = Id.create("provider")
     const now = new Date().toISOString()
     const box = await SecretBox.create(keyring())
-    const info = Provider.Info.parse({ id, name: "Stored", model: "stored-model", createdAt: now, updatedAt: now })
+    const info = Provider.Info.parse({ id, name: "Stored", models: ["stored-model"], createdAt: now, updatedAt: now })
     await providers.put({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key") })
     const agents = AgentStore.memory()
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
@@ -258,14 +258,14 @@ describe("managed model providers", () => {
       ctx.builder,
       createInput({
         name: "OpenAI",
-        model: "gpt-4.1-mini",
+        models: ["gpt-4.1-mini", "gpt-4.1"],
         baseUrl: "https://api.openai.com/v1",
         apiKey,
       }),
     )
     expect(created).toMatchObject({
       name: "OpenAI",
-      model: "gpt-4.1-mini",
+      models: ["gpt-4.1-mini", "gpt-4.1"],
       baseUrl: "https://api.openai.com/v1",
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
@@ -288,10 +288,10 @@ describe("managed model providers", () => {
     await using ctx = await setup({ secretKeyring: keyring() })
     const created = await createdProvider(
       ctx.builder,
-      createInput({ name: "OpenAI", model: "model-1", baseUrl: "https://api.example.com/v1", apiKey }),
+      createInput({ name: "OpenAI", models: ["model-1", "model-2"], baseUrl: "https://api.example.com/v1", apiKey }),
     )
     const duplicate = await ctx.builder.providers.create(
-      createInput({ name: "openai", model: "model-2", apiKey: "sk-other-provider-key" }),
+      createInput({ name: "openai", models: ["model-2"], apiKey: "sk-other-provider-key" }),
     )
     expect(duplicate).toEqual({
       errors: [{ path: ["name"], message: "A model provider named 'openai' already exists" }],
@@ -300,13 +300,13 @@ describe("managed model providers", () => {
     const sealedBefore = (await ctx.providerStore.get(created.id))!.sealed
     const kept = await ctx.builder.providers.update(created.id, {
       name: "OpenAI updated",
-      model: "model-2",
+      models: ["model-2"],
     })
     expect(kept).toMatchObject({
       provider: {
         id: created.id,
         name: "OpenAI updated",
-        model: "model-2",
+        models: ["model-2"],
         createdAt: created.createdAt,
       },
     })
@@ -319,14 +319,14 @@ describe("managed model providers", () => {
 
     const resealed = await ctx.builder.providers.update(created.id, {
       name: "OpenAI updated",
-      model: "model-2",
+      models: ["model-2", "model-3"],
       baseUrl: "https://api.example.com/v2",
       apiKey: "sk-second-provider-key",
     })
     if (!resealed || !("provider" in resealed)) throw new Error(JSON.stringify(resealed))
     expect(resealed.provider.baseUrl).toBe("https://api.example.com/v2")
     expect((await ctx.providerStore.get(created.id))!.sealed).not.toEqual(sealedBefore)
-    expect(await ctx.builder.providers.update(Id.create("provider"), { name: "x", model: "y" })).toBeUndefined()
+    expect(await ctx.builder.providers.update(Id.create("provider"), { name: "x", models: ["y"] })).toBeUndefined()
   })
 
   test("agents can only select known providers, and a used provider cannot be removed", async () => {
@@ -342,10 +342,21 @@ describe("managed model providers", () => {
 
     const provider = await createdProvider(
       ctx.builder,
-      createInput({ name: "OpenAI", model: "gpt-4.1-mini", apiKey: "sk-provider-secret" }),
+      createInput({ name: "OpenAI", models: ["gpt-4.1-mini", "gpt-4.1"], apiKey: "sk-provider-secret" }),
     )
-    const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
-    expect(ctx.builder.agents.get(agent.id)?.effective?.model).toBe("gpt-4.1-mini")
+    expect(
+      await ctx.builder.agents.create(
+        AgentSpec.Input.parse({ name: "bad-model", provider: provider.id, model: "gpt-3.5" }),
+      ),
+    ).toEqual({
+      errors: [{ path: ["model"], message: "Model 'gpt-3.5' is not available in provider 'OpenAI'" }],
+    })
+    const agent = await createdAgent(ctx.builder, {
+      name: "runner",
+      provider: provider.id,
+      model: "gpt-4.1",
+    })
+    expect(ctx.builder.agents.get(agent.id)?.effective?.model).toBe("gpt-4.1")
     expect(await ctx.builder.providers.remove(provider.id)).toEqual({
       errors: [{ path: ["id"], message: "Used by agents: runner" }],
     })
@@ -365,21 +376,25 @@ describe("managed model providers", () => {
         ctx.builder,
         createInput({
           name: "Local provider",
-          model: "provider-model",
+          models: ["provider-model", "provider-model-2"],
           baseUrl: `${server.url}v1`,
           apiKey,
         }),
       )
-      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
-      expect(ctx.builder.agents.get(agent.id)?.effective?.model).toBe("provider-model")
-      expect(ctx.builder.engine.summaries().find((summary) => summary.id === agent.id)?.model).toBe("provider-model")
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: provider.id,
+        model: "provider-model-2",
+      })
+      expect(ctx.builder.agents.get(agent.id)?.effective?.model).toBe("provider-model-2")
+      expect(ctx.builder.engine.summaries().find((summary) => summary.id === agent.id)?.model).toBe("provider-model-2")
       const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
       expect(run.status).toBe("completed")
       expect(seen).toEqual([
-        { model: "provider-model", authorization: `Bearer ${apiKey}`, path: "/v1/chat/completions" },
+        { model: "provider-model-2", authorization: `Bearer ${apiKey}`, path: "/v1/chat/completions" },
       ])
       const stored = await ctx.builder.engine.store.get(run.runID)
-      expect(stored?.model).toBe("provider-model")
+      expect(stored?.model).toBe("provider-model-2")
       const events = await ctx.builder.engine.store.events(run.runID)
       expect(JSON.stringify(events)).not.toContain(apiKey)
       expect(JSON.stringify(stored)).not.toContain(apiKey)

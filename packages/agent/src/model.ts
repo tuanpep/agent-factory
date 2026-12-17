@@ -6,6 +6,8 @@ export interface ToolCall {
   name: string
   /** The model's arguments as a JSON string, not yet parsed. */
   arguments: string
+  /** Provider-specific wire fields attached to this call (for example Gemini thought signatures) and echoed back. */
+  extraContent?: Record<string, unknown>
 }
 
 export interface ToolDefinition {

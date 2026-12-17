@@ -5,7 +5,6 @@ import {
   Alert,
   Anchor,
   Box,
-  Button,
   Drawer,
   Group,
   Modal,
@@ -29,7 +28,7 @@ import { useRef, useState } from "react";
 import { errorMessage } from "../lib/format";
 import { pendingApprovals } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
-import { useChatDraft } from "../lib/use-chat-draft";
+import { ChatFooter } from "./chat-footer";
 import { ConversationHistory } from "./conversation-history";
 import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
@@ -38,7 +37,6 @@ import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
 import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
-import { TaskComposer } from "./task-composer";
 import classes from "./workspace.module.css";
 
 type Overlay = "history" | "search" | "settings" | "permissions" | null;
@@ -55,10 +53,12 @@ export function AgentConsole() {
   const state = useAgentRuns(sessionID, history);
   const [chosen, setChosen] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [stopAttempts, setStopAttempts] = useState(
     new Map<string, StopAttempt>(),
   );
   const stopRequests = useRef(new Map<string, StopAttempt>());
+  const noteNavigationRef = useRef(() => {});
   const [activity, setActivity] = useState<{
     key: string;
     ids: string[];
@@ -118,7 +118,7 @@ export function AgentConsole() {
     setActivity(null);
     const url = new URL(href, window.location.href);
     if (url.href !== window.location.href) {
-      noteNavigation();
+      noteNavigationRef.current();
       window.history.pushState(null, "", url);
     }
   }
@@ -134,27 +134,6 @@ export function AgentConsole() {
       : [id, ...pinnedAgents];
     void state.updatePreferences({ pinnedAgentIDs: next });
   }
-
-  const {
-    draft,
-    currentIssue,
-    checkError,
-    checking,
-    sendingKey,
-    setDraft,
-    send,
-    checkSend,
-    enableSend,
-    noteNavigation,
-    restoring,
-  } = useChatDraft({
-    key,
-    sessionID,
-    agent: startingChat ? agent : undefined,
-    busy,
-    state,
-    navigate,
-  });
 
   function stopControls(runID: string, showError: boolean): RunStop {
     const resumedAtSeq = byID.get(runID)?.resumedAtSeq ?? 0;
@@ -349,92 +328,46 @@ export function AgentConsole() {
           {library ? (
             <LibraryPage agents={state.agents} onNavigate={navigate} />
           ) : (
-            <>
-              <ChatThread
-                threadKey={key}
-                history={history}
-                state={state}
-                turns={turns}
-                session={session}
-                byID={byID}
-                stopFor={(runID) =>
-                  stopControls(runID, history || runID !== activeRun?.runID)
-                }
-                onOpenActivity={(id) => {
-                  setActivity({ key, ids: [id] });
-                }}
-              />
-
-              {!history && (
-                <Box className={classes.footer}>
-                  {currentIssue?.kind === "uncertain" && (
-                    <Alert color="orange" title={t("sendUncertain")} mb="xs">
-                      <Text size="sm">
-                        {checkError ??
-                          (currentIssue.checked
-                            ? t("checkSendUnconfirmed")
-                            : t(
-                                sessionID
-                                  ? "checkConversationHint"
-                                  : "checkHistoryHint",
-                              ))}
-                      </Text>
-                      <Button
-                        variant="subtle"
-                        size="compact-sm"
-                        loading={checking}
-                        onClick={() => void checkSend()}
-                      >
-                        {t("checkSend")}
-                      </Button>
-                      {currentIssue.checked && (
-                        <Button
-                          variant="subtle"
-                          color="orange"
-                          size="compact-sm"
-                          onClick={enableSend}
-                        >
-                          {t("enableSend")}
-                        </Button>
-                      )}
-                    </Alert>
-                  )}
-                  <TaskComposer
-                    agentChoice={
-                      startingChat && agent
-                        ? {
-                            agents: state.agents,
-                            selected: agent.id,
-                            onChange: setChosen,
-                            locked: sendingKey !== null,
-                            pinnedAgentIDs: pinnedAgents,
-                            recentAgentIDs,
-                          }
-                        : undefined
-                    }
-                    draft={draft}
-                    onDraftChange={setDraft}
-                    onSubmit={send}
-                    stop={activeRun && stopControls(activeRun.runID, true)}
-                    isSending={sendingKey === key}
-                    disabled={
-                      (sendingKey !== null && sendingKey !== key) ||
-                      restoring ||
-                      state.conversationLoading ||
-                      !!state.conversationError ||
-                      currentIssue?.kind === "uncertain" ||
-                      (!sessionID && !agent)
-                    }
-                    error={
-                      currentIssue?.kind === "rejected"
-                        ? currentIssue.message
-                        : null
-                    }
-                  />
-                </Box>
-              )}
-            </>
+            <ChatThread
+              threadKey={key}
+              history={history}
+              state={state}
+              turns={turns}
+              session={session}
+              byID={byID}
+              stopFor={(runID) =>
+                stopControls(runID, history || runID !== activeRun?.runID)
+              }
+              onOpenActivity={(id) => {
+                setActivity({ key, ids: [id] });
+              }}
+            />
           )}
+          <ChatFooter
+            visible={!history && !library}
+            draftKey={key}
+            sessionID={sessionID}
+            agent={startingChat ? agent : undefined}
+            busy={busy}
+            state={state}
+            navigate={navigate}
+            agentChoice={
+              startingChat && agent
+                ? {
+                    agents: state.agents,
+                    selected: agent.id,
+                    onChange: setChosen,
+                    pinnedAgentIDs: pinnedAgents,
+                    recentAgentIDs,
+                  }
+                : undefined
+            }
+            stop={activeRun && stopControls(activeRun.runID, true)}
+            conversationLoading={state.conversationLoading}
+            conversationError={state.conversationError}
+            onSendingKeyChange={setSendingKey}
+            noteNavigationRef={noteNavigationRef}
+          />
         </Box>
 
         {inspected && wide && (

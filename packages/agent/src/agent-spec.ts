@@ -29,8 +29,8 @@ export interface Catalog {
   ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
-  /** A Studio-managed model provider, for `provider`: its display name, or why it cannot be used. */
-  provider?(id: string): { name: string } | { error: string } | undefined
+  /** A Studio-managed model provider, for `provider`: its display name and models, or why it cannot be used. */
+  provider?(id: string): { name: string; models: string[] } | { error: string } | undefined
 }
 
 export interface Defaults {
@@ -138,10 +138,14 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   })
   if (subagents.length && names.includes(TaskTool.NAME))
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
+  if (spec.provider === undefined && spec.model !== undefined)
+    errors.push({ path: ["model"], message: "Select a model provider before selecting a model" })
   if (spec.provider !== undefined && catalog.provider) {
     const found = catalog.provider(spec.provider)
     if (!found) errors.push({ path: ["provider"], message: `Unknown model provider '${spec.provider}'` })
     else if ("error" in found) errors.push({ path: ["provider"], message: found.error })
+    else if (spec.model !== undefined && !found.models.includes(spec.model))
+      errors.push({ path: ["model"], message: `Model '${spec.model}' is not available in provider '${found.name}'` })
   }
 
   if (errors.length) return { errors }
@@ -196,6 +200,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       budget: spec.limits.budget,
       mode: spec.mode,
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
+      ...(spec.model === undefined ? {} : { model: spec.model }),
       subagents,
     }),
   }

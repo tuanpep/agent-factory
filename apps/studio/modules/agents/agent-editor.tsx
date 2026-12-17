@@ -66,6 +66,7 @@ export function AgentEditor({
     setSaved(false);
     setDraft((last) => ({ ...last, ...patch }));
   };
+  const provider = providers.find((item) => item.id === draft.provider);
   const ofKind = (kind: Registry.Kind) =>
     items.filter((item) => item.kind === kind);
   const others = agents
@@ -178,20 +179,38 @@ export function AgentEditor({
             allowDeselect={false}
           />
         </Group>
-        <Select
-          label={t("provider")}
-          description={t("providerHint")}
-          data={providers.map((provider) => ({
-            value: provider.id,
-            label: `${provider.name} · ${provider.model}`,
-          }))}
-          value={draft.provider ?? null}
-          onChange={(value) => set({ provider: value ?? undefined })}
-          error={issues.provider}
-          placeholder={t("providerPlaceholder")}
-          allowDeselect={false}
-          required
-        />
+        <Group grow align="flex-start">
+          <Select
+            label={t("provider")}
+            description={t("providerHint")}
+            data={providers.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            value={draft.provider ?? null}
+            onChange={(value) =>
+              set({ provider: value ?? undefined, model: undefined })
+            }
+            error={issues.provider}
+            placeholder={t("providerPlaceholder")}
+            allowDeselect={false}
+            required
+          />
+          <Select
+            label={t("model")}
+            description={t("modelHint")}
+            data={(provider?.models ?? []).map((value) => ({
+              value,
+              label: value,
+            }))}
+            value={draft.model ?? null}
+            onChange={(value) => set({ model: value ?? undefined })}
+            error={issues.model}
+            placeholder={t("modelPlaceholder")}
+            allowDeselect={false}
+            disabled={!provider}
+          />
+        </Group>
         {reference("prompts", "prompt")}
         <Textarea
           label={t("prompt")}

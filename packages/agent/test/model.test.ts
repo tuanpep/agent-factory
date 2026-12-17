@@ -104,7 +104,14 @@ describe("OpenAIModel conversion", () => {
             message: {
               role: "assistant",
               content: null,
-              tool_calls: [{ id: "c9", type: "function", function: { name: "t", arguments: '{"a":1}' } }],
+              tool_calls: [
+                {
+                  id: "c9",
+                  type: "function",
+                  extra_content: { google: { thought_signature: "sig-9" } },
+                  function: { name: "t", arguments: '{"a":1}' },
+                },
+              ],
             },
             finish_reason: "tool_calls",
           },
@@ -123,7 +130,13 @@ describe("OpenAIModel conversion", () => {
     }).generate({
       messages: [
         { role: "user", content: "go" },
-        { role: "assistant", content: null, toolCalls: [{ id: "c1", name: "t", arguments: "{}" }] },
+        {
+          role: "assistant",
+          content: null,
+          toolCalls: [
+            { id: "c1", name: "t", arguments: "{}", extraContent: { google: { thought_signature: "sig-1" } } },
+          ],
+        },
         { role: "tool", callID: "c1", content: "out" },
       ],
       tools: [{ name: "t", description: "d", parameters: { type: "object" }, strict: true }],
@@ -132,6 +145,7 @@ describe("OpenAIModel conversion", () => {
       id: "c1",
       type: "function",
       function: { name: "t", arguments: "{}" },
+      extra_content: { google: { thought_signature: "sig-1" } },
     })
     expect(seen.body?.messages[2]).toEqual({ role: "tool", tool_call_id: "c1", content: "out" })
     expect(seen.body?.tools[0]).toEqual({
@@ -141,7 +155,14 @@ describe("OpenAIModel conversion", () => {
     expect(response.message).toEqual({
       role: "assistant",
       content: null,
-      toolCalls: [{ id: "c9", name: "t", arguments: '{"a":1}' }],
+      toolCalls: [
+        {
+          id: "c9",
+          name: "t",
+          arguments: '{"a":1}',
+          extraContent: { google: { thought_signature: "sig-9" } },
+        },
+      ],
     })
     expect(response.usage).toBeNull()
   })

@@ -32,6 +32,8 @@ export interface Info {
   mode: AgentContract.Mode
   /** The Studio-managed model provider this agent selects; unset uses the platform default model. */
   provider?: string
+  /** The model this agent uses from its provider; unset uses the provider's first model. */
+  model?: string
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]

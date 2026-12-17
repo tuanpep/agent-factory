@@ -49,7 +49,7 @@ export function create(options: Options): Model.Info {
     },
     async stream(request, onDelta) {
       const content: string[] = []
-      const calls: { id: string; name: string; arguments: string }[] = []
+      const calls: { id: string; name: string; arguments: string; extraContent?: Record<string, unknown> }[] = []
       const state: { finishReason: string | null; usage: Model.Usage | null } = { finishReason: null, usage: null }
       await (async () => {
         const chunks = await client.chat.completions.create(
@@ -79,10 +79,16 @@ export function create(options: Options): Model.Info {
             onDelta(choice.delta.content)
           }
           for (const part of choice.delta.tool_calls ?? []) {
-            const call = (calls[part.index] ??= { id: "", name: "", arguments: "" })
+            const matched =
+              part.index ?? calls.findIndex((call) => part.id !== undefined && call.id === part.id)
+            const index =
+              matched >= 0 ? matched : part.id === undefined && calls.length > 0 ? calls.length - 1 : calls.length
+            const call = (calls[index] ??= { id: "", name: "", arguments: "" })
             call.id = part.id ?? call.id
             call.name += part.function?.name ?? ""
             call.arguments += part.function?.arguments ?? ""
+            const extra = (part as { extra_content?: Record<string, unknown> }).extra_content
+            if (extra) call.extraContent = extra
           }
         }
       })().catch((cause: unknown) => {
@@ -115,6 +121,7 @@ function toWire(message: Model.Message): OpenAI.Chat.ChatCompletionMessageParam 
             id: call.id,
             type: "function" as const,
             function: { name: call.name, arguments: call.arguments },
+            ...(call.extraContent ? { extra_content: call.extraContent } : {}),
           })),
         }
       : {}),
@@ -128,9 +135,18 @@ function toolToWire(tool: Model.ToolDefinition): OpenAI.Chat.ChatCompletionFunct
 
 /** Function calls only: other tool call kinds are dropped. */
 function fromWire(message: OpenAI.Chat.ChatCompletionMessage): Model.AssistantMessage {
-  const calls = (message.tool_calls ?? []).flatMap((call) =>
-    call.type === "function" ? [{ id: call.id, name: call.function.name, arguments: call.function.arguments }] : [],
-  )
+  const calls = (message.tool_calls ?? []).flatMap((call) => {
+    if (call.type !== "function") return []
+    const extra = (call as { extra_content?: Record<string, unknown> }).extra_content
+    return [
+      {
+        id: call.id,
+        name: call.function.name,
+        arguments: call.function.arguments,
+        ...(extra ? { extraContent: extra } : {}),
+      },
+    ]
+  })
   return { role: "assistant", content: message.content, ...(calls.length ? { toolCalls: calls } : {}) }
 }
 

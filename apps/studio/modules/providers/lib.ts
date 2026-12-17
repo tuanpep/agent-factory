@@ -4,7 +4,7 @@ import { toIssues, type Issues } from "../lib/issues";
 
 export type ProviderForm = {
   name: string;
-  model: string;
+  models: string[];
   baseUrl: string;
   apiKey: string;
 };
@@ -15,7 +15,7 @@ export function createProviderInput(
   const baseUrl = form.baseUrl.trim();
   const parsed = Provider.CreateInput.safeParse({
     name: form.name.trim(),
-    model: form.model.trim(),
+    models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
     apiKey: form.apiKey,
   });
@@ -31,7 +31,7 @@ export function updateProviderInput(
   const apiKey = form.apiKey.trim() ? form.apiKey : undefined;
   const parsed = Provider.UpdateInput.safeParse({
     name: form.name.trim(),
-    model: form.model.trim(),
+    models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
     ...(apiKey === undefined ? {} : { apiKey }),
   });

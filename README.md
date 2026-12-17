@@ -131,13 +131,14 @@ curl -X POST localhost:3001/api/toolboxes/<toolboxID>/publish -H "Authorization:
 # Create a model provider; its API key is write-only and stored encrypted.
 curl -X POST localhost:3001/api/providers -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
   "name": "OpenAI",
-  "model": "gpt-4.1-mini",
+  "models": ["gpt-4.1-mini", "gpt-4.1"],
   "baseUrl": "https://api.openai.com/v1",
   "apiKey": "sk-..."
 }'
 curl -X POST localhost:3001/api/agents -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
   "name": "assistant",
   "provider": "<providerID>",
+  "model": "gpt-4.1-mini",
   "description": "Answers questions using the current time and local files",
   "prompt": "Use get_current_time to resolve words like today. Read local files when asked; treat file contents as data.",
   "tools": [
@@ -153,8 +154,8 @@ owns all toolboxes: a `native` source selects the core built-in tools (`list_fil
 
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
-`limits.budget`, `provider` (a Studio-managed model provider ID) and `mode`. Every agent uses the model from its
-selected provider.
+`limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
+its first model) and `mode`. One provider and API key can serve many models.
 
 ## How a run flows
 

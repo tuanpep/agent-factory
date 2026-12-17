@@ -18,6 +18,9 @@ const STEPS = [
       created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
     );`,
+  `UPDATE model_provider
+    SET info = (info - 'model') || jsonb_build_object('models', jsonb_build_array(info->'model'))
+    WHERE info ? 'model' AND NOT (info ? 'models');`,
 ]
 
 export const migration: Migrations.Plan = { scope: "provider", steps: STEPS }

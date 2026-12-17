@@ -57,6 +57,8 @@ export const Info = z.object({
   mode: Agent.Mode.default("primary"),
   /** A Studio-managed model provider; unset uses the platform default model. */
   provider: Id.Provider.optional(),
+  /** A model from the selected provider; unset uses the provider's first model. */
+  model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters").optional(),
 })
 export type Info = z.infer<typeof Info>
 
