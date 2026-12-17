@@ -3,9 +3,18 @@ export * as PostgresToolboxStore from "./postgres"
 import { Migrations } from "@xone/agent/store/migrations"
 import { McpReview } from "@xone/contracts/mcp-review"
 import { Toolbox } from "@xone/contracts/toolbox"
+import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { SQL } from "bun"
 
-import type { Expected, HeadRecord, McpDefinitionRecord, SnapshotRecord, State, VersionRecord } from "../toolbox-store"
+import type {
+  Expected,
+  HeadRecord,
+  McpDefinitionRecord,
+  ReviewRecord,
+  SnapshotRecord,
+  State,
+  VersionRecord,
+} from "../toolbox-store"
 import { ConflictError } from "../toolbox-store"
 import type { Store } from "../toolbox-store"
 
@@ -79,6 +88,30 @@ const STEPS = [
       updated_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
       PRIMARY KEY (server_id, tool_name)
     );`,
+  `ALTER TABLE toolbox ADD COLUMN owner_id TEXT;
+    ALTER TABLE toolbox ADD COLUMN env_fallback BOOLEAN NOT NULL DEFAULT true;
+    ALTER TABLE toolbox_version ADD COLUMN owner_id TEXT;
+    ALTER TABLE toolbox_version ADD COLUMN env_fallback BOOLEAN NOT NULL DEFAULT true;
+
+    CREATE TABLE toolbox_review (
+      id                TEXT COLLATE "C" PRIMARY KEY,
+      toolbox_id        TEXT COLLATE "C" NOT NULL,
+      version           INTEGER NOT NULL,
+      hash              TEXT NOT NULL,
+      submitter_id      TEXT COLLATE "C" NOT NULL,
+      submitter_name    TEXT NOT NULL,
+      state             TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected', 'superseded')),
+      note              TEXT,
+      decision_note     TEXT,
+      reviewer_id       TEXT COLLATE "C",
+      reviewer_name     TEXT,
+      published_version INTEGER,
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      decided_at        TIMESTAMPTZ,
+      FOREIGN KEY (toolbox_id, version) REFERENCES toolbox_version (id, version)
+    );
+    CREATE UNIQUE INDEX toolbox_review_pending ON toolbox_review (toolbox_id) WHERE state = 'pending';
+    CREATE INDEX toolbox_review_recent ON toolbox_review (created_at DESC, id DESC);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -98,6 +131,8 @@ interface HeadRow {
   enabled: boolean
   draft_version: number
   published_version: number | null
+  owner_id: string | null
+  env_fallback: boolean
   created_at: Date | string
   updated_at: Date | string
   deleted_at: Date | string | null
@@ -111,6 +146,8 @@ interface VersionRow {
   status: string
   note: string | null
   reverted_from: number | null
+  owner_id: string | null
+  env_fallback: boolean
   created_at: Date | string
   published_at: Date | string | null
 }
@@ -149,6 +186,23 @@ interface McpDefinitionRow {
   note: string | null
 }
 
+interface ReviewRow {
+  id: string
+  toolbox_id: string
+  version: number
+  hash: string
+  submitter_id: string
+  submitter_name: string
+  state: string
+  note: string | null
+  decision_note: string | null
+  reviewer_id: string | null
+  reviewer_name: string | null
+  published_version: number | null
+  created_at: Date | string
+  decided_at: Date | string | null
+}
+
 function iso(value: Date | string) {
   return new Date(value).toISOString()
 }
@@ -160,6 +214,8 @@ function readHead(row: HeadRow): HeadRecord {
     enabled: row.enabled,
     draftVersion: row.draft_version,
     publishedVersion: row.published_version,
+    ownerID: row.owner_id,
+    envFallback: row.env_fallback,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     deletedAt: row.deleted_at === null ? null : iso(row.deleted_at),
@@ -175,9 +231,30 @@ function readVersion(row: VersionRow): VersionRecord {
     status: Toolbox.VersionStatus.parse(row.status),
     note: row.note,
     revertedFrom: row.reverted_from,
+    ownerID: row.owner_id,
+    envFallback: row.env_fallback,
     createdAt: iso(row.created_at),
     publishedAt: row.published_at === null ? null : iso(row.published_at),
   }
+}
+
+function readReview(row: ReviewRow): ReviewRecord {
+  return ToolboxReview.Record.parse({
+    id: row.id,
+    toolboxID: row.toolbox_id,
+    version: row.version,
+    hash: row.hash,
+    submitterID: row.submitter_id,
+    submitterName: row.submitter_name,
+    state: ToolboxReview.State.parse(row.state),
+    note: row.note,
+    decisionNote: row.decision_note,
+    reviewerID: row.reviewer_id,
+    reviewerName: row.reviewer_name,
+    publishedVersion: row.published_version,
+    createdAt: iso(row.created_at),
+    decidedAt: row.decided_at === null ? null : iso(row.decided_at),
+  })
 }
 
 function readSnapshot(row: SnapshotRow): SnapshotRecord {
@@ -227,10 +304,10 @@ function json(value: unknown) {
 export function connect(sql: SQL): Store {
   const insertVersion = async (executor: SQL, version: VersionRecord, snapshots: SnapshotRecord[] = []) => {
     await executor`INSERT INTO toolbox_version
-      (id, version, spec, hash, status, note, reverted_from, created_at, published_at)
+      (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
       VALUES (${version.id}, ${version.version}, ${json(version.spec)}::text::json, ${version.hash},
-        ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.createdAt}::timestamptz,
-        ${version.publishedAt}::timestamptz)`
+        ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.ownerID}, ${version.envFallback},
+        ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz)`
     for (const snapshot of snapshots) {
       await executor`INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
         VALUES (${snapshot.toolboxID}, ${snapshot.version}, ${snapshot.toolName},
@@ -241,7 +318,8 @@ export function connect(sql: SQL): Store {
     const rows = expected
       ? await executor`UPDATE toolbox SET
           name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
-          published_version = ${head.publishedVersion}, updated_at = ${head.updatedAt}::timestamptz,
+          published_version = ${head.publishedVersion}, owner_id = ${head.ownerID},
+          env_fallback = ${head.envFallback}, updated_at = ${head.updatedAt}::timestamptz,
           deleted_at = ${head.deletedAt}::timestamptz
           WHERE id = ${head.id} AND draft_version = ${expected.draftVersion}
             AND published_version IS NOT DISTINCT FROM ${expected.publishedVersion}
@@ -249,20 +327,35 @@ export function connect(sql: SQL): Store {
           RETURNING id`
       : await executor`UPDATE toolbox SET
           name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
-          published_version = ${head.publishedVersion}, updated_at = ${head.updatedAt}::timestamptz,
+          published_version = ${head.publishedVersion}, owner_id = ${head.ownerID},
+          env_fallback = ${head.envFallback}, updated_at = ${head.updatedAt}::timestamptz,
           deleted_at = ${head.deletedAt}::timestamptz
           WHERE id = ${head.id}
           RETURNING id`
     if (!rows.length) throw new ConflictError(`Toolbox ${head.id} changed while saving`)
   }
+  const writeReview = async (executor: SQL, record: ReviewRecord) => {
+    await executor`INSERT INTO toolbox_review
+      (id, toolbox_id, version, hash, submitter_id, submitter_name, state, note, decision_note,
+        reviewer_id, reviewer_name, published_version, created_at, decided_at)
+      VALUES (${record.id}, ${record.toolboxID}, ${record.version}, ${record.hash}, ${record.submitterID},
+        ${record.submitterName}, ${record.state}, ${record.note}, ${record.decisionNote}, ${record.reviewerID},
+        ${record.reviewerName}, ${record.publishedVersion}, ${record.createdAt}::timestamptz,
+        ${record.decidedAt}::timestamptz)
+      ON CONFLICT (id) DO UPDATE SET
+        state = EXCLUDED.state, note = EXCLUDED.note, decision_note = EXCLUDED.decision_note,
+        reviewer_id = EXCLUDED.reviewer_id, reviewer_name = EXCLUDED.reviewer_name,
+        published_version = EXCLUDED.published_version, decided_at = EXCLUDED.decided_at`
+  }
   return {
     async load(): Promise<State> {
       // JSON columns are selected as text, as the other Postgres adapters do: the driver may return them already parsed.
-      const [heads, versions, snapshots, tests, mcpDefinitions] = await Promise.all([
+      const [heads, versions, snapshots, tests, mcpDefinitions, reviews] = await Promise.all([
         sql<HeadRow[]>`SELECT * FROM toolbox ORDER BY created_at, id`,
         sql<
           VersionRow[]
-        >`SELECT id, version, spec::text AS spec, hash, status, note, reverted_from, created_at, published_at
+        >`SELECT id, version, spec::text AS spec, hash, status, note, reverted_from, owner_id, env_fallback,
+            created_at, published_at
           FROM toolbox_version ORDER BY id, version`,
         sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
           FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
@@ -271,6 +364,7 @@ export function connect(sql: SQL): Store {
         sql<McpDefinitionRow[]>`SELECT server_id, tool_name, server_name, remote_name, baseline::text AS baseline,
           current::text AS current, baseline_hash, current_hash, state, changed_at, reviewed_at, note
           FROM mcp_tool_review ORDER BY server_id, tool_name`,
+        sql<ReviewRow[]>`SELECT * FROM toolbox_review ORDER BY toolbox_id, created_at, id`,
       ])
       return {
         heads: heads.map(readHead),
@@ -278,6 +372,7 @@ export function connect(sql: SQL): Store {
         snapshots: snapshots.map(readSnapshot),
         tests: tests.map(readTest),
         mcpDefinitions: mcpDefinitions.map(readMcpDefinition),
+        reviews: reviews.map(readReview),
       }
     },
     async head(id) {
@@ -287,10 +382,11 @@ export function connect(sql: SQL): Store {
     create: (head, version) =>
       sql.begin(async (tx) => {
         await tx`INSERT INTO toolbox
-          (id, name, enabled, draft_version, published_version, created_at, updated_at, deleted_at)
+          (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at,
+            deleted_at)
           VALUES (${head.id}, ${head.name}, ${head.enabled}, ${head.draftVersion},
-            ${head.publishedVersion}, ${head.createdAt}::timestamptz, ${head.updatedAt}::timestamptz,
-            ${head.deletedAt}::timestamptz)`
+            ${head.publishedVersion}, ${head.ownerID}, ${head.envFallback}, ${head.createdAt}::timestamptz,
+            ${head.updatedAt}::timestamptz, ${head.deletedAt}::timestamptz)`
         await insertVersion(tx, version)
       }) as Promise<void>,
     save: (head, version, expected) =>
@@ -298,10 +394,11 @@ export function connect(sql: SQL): Store {
         await updateHead(tx, head, expected)
         await insertVersion(tx, version)
       }) as Promise<void>,
-    publish: (head, version, snapshots, expected) =>
+    publish: (head, version, snapshots, expected, review) =>
       sql.begin(async (tx) => {
         await updateHead(tx, head, expected)
         await insertVersion(tx, version, snapshots)
+        if (review) await writeReview(tx, review)
       }) as Promise<void>,
     remove: (head) => updateHead(sql, head) as Promise<void>,
     addTest: async (test) => {
@@ -309,6 +406,7 @@ export function connect(sql: SQL): Store {
         VALUES (${test.id}, ${test.toolboxID}, ${test.version}, ${test.operation}, ${json(test.input)}::text::json,
           ${json(test.result)}::text::json, ${test.passed}, ${test.createdAt}::timestamptz)`
     },
+    saveReview: (record) => writeReview(sql, record),
     saveMcpDefinition: async (record) => {
       await sql`INSERT INTO mcp_tool_review
         (server_id, tool_name, server_name, remote_name, baseline, current, baseline_hash, current_hash, state,

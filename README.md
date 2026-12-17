@@ -12,7 +12,9 @@ bun run dev                                                     # server :3001, 
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
 model, step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist,
-egress approvals and recovery. Secrets live in `.env`.
+egress approvals and recovery. Bootstrap secrets live in `.env`; per-user toolbox credentials are encrypted in PostgreSQL
+and managed write-only through `GET/PUT/DELETE /api/secrets` (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
+[Authentication, roles and secrets](#authentication-roles-and-secrets)).
 
 ## Docker
 
@@ -26,8 +28,9 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
 `/api/*` on the site, which forwards it to `http://server:3001` over the compose network; that URL is fixed at build time
 (`XONE_SERVER_URL` build argument).
 
-- Secrets come from `.env` through `env_file`; they never enter an image. Behavior settings are stored in PostgreSQL
-  and changed through the admin settings API, so no image rebuild is needed.
+- Bootstrap settings come from `.env` through `env_file`; they never enter an image. Behavior settings are stored in
+  PostgreSQL and changed through the admin settings API, so no image rebuild is needed. Per-user toolbox secrets are
+  encrypted with the keyring from `.env` and stored only as ciphertext in PostgreSQL.
 - `./workspace` is mounted into the server for local inputs and saved notes. Generated files do not go there.
 - Runs, agents and the registry live in the `xone-pg` volume, skill files in `xone-files`.
   `docker compose down -v` deletes both.
@@ -101,11 +104,16 @@ contracts  <-  apps/chat, apps/studio  ->  ui
 Agents are configured in Studio, or through the API, and stored in PostgreSQL. None is defined in code or files, so a
 fresh install has none.
 
-> The API has no login. Chat forwards only the calls it makes (`apps/chat/lib/api-access.ts`), but anyone who can reach
-> the server or Studio can change every agent. Keep both on localhost.
+> The API requires a signed-in session. Studio and Chat sign in through `/login` (Chat redirects API 401s to its login page);
+> non-browser clients use `POST /api/auth/token` and send `Authorization: Bearer <token>`. Creating agents, registry items and publishing toolboxes requires an `admin`
+> account; contributors can edit and test their own toolbox drafts and submit them for review. Chat forwards only the
+> calls it makes (`apps/chat/lib/api-access.ts`), but runs, sessions and approvals are shared among authenticated users in
+> this version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
-curl -X POST localhost:3001/api/agents -H 'content-type: application/json' -d '{
+TOKEN=$(curl -s localhost:3001/api/auth/token -H 'content-type: application/json' \
+  -d '{"email":"admin@example.com","password":"change-this-password"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+curl -X POST localhost:3001/api/agents -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
   "name": "weather",
   "description": "Current weather and a short forecast",
   "prompt": "Answer questions about current weather and the next three local days. Use weather_forecast once for a single identified location. If the location is ambiguous, ask the user to clarify; do not guess. Show the supplied forecast card only if it fully answers the request. For clarification, caveats or other details, answer in text without inventing values or writing OpenUI yourself.",
@@ -198,6 +206,18 @@ field is the agent's name at the time, for display.
 | Method And Path                                | Purpose                                                                                                     |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                              | `{ ok, model }`                                                                                             |
+| `GET /api/auth/me`                             | Current signed-in user (`Auth.User`), or `401` when signed out.                                             |
+| `POST /api/auth/login`                         | Browser sign-in (allowed `Origin` required); sets the HttpOnly `xone_session` cookie.                       |
+| `POST /api/auth/token`                         | Create a bearer session for non-browser clients: `{ token, expiresAt, user }`.                              |
+| `POST /api/auth/logout`                        | Revoke the current session and clear the cookie.                                                            |
+| `POST /api/auth/password`                      | Change own password (`Auth.PasswordInput`); revokes all sessions.                                           |
+| `GET /api/users`                               | Admin: list users (`Auth.User`, never password hashes).                                                     |
+| `POST /api/users`                              | Admin: create an account (`Auth.CreateUserInput`, password at least 12 characters).                         |
+| `PATCH /api/users/:userID`                     | Admin: update name, role or disabled; disabling revokes sessions.                                           |
+| `POST /api/users/:userID/password`             | Admin: reset a user's password; revokes sessions.                                                           |
+| `GET /api/secrets`                             | Own per-user secret metadata (`name`, `updatedAt`); never values.                                           |
+| `PUT /api/secrets/:name`                       | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                    |
+| `DELETE /api/secrets/:name`                    | Remove an own secret.                                                                                       |
 | `GET /api/agents`                              | What clients may know about each runnable agent.                                                            |
 | `GET /api/agent-specs`                         | Every stored agent with its errors, those that cannot run included.                                         |
 | `POST /api/agents`                             | Create an agent. Body `AgentSpec.Input`. Answers `201`.                                                     |
@@ -214,11 +234,17 @@ field is the agent's name at the time, for display.
 | `DELETE /api/toolboxes/:toolboxID`             | Remove a toolbox. Refused while an agent pins it.                                                           |
 | `POST /api/toolboxes/:toolboxID/validate`      | Validate the current draft.                                                                                 |
 | `POST /api/toolboxes/:toolboxID/test`          | Preview or run an operation test. Writes and destructive tests require confirmation.                        |
-| `POST /api/toolboxes/:toolboxID/publish`       | Publish an immutable toolbox version.                                                                       |
+| `POST /api/toolboxes/:toolboxID/publish`       | Admin: publish an own/legacy toolbox as an immutable version; contributor-owned toolboxes go through review. |
 | `GET /api/toolboxes/:toolboxID/versions`       | List versions with notes and agent references.                                                              |
 | `GET /api/toolboxes/:toolboxID/versions/:version` | Version detail with tools, tests and references.                                                          |
-| `POST /api/toolboxes/:toolboxID/rollback`      | Roll back by publishing a new version pointing at prior content.                                           |
+| `POST /api/toolboxes/:toolboxID/rollback`      | Admin: roll back by publishing a new version pointing at prior content.                                    |
 | `POST /api/toolboxes/:toolboxID/import`        | Inspect or import selected OpenAPI operations into the draft. Never publishes.                              |
+| `POST /api/toolboxes/:toolboxID/submit`        | Owner or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                           |
+| `GET /api/toolboxes/:toolboxID/reviews`        | Review history for a toolbox.                                                                               |
+| `POST /api/toolboxes/:toolboxID/reviews/:reviewID/approve` | Admin: validate and publish the reviewed draft as a new immutable version.                      |
+| `POST /api/toolboxes/:toolboxID/reviews/:reviewID/reject` | Admin: reject a pending review without changing drafts or published versions.                     |
+| `GET /api/toolbox-reviews`                     | Admin: review queue, optionally filtered by `state`.                                                       |
+| `GET /api/audit/toolbox-calls`                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.          |
 | `GET /api/runs`                                | Runs, newest first.                                                                                         |
 | `POST /api/runs`                               | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                  |
 | `GET /api/runs/:runID`                         | One run.                                                                                                    |
@@ -255,11 +281,45 @@ field is the agent's name at the time, for display.
 | `GET /api/permissions/rules`                   | Saved approvals.                                                                                            |
 | `DELETE /api/permissions/rules/:ruleID`        | Forget a saved approval.                                                                                    |
 
+## Authentication, roles and secrets
+
+The server keeps local accounts (`admin` and `contributor`) in PostgreSQL and requires a session for every `/api/*` route
+except `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/token`. Passwords are hashed with argon2id; session
+tokens are opaque, stored only as SHA-256 digests, and expire after seven days. Browser sign-in at Studio or Chat `/login`
+sets the `HttpOnly`, `SameSite=Lax` `xone_session` cookie (add `Secure` with `XONE_COOKIE_SECURE=1` over HTTPS). Non-browser
+clients get a bearer token from `/api/auth/token`. The server enforces an allowed `Origin` on cookie-authenticated unsafe
+methods and on login, in addition to the `Host` check described under [Network access](#network-access). Login failures
+are throttled per normalized email in the server process.
+
+Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
+approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them
+for review, but cannot publish, roll back or approve. A contributor-owned toolbox is published only when an admin approves
+its pending review, bound to the draft version and hash; any later draft save supersedes the pending review. Runs,
+sessions, approvals and artifacts are shared among authenticated users in this version, not per-user isolated. The full
+model and threat notes are in [docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
+
+The first admin is created at startup only when no accounts exist, from `XONE_BOOTSTRAP_ADMIN_EMAIL`,
+`XONE_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) and optional `XONE_BOOTSTRAP_ADMIN_NAME`. Without accounts and those
+variables, startup fails with a clear message; existing accounts are never overwritten.
+
+Per-user toolbox credentials are write-only secrets encrypted at rest with AES-256-GCM. The server reads a keyring from
+`XONE_SECRET_KEYS` (`id:base64key,...`, each key 32 bytes) and `XONE_SECRET_KEY_ACTIVE`; if either is set it is validated
+strictly at startup, and if neither is set secret writes are refused while environment-backed admin/legacy toolboxes keep
+working. Secret values must be 8-8192 characters, not whitespace-only and free of control characters. Each secret is stored
+with its owner and name bound as authenticated data; `GET /api/secrets` returns metadata only. A toolbox resolves
+credentials against its version owner's secrets first; only admin-created or legacy ownerless toolboxes whose owner still
+holds the admin role may fall back to environment names, so contributors can never read an operator environment secret by
+naming it. Redaction is scoped to the referenced credentials: toolbox reads/tests/versions use that owner/spec's resolved
+credentials, runs use the credentials of the toolbox versions pinned by that run, sessions use environment fallback values,
+and audit export uses each call's pinned version, without rewriting object keys. Encryption protects database files and
+backups without the keyring, not a compromised server process. Environment references remain for MCP `${env:NAME}` values
+allowed by `registry.allowEnv`.
+
 ## MCP servers and secrets
 
 MCP servers join the tool pool through the registry (Studio, `POST /api/registry`). Only URL servers (`type: "http"`)
-are accepted: the API has no login, so it never starts a command. A stdio server stored by an older version is not
-started and its agents report why.
+are accepted: the registry never starts a command. A stdio server stored by an older version is not started and its
+agents report why.
 
 A registry server's header values may contain `${env:NAME}`, filled from the server's environment, but only for names
 listed in `registry.allowEnv` in platform settings (default none). A URL never takes `${env:NAME}`.
@@ -270,12 +330,13 @@ listed in `registry.allowEnv` in platform settings (default none). A URL never t
 
 ## Network access
 
-The API has no login, so the server and both sites refuse requests whose `Host` is not on the list in
-`XONE_ALLOWED_HOSTS` (comma-separated; a name without a port allows any port; default `localhost,127.0.0.1,[::1]`).
-This stops a web page whose DNS name was rebound to your machine from calling the API. The sites also refuse a
-cross-site `Origin` on calls that change something. Set it when you reach the sites by another name. The sites'
-rewrite sends the server its own name (`server:3001` in Docker), so [docker-compose.yml](docker-compose.yml) adds
-`server` for the server container.
+The server and both sites refuse requests whose `Host` is not on the list in `XONE_ALLOWED_HOSTS` (comma-separated; a
+name without a port allows any port; default `localhost,127.0.0.1,[::1]`). This stops a web page whose DNS name was
+rebound to your machine from calling the API, and complements the login session required by every API route. The server
+also rejects a missing or cross-site `Origin` on cookie-authenticated writes and on login; the sites refuse a cross-site
+`Origin` on calls that change something as well. Set it when you reach the sites by another name. The sites' rewrite
+sends the server its own name (`server:3001` in Docker), so [docker-compose.yml](docker-compose.yml) adds `server` for
+the server container.
 
 ## Permission rules
 

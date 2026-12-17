@@ -8,6 +8,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Auth
+
+- The agent server requires a signed-in session. `/login` posts `client.auth.login` (server sets the HttpOnly
+  `xone_session` cookie, forwarded by `/api`). Validate login input in `modules/auth/lib.ts`.
+- `modules/auth/client.ts` is Chat's browser API client: any 401 other than `/api/auth/login` or `/api/auth/me`
+  sends the browser to `/login?next=<current path>`. Reuse it instead of calling `Client.create()`.
+
 ## Clean UI principles
 
 - Use the existing Mantine components and default styles. Add custom CSS only when a concrete interaction or layout requires it.

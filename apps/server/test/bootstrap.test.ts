@@ -1,0 +1,66 @@
+import { expect, test } from "bun:test"
+
+import { IdentityStore } from "@xone/builder/identity-store"
+
+import { Password } from "../src/auth/password"
+import { Bootstrap } from "../src/bootstrap"
+
+const KEY = Buffer.alloc(32, 3).toString("base64")
+
+test("bootstrap admin requires env on an empty store and never overwrites existing accounts", async () => {
+  const identity = IdentityStore.memory()
+  await expect(Bootstrap.admin(identity, {})).rejects.toThrow("No accounts exist yet")
+  await expect(
+    Bootstrap.admin(identity, {
+      XONE_BOOTSTRAP_ADMIN_EMAIL: "Admin@Example.TEST",
+      XONE_BOOTSTRAP_ADMIN_PASSWORD: "short",
+    }),
+  ).rejects.toThrow("password")
+  expect(await identity.listUsers()).toEqual([])
+
+  const created = await Bootstrap.admin(identity, {
+    XONE_BOOTSTRAP_ADMIN_EMAIL: "Admin@Example.TEST",
+    XONE_BOOTSTRAP_ADMIN_PASSWORD: "bootstrap-pass-123",
+    XONE_BOOTSTRAP_ADMIN_NAME: "Root",
+  })
+  expect(created).toBe(true)
+  const [account] = await identity.listUsers()
+  expect(account).toMatchObject({ email: "admin@example.test", name: "Root", role: "admin", disabled: false })
+  expect(await Password.verify("bootstrap-pass-123", account!.passwordHash)).toBe(true)
+  expect(JSON.stringify(account)).not.toContain("bootstrap-pass-123")
+
+  const again = await Bootstrap.admin(identity, {
+    XONE_BOOTSTRAP_ADMIN_EMAIL: "other@example.test",
+    XONE_BOOTSTRAP_ADMIN_PASSWORD: "other-bootstrap-pass-123",
+  })
+  expect(again).toBe(false)
+  expect((await identity.listUsers()).map((user) => user.email)).toEqual(["admin@example.test"])
+})
+
+test("secret keyring and cookie secure env parsing validate strictly", async () => {
+  expect(await Bootstrap.secretKeyring({})).toBeUndefined()
+  await expect(Bootstrap.secretKeyring({ XONE_SECRET_KEYS: `k1:${KEY}` })).rejects.toThrow("XONE_SECRET_KEY_ACTIVE")
+  await expect(
+    Bootstrap.secretKeyring({ XONE_SECRET_KEYS: `k1:${KEY}`, XONE_SECRET_KEY_ACTIVE: "missing" }),
+  ).rejects.toThrow("not in keys")
+  await expect(
+    Bootstrap.secretKeyring({ XONE_SECRET_KEYS: "k1:not-base64", XONE_SECRET_KEY_ACTIVE: "k1" }),
+  ).rejects.toThrow()
+  await expect(
+    Bootstrap.secretKeyring({
+      XONE_SECRET_KEYS: `k1:${Buffer.alloc(16, 1).toString("base64")}`,
+      XONE_SECRET_KEY_ACTIVE: "k1",
+    }),
+  ).rejects.toThrow("32 bytes")
+  await expect(Bootstrap.secretKeyring({ XONE_SECRET_KEYS: "bad", XONE_SECRET_KEY_ACTIVE: "k1" })).rejects.toThrow(
+    "id:base64key",
+  )
+  expect(
+    await Bootstrap.secretKeyring({ XONE_SECRET_KEYS: `k1:${KEY},k2:${KEY}`, XONE_SECRET_KEY_ACTIVE: "k2" }),
+  ).toEqual({ active: "k2", keys: { k1: KEY, k2: KEY } })
+
+  expect(Bootstrap.cookieSecure({})).toBe(false)
+  expect(Bootstrap.cookieSecure({ XONE_COOKIE_SECURE: "1" })).toBe(true)
+  expect(Bootstrap.cookieSecure({ XONE_COOKIE_SECURE: "TRUE" })).toBe(true)
+  expect(Bootstrap.cookieSecure({ XONE_COOKIE_SECURE: "0" })).toBe(false)
+})

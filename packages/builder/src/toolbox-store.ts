@@ -2,6 +2,7 @@ export * as ToolboxStore from "./toolbox-store"
 
 import type { McpReview } from "@xone/contracts/mcp-review"
 import type { Toolbox } from "@xone/contracts/toolbox"
+import type { ToolboxReview } from "@xone/contracts/toolbox-review"
 
 /** Head row of the per-scope `toolbox` table. */
 export interface HeadRecord {
@@ -10,6 +11,8 @@ export interface HeadRecord {
   enabled: boolean
   draftVersion: number
   publishedVersion: number | null
+  ownerID: string | null
+  envFallback: boolean
   createdAt: string
   updatedAt: string
   deletedAt: string | null
@@ -24,6 +27,8 @@ export interface VersionRecord {
   status: Toolbox.VersionStatus
   note: string | null
   revertedFrom: number | null
+  ownerID: string | null
+  envFallback: boolean
   createdAt: string
   publishedAt: string | null
 }
@@ -52,6 +57,8 @@ export interface McpDefinitionRecord {
   note: string | null
 }
 
+export type ReviewRecord = ToolboxReview.Record
+
 /** Head versions a conditional write expects to still find. */
 export interface Expected {
   draftVersion: number
@@ -70,17 +77,25 @@ export interface State {
   snapshots: SnapshotRecord[]
   tests: Toolbox.TestRecord[]
   mcpDefinitions: McpDefinitionRecord[]
+  reviews: ReviewRecord[]
 }
 
-/** Versioned toolbox storage: heads, immutable versions, definition snapshots, tests and MCP review baselines. */
+/** Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews and MCP baselines. */
 export interface Store {
   load(): Promise<State>
   head(id: string): Promise<HeadRecord | undefined>
   create(head: HeadRecord, version: VersionRecord): Promise<void>
   save(head: HeadRecord, version: VersionRecord, expected?: Expected): Promise<void>
-  publish(head: HeadRecord, version: VersionRecord, snapshots: SnapshotRecord[], expected?: Expected): Promise<void>
+  publish(
+    head: HeadRecord,
+    version: VersionRecord,
+    snapshots: SnapshotRecord[],
+    expected?: Expected,
+    review?: ReviewRecord,
+  ): Promise<void>
   remove(head: HeadRecord): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
+  saveReview(record: ReviewRecord): Promise<void>
   saveMcpDefinition(record: McpDefinitionRecord): Promise<void>
   removeMcpDefinition(serverID: string, toolName: string): Promise<void>
   removeMcpDefinitions(serverID: string): Promise<void>
@@ -88,12 +103,17 @@ export interface Store {
 }
 
 export function memory(): Store {
-  const state: State = { heads: [], versions: [], snapshots: [], tests: [], mcpDefinitions: [] }
+  const state: State = { heads: [], versions: [], snapshots: [], tests: [], mcpDefinitions: [], reviews: [] }
   const clone = <T>(value: T): T => structuredClone(value)
   const putHead = (head: HeadRecord) => {
     const index = state.heads.findIndex((entry) => entry.id === head.id)
     if (index >= 0) state.heads[index] = clone(head)
     else state.heads.push(clone(head))
+  }
+  const putReview = (record: ReviewRecord) => {
+    const index = state.reviews.findIndex((entry) => entry.id === record.id)
+    if (index >= 0) state.reviews[index] = clone(record)
+    else state.reviews.push(clone(record))
   }
   const checkExpected = (id: string, expected?: Expected) => {
     if (!expected) return
@@ -129,17 +149,21 @@ export function memory(): Store {
       putHead(head)
       state.versions.push(clone(version))
     },
-    async publish(head, version, snapshots, expected) {
+    async publish(head, version, snapshots, expected, review) {
       checkExpected(head.id, expected)
       putHead(head)
       state.versions.push(clone(version))
       state.snapshots.push(...clone(snapshots))
+      if (review) putReview(review)
     },
     async remove(head) {
       putHead(head)
     },
     async addTest(test) {
       state.tests.push(clone(test))
+    },
+    async saveReview(record) {
+      putReview(record)
     },
     async saveMcpDefinition(record) {
       putMcp(record)

@@ -3,6 +3,15 @@
     "name": "Xone Chat",
     "description": "General agent: reads local workspace inputs and can save downloadable files with approval."
   },
+  "Auth": {
+    "title": "Sign in",
+    "email": "Email",
+    "password": "Password",
+    "submit": "Sign in",
+    "loading": "Loading",
+    "required": "Required",
+    "invalid": "Couldn’t sign in. Check your email and password."
+  },
   "Shell": {
     "nav": {
       "agent": "Agent"

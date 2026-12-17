@@ -8,12 +8,13 @@ const STATUS: Record<ErrorBody.Code, number> = {
   conflict: 409,
   forbidden: 403,
   not_found: 404,
+  unauthorized: 401,
   upstream: 502,
   internal: 500,
 }
 
-export function json(body: unknown, status = 200) {
-  return Response.json(body, { status })
+export function json(body: unknown, status = 200, headers?: HeadersInit) {
+  return Response.json(body, { status, headers })
 }
 
 export function error(code: ErrorBody.Code, message: string, status = STATUS[code]) {
@@ -35,8 +36,8 @@ export function conflict(fields: NonNullable<ErrorBody.Info["error"]["fields"]>,
   )
 }
 
-export function empty() {
-  return new Response(null, { status: 204 })
+export function empty(headers?: HeadersInit) {
+  return new Response(null, { status: 204, headers })
 }
 
 /** Validates a JSON body once, at the boundary. Returns the data or a 400 response. */

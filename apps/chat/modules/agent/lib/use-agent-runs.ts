@@ -2,6 +2,7 @@
 
 import { Client } from "@xone/contracts/client";
 import type { Agent } from "@xone/contracts/agent";
+import { client } from "@/modules/auth/client";
 import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
 import type { Preferences } from "@xone/contracts/preferences";
@@ -27,7 +28,6 @@ import {
   type RunView,
 } from "./run-state";
 
-const client = Client.create();
 const RETRY_MS = 1000;
 /** Delay after a run ends to pick up the title its concurrent model call may still be writing. */
 const TITLE_REFRESH_MS = 1500;

@@ -1,8 +1,10 @@
 # Design: a centralized toolbox for reusable agent tools
 
-Status: phases 1-3 implemented. Researched on 2026-12-16, checked against `50a51f8`; this document records the design
-and earlier rationale. Later additions include MCP definition review, persisted platform settings and live MCP
-configuration reconciliation.
+Status: phases 1-4 implemented in the working tree; phase 5 evaluated with a no-provider decision record
+([phase5-custom-code-decision.md](phase5-custom-code-decision.md)). Researched on 2026-12-16, checked against `50a51f8`;
+this document records the design and earlier rationale. Later additions include MCP definition review, persisted
+platform settings and live MCP configuration reconciliation. Phase 4's authentication roles, ownership/review workflow,
+encrypted per-user credentials and audit export are recorded in [phase4-auth-security.md](phase4-auth-security.md).
 
 This proposal replaces the earlier "define agent tools in Studio" design. It keeps the useful part of that proposal, a
 data-defined HTTP executor, but places it inside a versioned toolbox catalog that can also contain native packs and MCP
@@ -17,7 +19,8 @@ Approve phase 1 of a centralized toolbox with these boundaries:
 - `@xone/tools` executes HTTP operations through the existing `Tool.Info` port.
 - `@xone/agent` compiles selected toolbox versions into concrete tool instances; its run loop does not change.
 - Agents and runs pin immutable toolbox versions.
-- Only trusted local operators may use this feature until Studio authentication and roles exist.
+- Only trusted local operators may use this feature until Studio authentication and roles exist. (Phase 4 replaces this boundary
+  with local accounts, roles and ownership; see [phase4-auth-security.md](phase4-auth-security.md).)
 
 The first implementation should expose one read-only API toolbox in a sandbox or public environment. It should not add a
 gateway, arbitrary code execution, OpenAPI auto-publishing, or tool search.
@@ -324,8 +327,8 @@ AgentCore both require operation identifiers and impose schema/serialization lim
 | 1. Safe API toolbox | API source, HTTP executor, strict schemas, egress and path controls, host-bound secrets, risk defaults, test confirmation, immutable toolbox version, agent selection, catalog and Studio form | A trusted operator adds and publishes a read-only API operation without a code deploy; a run uses the pinned version |
 | 2. Change governance | Draft/publish/rollback UI, version history, definition hashes, secret redaction, operator-approved internal destinations, MCP change review, conflict handling | A bad toolbox version can be rejected or rolled back without changing existing runs |
 | 3. Scale | OpenAPI import into drafts, operation selection, compatibility warnings, tool search and categories | An agent with a large toolbox can discover the right operation without loading every definition |
-| 4. Multi-user contribution | Login, roles, owners, per-user credentials and audit export | Non-admin contributors can add tools under review |
-| 5. Custom code | Evaluate an isolated external execution provider if a real use case requires it | One approved custom operation runs with documented isolation and ownership |
+| 4. Multi-user contribution | Login, roles, owners, per-user credentials and audit export (implemented; see [phase4-auth-security.md](phase4-auth-security.md)) | Non-admin contributors can add tools under review |
+| 5. Custom code | Evaluate an isolated external execution provider if a real use case requires it (evaluated; no provider approved, see [phase5-custom-code-decision.md](phase5-custom-code-decision.md)) | One approved custom operation runs with documented isolation and ownership |
 
 ## Tests and evidence
 
@@ -351,6 +354,9 @@ descriptions improved median task success but also made some cases worse.
 5. **Platform owner:** Are MCP definition changes blocked immediately, or only blocked from new publication while existing
    pins continue to run?
 6. **Security owner:** Which secret backends are supported when encrypted database secrets replace environment references?
+   Decided in phase 4: encrypted database secrets use AES-256-GCM with a keyring from `XONE_SECRET_KEYS` /
+   `XONE_SECRET_KEY_ACTIVE`; environment references remain only for admin/legacy toolboxes and MCP `registry.allowEnv`.
+   Contributors resolve only their own secrets. See [phase4-auth-security.md](phase4-auth-security.md).
 
 ## Recommendation
 

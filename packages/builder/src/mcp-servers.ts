@@ -176,10 +176,7 @@ function redactDeep(value: unknown, secrets: readonly string[]): unknown {
   if (Array.isArray(value)) return value.map((item) => redactDeep(item, secrets))
   if (value && typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-        secrets.reduce((out, secret) => out.replaceAll(secret, "***"), key),
-        redactDeep(item, secrets),
-      ]),
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactDeep(item, secrets)]),
     )
   return value
 }

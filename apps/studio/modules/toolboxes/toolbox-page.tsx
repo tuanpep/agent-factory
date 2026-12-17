@@ -13,12 +13,13 @@ export function ToolboxPage({ id }: { id: string }) {
   const pendingReload = useRef(false);
   const { data, error, reload } = useLoad(
     useCallback(async () => {
-      if (id === "new") return { versions: [] };
-      const [detail, versions] = await Promise.all([
+      if (id === "new") return { versions: [], reviews: [] };
+      const [detail, versions, reviews] = await Promise.all([
         client.toolbox.get(id),
         client.toolbox.versions(id),
+        client.toolbox.reviews(id),
       ]);
-      return { detail, versions };
+      return { detail, versions, reviews };
     }, [id]),
   );
   useEffect(() => {

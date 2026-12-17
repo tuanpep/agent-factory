@@ -9,11 +9,13 @@ import { Pack } from "@xone/agent/pack"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
+import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Packs } from "@xone/tools/packs"
 import { z } from "zod"
 
@@ -29,6 +31,12 @@ import { httpMcp } from "./lib/http-mcp"
 
 const token = "orders-secret-token"
 const otherSecret = "other-known-secret"
+const admin: Auth.Actor = {
+  id: "usr_00000000-0000-7000-8000-000000000001",
+  email: "admin@test.local",
+  name: "Admin",
+  role: "admin",
+}
 
 async function setup(
   options: {
@@ -68,8 +76,33 @@ async function setup(
     runs: Store.memory(),
     model: scripted.model,
   })
+  const wrapped = {
+    ...builder,
+    toolboxes: {
+      ...builder.toolboxes,
+      create: (input: Parameters<typeof builder.toolboxes.create>[0]) => builder.toolboxes.create(input, admin),
+      update: (id: string, input: Parameters<typeof builder.toolboxes.update>[1]) =>
+        builder.toolboxes.update(id, input, admin),
+      remove: (id: string) => builder.toolboxes.remove(id, admin),
+      test: (id: string, input: Parameters<typeof builder.toolboxes.test>[1]) =>
+        builder.toolboxes.test(id, input, admin),
+      publish: (id: string, input: Parameters<typeof builder.toolboxes.publish>[1] = {}) =>
+        builder.toolboxes.publish(id, input, admin),
+      rollback: (id: string, input: Parameters<typeof builder.toolboxes.rollback>[1]) =>
+        builder.toolboxes.rollback(id, input, admin),
+      import: (id: string, input: Parameters<typeof builder.toolboxes.import>[1]) =>
+        builder.toolboxes.import(id, input, admin),
+      submit: (id: string, input: Parameters<typeof builder.toolboxes.submit>[1]) =>
+        builder.toolboxes.submit(id, input, admin),
+      approve: (id: string, reviewID: string, input: Parameters<typeof builder.toolboxes.approve>[2]) =>
+        builder.toolboxes.approve(id, reviewID, input, admin),
+      reject: (id: string, reviewID: string, input: Parameters<typeof builder.toolboxes.reject>[2]) =>
+        builder.toolboxes.reject(id, reviewID, input, admin),
+    },
+  }
   return {
-    builder,
+    builder: wrapped,
+    raw: builder,
     config,
     scripted,
     async [Symbol.asyncDispose]() {
@@ -168,7 +201,7 @@ function toolboxInput(baseUrl: string, operations: object[] = [getOrderOperation
   })
 }
 
-async function saved(builder: Builder.Info, input: object) {
+async function saved(builder: Awaited<ReturnType<typeof setup>>["builder"], input: object) {
   const result = await builder.toolboxes.create(
     typeof input === "object" && "name" in input ? (input as Toolbox.Input) : Toolbox.Input.parse(input),
   )
@@ -336,6 +369,21 @@ test("toolbox writes validate field errors, enforce unique names and prefixes, a
   } finally {
     api.server.stop(true)
   }
+})
+
+test("custom-code sources are rejected at the boundary and nothing is stored or published", async () => {
+  await using ctx = await setup()
+  const custom = {
+    name: "scripted",
+    prefix: "scripted",
+    sources: [{ type: "code", id: "code", runtime: "node", code: "return 1", operations: [] }],
+  }
+  const refused = await ctx.builder.toolboxes.create(custom as unknown as Toolbox.Input)
+  expect(refused).toMatchObject({
+    errors: expect.arrayContaining([{ path: ["sources", "0", "type"], message: expect.any(String) }]),
+  })
+  expect(ctx.builder.toolboxes.list()).toEqual([])
+  expect(ctx.builder.catalogTools().filter((tool) => tool.source.type === "toolbox")).toEqual([])
 })
 
 test("egress approvals update through the persisted admin setting and apply without restart", async () => {
@@ -2091,9 +2139,7 @@ test("a pre-existing MCP server with no stored review rows keeps its tools appro
 
   await using restarted = await setup({ toolboxes: ToolboxStore.memory(), registry, agents })
   expect(restarted.builder.mcpReviews.list(serverID)?.every((record) => record.state === "approved")).toBe(true)
-  expect(restarted.builder.engine.agents.get(agent.spec.id)?.tools.some((tool) => tool.name === "echo_ping")).toBe(
-    true,
-  )
+  expect(restarted.builder.engine.agents.get(agent.spec.id)?.tools.some((tool) => tool.name === "echo_ping")).toBe(true)
   expect(restarted.builder.catalogTools().some((tool) => tool.name === "echo_ping")).toBe(true)
 })
 
@@ -2157,9 +2203,9 @@ test("late-known secrets are redacted from stored toolbox drafts, versions, test
     expect(JSON.stringify(ctx.builder.toolboxes.get(first.id))).not.toContain(otherSecret)
     expect(JSON.stringify(ctx.builder.toolboxes.list())).not.toContain(otherSecret)
     expect(JSON.stringify(ctx.builder.toolboxes.validate(first.id))).not.toContain(otherSecret)
-    expect(
-      JSON.stringify(ctx.builder.toolboxes.version(first.id, published.detail.publishedVersion!)),
-    ).not.toContain(otherSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.version(first.id, published.detail.publishedVersion!))).not.toContain(
+      otherSecret,
+    )
     expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(otherSecret)
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({
@@ -2323,6 +2369,8 @@ adapters.forEach(([name, skip, open]) => {
           enabled: true,
           draftVersion: 1,
           publishedVersion: null,
+          ownerID: null,
+          envFallback: true,
           createdAt: now,
           updatedAt: now,
           deletedAt: null,
@@ -2335,6 +2383,8 @@ adapters.forEach(([name, skip, open]) => {
           status: "draft" as const,
           note: null,
           revertedFrom: null,
+          ownerID: null,
+          envFallback: true,
           createdAt: now,
           publishedAt: null,
         }
@@ -2414,6 +2464,8 @@ adapters.forEach(([name, skip, open]) => {
           enabled: true,
           draftVersion: 1,
           publishedVersion: null,
+          ownerID: null,
+          envFallback: true,
           createdAt: now,
           updatedAt: now,
           deletedAt: null,
@@ -2426,6 +2478,8 @@ adapters.forEach(([name, skip, open]) => {
           status: "draft" as const,
           note: null,
           revertedFrom: null,
+          ownerID: null,
+          envFallback: true,
           createdAt: now,
           publishedAt: null,
         }
@@ -2491,6 +2545,137 @@ adapters.forEach(([name, skip, open]) => {
         await store.saveMcpDefinition(record)
         await store.removeMcpDefinitions(serverID)
         expect((await store.load()).mcpDefinitions.find((entry) => entry.serverID === serverID)).toBeUndefined()
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("keeps owner/environment fields and review records, and finalizes a review on publish", async () => {
+      const { store, dispose } = await open()
+      try {
+        const id = Id.create("toolbox")
+        const ownerID = Id.create("user")
+        const reviewerID = Id.create("user")
+        const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+        const now = new Date().toISOString()
+        const head = {
+          id,
+          name: input.name,
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: null,
+          ownerID,
+          envFallback: false,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        }
+        const draft = {
+          id,
+          version: 1,
+          spec: input,
+          hash: "a".repeat(64),
+          status: "draft" as const,
+          note: null,
+          revertedFrom: null,
+          ownerID,
+          envFallback: false,
+          createdAt: now,
+          publishedAt: null,
+        }
+        await store.create(head, draft)
+        const review = ToolboxReview.Record.parse({
+          id: Id.create("toolboxReview"),
+          toolboxID: id,
+          version: 1,
+          hash: draft.hash,
+          submitterID: ownerID,
+          submitterName: "Ada",
+          state: "pending",
+          note: "please review",
+          decisionNote: null,
+          reviewerID: null,
+          reviewerName: null,
+          publishedVersion: null,
+          createdAt: now,
+          decidedAt: null,
+        })
+        await store.saveReview(review)
+        let loaded = await store.load()
+        expect(loaded.heads.find((entry) => entry.id === id)).toMatchObject({ ownerID, envFallback: false })
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 1)).toMatchObject({
+          ownerID,
+          envFallback: false,
+        })
+        expect(loaded.reviews.find((entry) => entry.id === review.id)).toMatchObject({
+          id: review.id,
+          state: "pending",
+          submitterName: "Ada",
+          note: "please review",
+        })
+        const rejected = ToolboxReview.Record.parse({
+          ...review,
+          state: "rejected",
+          decisionNote: "not yet",
+          reviewerID,
+          reviewerName: "Admin",
+          decidedAt: now,
+        })
+        await store.saveReview(rejected)
+        expect((await store.load()).reviews.find((entry) => entry.id === review.id)).toMatchObject({
+          state: "rejected",
+          decisionNote: "not yet",
+          reviewerID,
+          reviewerName: "Admin",
+        })
+        const pending = ToolboxReview.Record.parse({
+          ...review,
+          id: Id.create("toolboxReview"),
+          createdAt: new Date(Date.now() + 1).toISOString(),
+        })
+        await store.saveReview(pending)
+        const approved = ToolboxReview.Record.parse({
+          ...pending,
+          state: "approved",
+          decisionNote: "looks good",
+          reviewerID,
+          reviewerName: "Admin",
+          publishedVersion: 2,
+          decidedAt: now,
+        })
+        const publishedHead = { ...head, draftVersion: 2, publishedVersion: 2, updatedAt: now }
+        const publishedVersion = {
+          ...draft,
+          version: 2,
+          hash: "b".repeat(64),
+          status: "published" as const,
+          publishedAt: now,
+        }
+        await store.publish(
+          publishedHead,
+          publishedVersion,
+          [],
+          { draftVersion: 1, publishedVersion: null, deletedAt: null },
+          approved,
+        )
+        loaded = await store.load()
+        expect(loaded.heads.find((entry) => entry.id === id)).toMatchObject({
+          ownerID,
+          envFallback: false,
+          publishedVersion: 2,
+        })
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 2)).toMatchObject({
+          status: "published",
+          ownerID,
+          envFallback: false,
+        })
+        expect(loaded.reviews.find((entry) => entry.id === pending.id)).toMatchObject({
+          state: "approved",
+          decisionNote: "looks good",
+          reviewerID,
+          reviewerName: "Admin",
+          publishedVersion: 2,
+        })
       } finally {
         await dispose()
       }

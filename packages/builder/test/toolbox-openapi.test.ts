@@ -9,6 +9,7 @@ import { Pack } from "@xone/agent/pack"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import type { Permission } from "@xone/contracts/permission"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -52,8 +53,32 @@ async function setup(
     runs: Store.memory(),
     model: scripted.model,
   })
+  const admin: Auth.Actor = {
+    id: "usr_00000000-0000-7000-8000-000000000002",
+    email: "admin@test.local",
+    name: "Admin",
+    role: "admin",
+  }
+  const wrapped = {
+    ...builder,
+    toolboxes: {
+      ...builder.toolboxes,
+      create: (input: Parameters<typeof builder.toolboxes.create>[0]) => builder.toolboxes.create(input, admin),
+      update: (id: string, input: Parameters<typeof builder.toolboxes.update>[1]) =>
+        builder.toolboxes.update(id, input, admin),
+      remove: (id: string) => builder.toolboxes.remove(id, admin),
+      test: (id: string, input: Parameters<typeof builder.toolboxes.test>[1]) =>
+        builder.toolboxes.test(id, input, admin),
+      publish: (id: string, input: Parameters<typeof builder.toolboxes.publish>[1] = {}) =>
+        builder.toolboxes.publish(id, input, admin),
+      rollback: (id: string, input: Parameters<typeof builder.toolboxes.rollback>[1]) =>
+        builder.toolboxes.rollback(id, input, admin),
+      import: (id: string, input: Parameters<typeof builder.toolboxes.import>[1]) =>
+        builder.toolboxes.import(id, input, admin),
+    },
+  }
   return {
-    builder,
+    builder: wrapped,
     scripted,
     async [Symbol.asyncDispose]() {
       await builder.close()
@@ -604,8 +629,7 @@ describe("Deferred toolbox discovery end to end", () => {
       const events = await ctx.builder.engine.store.events(run.runID)
       expect(events.filter((event) => event.type === "permission.asked")).toHaveLength(2)
       const readFinished = events.find(
-        (event) =>
-          event.type === "tool.finished" && event.tool === "box_read_0_orders" && !event.isError,
+        (event) => event.type === "tool.finished" && event.tool === "box_read_0_orders" && !event.isError,
       )
       expect(readFinished).toMatchObject({ type: "tool.finished", isError: false, output: '{"id":"read"}' })
       const stored = (await ctx.builder.engine.store.get(run.runID))!
@@ -690,7 +714,9 @@ describe("Catalog search, categories and categories endpoint", () => {
       "travel_book_trip",
       "travel_find_trip",
     ])
-    expect(ctx.builder.catalogTools({ q: "RESERVATION booking" }).map((tool) => tool.name)).toEqual(["travel_find_trip"])
+    expect(ctx.builder.catalogTools({ q: "RESERVATION booking" }).map((tool) => tool.name)).toEqual([
+      "travel_find_trip",
+    ])
     expect(ctx.builder.catalogTools({ q: "travel API", category: "travel" }).map((tool) => tool.name)).toEqual([
       "travel_book_trip",
     ])

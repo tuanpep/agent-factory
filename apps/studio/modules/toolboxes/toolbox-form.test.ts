@@ -74,11 +74,15 @@ it("round-trips operation categories and omits an empty category", () => {
   expect(draft.operations[0]?.category).toBe("orders");
   const cleared = {
     ...draft,
-    operations: draft.operations.map((operation) => ({ ...operation, category: "  " })),
+    operations: draft.operations.map((operation) => ({
+      ...operation,
+      category: "  ",
+    })),
   };
   const result = toInput(cleared);
   expect(result).toHaveProperty("input");
-  if ("input" in result) expect(result.input.sources[0]?.operations[0]?.category).toBeUndefined();
+  if ("input" in result)
+    expect(result.input.sources[0]?.operations[0]?.category).toBeUndefined();
 });
 
 it("builds a form row for an imported operation", () => {
@@ -188,7 +192,9 @@ it("invalidates a pending test confirmation when draft, risk or arguments change
       risk: "write" as const,
     })),
   };
-  expect(testFingerprint(changedRisk, "get_order", '{"id":"1"}')).not.toBe(base);
+  expect(testFingerprint(changedRisk, "get_order", '{"id":"1"}')).not.toBe(
+    base,
+  );
 });
 
 it("reads typed conflict fields and current state from a failed request", () => {
@@ -201,12 +207,18 @@ it("reads typed conflict fields and current state from a failed request", () => 
     publishedHash: "b".repeat(64),
     publishedAt: null,
     lastTest: null,
+    ownerID: null,
+    ownerName: null,
+    reviewState: null,
+    review: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
   const conflict = conflictFromFailure({
     status: 409,
-    fields: [{ path: ["expectedDraftVersion"], message: "Draft is at version 3" }],
+    fields: [
+      { path: ["expectedDraftVersion"], message: "Draft is at version 3" },
+    ],
     current: detail,
   });
   expect(conflict).toMatchObject({
@@ -226,6 +238,10 @@ it("tracks the fresh draft while keeping the published version the editor loaded
     publishedHash: publishedVersion === null ? null : "b".repeat(64),
     publishedAt: null,
     lastTest: null,
+    ownerID: null,
+    ownerName: null,
+    reviewState: null,
+    review: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   });

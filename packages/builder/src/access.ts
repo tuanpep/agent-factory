@@ -1,0 +1,37 @@
+export * as Access from "./access"
+
+import type { Auth } from "@xone/contracts/auth"
+
+/** Thrown when the authenticated actor may not perform a toolbox operation. The server maps it to HTTP 403. */
+export class ForbiddenError extends Error {
+  override name = "ForbiddenError"
+}
+
+export function actor(user: Auth.User): Auth.Actor {
+  return { id: user.id, email: user.email, name: user.name, role: user.role }
+}
+
+export function isAdmin(actor: Auth.Actor): boolean {
+  return actor.role === "admin"
+}
+
+export function isOwner(ownerID: string | null, actor: Auth.Actor): boolean {
+  return ownerID !== null && ownerID === actor.id
+}
+
+export function canManage(ownerID: string | null, actor: Auth.Actor): boolean {
+  return isAdmin(actor) || isOwner(ownerID, actor)
+}
+
+export function requireAdmin(actor: Auth.Actor): void {
+  if (!isAdmin(actor)) throw new ForbiddenError("Admin role required")
+}
+
+export function requireOwnerOrAdmin(ownerID: string | null, actor: Auth.Actor): void {
+  if (!canManage(ownerID, actor)) throw new ForbiddenError("Only the toolbox owner or an admin may change this toolbox")
+}
+
+/** Direct publishing is limited to admins acting on legacy toolboxes or their own; other toolboxes need review. */
+export function canDirectPublish(ownerID: string | null, actor: Auth.Actor): boolean {
+  return isAdmin(actor) && (ownerID === null || ownerID === actor.id)
+}

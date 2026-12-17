@@ -12,6 +12,25 @@ export interface Resolver {
   values(): string[]
 }
 
+/**
+ * Scoped resolution for multi-user toolboxes: a user's own secret is checked first; only when the toolbox allows
+ * environment fallback (`admin`-owned or legacy toolboxes) may an unresolved name fall back to the environment.
+ */
+export interface Scoped {
+  resolve(ownerID: string | null, name: string, envFallback: boolean): string
+  has(ownerID: string | null, name: string, envFallback: boolean): boolean
+  /** Environment/fallback plaintexts only: names referenced or allowlisted for the environment, never user secrets. */
+  values(): string[]
+  /** Environment/fallback plaintexts plus that owner's decrypted secret values. */
+  valuesFor(ownerID: string): string[]
+}
+
+export interface UserSecrets {
+  get(ownerID: string | null, name: string): { value: string } | { error: string } | undefined
+  /** That owner's decrypted secret values, never another owner's. */
+  valuesFor(ownerID: string): Iterable<string>
+}
+
 export function fromEnv(
   env: Record<string, string | undefined> = {},
   secretNames: () => Iterable<string> = () => [],
@@ -31,5 +50,34 @@ export function fromEnv(
             .filter((value): value is string => typeof value === "string" && value.length > 0),
         ),
       ].toSorted((a, b) => b.length - a.length),
+  }
+}
+
+export function scoped(fallback: Resolver, user?: UserSecrets): Scoped {
+  const lookup = (ownerID: string | null, name: string) =>
+    ownerID === null || !user ? undefined : user.get(ownerID, name)
+  const sorted = (values: Iterable<string>) =>
+    [...new Set([...values].filter((value) => value.length > 0))].toSorted((a, b) => b.length - a.length)
+  return {
+    resolve(ownerID, name, envFallback) {
+      const found = lookup(ownerID, name)
+      if (found) {
+        if ("value" in found) return found.value
+        throw new Error(found.error)
+      }
+      if (envFallback) return fallback.resolve(name)
+      throw new Error(`Secret '${name}' is not set for this toolbox owner`)
+    },
+    has(ownerID, name, envFallback) {
+      const found = lookup(ownerID, name)
+      if (found) return "value" in found
+      return envFallback ? fallback.has(name) : false
+    },
+    values() {
+      return sorted(fallback.values())
+    },
+    valuesFor(ownerID) {
+      return sorted([...fallback.values(), ...(user?.valuesFor(ownerID) ?? [])])
+    },
   }
 }

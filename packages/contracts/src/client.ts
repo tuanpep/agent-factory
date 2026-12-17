@@ -4,6 +4,7 @@ import type { z } from "zod"
 
 import type { AgentSpec } from "./agent-spec"
 import { Api } from "./api"
+import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
@@ -15,11 +16,14 @@ import type { Search } from "./search"
 import type { Session } from "./session"
 import type { Settings } from "./settings"
 import { Sse } from "./sse"
+import type { ToolboxReview } from "./toolbox-review"
 
 export interface Options {
   /** Server origin. Empty means the current site, which is how the sites reach it through Next. */
   baseUrl?: string
   fetch?: typeof fetch
+  /** Bearer token sent with every request when set. */
+  token?: string
 }
 
 export class Error extends globalThis.Error {
@@ -55,16 +59,18 @@ export function create(options: Options = {}) {
     for (const [key, value] of Object.entries(init.query ?? {})) if (value !== undefined) params.set(key, String(value))
     const query = params.size ? `?${params}` : ""
     const json = init.body !== undefined
+    const headers: Record<string, string> = init.file
+      ? {
+          "Content-Type": init.file.type || "application/octet-stream",
+          [Api.FILE_NAME_HEADER]: encodeURIComponent(init.fileName ?? "file"),
+        }
+      : json
+        ? { "Content-Type": "application/json" }
+        : {}
+    if (options.token) headers.Authorization = `Bearer ${options.token}`
     const response = await doFetch(baseUrl + Api.path(route.path, init.params) + query, {
       method: route.method,
-      headers: init.file
-        ? {
-            "Content-Type": init.file.type || "application/octet-stream",
-            [Api.FILE_NAME_HEADER]: encodeURIComponent(init.fileName ?? "file"),
-          }
-        : json
-          ? { "Content-Type": "application/json" }
-          : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
       body: init.file ?? (json ? JSON.stringify(init.body) : undefined),
       signal: init.signal,
     })
@@ -84,6 +90,37 @@ export function create(options: Options = {}) {
 
   return {
     health: async () => read(await send(Api.routes.health.get), Api.routes.health.get.response),
+
+    auth: {
+      me: async () => read(await send(Api.routes.auth.me), Api.routes.auth.me.response),
+      login: async (input: z.input<typeof Api.routes.auth.login.body>) =>
+        read(await send(Api.routes.auth.login, { body: input }), Api.routes.auth.login.response),
+      token: async (input: z.input<typeof Api.routes.auth.token.body>) =>
+        read(await send(Api.routes.auth.token, { body: input }), Api.routes.auth.token.response),
+      logout: async () => void (await send(Api.routes.auth.logout)),
+      password: async (input: z.input<typeof Api.routes.auth.password.body>) =>
+        read(await send(Api.routes.auth.password, { body: input }), Api.routes.auth.password.response),
+    },
+
+    user: {
+      list: async () => read(await send(Api.routes.user.list), Api.routes.user.list.response),
+      create: async (input: z.input<typeof Api.routes.user.create.body>) =>
+        read(await send(Api.routes.user.create, { body: input }), Api.routes.user.create.response),
+      update: async (userID: string, input: z.input<typeof Api.routes.user.update.body>) =>
+        read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
+      resetPassword: async (userID: string, input: z.input<typeof Api.routes.user.resetPassword.body>) =>
+        read(
+          await send(Api.routes.user.resetPassword, { params: { userID }, body: input }),
+          Api.routes.user.resetPassword.response,
+        ),
+    },
+
+    secret: {
+      list: async () => read(await send(Api.routes.secret.list), Api.routes.secret.list.response),
+      put: async (name: string, input: z.input<typeof Api.routes.secret.put.body>) =>
+        read(await send(Api.routes.secret.put, { params: { name }, body: input }), Api.routes.secret.put.response),
+      remove: async (name: string) => void (await send(Api.routes.secret.remove, { params: { name } })),
+    },
 
     agent: {
       list: async () => read(await send(Api.routes.agent.list), Api.routes.agent.list.response),
@@ -105,8 +142,7 @@ export function create(options: Options = {}) {
       packs: async () => read(await send(Api.routes.catalog.packs), Api.routes.catalog.packs.response),
       tools: async (query: Catalog.Query = {}) =>
         read(await send(Api.routes.catalog.tools, { query: defined(query) }), Api.routes.catalog.tools.response),
-      categories: async () =>
-        read(await send(Api.routes.catalog.categories), Api.routes.catalog.categories.response),
+      categories: async () => read(await send(Api.routes.catalog.categories), Api.routes.catalog.categories.response),
     },
 
     toolbox: {
@@ -149,6 +185,36 @@ export function create(options: Options = {}) {
         read(
           await send(Api.routes.toolbox.import, { params: { toolboxID }, body: input }),
           Api.routes.toolbox.import.response,
+        ),
+      submit: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.submit.body>) =>
+        read(
+          await send(Api.routes.toolbox.submit, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.submit.response,
+        ),
+      reviews: async (toolboxID: string) =>
+        read(await send(Api.routes.toolbox.reviews, { params: { toolboxID } }), Api.routes.toolbox.reviews.response),
+      approve: async (toolboxID: string, reviewID: string, input: z.input<typeof Api.routes.toolbox.approve.body>) =>
+        read(
+          await send(Api.routes.toolbox.approve, { params: { toolboxID, reviewID }, body: input }),
+          Api.routes.toolbox.approve.response,
+        ),
+      reject: async (toolboxID: string, reviewID: string, input: z.input<typeof Api.routes.toolbox.reject.body>) =>
+        read(
+          await send(Api.routes.toolbox.reject, { params: { toolboxID, reviewID }, body: input }),
+          Api.routes.toolbox.reject.response,
+        ),
+    },
+
+    review: {
+      queue: async (query: ToolboxReview.ListQuery = {}) =>
+        read(await send(Api.routes.review.queue, { query: defined(query) }), Api.routes.review.queue.response),
+    },
+
+    audit: {
+      toolboxCalls: async (query: Audit.Query = {}) =>
+        read(
+          await send(Api.routes.audit.toolboxCalls, { query: definedNumbers(query) }),
+          Api.routes.audit.toolboxCalls.response,
         ),
     },
 

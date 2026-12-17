@@ -20,6 +20,8 @@ export const prefixes = {
   process: "proc",
   toolbox: "tbx",
   toolboxTest: "tbt",
+  user: "usr",
+  toolboxReview: "tbr",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -38,6 +40,8 @@ export const Prompt = schema(prefixes.prompt)
 export const File = schema(prefixes.file)
 export const Toolbox = schema(prefixes.toolbox)
 export const ToolboxTest = schema(prefixes.toolboxTest)
+export const User = schema(prefixes.user)
+export const ToolboxReview = schema(prefixes.toolboxReview)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

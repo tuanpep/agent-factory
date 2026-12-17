@@ -1,7 +1,6 @@
 import type { Artifact } from "@xone/contracts/artifact";
-import { Client } from "@xone/contracts/client";
 
-const client = Client.create();
+import { client } from "@/modules/auth/client";
 
 export async function downloadArtifact(runID: string, file: Artifact.Info) {
   const response = await client.run.download(

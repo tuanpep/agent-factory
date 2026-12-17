@@ -3,13 +3,34 @@
     "name": "Xone Studio",
     "description": "Build agents and the parts they share."
   },
+  "Auth": {
+    "title": "Sign in",
+    "email": "Email",
+    "password": "Password",
+    "submit": "Sign in",
+    "invalid": "Invalid email or password.",
+    "sessionFailed": "Could not check your session.",
+    "retry": "Try again",
+    "adminOnly": "Admin role required",
+    "adminOnlyHint": "This page is limited to administrators.",
+    "backToAgents": "Go to agents"
+  },
   "Shell": {
     "nav": {
       "agents": "Agents",
       "registry": "Registry",
       "ceiling": "Ceiling",
       "toolboxes": "Toolboxes",
-      "catalog": "Catalog"
+      "catalog": "Catalog",
+      "reviews": "Reviews",
+      "secrets": "Secrets",
+      "users": "Users",
+      "audit": "Audit"
+    },
+    "logout": "Log out",
+    "roles": {
+      "admin": "Admin",
+      "contributor": "Contributor"
     }
   },
   "Common": {
@@ -266,7 +287,102 @@
       "ask": "Ask",
       "deny": "Deny"
     },
-    "sourceID": "Source ID"
+    "sourceID": "Source ID",
+    "owner": "Owner",
+    "reviewState": "Review",
+    "reviewTitle": "Review",
+    "noReview": "No review requests yet.",
+    "submitForReview": "Submit for review",
+    "submitNote": "Note for reviewers",
+    "decisionNote": "Decision note",
+    "approve": "Approve",
+    "reject": "Reject",
+    "reviewSubmitter": "Submitted by {name}",
+    "reviewReviewer": "Reviewed by {name}",
+    "reviewSubmittedAt": "Submitted {value}",
+    "reviewDecidedAt": "Decided {value}",
+    "reviewNote": "Note",
+    "reviewDecisionNote": "Decision note",
+    "reviewPublishedVersion": "Published version v{value}",
+    "reviewHistory": "Review history",
+    "reviewHistoryVersion": "v{version}",
+    "adminReviewHint": "This toolbox belongs to a contributor. Approve or reject the pending review to publish it.",
+    "adminNoReviewHint": "This toolbox belongs to a contributor. Ask the owner to submit the draft for review.",
+    "ownerOnlyHint": "Only the owner or an admin can change this toolbox.",
+    "reviewStates": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "superseded": "Superseded",
+      "none": "None"
+    }
+  },
+  "Reviews": {
+    "title": "Review queue",
+    "filter": "State",
+    "all": "All",
+    "toolbox": "Toolbox",
+    "version": "Version",
+    "versionLabel": "v{version}",
+    "submitter": "Submitted by",
+    "state": "State",
+    "submittedAt": "Submitted",
+    "actions": "Actions",
+    "decisionNote": "Decision note (optional)",
+    "approve": "Approve",
+    "reject": "Reject",
+    "empty": "No reviews in this state.",
+    "states": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "superseded": "Superseded"
+    }
+  },
+  "Secrets": {
+    "title": "Secrets",
+    "hint": "Toolboxes reference secrets by name. Each person resolves only their own secrets.",
+    "addOrUpdate": "Add or update secret",
+    "name": "Name",
+    "value": "Value",
+    "writeOnly": "Write-only. Saving an existing name replaces its value; stored values are never shown.",
+    "empty": "No secrets yet.",
+    "updatedAt": "Updated",
+    "actions": "Actions"
+  },
+  "Users": {
+    "title": "Users",
+    "createTitle": "Create user",
+    "email": "Email",
+    "name": "Name",
+    "role": "Role",
+    "password": "Password",
+    "passwordHint": "At least 12 characters.",
+    "disabled": "Disabled",
+    "enabled": "Enabled",
+    "create": "Create user",
+    "resetPassword": "Reset password",
+    "resetTitle": "Reset password",
+    "newPassword": "New password",
+    "empty": "No users yet.",
+    "roles": {
+      "admin": "Admin",
+      "contributor": "Contributor"
+    }
+  },
+  "Audit": {
+    "title": "Audit export",
+    "hint": "Toolbox tool calls from the audit trail, without arguments or outputs.",
+    "generate": "Generate and download JSON",
+    "items": "{count} calls",
+    "generated": "Generated {value}",
+    "truncated": "The export reached its limit; older calls are omitted.",
+    "empty": "No toolbox calls recorded.",
+    "tool": "Tool",
+    "toolbox": "Toolbox",
+    "approval": "Approval",
+    "outcome": "Outcome",
+    "time": "Time"
   },
   "Catalog": {
     "title": "Tool catalog",

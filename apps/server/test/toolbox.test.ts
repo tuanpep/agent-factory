@@ -11,7 +11,9 @@ import { AgentStore } from "@xone/builder/agent-store"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
 import { FileStore } from "@xone/builder/file-store"
+import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
+import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
@@ -19,6 +21,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Server } from "../src/server"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
+import { adminSession } from "./lib/client"
 
 const token = "orders-secret-token"
 const cleanup: (() => unknown)[] = []
@@ -31,9 +34,12 @@ async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
   const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
+  const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
+    secretStore: SecretStore.memory(),
+    identity,
     toolboxes: ToolboxStore.memory(),
     files,
     artifacts,
@@ -54,11 +60,14 @@ async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
     () => app.close(),
     () => rm(directory, { recursive: true, force: true }),
   )
+  const admin = await adminSession(server.url.origin, identity)
   return {
     app,
     config,
+    identity,
+    token: admin.token,
     url: server.url.origin,
-    client: Client.create({ baseUrl: server.url.origin }),
+    client: admin.client,
   }
 }
 
@@ -568,9 +577,7 @@ test("OpenAPI import preview and apply route adds selected operations without pu
   })
   expect((await ctx.client.toolbox.get(created.id)).draftVersion).toBe(1)
 
-  await expect(
-    ctx.client.toolbox.import(created.id, { document, operations: ["POST /bulk"] }),
-  ).rejects.toMatchObject({
+  await expect(ctx.client.toolbox.import(created.id, { document, operations: ["POST /bulk"] })).rejects.toMatchObject({
     status: 400,
     message: expect.stringContaining("operations.0"),
   })
@@ -632,9 +639,7 @@ test("an agent with a discover toolbox exposes tool_search over HTTP and records
     prompt: "Use tool search.",
     tools: [{ toolbox: created.id, version: 2, discover: true }],
   })
-  expect(agent.tools).toEqual([
-    { toolbox: created.id, version: 2, discover: true },
-  ])
+  expect(agent.tools).toEqual([{ toolbox: created.id, version: 2, discover: true }])
   expect((await ctx.client.agent.get(agent.id)).effective?.tools).toEqual(["tool_search"])
 
   const run = await ctx.client.run.create({ task: "Look up order 42", agentID: agent.id })
@@ -657,5 +662,7 @@ test("an agent with a discover toolbox exposes tool_search over HTTP and records
     output: JSON.stringify({ id: "42", status: "paid", items: [{ sku: "a" }] }),
   })
   const stored = await ctx.client.run.get(run.id)
-  expect(stored.pins).toEqual([expect.objectContaining({ toolboxID: created.id, toolboxVersion: 2, toolName: "orders_get_order" })])
+  expect(stored.pins).toEqual([
+    expect.objectContaining({ toolboxID: created.id, toolboxVersion: 2, toolName: "orders_get_order" }),
+  ])
 })

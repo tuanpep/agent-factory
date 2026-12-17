@@ -3,13 +3,34 @@
     "name": "Xone Studio",
     "description": "Tạo trợ lý và các thành phần dùng chung."
   },
+  "Auth": {
+    "title": "Đăng nhập",
+    "email": "Email",
+    "password": "Mật khẩu",
+    "submit": "Đăng nhập",
+    "invalid": "Email hoặc mật khẩu không đúng.",
+    "sessionFailed": "Không kiểm tra được phiên đăng nhập.",
+    "retry": "Thử lại",
+    "adminOnly": "Cần quyền quản trị",
+    "adminOnlyHint": "Trang này chỉ dành cho quản trị viên.",
+    "backToAgents": "Đến trang trợ lý"
+  },
   "Shell": {
     "nav": {
       "agents": "Trợ lý",
       "registry": "Thư viện",
       "ceiling": "Giới hạn",
       "toolboxes": "Hộp công cụ",
-      "catalog": "Danh mục"
+      "catalog": "Danh mục",
+      "reviews": "Duyệt",
+      "secrets": "Bí mật",
+      "users": "Người dùng",
+      "audit": "Kiểm toán"
+    },
+    "logout": "Đăng xuất",
+    "roles": {
+      "admin": "Quản trị",
+      "contributor": "Cộng tác viên"
     }
   },
   "Common": {
@@ -266,7 +287,102 @@
       "ask": "Hỏi",
       "deny": "Từ chối"
     },
-    "sourceID": "Mã nguồn"
+    "sourceID": "Mã nguồn",
+    "owner": "Chủ sở hữu",
+    "reviewState": "Duyệt",
+    "reviewTitle": "Duyệt",
+    "noReview": "Chưa có yêu cầu duyệt nào.",
+    "submitForReview": "Gửi duyệt",
+    "submitNote": "Ghi chú cho người duyệt",
+    "decisionNote": "Ghi chú quyết định",
+    "approve": "Chấp thuận",
+    "reject": "Từ chối",
+    "reviewSubmitter": "Gửi bởi {name}",
+    "reviewReviewer": "Duyệt bởi {name}",
+    "reviewSubmittedAt": "Đã gửi {value}",
+    "reviewDecidedAt": "Đã quyết định {value}",
+    "reviewNote": "Ghi chú",
+    "reviewDecisionNote": "Ghi chú quyết định",
+    "reviewPublishedVersion": "Phiên bản đã xuất bản v{value}",
+    "reviewHistory": "Lịch sử duyệt",
+    "reviewHistoryVersion": "v{version}",
+    "adminReviewHint": "Hộp công cụ này thuộc về cộng tác viên. Chấp thuận hoặc từ chối yêu cầu đang chờ để xuất bản.",
+    "adminNoReviewHint": "Hộp công cụ này thuộc về cộng tác viên. Hãy đề nghị chủ sở hữu gửi bản nháp để duyệt.",
+    "ownerOnlyHint": "Chỉ chủ sở hữu hoặc quản trị viên mới được thay đổi hộp công cụ này.",
+    "reviewStates": {
+      "pending": "Đang chờ",
+      "approved": "Đã duyệt",
+      "rejected": "Bị từ chối",
+      "superseded": "Đã thay thế",
+      "none": "Không có"
+    }
+  },
+  "Reviews": {
+    "title": "Hàng đợi duyệt",
+    "filter": "Trạng thái",
+    "all": "Tất cả",
+    "toolbox": "Hộp công cụ",
+    "version": "Phiên bản",
+    "versionLabel": "v{version}",
+    "submitter": "Người gửi",
+    "state": "Trạng thái",
+    "submittedAt": "Thời gian gửi",
+    "actions": "Hành động",
+    "decisionNote": "Ghi chú quyết định (tùy chọn)",
+    "approve": "Chấp thuận",
+    "reject": "Từ chối",
+    "empty": "Không có yêu cầu duyệt ở trạng thái này.",
+    "states": {
+      "pending": "Đang chờ",
+      "approved": "Đã duyệt",
+      "rejected": "Bị từ chối",
+      "superseded": "Đã thay thế"
+    }
+  },
+  "Secrets": {
+    "title": "Bí mật",
+    "hint": "Hộp công cụ tham chiếu bí mật theo tên. Mỗi người chỉ dùng được bí mật của chính mình.",
+    "addOrUpdate": "Thêm hoặc cập nhật bí mật",
+    "name": "Tên",
+    "value": "Giá trị",
+    "writeOnly": "Chỉ ghi. Lưu cùng tên sẽ thay thế giá trị; giá trị đã lưu không bao giờ được hiển thị.",
+    "empty": "Chưa có bí mật nào.",
+    "updatedAt": "Cập nhật",
+    "actions": "Hành động"
+  },
+  "Users": {
+    "title": "Người dùng",
+    "createTitle": "Tạo người dùng",
+    "email": "Email",
+    "name": "Tên",
+    "role": "Vai trò",
+    "password": "Mật khẩu",
+    "passwordHint": "Ít nhất 12 ký tự.",
+    "disabled": "Đã khóa",
+    "enabled": "Đang hoạt động",
+    "create": "Tạo người dùng",
+    "resetPassword": "Đặt lại mật khẩu",
+    "resetTitle": "Đặt lại mật khẩu",
+    "newPassword": "Mật khẩu mới",
+    "empty": "Chưa có người dùng nào.",
+    "roles": {
+      "admin": "Quản trị",
+      "contributor": "Cộng tác viên"
+    }
+  },
+  "Audit": {
+    "title": "Xuất kiểm toán",
+    "hint": "Các lần gọi công cụ hộp công cụ từ nhật ký kiểm toán, không gồm đối số hay đầu ra.",
+    "generate": "Tạo và tải JSON",
+    "items": "{count} lần gọi",
+    "generated": "Đã tạo {value}",
+    "truncated": "Bản xuất đã đạt giới hạn; các lần gọi cũ hơn bị bỏ qua.",
+    "empty": "Chưa ghi nhận lần gọi hộp công cụ nào.",
+    "tool": "Công cụ",
+    "toolbox": "Hộp công cụ",
+    "approval": "Phê duyệt",
+    "outcome": "Kết quả",
+    "time": "Thời gian"
   },
   "Catalog": {
     "title": "Danh mục công cụ",

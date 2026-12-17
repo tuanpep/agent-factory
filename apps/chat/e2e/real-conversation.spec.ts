@@ -14,7 +14,13 @@ test("a real conversation downloads parent and child artifacts through the Chat 
   baseURL,
 }) => {
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
-  await page.goto("/");
+  await page.goto("/login");
+  await page
+    .getByRole("textbox", { name: en.Auth.email })
+    .fill("admin@example.com");
+  await page.getByLabel(en.Auth.password).fill("chat-fixture-password");
+  await page.getByRole("button", { name: en.Auth.submit }).click();
+  await page.waitForURL((url) => url.pathname === "/");
   await expect(
     page.getByRole("button", {
       name: new RegExp(en.Agent.agentChoice.replace("{name}", ".+")),

@@ -9,9 +9,12 @@ import { AgentStore } from "@xone/builder/agent-store"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
 import { FileStore } from "@xone/builder/file-store"
+import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
 
+import { Password } from "../../src/auth/password"
 import { Server } from "../../src/server"
 
 const directory = await mkdtemp(path.join(tmpdir(), "xone-chat-e2e-"))
@@ -34,9 +37,22 @@ const scripted = ScriptedModel.create([
   { text: "Second child done." },
   { text: "Note written." },
 ]).model
+const now = new Date().toISOString()
+const identity = IdentityStore.memory()
+await identity.createUser({
+  id: Id.create("user"),
+  email: "admin@example.com",
+  name: "Admin",
+  role: "admin",
+  passwordHash: await Password.hash("chat-fixture-password"),
+  disabled: false,
+  createdAt: now,
+  updatedAt: now,
+})
 const app = await Server.compose(config, {
   agents: AgentStore.memory(),
   registry: RegistryStore.memory(),
+  identity,
   files,
   artifacts,
   runs: Store.memory(),

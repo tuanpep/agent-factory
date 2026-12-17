@@ -2,9 +2,17 @@
 
 - Read `../chat/AGENTS.md`: the Next.js notes and Clean UI principles apply here too.
 - Validate forms with the contracts schemas in `modules/*/lib`, not in components.
-- The agent server has no authentication yet, so dev and start bind to 127.0.0.1 only.
+- The agent server requires a signed-in session. `/login` posts to `/api/auth/login`; the server sets the HttpOnly
+  `xone_session` cookie, which the `/api` rewrite forwards. `AuthGate` wraps the workspace, calls `auth.me()` and
+  redirects to `/login` on 401; `modules/lib/client.ts` notifies listeners when other calls answer 401 (login/me
+  excluded). Never store or expose secret values: `/secrets` is write-only metadata (`client.secret.*`).
+- Roles are enforced by the server, and UI controls must match `modules/toolboxes/review.ts`: contributors create/edit/
+  test their own toolbox drafts and submit them for review; admins publish their own/legacy toolboxes, approve/reject
+  pending reviews (also at `/reviews`), manage users (`/users`) and export audit (`/audit`). `AdminOnly` and hidden nav
+  are UX only, not the security boundary.
 - `proxy.ts` refuses `/api/*` calls whose `Host` is not in `XONE_ALLOWED_HOSTS` and cross-site writes (`Hosts.refusal`).
-  Studio forwards the whole API; that check is its only guard.
+  Studio forwards the whole API; server middleware enforces the route policy, session and cookie Origin/CSRF checks, so
+  keep this proxy as defense in depth and never treat it as the auth boundary.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -21,6 +21,7 @@ import {
 } from "@mantine/core";
 import type { OpenApi } from "@xone/contracts/openapi";
 import { Toolbox } from "@xone/contracts/toolbox";
+import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -28,10 +29,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { useAuth } from "../auth/auth-context";
 import { DeleteButton } from "../components/delete-button";
 import { client } from "../lib/client";
 import { toIssues, type Issues } from "../lib/issues";
 import { useAction } from "../lib/use-request";
+import {
+  canApprove,
+  canDirectPublish,
+  canSubmit,
+  decideReviewInput,
+  isAdmin,
+  ownsToolbox,
+  reviewStateColor,
+  submitReviewInput,
+} from "./review";
 import { diffSpecs, diffTools, rollbackImpact } from "./toolbox-diff";
 import {
   afterDraftSave,
@@ -52,18 +64,21 @@ import {
 export function ToolboxEditor({
   detail,
   versions,
+  reviews,
   onSaved,
   onReload,
 }: {
   /** Undefined while creating. */
   detail?: Toolbox.Detail;
   versions: Toolbox.VersionSummary[];
+  reviews: ToolboxReview.Record[];
   onSaved: () => void;
   /** Reloads a fresh copy of the toolbox and remounts this editor. */
   onReload: () => void;
 }) {
   const t = useTranslations("Toolboxes");
   const tCommon = useTranslations("Common");
+  const { user } = useAuth();
   const router = useRouter();
   const [draft, setDraft] = useState<ToolboxDraft>(() =>
     detail ? toDraft(detail.spec) : emptyDraft(),
@@ -96,9 +111,13 @@ export function ToolboxEditor({
   const [importError, setImportError] = useState<string>();
   const [importResult, setImportResult] = useState<OpenApi.Result>();
   const [importSelection, setImportSelection] = useState<string[]>([]);
+  const [reviewNote, setReviewNote] = useState("");
+  const [decisionNote, setDecisionNote] = useState("");
+  const [reviewIssues, setReviewIssues] = useState<Issues>({});
   const { pending, error, run, runDetailed } = useAction();
   const versionAction = useAction();
   const importAction = useAction();
+  const reviewAction = useAction();
   const id = detail?.id;
 
   const set = (patch: Partial<ToolboxDraft>) => {
@@ -284,6 +303,58 @@ export function ToolboxEditor({
     onSaved();
   }
 
+  async function submitReview() {
+    if (!id) return;
+    setConfirmation(undefined);
+    const found = submitReviewInput(reviewNote, expected);
+    setReviewIssues("issues" in found ? found.issues : {});
+    if ("issues" in found) return;
+    const done = await reviewAction.runDetailed(() =>
+      client.toolbox.submit(id, found.input),
+    );
+    if ("failure" in done) {
+      showFailure(done.failure);
+      return;
+    }
+    setConflict(undefined);
+    setReviewNote("");
+    onSaved();
+  }
+
+  async function decideReview(kind: "approve" | "reject") {
+    if (!id || !detail?.review) return;
+    const review = detail.review;
+    setConfirmation(undefined);
+    const found = decideReviewInput(decisionNote, {
+      draftVersion: expected.draftVersion ?? review.version,
+      publishedVersion: expected.publishedVersion,
+    });
+    setReviewIssues("issues" in found ? found.issues : {});
+    if ("issues" in found) return;
+    const done = await reviewAction.runDetailed(
+      async (): Promise<{ approved?: Toolbox.Detail }> => {
+        if (kind === "approve") {
+          return {
+            approved: await client.toolbox.approve(id, review.id, found.input),
+          };
+        }
+        await client.toolbox.reject(id, review.id, found.input);
+        return {};
+      },
+    );
+    if ("failure" in done) {
+      showFailure(done.failure);
+      return;
+    }
+    setConflict(undefined);
+    setDecisionNote("");
+    if (done.value.approved) {
+      const approved = done.value.approved;
+      setExpected((current) => afterPublishedChange(current, approved));
+    }
+    onSaved();
+  }
+
   async function showVersion(version: number) {
     if (!id) return;
     const done = await versionAction.run(async () => {
@@ -312,7 +383,9 @@ export function ToolboxEditor({
       return parsed;
     } catch (cause) {
       setImportError(
-        cause instanceof Error ? cause.message : "Enter an OpenAPI JSON object.",
+        cause instanceof Error
+          ? cause.message
+          : "Enter an OpenAPI JSON object.",
       );
       return undefined;
     }
@@ -368,6 +441,20 @@ export function ToolboxEditor({
     confirmation.key === testFingerprint(draft, testOperation, testArguments)
       ? confirmation
       : undefined;
+  const canPublish = canDirectPublish(user, detail);
+  const showSubmit =
+    detail !== undefined && !isAdmin(user) && ownsToolbox(user, detail.ownerID);
+  const canSubmitNow = canSubmit(user, detail);
+  const canDecide = canApprove(user, detail?.review);
+  const adminOnContributorToolbox =
+    detail !== undefined &&
+    isAdmin(user) &&
+    detail.ownerID !== null &&
+    detail.ownerID !== user.id;
+  const contributorOnOther =
+    detail !== undefined &&
+    !isAdmin(user) &&
+    !ownsToolbox(user, detail.ownerID);
 
   return (
     <form onSubmit={save} noValidate>
@@ -445,6 +532,163 @@ export function ToolboxEditor({
               </Text>
             </Stack>
           </Alert>
+        )}
+        {detail && (
+          <Card withBorder padding="sm">
+            <Stack gap="xs">
+              <Group justify="space-between" align="flex-start">
+                <Title order={2} size="h4">
+                  {t("reviewTitle")}
+                </Title>
+                <Badge
+                  variant="light"
+                  color={reviewStateColor(detail.reviewState)}
+                >
+                  {t(`reviewStates.${detail.reviewState ?? "none"}`)}
+                </Badge>
+              </Group>
+              {detail.review ? (
+                <Stack gap={4}>
+                  <Text size="sm">
+                    {t("reviewSubmitter", {
+                      name: detail.review.submitterName,
+                    })}
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    {t("reviewSubmittedAt", {
+                      value: detail.review.createdAt,
+                    })}
+                  </Text>
+                  {detail.review.note && (
+                    <Text size="sm">
+                      {t("reviewNote")}: {detail.review.note}
+                    </Text>
+                  )}
+                  {detail.review.reviewerName && (
+                    <Text size="sm">
+                      {t("reviewReviewer", {
+                        name: detail.review.reviewerName,
+                      })}
+                    </Text>
+                  )}
+                  {detail.review.decidedAt && (
+                    <Text size="xs" c="dimmed">
+                      {t("reviewDecidedAt", {
+                        value: detail.review.decidedAt,
+                      })}
+                    </Text>
+                  )}
+                  {detail.review.decisionNote && (
+                    <Text size="sm">
+                      {t("reviewDecisionNote")}: {detail.review.decisionNote}
+                    </Text>
+                  )}
+                  {detail.review.publishedVersion !== null && (
+                    <Text size="sm">
+                      {t("reviewPublishedVersion", {
+                        value: detail.review.publishedVersion,
+                      })}
+                    </Text>
+                  )}
+                </Stack>
+              ) : (
+                <Text size="sm" c="dimmed">
+                  {t("noReview")}
+                </Text>
+              )}
+              {showSubmit && (
+                <Stack gap="xs">
+                  <Textarea
+                    label={t("submitNote")}
+                    value={reviewNote}
+                    onChange={(event) =>
+                      setReviewNote(event.currentTarget.value)
+                    }
+                    error={reviewIssues.note}
+                    maxLength={500}
+                    autosize
+                    minRows={2}
+                  />
+                  {reviewIssues.expectedDraftVersion && (
+                    <Alert color="red">
+                      {reviewIssues.expectedDraftVersion}
+                    </Alert>
+                  )}
+                  <Group>
+                    <Button
+                      variant="default"
+                      loading={reviewAction.pending}
+                      disabled={!canSubmitNow || reviewAction.pending}
+                      onClick={() => void submitReview()}
+                    >
+                      {t("submitForReview")}
+                    </Button>
+                  </Group>
+                </Stack>
+              )}
+              {adminOnContributorToolbox && (
+                <Alert color="blue">
+                  {detail.review?.state === "pending"
+                    ? t("adminReviewHint")
+                    : t("adminNoReviewHint")}
+                </Alert>
+              )}
+              {contributorOnOther && (
+                <Alert color="yellow">{t("ownerOnlyHint")}</Alert>
+              )}
+              {canDecide && detail.review && (
+                <Stack gap="xs">
+                  <Textarea
+                    label={t("decisionNote")}
+                    value={decisionNote}
+                    onChange={(event) =>
+                      setDecisionNote(event.currentTarget.value)
+                    }
+                    error={reviewIssues.note}
+                    maxLength={500}
+                    autosize
+                    minRows={2}
+                  />
+                  <Group>
+                    <Button
+                      color="green"
+                      loading={reviewAction.pending}
+                      disabled={reviewAction.pending}
+                      onClick={() => void decideReview("approve")}
+                    >
+                      {t("approve")}
+                    </Button>
+                    <Button
+                      color="red"
+                      variant="default"
+                      disabled={reviewAction.pending}
+                      onClick={() => void decideReview("reject")}
+                    >
+                      {t("reject")}
+                    </Button>
+                  </Group>
+                </Stack>
+              )}
+              {reviewAction.error && (
+                <Alert color="red">{reviewAction.error}</Alert>
+              )}
+              {reviews.length > 0 && (
+                <Stack gap={4}>
+                  <Text size="sm" fw={500}>
+                    {t("reviewHistory")}
+                  </Text>
+                  {reviews.map((record) => (
+                    <Text key={record.id} size="xs" c="dimmed">
+                      {t("reviewHistoryVersion", { version: record.version })} ·{" "}
+                      {t(`reviewStates.${record.state}`)} ·{" "}
+                      {record.submitterName} · {record.createdAt}
+                      {record.reviewerName ? ` · ${record.reviewerName}` : ""}
+                    </Text>
+                  ))}
+                </Stack>
+              )}
+            </Stack>
+          </Card>
         )}
         {detail && (
           <Card withBorder padding="sm">
@@ -655,11 +899,7 @@ export function ToolboxEditor({
           {t("source")}
         </Title>
         <Group grow align="flex-start">
-          <TextInput
-            label={t("sourceID")}
-            value={draft.sourceID}
-            readOnly
-          />
+          <TextInput label={t("sourceID")} value={draft.sourceID} readOnly />
           <TextInput
             label={t("sourceName")}
             value={draft.sourceName}
@@ -996,13 +1236,15 @@ export function ToolboxEditor({
           >
             {t("validate")}
           </Button>
-          <Button
-            variant="default"
-            disabled={!id}
-            onClick={() => void publish()}
-          >
-            {t("publish")}
-          </Button>
+          {(!detail || canPublish) && (
+            <Button
+              variant="default"
+              disabled={!id}
+              onClick={() => void publish()}
+            >
+              {t("publish")}
+            </Button>
+          )}
           {saved && (
             <Text role="status" size="sm" c="dimmed">
               {tCommon("saved")}
@@ -1082,11 +1324,7 @@ export function ToolboxEditor({
               <Alert color="yellow" title={t("confirmRequest")}>
                 <Text size="sm">{t("confirmHint")}</Text>
               </Alert>
-              <Text
-                size="sm"
-                ff="monospace"
-                style={{ whiteSpace: "pre-wrap" }}
-              >
+              <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
                 {activeConfirmation.result.request.method}{" "}
                 {activeConfirmation.result.request.url}
               </Text>
@@ -1171,7 +1409,8 @@ export function ToolboxEditor({
                     >
                       {t("viewVersion")}
                     </Button>
-                    {version.status === "published" &&
+                    {canPublish &&
+                      version.status === "published" &&
                       version.version !== detail?.publishedVersion && (
                         <Button
                           size="xs"
@@ -1216,14 +1455,22 @@ function VersionPanel({
   currentPublished: number | null;
 }) {
   const t = useTranslations("Toolboxes");
-  const previousChanges = previous ? diffSpecs(previous.spec, version.spec) : [];
+  const previousChanges = previous
+    ? diffSpecs(previous.spec, version.spec)
+    : [];
   const draftChanges = draftSpec ? diffSpecs(version.spec, draftSpec) : [];
   const toolChanges = previous ? diffTools(previous.tools, version.tools) : [];
-  const impact = rollbackImpact(version.references, currentPublished, version.version);
+  const impact = rollbackImpact(
+    version.references,
+    currentPublished,
+    version.version,
+  );
   const references = [
     ...impact.atCurrentPublished.map((reference) => ({
       reference,
-      group: t("rollbackCurrentPublished", { version: currentPublished ?? "?" }),
+      group: t("rollbackCurrentPublished", {
+        version: currentPublished ?? "?",
+      }),
     })),
     ...impact.alreadyAtTarget.map((reference) => ({
       reference,
@@ -1255,10 +1502,11 @@ function VersionPanel({
     <Card withBorder padding="sm">
       <Stack gap="xs">
         <Group justify="space-between">
-          <Text fw={600}>
-            {t("versionDetail", { value: version.version })}
-          </Text>
-          <Badge variant="light" color={version.status === "published" ? "green" : "gray"}>
+          <Text fw={600}>{t("versionDetail", { value: version.version })}</Text>
+          <Badge
+            variant="light"
+            color={version.status === "published" ? "green" : "gray"}
+          >
             {version.status}
           </Badge>
         </Group>
@@ -1281,7 +1529,8 @@ function VersionPanel({
               <List size="sm">
                 {toolChanges.map((change) => (
                   <List.Item key={change.toolName}>
-                    {change.toolName}: {change.before ?? "—"} → {change.after ?? "—"}
+                    {change.toolName}: {change.before ?? "—"} →{" "}
+                    {change.after ?? "—"}
                   </List.Item>
                 ))}
               </List>
@@ -1353,11 +1602,17 @@ function VersionPanel({
           <List size="sm">
             {references.map(({ reference, group }) => (
               <List.Item key={`${reference.agentID}:${reference.version}`}>
-                <Anchor component={Link} href={`/agents/${reference.agentID}`} size="sm">
+                <Anchor
+                  component={Link}
+                  href={`/agents/${reference.agentID}`}
+                  size="sm"
+                >
                   {reference.agentName}
                 </Anchor>{" "}
                 v{reference.version} · {group}
-                {reference.tools.length > 0 ? ` · ${reference.tools.join(", ")}` : ""}
+                {reference.tools.length > 0
+                  ? ` · ${reference.tools.join(", ")}`
+                  : ""}
               </List.Item>
             ))}
           </List>

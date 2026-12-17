@@ -6,6 +6,8 @@ import { Artifact } from "./artifact"
 
 import { Agent } from "./agent"
 import { AgentSpec } from "./agent-spec"
+import { Audit } from "./audit"
+import { Auth } from "./auth"
 import { Catalog } from "./catalog"
 import { Event } from "./event"
 import { Health } from "./health"
@@ -16,9 +18,11 @@ import { Preferences } from "./preferences"
 import { Registry } from "./registry"
 import { Run } from "./run"
 import { Search } from "./search"
+import { Secret } from "./secret"
 import { Session } from "./session"
 import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
+import { ToolboxReview } from "./toolbox-review"
 
 /**
  * Every route the server answers, grouped by domain. Server handlers and the client both read these,
@@ -28,6 +32,39 @@ import { Toolbox } from "./toolbox"
 export const routes = {
   health: {
     get: { method: "GET", path: "/api/health", response: Health.Info },
+  },
+  auth: {
+    me: { method: "GET", path: "/api/auth/me", response: Auth.User },
+    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
+    token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenResult },
+    logout: { method: "POST", path: "/api/auth/logout" },
+    password: {
+      method: "POST",
+      path: "/api/auth/password",
+      body: Auth.PasswordInput,
+      response: Auth.User,
+    },
+  },
+  user: {
+    list: { method: "GET", path: "/api/users", response: z.array(Auth.User) },
+    create: { method: "POST", path: "/api/users", body: Auth.CreateUserInput, response: Auth.User },
+    update: {
+      method: "PATCH",
+      path: "/api/users/:userID",
+      body: Auth.UpdateUserInput,
+      response: Auth.User,
+    },
+    resetPassword: {
+      method: "POST",
+      path: "/api/users/:userID/password",
+      body: Auth.ResetPasswordInput,
+      response: Auth.User,
+    },
+  },
+  secret: {
+    list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
+    put: { method: "PUT", path: "/api/secrets/:name", body: Secret.PutInput, response: Secret.Metadata },
+    remove: { method: "DELETE", path: "/api/secrets/:name" },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
@@ -101,6 +138,45 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/import",
       body: OpenApi.Input,
       response: OpenApi.Result,
+    },
+    submit: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/submit",
+      body: ToolboxReview.SubmitInput,
+      response: ToolboxReview.Record,
+    },
+    reviews: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/reviews",
+      response: z.array(ToolboxReview.Record),
+    },
+    approve: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/reviews/:reviewID/approve",
+      body: ToolboxReview.DecideInput,
+      response: Toolbox.Detail,
+    },
+    reject: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/reviews/:reviewID/reject",
+      body: ToolboxReview.DecideInput,
+      response: ToolboxReview.Record,
+    },
+  },
+  review: {
+    queue: {
+      method: "GET",
+      path: "/api/toolbox-reviews",
+      query: ToolboxReview.ListQuery,
+      response: z.array(ToolboxReview.Record),
+    },
+  },
+  audit: {
+    toolboxCalls: {
+      method: "GET",
+      path: "/api/audit/toolbox-calls",
+      query: Audit.Query,
+      response: Audit.Export,
     },
   },
   registry: {

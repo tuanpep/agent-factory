@@ -8,11 +8,14 @@ import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
+import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { SQL } from "bun"
 
+import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
 import { Server } from "./server"
 
@@ -27,6 +30,8 @@ const adapters = [
   PostgresRegistryStore,
   PostgresArtifactStore,
   PostgresToolboxStore,
+  PostgresIdentityStore,
+  PostgresSecretStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -35,11 +40,22 @@ await Migrations.applyAll(
   console.error("Cannot prepare PostgreSQL (XONE_DATABASE_URL):", cause instanceof Error ? cause.message : cause)
   process.exit(1)
 })
-const [runAdapter, agentAdapter, registryAdapter, , toolboxAdapter] = adapters
+const [runAdapter, agentAdapter, registryAdapter, , toolboxAdapter, identityAdapter, secretAdapter] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
 const registry = registryAdapter.connect(sql)
 const toolboxes = toolboxAdapter.connect(sql)
+const identity = identityAdapter.connect(sql)
+const secretStore = secretAdapter.connect(sql)
+const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
+  console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
+  process.exit(1)
+})
+const createdAdmin = await Bootstrap.admin(identity, process.env).catch((cause: unknown) => {
+  console.error(cause instanceof Error ? cause.message : cause)
+  process.exit(1)
+})
+if (createdAdmin) console.log("Created the bootstrap admin account.")
 const initialSettings = await registry.settings()
 let activeApp: Builder.Info | undefined
 const files = S3FileStore.open(config.files)
@@ -54,6 +70,9 @@ const application = await Server.compose(config, {
   agents: store,
   registry,
   toolboxes,
+  identity,
+  secretStore,
+  secretKeyring,
   files,
   artifacts,
   env: process.env,
@@ -81,15 +100,9 @@ const sweep = async () => {
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
   }
   if (stopped) return
-  sweepTimer = setTimeout(
-    () => void sweep(),
-    Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3),
-  )
+  sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
-sweepTimer = setTimeout(
-  () => void sweep(),
-  Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3),
-)
+sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 const server = Server.listen(application, {
   port: config.port,
   // Local only unless told otherwise; the container sets XONE_HOST=0.0.0.0.
@@ -97,6 +110,7 @@ const server = Server.listen(application, {
   log: true,
   // The names a browser or a site proxy uses to reach this server; anything else is refused (DNS rebinding).
   allowedHosts: Hosts.parse(process.env.XONE_ALLOWED_HOSTS),
+  cookieSecure: Bootstrap.cookieSecure(process.env),
 })
 
 console.log(

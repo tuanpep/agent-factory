@@ -3,8 +3,10 @@ export * as Server from "./server"
 import path from "node:path"
 
 import type { Config } from "@xone/agent/config"
+import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { Builder } from "@xone/builder/builder"
+import { IdentityStore } from "@xone/builder/identity-store"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Contributed } from "@xone/packs/contributed"
@@ -15,15 +17,20 @@ import { logger } from "hono/logger"
 import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
+import { Middleware } from "./auth/middleware"
 import { agentHandlers } from "./handlers/agent"
+import { auditHandlers } from "./handlers/audit"
+import { authHandlers } from "./handlers/auth"
 import { healthHandlers } from "./handlers/health"
 import { permissionHandlers } from "./handlers/permission"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
 import { searchHandlers } from "./handlers/search"
+import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
 import { toolboxHandlers } from "./handlers/toolbox"
+import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
@@ -36,25 +43,59 @@ const limit = (maxSize: number) =>
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
-type Application = { builder: Builder.Info; artifacts: Artifacts.Service }
+type Application = { builder: Builder.Info; artifacts: Artifacts.Service; identity: IdentityStore.Store }
+
+type ComposeOptions = Omit<Builder.Options, "packs" | "userName" | "isAdminOwner"> & {
+  artifacts: Artifacts.Service
+  packs?: Builder.Options["packs"]
+  identity?: IdentityStore.Store
+}
+
+type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
 
 /** Use one artifact service for HTTP and the built-in files tools. */
 export async function compose(
   config: Config.Resolved,
-  {
-    artifacts,
-    packs = [],
-    ...options
-  }: Omit<Builder.Options, "packs"> & {
-    artifacts: Artifacts.Service
-    packs?: Builder.Options["packs"]
-  },
+  { artifacts, packs = [], identity = IdentityStore.memory(), secretStore, secretKeyring, ...options }: ComposeOptions,
 ): Promise<Application> {
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
   const settings = () => holder.builder?.settings.current() ?? initial
-  const builder = await Builder.create(config, {
+  const accounts = await identity.listUsers()
+  const names = new Map(accounts.map((account) => [account.id, account.name]))
+  const roles = new Map(accounts.map((account) => [account.id, account.role]))
+  const remember = (account: IdentityStore.Account) => {
+    names.set(account.id, account.name)
+    roles.set(account.id, account.role)
+  }
+  // Keep the role and name caches current as users are created, renamed, promoted or demoted through this server.
+  const liveIdentity: IdentityStore.Store = {
+    listUsers: () => identity.listUsers(),
+    user: (id) => identity.user(id),
+    userByEmail: (email) => identity.userByEmail(email),
+    createUser: async (account) => {
+      await identity.createUser(account)
+      remember(account)
+    },
+    updateUser: async (account) => {
+      await identity.updateUser(account)
+      remember(account)
+    },
+    deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
+    createSession: (session) => identity.createSession(session),
+    session: (tokenHash) => identity.session(tokenHash),
+    deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
+    deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
+    close: () => identity.close(),
+  }
+  // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
+  const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  const builderOptions: BuilderOptions = {
     ...options,
+    secretStore,
+    secretKeyring,
+    userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
+    isAdminOwner,
     packs: [
       ...Packs.standard({
         workspaceDir: () => path.resolve(config.directory, settings().workspace),
@@ -64,9 +105,10 @@ export async function compose(
       ...Contributed.all(),
       ...packs,
     ],
-  })
+  }
+  const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts }
+  return { builder, artifacts, identity: liveIdentity }
 }
 
 /**
@@ -74,8 +116,8 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts }: Application,
-  options: { log?: boolean; allowedHosts?: readonly string[] } = {},
+  { builder: app, artifacts, identity }: Application,
+  options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   return (
@@ -94,7 +136,11 @@ export function create(
       .use(secureHeaders())
       .use(options.log ? logger() : async (_, next) => next())
       .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? uploadLimit : jsonLimit)(c, next))
+      .use(Middleware.authenticate({ identity, allowedHosts }))
       .route("/", healthHandlers(app))
+      .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure }))
+      .route("/", userHandlers(identity))
+      .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", runHandlers(app, artifacts))
       .route("/", searchHandlers(app, artifacts))
@@ -102,9 +148,11 @@ export function create(
       .route("/", permissionHandlers(app))
       .route("/", registryHandlers(app))
       .route("/", settingsHandlers(app))
-      .route("/", toolboxHandlers(app))
+      .route("/", toolboxHandlers(app, identity))
+      .route("/", auditHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
+        if (cause instanceof Access.ForbiddenError) return Http.error("forbidden", cause.message)
         console.error(cause)
         return Http.error("internal", "Internal error")
       })
@@ -114,13 +162,23 @@ export function create(
 /** Serves the app. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
 export function listen(
   app: Application,
-  options: { port: number; hostname?: string; log?: boolean; allowedHosts?: readonly string[] },
+  options: {
+    port: number
+    hostname?: string
+    log?: boolean
+    allowedHosts?: readonly string[]
+    cookieSecure?: boolean
+  },
 ) {
   return Bun.serve({
     port: options.port,
     hostname: options.hostname,
     // Event streams stay open for as long as a run takes, including while a person decides.
     idleTimeout: 0,
-    fetch: create(app, { log: options.log, allowedHosts: options.allowedHosts }).fetch,
+    fetch: create(app, {
+      log: options.log,
+      allowedHosts: options.allowedHosts,
+      cookieSecure: options.cookieSecure,
+    }).fetch,
   })
 }

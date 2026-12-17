@@ -103,6 +103,34 @@ describe("Toolbox contracts", () => {
     ).toMatchObject({ discover: true })
   })
 
+  test("rejects custom-code and other non-API toolbox sources", () => {
+    for (const type of ["code", "custom-code", "sandbox", "script"]) {
+      expect(
+        Toolbox.Spec.safeParse({
+          name: "orders",
+          prefix: "orders",
+          sources: [{ type, code: "return 'hello'", runtime: "node", baseUrl: "https://orders.example" }],
+        }).success,
+      ).toBe(false)
+    }
+    for (const field of ["code", "script", "command", "image", "runtime", "entrypoint"]) {
+      expect(
+        Toolbox.ApiSource.safeParse({
+          type: "api",
+          baseUrl: "https://orders.example",
+          [field]: "x",
+        }).success,
+      ).toBe(false)
+    }
+    expect(
+      Toolbox.Spec.safeParse({
+        name: "orders",
+        prefix: "orders",
+        sources: [{ type: "api", baseUrl: "https://orders.example", code: "return 'hello'" }],
+      }).success,
+    ).toBe(false)
+  })
+
   test("operations accept an optional valid category and reject invalid categories", () => {
     expect(
       Toolbox.HttpOperation.parse({
@@ -218,6 +246,10 @@ describe("Toolbox contracts", () => {
       publishedHash: "b".repeat(64),
       publishedAt: null,
       lastTest: null,
+      ownerID: null,
+      ownerName: null,
+      reviewState: null,
+      review: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     })

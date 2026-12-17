@@ -1,9 +1,14 @@
 import { Api } from "@xone/contracts/api";
 
-const { agent, run, search, session, settings, permission } = Api.routes;
+const { auth, agent, run, search, session, settings, permission } = Api.routes;
 
 /** Every call Chat makes. Building agents, the registry and the ceiling are Studio's, so they are not forwarded. */
 const allowed = [
+  auth.me,
+  auth.login,
+  auth.token,
+  auth.logout,
+  auth.password,
   agent.list,
   run.list,
   run.create,

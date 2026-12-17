@@ -1,0 +1,136 @@
+export * as PostgresIdentityStore from "./postgres"
+
+import { Migrations } from "@xone/agent/store/migrations"
+import { Auth } from "@xone/contracts/auth"
+import { SQL } from "bun"
+
+import type { Account, Session } from "../identity-store"
+import type { Store } from "../identity-store"
+
+const STEPS = [
+  `CREATE TABLE account (
+      id            TEXT COLLATE "C" PRIMARY KEY,
+      email         TEXT NOT NULL,
+      name          TEXT NOT NULL,
+      role          TEXT NOT NULL CHECK (role IN ('admin', 'contributor')),
+      password_hash TEXT NOT NULL,
+      disabled      BOOLEAN NOT NULL DEFAULT false,
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    CREATE UNIQUE INDEX account_email ON account (lower(email));
+
+    CREATE TABLE auth_session (
+      token_hash TEXT COLLATE "C" PRIMARY KEY,
+      user_id    TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    CREATE INDEX auth_session_user ON auth_session (user_id);
+    CREATE INDEX auth_session_expires ON auth_session (expires_at);`,
+]
+
+export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
+
+export async function open(url: string): Promise<Store> {
+  const sql = new SQL(url)
+  await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
+    await sql.close()
+    throw cause
+  })
+  return { ...connect(sql), close: () => sql.close() }
+}
+
+interface AccountRow {
+  id: string
+  email: string
+  name: string
+  role: string
+  password_hash: string
+  disabled: boolean
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+interface SessionRow {
+  token_hash: string
+  user_id: string
+  expires_at: Date | string
+  created_at: Date | string
+}
+
+function iso(value: Date | string) {
+  return new Date(value).toISOString()
+}
+
+function readAccount(row: AccountRow): Account {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: Auth.Role.parse(row.role),
+    passwordHash: row.password_hash,
+    disabled: row.disabled,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  }
+}
+
+function readSession(row: SessionRow): Session {
+  return {
+    tokenHash: row.token_hash,
+    userID: row.user_id,
+    expiresAt: iso(row.expires_at),
+    createdAt: iso(row.created_at),
+  }
+}
+
+export function connect(sql: SQL): Store {
+  return {
+    async listUsers() {
+      const rows = await sql<AccountRow[]>`SELECT * FROM account ORDER BY created_at, id`
+      return rows.map(readAccount)
+    },
+    async user(id) {
+      const rows = await sql<AccountRow[]>`SELECT * FROM account WHERE id = ${id}`
+      return rows[0] ? readAccount(rows[0]) : undefined
+    },
+    async userByEmail(email) {
+      const rows = await sql<AccountRow[]>`SELECT * FROM account WHERE lower(email) = lower(${email})`
+      return rows[0] ? readAccount(rows[0]) : undefined
+    },
+    async createUser(account) {
+      await sql`INSERT INTO account
+        (id, email, name, role, password_hash, disabled, created_at, updated_at)
+        VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
+          ${account.disabled}, ${account.createdAt}::timestamptz, ${account.updatedAt}::timestamptz)`
+    },
+    async updateUser(account) {
+      await sql`UPDATE account SET
+        email = ${account.email}, name = ${account.name}, role = ${account.role},
+        password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+        updated_at = ${account.updatedAt}::timestamptz
+        WHERE id = ${account.id}`
+    },
+    async deleteSessionsForUser(userID) {
+      await sql`DELETE FROM auth_session WHERE user_id = ${userID}`
+    },
+    async createSession(session) {
+      await sql`INSERT INTO auth_session (token_hash, user_id, expires_at, created_at)
+        VALUES (${session.tokenHash}, ${session.userID}, ${session.expiresAt}::timestamptz,
+          ${session.createdAt}::timestamptz)`
+    },
+    async session(tokenHash) {
+      const rows = await sql<SessionRow[]>`SELECT * FROM auth_session WHERE token_hash = ${tokenHash}`
+      return rows[0] ? readSession(rows[0]) : undefined
+    },
+    async deleteSession(tokenHash) {
+      const rows: unknown[] = await sql`DELETE FROM auth_session WHERE token_hash = ${tokenHash} RETURNING token_hash`
+      return rows.length > 0
+    },
+    async deleteExpiredSessions(now = new Date().toISOString()) {
+      await sql`DELETE FROM auth_session WHERE expires_at <= ${now}::timestamptz`
+    },
+    close: async () => {},
+  }
+}

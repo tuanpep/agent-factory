@@ -21,7 +21,9 @@ import { ArtifactStore } from "@xone/builder/artifact-store"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { S3FileStore } from "@xone/builder/file-store/s3"
+import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
+import { SecretStore } from "@xone/builder/secret-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Presentation } from "@xone/contracts/presentation"
 import { WeatherPack } from "@xone/packs/weather"
@@ -32,6 +34,7 @@ import { SQL } from "bun"
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
+import { adminSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -50,9 +53,12 @@ async function setup(
   const extra = Pack.define({ name: "extra", description: "", options: z.strictObject({}), tools: () => tools })
   const files = backing?.files ?? FileStore.memory()
   const artifacts = Artifacts.create({ store: backing?.artifacts ?? ArtifactStore.memory(), files, writes: true })
+  const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
+    secretStore: SecretStore.memory(),
+    identity,
     files,
     artifacts,
     packs: tools.length ? [extra] : [],
@@ -74,6 +80,7 @@ async function setup(
     () => app.close(),
     () => rm(directory, { recursive: true, force: true }),
   )
+  const admin = await adminSession(server.url.origin, identity)
   return {
     app,
     application,
@@ -81,7 +88,9 @@ async function setup(
     stop,
     assistantID: assistant.spec.id,
     url: server.url.origin,
-    client: Client.create({ baseUrl: server.url.origin }),
+    identity,
+    token: admin.token,
+    client: admin.client,
   }
 }
 
@@ -147,11 +156,12 @@ test.skipIf(!url || !s3)("artifact HTTP: approved files persist across server re
   const rollback = Artifacts.create({ store: PostgresArtifactStore.connect(reopened), files, writes: false })
   const server = Server.listen(await Server.compose(before.config, {
     agents: AgentStore.memory(), registry: RegistryStore.memory(), files, artifacts: rollback,
+    identity: before.identity,
     runs: PostgresStore.connect(reopened),
     model: ScriptedModel.create([]).model,
   }), { port: 0 })
   try {
-    const client = Client.create({ baseUrl: server.url.origin })
+    const client = Client.create({ baseUrl: server.url.origin, token: before.token })
     const items = await client.run.artifacts(run.id)
     expect(items.map((item) => item.filename)).toEqual([filename, filename])
     expect(new Set(items.map((item) => item.id)).size).toBe(2)
@@ -311,7 +321,7 @@ test("a run records the agent it ran, and an unknown agent is a 400", async () =
   expect(run).toMatchObject({ agentID: ctx.assistantID, agent: "assistant", parentRunID: null })
   const response = await fetch(`${ctx.url}/api/runs`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", authorization: `Bearer ${ctx.token}` },
     body: JSON.stringify({ task: "hi", agentID: "agt_00000000-0000-7000-8000-000000000000" }),
   })
   expect(response.status).toBe(400)
@@ -388,7 +398,9 @@ test("live-only events are sent without an id line; stored ones keep theirs", as
   }
   const ctx = await setup([], [], model)
   const run = await ctx.client.run.create({ task: "hi" })
-  const response = await fetch(`${ctx.url}/api/runs/${run.id}/events`)
+  const response = await fetch(`${ctx.url}/api/runs/${run.id}/events`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
   gate.resolve()
   const raw = await response.text()
   const frames = raw.split("\n\n").filter((frame) => frame.includes("event: event"))
@@ -486,10 +498,10 @@ test("only agent detail adds the server-resolved saved configuration", async () 
   }
   expect(detail).toMatchObject({ effective })
   // Check the wire shape too: the client schema could strip accidentally exposed data.
-  const raw = await fetch(`${ctx.url}${detailPath}`)
+  const raw = await fetch(`${ctx.url}${detailPath}`, { headers: { authorization: `Bearer ${ctx.token}` } })
   expect(await raw.json()).toEqual({ spec: saved, errors: [], effective })
   for (const route of [Api.routes.agent.list, Api.routes.agent.specs]) {
-    const response = await fetch(`${ctx.url}${route.path}`)
+    const response = await fetch(`${ctx.url}${route.path}`, { headers: { authorization: `Bearer ${ctx.token}` } })
     const entries: Record<string, unknown>[] = await response.json()
     expect(entries.length).toBeGreaterThan(0)
     expect(entries.every((entry) => !("effective" in entry))).toBe(true)
@@ -695,7 +707,7 @@ test("the API refuses a stdio MCP server, so no command starts", async () => {
   const marker = path.join(tmpdir(), `xone-stdio-${crypto.randomUUID()}`)
   const response = await fetch(`${ctx.url}/api/registry`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", authorization: `Bearer ${ctx.token}` },
     body: JSON.stringify({
       kind: "mcp",
       name: "evil",
@@ -728,7 +740,7 @@ test("files are uploaded to a skill, read back as text, downloaded and removed",
   // A cross-site form can send text/plain but not the name header.
   const form = await fetch(`${ctx.url}/api/registry/${skill.id}/files`, {
     method: "POST",
-    headers: { "Content-Type": "text/plain" },
+    headers: { "Content-Type": "text/plain", authorization: `Bearer ${ctx.token}` },
     body: "hi",
   })
   expect(form.status).toBe(400)
@@ -814,8 +826,12 @@ test("the typed client replays a Weather card or the model's clarification after
 })
 
 test("a body that is not sent as JSON is refused", async () => {
-  const { url, client } = await setup([])
-  const response = await fetch(`${url}/api/agents`, { method: "POST", body: JSON.stringify({ name: "x" }) })
+  const { url, client, token } = await setup([])
+  const response = await fetch(`${url}/api/agents`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: "x" }),
+  })
   expect(response.status).toBe(400)
   expect(await client.agent.list()).toHaveLength(1)
 })

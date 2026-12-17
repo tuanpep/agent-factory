@@ -13,6 +13,11 @@ server together.
 | `/`           | Start a new conversation by sending the first message       |
 | `/?chat=<id>` | Reopen a conversation; send follow-ups to the same agent    |
 | `/?view=runs` | Inspect recent standalone runs without starting another one |
+| `/login`      | Sign in; returns to a safe same-site `next` path or `/`     |
+
+The API requires a signed-in session. Create the first admin through the server bootstrap environment, then sign in
+at `/login`; the server sets the HttpOnly `xone_session` cookie, which the `/api` rewrite forwards. A 401 from any
+other API call returns the browser to `/login?next=<path>`.
 
 Language and color mode are set in the settings dialog, opened from the sidebar (`@xone/ui`).
 
@@ -31,6 +36,7 @@ No secret reaches the browser.
 | ------------------- | ------------------------------------------------------------------------- |
 | `app/`              | Thin routes, root layout, error and not-found pages                       |
 | `modules/agent/`    | Conversation workspace; `lib/run-state.ts` folds server events into views |
+| `modules/auth/`     | Sign-in page and the shared API client that redirects on 401              |
 | `lib/api-access.ts` | The API calls `proxy.ts` forwards; every other one is a 404               |
 | `messages/*.json`   | This site's copy; keep keys aligned between `vi` and `en`                 |
 
@@ -63,4 +69,6 @@ keeps a growing input docked; Chat uses a compact autosizing Mantine textarea in
 The browser suite replays transport failures without a model. To also run the opt-in real-server
 scenario, start `bun run apps/server/test/fixtures/chat-server.ts` from the root. Run Playwright from
 `apps/chat` with `CHAT_REAL_E2E=1` and `XONE_SERVER_URL=http://127.0.0.1:3148` on a fresh Chat port.
-Restart the fixture between runs; it uses a finite scripted model and a temporary workspace.
+Restart the fixture between runs; it uses a finite scripted model and a temporary workspace. The
+fixture seeds `admin@example.com` with password `chat-fixture-password`, and the real scenario signs
+in through `/login`.

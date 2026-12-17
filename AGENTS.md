@@ -20,12 +20,18 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 - A change to what the server sends starts in `packages/contracts` (the shape in `src/*.ts`, the route in
   `src/api.ts`), so server, client and both sites agree. Adding an event type also needs handling in
   `apps/chat/modules/agent/lib/run-state.ts`.
-- The API has no login, so the server and both sites refuse any `Host` not in `XONE_ALLOWED_HOSTS` (default localhost,
-  127.0.0.1, [::1]); only apps read that variable, and `Hosts` in `@xone/contracts/hosts` decides.
+- The API requires a session: cookie `xone_session` for the sites, or a bearer token from `/api/auth/token` for clients.
+  `apps/server/src/auth/policy.ts` classifies every `Api.routes` entry (`public`/`authenticated`/`admin`; default deny);
+  new routes must be added there. Resource ownership/role checks live in `@xone/builder/src/access.ts`. The server and
+  both sites still refuse any `Host` not in `XONE_ALLOWED_HOSTS` (default localhost, 127.0.0.1, [::1]); only apps read
+  that variable, and `Hosts` in `@xone/contracts/hosts` decides. Cookie writes and login also require an allowed `Origin`.
 - Every ID we make is a prefixed UUIDv7 from `Id.create(kind)`; a new kind adds its prefix to `Id.prefixes`.
   They sort by creation, and lists rely on that.
 - Behavior settings live in persisted platform settings (`Settings.Info`, admin `GET/PUT /api/settings`), not a
-  file. Secrets go in `.env` only.
+  file. Bootstrap secrets live in `.env`; per-user toolbox secrets are encrypted at rest through the write-only
+  `GET/PUT/DELETE /api/secrets` API using the `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. Only admin/legacy
+  toolboxes and MCP `registry.allowEnv` may resolve environment names; contributors resolve only their own secrets, and
+  known secret values must be redacted from tests, records, events, notes and exports. Secret values are never returned.
 
 ## Checks
 

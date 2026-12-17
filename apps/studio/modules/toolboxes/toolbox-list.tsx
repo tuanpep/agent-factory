@@ -10,6 +10,7 @@ import { useCallback } from "react";
 import { LoadState } from "../components/load-state";
 import { client } from "../lib/client";
 import { useLoad } from "../lib/use-request";
+import { reviewStateColor } from "./review";
 
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
@@ -35,13 +36,15 @@ export function ToolboxList() {
         <Text c="dimmed">{t("empty")}</Text>
       ) : (
         <Card>
-          <Table.ScrollContainer minWidth={480}>
+          <Table.ScrollContainer minWidth={680}>
             <Table>
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>{t("name")}</Table.Th>
+                  <Table.Th>{t("owner")}</Table.Th>
                   <Table.Th>{t("prefix")}</Table.Th>
                   <Table.Th>{t("publishedVersion")}</Table.Th>
+                  <Table.Th>{t("reviewState")}</Table.Th>
                   <Table.Th>{t("enabled")}</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -59,11 +62,22 @@ export function ToolboxList() {
                         {toolbox.description}
                       </Text>
                     </Table.Td>
+                    <Table.Td>
+                      {toolbox.ownerName ?? toolbox.ownerID ?? "—"}
+                    </Table.Td>
                     <Table.Td>{toolbox.prefix}</Table.Td>
                     <Table.Td>
                       {toolbox.publishedVersion
                         ? `v${toolbox.publishedVersion}`
                         : t("unpublished")}
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge
+                        variant="light"
+                        color={reviewStateColor(toolbox.reviewState)}
+                      >
+                        {t(`reviewStates.${toolbox.reviewState ?? "none"}`)}
+                      </Badge>
                     </Table.Td>
                     <Table.Td>
                       <Badge

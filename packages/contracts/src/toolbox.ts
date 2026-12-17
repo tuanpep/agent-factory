@@ -3,6 +3,7 @@ export * as Toolbox from "./toolbox"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { ToolboxReview } from "./toolbox-review"
 
 /** What an operation can do. Write and destructive operations default to `ask`; destructive ones are never remembered. */
 export const Risk = z.enum(["read", "write", "destructive"])
@@ -145,6 +146,9 @@ export const Summary = z.object({
   publishedVersion: z.number().int().positive().nullable(),
   /** Operations of the latest published version, for the agent picker. */
   publishedOperations: z.array(z.string()).default([]),
+  ownerID: Id.User.nullable(),
+  ownerName: z.string().nullable(),
+  reviewState: ToolboxReview.State.nullable(),
   updatedAt: z.string(),
 })
 export type Summary = z.infer<typeof Summary>
@@ -213,6 +217,10 @@ export const Detail = z.object({
   publishedHash: z.string().nullable(),
   publishedAt: z.string().nullable(),
   lastTest: TestRecord.nullable(),
+  ownerID: Id.User.nullable(),
+  ownerName: z.string().nullable(),
+  reviewState: ToolboxReview.State.nullable(),
+  review: ToolboxReview.Record.nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
