@@ -41,7 +41,7 @@ export function RegistryList() {
   );
 
   return (
-    <Stack gap="md" maw={880} mx="auto">
+    <Stack gap="md">
       <PageHeader
         title={t("title")}
         actions={

@@ -3,13 +3,15 @@
 import {
   ActionIcon,
   AppShell,
+  Avatar,
   Badge,
+  Box,
   Burger,
-  Button,
+  Divider,
   Drawer,
   Group,
-  Modal,
   NavLink,
+  Popover,
   ScrollArea,
   Stack,
   Text,
@@ -19,20 +21,15 @@ import {
 } from "@mantine/core";
 import { useDisclosure, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import {
-  IconBooks,
-  IconFileDownload,
-  IconKey,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
-  IconListCheck,
-  IconRobot,
+  IconLogout,
+  IconSelector,
   IconSettings,
-  IconShieldLock,
   IconTool,
-  IconUsers,
-  type Icon,
 } from "@tabler/icons-react";
 import { AppHeader } from "@xone/ui/components/app-header";
+import { SettingsDialog } from "@xone/ui/components/settings-dialog";
 import type { Auth } from "@xone/contracts/auth";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -40,30 +37,10 @@ import { usePathname } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
 
 import { useAuth } from "./auth/auth-context";
-
-type NavigationItem = { href: string; label: string; icon: Icon };
+import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
 const NAV_WIDTH = 220;
 const RAIL_WIDTH = 52;
-
-function navigationItems(role: Auth.User["role"]): NavigationItem[] {
-  const items: NavigationItem[] = [
-    { href: "/agents", label: "agents", icon: IconRobot },
-    { href: "/toolboxes", label: "toolboxes", icon: IconTool },
-    { href: "/catalog", label: "catalog", icon: IconBooks },
-    { href: "/registry", label: "registry", icon: IconBooks },
-    { href: "/ceiling", label: "ceiling", icon: IconShieldLock },
-    { href: "/secrets", label: "secrets", icon: IconKey },
-  ];
-  if (role === "admin") {
-    items.push(
-      { href: "/reviews", label: "reviews", icon: IconListCheck },
-      { href: "/users", label: "users", icon: IconUsers },
-      { href: "/audit", label: "audit", icon: IconFileDownload },
-    );
-  }
-  return items;
-}
 
 function isActive(pathname: string, href: string) {
   return href === "/"
@@ -72,84 +49,168 @@ function isActive(pathname: string, href: string) {
 }
 
 function Navigation({
-  items,
+  groups,
   collapsed = false,
   onNavigate,
 }: {
-  items: NavigationItem[];
+  groups: NavigationGroup[];
   collapsed?: boolean;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
   const t = useTranslations("Shell.nav");
+  const tGroup = useTranslations("Shell.groups");
 
   return (
-    <Stack gap={2}>
-      {items.map(({ href, label, icon: ItemIcon }) => {
-        const active = isActive(pathname, href);
-        const link = (
-          <NavLink
-            key={href}
-            py={0}
-            component={Link}
-            href={href}
-            label={collapsed ? undefined : t(label)}
-            aria-label={collapsed ? t(label) : undefined}
-            leftSection={<ItemIcon size={18} aria-hidden />}
-            active={active}
-            aria-current={active ? "page" : undefined}
-            onNavigate={onNavigate}
-          />
-        );
-        return collapsed ? (
-          <Tooltip key={href} label={t(label)} position="right">
-            {link}
-          </Tooltip>
-        ) : (
-          link
+    <Stack gap="sm">
+      {groups.map((group, index) => {
+        const label = group.labelKey ? tGroup(group.labelKey) : undefined;
+        return (
+          <div key={group.key} role="group" aria-label={label}>
+            {label && !collapsed ? (
+              <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="xs" pb={4}>
+                {label}
+              </Text>
+            ) : collapsed && index > 0 ? (
+              <Divider my={6} />
+            ) : null}
+            <Stack gap={2}>
+              {group.items.map(({ href, label: itemLabel, icon: ItemIcon }) => {
+                const active = isActive(pathname, href);
+                const link = (
+                  <NavLink
+                    key={href}
+                    py={0}
+                    component={Link}
+                    href={href}
+                    label={collapsed ? undefined : t(itemLabel)}
+                    aria-label={collapsed ? t(itemLabel) : undefined}
+                    leftSection={<ItemIcon size={18} aria-hidden />}
+                    active={active}
+                    aria-current={active ? "page" : undefined}
+                    onNavigate={onNavigate}
+                  />
+                );
+                return collapsed ? (
+                  <Tooltip key={href} label={t(itemLabel)} position="right">
+                    {link}
+                  </Tooltip>
+                ) : (
+                  link
+                );
+              })}
+            </Stack>
+          </div>
         );
       })}
     </Stack>
   );
 }
 
-/** The bottom entry that opens the settings dialog. */
-function SettingsItem({
+/** The sidebar footer account trigger: avatar and user info, opening a popover. */
+function Account({
   collapsed = false,
-  onClick,
+  user,
+  loggingOut,
+  onSettings,
+  onLogout,
 }: {
   collapsed?: boolean;
-  onClick: () => void;
+  user: Auth.User;
+  loggingOut: boolean;
+  onSettings: () => void;
+  onLogout: () => void;
 }) {
   const t = useTranslations("Shell");
-  const link = (
+  const [opened, setOpened] = useState(false);
+  const trigger = (
     <NavLink
       py={0}
       component="button"
       type="button"
-      label={collapsed ? undefined : t("settings")}
-      aria-label={collapsed ? t("settings") : undefined}
+      label={collapsed ? undefined : user.name}
+      description={collapsed ? undefined : user.email}
+      aria-label={t("accountMenu")}
       aria-haspopup="dialog"
-      leftSection={<IconSettings size={18} aria-hidden />}
-      onClick={onClick}
+      aria-expanded={opened}
+      title={collapsed ? t("accountMenu") : undefined}
+      leftSection={
+        <Avatar
+          name={user.name}
+          size={28}
+          color="initials"
+          aria-hidden="true"
+        />
+      }
+      rightSection={
+        collapsed ? undefined : <IconSelector size={14} aria-hidden />
+      }
+      onClick={() => setOpened((value) => !value)}
     />
   );
-  return collapsed ? (
-    <Tooltip label={t("settings")} position="right">
-      {link}
-    </Tooltip>
-  ) : (
-    link
+
+  return (
+    <Popover
+      opened={opened}
+      onChange={setOpened}
+      position="top-start"
+      width={250}
+      shadow="md"
+      withinPortal
+    >
+      <Popover.Target>{trigger}</Popover.Target>
+      <Popover.Dropdown p="xs">
+        <Stack gap="sm">
+          <Group gap="sm" wrap="nowrap" px="xs" pt="xs">
+            <Avatar
+              name={user.name}
+              size={36}
+              color="initials"
+              aria-hidden="true"
+            />
+            <Stack gap={0} miw={0}>
+              <Text size="sm" fw={600} truncate>
+                {user.name}
+              </Text>
+              <Text size="xs" c="dimmed" truncate>
+                {user.email}
+              </Text>
+              <Badge variant="light" size="xs" w="fit-content" mt={4}>
+                {t(`roles.${user.role}`)}
+              </Badge>
+            </Stack>
+          </Group>
+          <Divider />
+          <NavLink
+            py={0}
+            component="button"
+            type="button"
+            label={t("settings")}
+            leftSection={<IconSettings size={16} aria-hidden />}
+            onClick={() => {
+              setOpened(false);
+              onSettings();
+            }}
+          />
+          <NavLink
+            py={0}
+            component="button"
+            type="button"
+            label={t("logout")}
+            leftSection={<IconLogout size={16} aria-hidden />}
+            disabled={loggingOut}
+            onClick={() => {
+              setOpened(false);
+              onLogout();
+            }}
+          />
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
   );
 }
 
-export function Shell({
-  children,
-  settings,
-}: {
-  children: ReactNode;
-  settings: ReactNode;
-}) {
+export function Shell({ children }: { children: ReactNode }) {
   const t = useTranslations("Shell");
   const { user, logout } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -165,7 +226,7 @@ export function Shell({
   const toggleLabel = collapsed
     ? t("expandNavigation")
     : t("collapseNavigation");
-  const navigation = navigationItems(user.role);
+  const groups = navigationGroups(user.role);
 
   function signOut() {
     setLoggingOut(true);
@@ -200,24 +261,6 @@ export function Shell({
               </ThemeIcon>
             </>
           }
-          trailing={
-            <Group gap="xs" wrap="nowrap">
-              <Text size="xs" fw={500} visibleFrom="sm">
-                {user.name}
-              </Text>
-              <Badge variant="light" size="xs">
-                {t(`roles.${user.role}`)}
-              </Badge>
-              <Button
-                size="xs"
-                variant="subtle"
-                loading={loggingOut}
-                onClick={signOut}
-              >
-                {t("logout")}
-              </Button>
-            </Group>
-          }
         />
       </AppShell.Header>
       <AppShell.Navbar
@@ -227,27 +270,35 @@ export function Shell({
       >
         <AppShell.Section grow component={ScrollArea}>
           <Suspense fallback={null}>
-            <Navigation items={navigation} collapsed={collapsed} />
+            <Navigation groups={groups} collapsed={collapsed} />
           </Suspense>
         </AppShell.Section>
         <AppShell.Section pt="xs">
-          <SettingsItem collapsed={collapsed} onClick={settingsDialog.open} />
-          <Tooltip label={toggleLabel} position="right">
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="lg"
-              onClick={() => setCollapsed((value) => !value)}
-              aria-label={toggleLabel}
-              aria-expanded={!collapsed}
-            >
-              {collapsed ? (
-                <IconLayoutSidebarLeftExpand size={18} aria-hidden />
-              ) : (
-                <IconLayoutSidebarLeftCollapse size={18} aria-hidden />
-              )}
-            </ActionIcon>
-          </Tooltip>
+          <Account
+            collapsed={collapsed}
+            user={user}
+            loggingOut={loggingOut}
+            onSettings={settingsDialog.open}
+            onLogout={signOut}
+          />
+          <Group justify={collapsed ? "center" : "flex-end"} pt="xs">
+            <Tooltip label={toggleLabel} position="right">
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="lg"
+                onClick={() => setCollapsed((value) => !value)}
+                aria-label={toggleLabel}
+                aria-expanded={!collapsed}
+              >
+                {collapsed ? (
+                  <IconLayoutSidebarLeftExpand size={18} aria-hidden />
+                ) : (
+                  <IconLayoutSidebarLeftCollapse size={18} aria-hidden />
+                )}
+              </ActionIcon>
+            </Tooltip>
+          </Group>
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main id="main-content" tabIndex={-1}>
@@ -261,27 +312,25 @@ export function Shell({
       >
         <nav aria-label={t("navigation")}>
           <Suspense fallback={null}>
-            <Navigation items={navigation} onNavigate={close} />
+            <Navigation groups={groups} onNavigate={close} />
           </Suspense>
         </nav>
-        <SettingsItem
-          onClick={() => {
-            close();
-            settingsDialog.open();
-          }}
-        />
+        <Box mt="lg">
+          <Account
+            user={user}
+            loggingOut={loggingOut}
+            onSettings={() => {
+              close();
+              settingsDialog.open();
+            }}
+            onLogout={() => {
+              close();
+              signOut();
+            }}
+          />
+        </Box>
       </Drawer>
-      <Modal
-        opened={settingsOpened}
-        onClose={settingsDialog.close}
-        title={t("settings")}
-        size="54rem"
-        centered
-        fullScreen={desktop === false}
-        closeButtonProps={{ "aria-label": t("closeSettings") }}
-      >
-        {settings}
-      </Modal>
+      <SettingsDialog opened={settingsOpened} onClose={settingsDialog.close} />
     </AppShell>
   );
 }

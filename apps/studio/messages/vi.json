@@ -17,16 +17,24 @@
   },
   "Shell": {
     "nav": {
+      "overview": "Tổng quan",
       "agents": "Trợ lý",
       "registry": "Thư viện",
       "ceiling": "Giới hạn",
       "toolboxes": "Hộp công cụ",
       "catalog": "Danh mục",
+      "providers": "Nhà cung cấp mô hình",
       "reviews": "Duyệt",
       "secrets": "Bí mật",
       "users": "Người dùng",
       "audit": "Kiểm toán"
     },
+    "groups": {
+      "build": "Xây dựng",
+      "govern": "Quản trị",
+      "account": "Tài khoản"
+    },
+    "accountMenu": "Menu tài khoản",
     "logout": "Đăng xuất",
     "roles": {
       "admin": "Quản trị",
@@ -61,6 +69,9 @@
     "description": "Mô tả",
     "category": "Nhóm",
     "mode": "Chế độ",
+    "provider": "Nhà cung cấp mô hình",
+    "providerHint": "Nhà cung cấp và mô hình được quản lý trong Studio mà trợ lý này sử dụng.",
+    "providerPlaceholder": "Chọn nhà cung cấp mô hình",
     "modes": {
       "primary": "Nhận nhiệm vụ",
       "subagent": "Chỉ làm trợ lý phụ",
@@ -74,14 +85,11 @@
     "prompt": "Lời nhắc",
     "tools": "Công cụ",
     "addTool": "Thêm công cụ",
-    "packs": "Bộ công cụ",
     "mcpServers": "Máy chủ MCP",
     "mcpServer": "MCP: {name}",
     "removeTool": "Bỏ {name}",
     "onlyTools": "Chỉ các công cụ này",
     "allTools": "Tất cả công cụ",
-    "options": "Tùy chọn (JSON)",
-    "invalidJson": "Nhập một đối tượng JSON.",
     "skills": "Kỹ năng",
     "subagents": "Trợ lý phụ",
     "policies": "Chính sách",
@@ -191,8 +199,15 @@
     "enabled": "Bật",
     "yes": "Có",
     "no": "Không",
-    "source": "Nguồn API",
+    "source": "Nguồn",
+    "sourceType": "Loại nguồn",
+    "sourceApi": "API (thao tác HTTP)",
+    "sourceNative": "Công cụ lõi gốc",
     "sourceName": "Tên nguồn",
+    "nativeTools": "Công cụ lõi",
+    "coreTools": "Công cụ lõi",
+    "coreToolsHint": "Công cụ có sẵn của máy chủ này. Tên công cụ giữ nguyên, không thêm tiền tố.",
+    "nativeAllowHostsHint": "Giới hạn máy chủ mà http_fetch được truy cập. Máy chủ nội bộ vẫn cần người vận hành duyệt.",
     "destination": "URL gốc đích",
     "allowHosts": "Máy chủ được phép",
     "timeoutMs": "Thời gian chờ (ms)",
@@ -350,6 +365,24 @@
     "updatedAt": "Cập nhật",
     "actions": "Hành động"
   },
+  "Providers": {
+    "title": "Nhà cung cấp mô hình",
+    "hint": "Điểm cuối mô hình và khóa API được quản lý trong Studio. Mỗi trợ lý chọn nhà cung cấp mà nó sử dụng.",
+    "createTitle": "Thêm nhà cung cấp mô hình",
+    "editTitle": "Sửa nhà cung cấp mô hình",
+    "name": "Tên",
+    "model": "Mô hình",
+    "baseUrl": "URL gốc",
+    "baseUrlHint": "Điểm cuối tương thích OpenAI (tùy chọn), ví dụ https://api.openai.com/v1. Để trống để dùng điểm cuối mặc định của OpenAI.",
+    "apiKey": "Khóa API",
+    "apiKeyHintCreate": "Được lưu mã hóa và không bao giờ hiển thị lại.",
+    "apiKeyHintEdit": "Để trống để giữ khóa đã lưu.",
+    "defaultBaseUrl": "Mặc định của OpenAI",
+    "empty": "Chưa có nhà cung cấp mô hình nào.",
+    "updatedAt": "Cập nhật",
+    "actions": "Hành động",
+    "edit": "Sửa"
+  },
   "Users": {
     "title": "Người dùng",
     "createTitle": "Tạo người dùng",
@@ -393,7 +426,6 @@
     "allCategories": "Mọi nhóm",
     "categoryOption": "{name} ({count})",
     "source": "Nguồn: {name} v{value}",
-    "sourcePack": "Nguồn: bộ công cụ {name}",
     "sourceMcp": "Nguồn: máy chủ MCP {name} · {tool}",
     "reviewApproved": "Đã duyệt",
     "reviewChanged": "Cần duyệt",
@@ -411,5 +443,21 @@
       "ask": "Hỏi",
       "deny": "Từ chối"
     }
+  },
+  "Overview": {
+    "title": "Tổng quan",
+    "newAgent": "Trợ lý mới",
+    "newToolbox": "Hộp công cụ mới",
+    "attentionTitle": "Cần chú ý",
+    "allClear": "Không có gì cần chú ý.",
+    "brokenAgents": "Trợ lý bị lỗi",
+    "agentErrors": "{count} lỗi",
+    "unpublishedToolboxes": "Hộp công cụ chưa xuất bản",
+    "pendingReviews": "Yêu cầu duyệt đang chờ",
+    "mcpNeedsReview": "Định nghĩa MCP cần duyệt",
+    "summaryTitle": "Tóm tắt",
+    "agents": "Trợ lý",
+    "toolboxes": "Hộp công cụ",
+    "catalogTools": "Công cụ danh mục"
   }
 }

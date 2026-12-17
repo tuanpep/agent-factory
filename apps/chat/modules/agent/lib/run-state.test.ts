@@ -322,6 +322,48 @@ describe("new events", () => {
     ]);
   });
 
+  it("keeps a failed run's message in error instead of repeating it as the answer", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "run.failed",
+        message: "503 Service Unavailable",
+      },
+      {
+        ...base,
+        seq: 2,
+        type: "run.finished",
+        status: "failed",
+        answer: "The run failed: 503 Service Unavailable",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0 },
+      },
+    ];
+    const run = events.reduce(applyEvent, start);
+    expect(run.status).toBe("failed");
+    expect(run.error).toBe("503 Service Unavailable");
+    expect(run.answer).toBeNull();
+  });
+
+  it("keeps the failure answer when the run failed before run.failed could be stored", () => {
+    const run = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "run.finished",
+      status: "failed",
+      answer: "The run failed: connection lost",
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0 },
+    });
+    expect(run.error).toBeNull();
+    expect(run.answer).toBe("The run failed: connection lost");
+  });
+
   it("records budget.exceeded with the budget_exceeded status", () => {
     const events = [
       {

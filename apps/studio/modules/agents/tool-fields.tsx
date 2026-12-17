@@ -12,32 +12,25 @@ import {
   Switch,
   TagsInput,
   Text,
-  Textarea,
 } from "@mantine/core";
-import type { Catalog } from "@xone/contracts/catalog";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import type { Issues } from "../lib/issues";
 import type { ToolDraft } from "./agent-form";
 
-/** The packs, MCP servers and published toolboxes an agent takes its tools from. */
+/** The MCP servers and published toolboxes an agent takes its tools from. */
 export function ToolFields({
   value,
   onChange,
-  packs,
   servers,
   toolboxes,
-  issues,
 }: {
   value: ToolDraft[];
   onChange: (value: ToolDraft[]) => void;
-  packs: Catalog.Pack[];
   servers: Registry.Summary[];
   toolboxes: Toolbox.Summary[];
-  issues: Issues;
 }) {
   const t = useTranslations("Agents");
   const set = (index: number, patch: Partial<ToolDraft>) =>
@@ -53,7 +46,6 @@ export function ToolFields({
       string,
       string | undefined,
     ];
-    const defaults = packs.find((pack) => pack.name === ref)?.defaults ?? {};
     onChange([
       ...value,
       {
@@ -61,10 +53,6 @@ export function ToolFields({
         ref,
         ...(source === "toolbox" ? { version: Number(rawVersion) } : {}),
         tools: [],
-        options:
-          source === "pack" && Object.keys(defaults).length
-            ? JSON.stringify(defaults, null, 2)
-            : "",
       },
     ]);
   }
@@ -73,25 +61,15 @@ export function ToolFields({
     <Input.Wrapper label={t("tools")}>
       <Stack gap="xs">
         {value.map((tool, index) => {
-          const pack =
-            tool.source === "pack"
-              ? packs.find((item) => item.name === tool.ref)
-              : undefined;
           const toolbox =
             tool.source === "toolbox"
               ? toolboxes.find((item) => item.id === tool.ref)
               : undefined;
           const name =
-            tool.source === "pack"
-              ? tool.ref
-              : tool.source === "toolbox"
-                ? `${toolbox?.name ?? tool.ref} v${tool.version ?? "?"}`
-                : (servers.find((item) => item.id === tool.ref)?.name ??
-                  tool.ref);
-          const optionNames = Object.keys(
-            (pack?.options.properties as object | undefined) ?? {},
-          );
-          const optionIssue = issues[`tools.${index}.options`];
+            tool.source === "toolbox"
+              ? `${toolbox?.name ?? tool.ref} v${tool.version ?? "?"}`
+              : (servers.find((item) => item.id === tool.ref)?.name ??
+                tool.ref);
           const only = {
             label: t("onlyTools"),
             placeholder: tool.tools.length ? undefined : t("allTools"),
@@ -106,9 +84,7 @@ export function ToolFields({
                   <Text size="sm" fw={600}>
                     {tool.source === "mcp"
                       ? t("mcpServer", { name })
-                      : tool.source === "toolbox"
-                        ? t("toolbox", { name })
-                        : name}
+                      : t("toolbox", { name })}
                   </Text>
                   <ActionIcon
                     variant="subtle"
@@ -147,9 +123,7 @@ export function ToolFields({
                       )}
                   </Group>
                 )}
-                {pack ? (
-                  <MultiSelect {...only} data={pack.tools} />
-                ) : tool.source === "toolbox" ? (
+                {tool.source === "toolbox" ? (
                   <MultiSelect
                     {...only}
                     data={toolbox?.publishedOperations ?? []}
@@ -172,20 +146,6 @@ export function ToolFields({
                     </Text>
                   </>
                 )}
-                {optionNames.length > 0 && (
-                  <Textarea
-                    label={t("options")}
-                    description={optionNames.join(", ")}
-                    value={tool.options}
-                    onChange={(event) =>
-                      set(index, { options: event.currentTarget.value })
-                    }
-                    error={optionIssue && t("invalidJson")}
-                    autosize
-                    minRows={2}
-                    ff="monospace"
-                  />
-                )}
               </Stack>
             </Card>
           );
@@ -196,15 +156,6 @@ export function ToolFields({
           value={null}
           onChange={(key) => key && add(key)}
           data={[
-            {
-              group: t("packs"),
-              items: packs
-                .filter((pack) => !taken("pack", pack.name))
-                .map((pack) => ({
-                  value: `pack:${pack.name}`,
-                  label: pack.name,
-                })),
-            },
             {
               group: t("mcpServers"),
               items: servers

@@ -60,12 +60,12 @@ export function SecretsPage() {
   }
 
   return (
-    <Stack gap="md" maw={880} mx="auto">
+    <Stack gap="md">
       <PageHeader title={t("title")} />
       <Text size="sm" c="dimmed">
         {t("hint")}
       </Text>
-      <Card withBorder padding="md">
+      <Card withBorder padding="md" maw={760}>
         <form onSubmit={save} noValidate>
           <Stack gap="sm">
             <Title order={2} size="h4">

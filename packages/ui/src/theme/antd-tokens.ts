@@ -299,9 +299,9 @@ export const antdComponentTokens = {
     inkBarColor: V.colorPrimary,
     inkBarHoverColor: V.colorBorderHover,
     inkBarHeight: 3,
-    /** Fixed tab gap. It is not `margin`. */
-    horizontalItemGutter: 16,
-    horizontalItemPadding: `${antdScalars.paddingXS}px 0`,
+    /** A small gap keeps each tab's underline separate from its neighbors. */
+    horizontalItemGutter: 4,
+    horizontalItemPadding: `${antdScalars.paddingXS}px ${antdScalars.paddingSM}px`,
   },
   NavLink: {
     height: S.controlHeight,

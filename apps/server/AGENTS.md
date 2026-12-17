@@ -5,12 +5,12 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 ## Rules
 
-- Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder`, `@xone/packs` and `@xone/tools`.
+- Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder` and `@xone/tools`.
 - `src/main.ts` is the only place that loads bootstrap config, opens the stores, creates the builder (which loads persisted platform settings and connects registry MCP servers), calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
   `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a
   slow sweep cannot let it lapse.
-  `Server.compose` binds one artifact service to the standard files pack and run HTTP handlers. `Server.listen(app,
+  `Server.compose` binds one artifact service and live workspace/egress settings to the native core toolbox source and run HTTP handlers. `Server.listen(app,
 { port, hostname?, log? })` takes everything it needs as arguments, so tests can pass
   port 0. `main.ts` binds `XONE_HOST` (default `127.0.0.1`; containers set `0.0.0.0`).
 - Each handler file returns a `Hono` sub-app that `server.ts` mounts. Handlers get the raw `Request` from
@@ -29,8 +29,9 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   Resource ownership and admin role checks for toolbox writes stay in `@xone/builder`.
 - `main.ts` creates the first admin from `XONE_BOOTSTRAP_ADMIN_EMAIL`/`XONE_BOOTSTRAP_ADMIN_PASSWORD` (optional
   `XONE_BOOTSTRAP_ADMIN_NAME`) only when no accounts exist, failing startup when missing or invalid. Per-user secrets
-  need `XONE_SECRET_KEYS` (`id:base64key,...`) and `XONE_SECRET_KEY_ACTIVE`; setting either validates both strictly,
-  while neither leaves keyring-less writes refused. `XONE_COOKIE_SECURE=1|true` marks session cookies `Secure`.
+  and Studio model provider API keys need `XONE_SECRET_KEYS` (`id:base64key,...`) and `XONE_SECRET_KEY_ACTIVE`; setting
+  either validates both strictly, while neither leaves keyring-less writes refused. `XONE_COOKIE_SECURE=1|true` marks
+  session cookies `Secure`.
 - Validate a JSON body once with `Http.body`, which also refuses bodies not sent as `application/json` (another
   site could post `text/plain` without a preflight). Return errors with `Http.error(code, message)`. Do not build error
   bodies by hand.
@@ -58,7 +59,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `admin`) and route matching.                  |
 | `auth/middleware.ts`     | Bearer/cookie actor resolution, policy enforcement, unsafe-method and login `Origin` checks, actor helper.          |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                   |
-| `handlers/agent.ts`      | Agent create, read, update, delete, and the tool pack catalog.                                                      |
+| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                      |
+| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                          |
 | `handlers/auth.ts`       | Login/token/logout/me/password, cookie and bearer sessions, login throttling.                                       |
 | `handlers/user.ts`       | Admin user list/create/update/password reset, session revocation and self/last-admin protection.                    |
 | `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                          |

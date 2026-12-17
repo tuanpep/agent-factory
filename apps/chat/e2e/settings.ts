@@ -10,7 +10,7 @@ export async function openSettings(page: Page, t: typeof en) {
     if (!(await dialog.isVisible())) {
       if (!(await item.isVisible()))
         await page
-          .getByRole("button", { name: t.Shell.settings, exact: true })
+          .getByRole("button", { name: t.Agent.menu, exact: true })
           .click({ timeout: 2000 });
       await item.click({ timeout: 2000 });
     }
@@ -21,7 +21,7 @@ export async function openSettings(page: Page, t: typeof en) {
 
 export async function chooseEnglish(page: Page, t: typeof en) {
   const dialog = await openSettings(page, t);
-  await dialog.getByRole("tab", { name: t.App.language }).click();
-  await dialog.getByText("English", { exact: true }).click();
+  await dialog.getByRole("combobox", { name: t.App.language }).click();
+  await page.getByRole("option", { name: "English" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
 }

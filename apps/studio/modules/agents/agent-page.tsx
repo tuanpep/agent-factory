@@ -11,14 +11,14 @@ import { AgentEditor } from "./agent-editor";
 export function AgentPage({ id }: { id: string }) {
   const { data, error, reload } = useLoad(
     useCallback(async () => {
-      const [detail, packs, items, agents, toolboxes] = await Promise.all([
+      const [detail, items, agents, toolboxes, providers] = await Promise.all([
         id === "new" ? undefined : client.agent.get(id),
-        client.catalog.packs(),
         client.registry.list(),
         client.agent.specs(),
         client.toolbox.list(),
+        client.provider.list(),
       ]);
-      return { detail, packs, items, agents, toolboxes };
+      return { detail, items, agents, toolboxes, providers };
     }, [id]),
   );
 

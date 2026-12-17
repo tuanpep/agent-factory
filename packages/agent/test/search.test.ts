@@ -90,26 +90,21 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     tool("orders_create_order", "Create an order.", { category: "orders", risk: "write" }),
     tool("invoices_list_invoices", "List invoices.", { category: "finance", risk: "read" }),
   ]
+  const colliding = [tool("tool_search")]
+  const offered = extra.collide ? colliding : tools
   const catalog = {
-    pack: (name: string) =>
-      name === "collide"
-        ? {
-            name: "collide",
-            description: "collision",
-            options: z.strictObject({}),
-            tools: () => [tool("tool_search")],
-          }
-        : undefined,
     agent: () => undefined,
     item: () => undefined,
     mcp: () => ({ error: "not connected" }),
     toolbox: (id: string, version: number) =>
-      id === "tbx_00000000-0000-7000-8000-000000000001" && version === 1
+      (id === "tbx_00000000-0000-7000-8000-000000000001" ||
+        id === "tbx_00000000-0000-7000-8000-000000000002") &&
+      version === 1
         ? {
-            name: "Orders",
-            tools: extra.collide ? [tool("tool_search")] : tools,
+            name: id.endsWith("1") ? "Orders" : "Collide",
+            tools: offered,
             operations: Object.fromEntries(
-              (extra.collide ? [tool("tool_search")] : tools).map((entry) => [entry.name, entry.name.split("_").slice(1).join("_")]),
+              offered.map((entry) => [entry.name, entry.name.split("_").slice(1).join("_")]),
             ),
           }
         : { error: `Unknown toolbox '${id}'` },
@@ -123,8 +118,10 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     prompts: [],
     prompt: "Help with orders.",
     tools: [
-      ...(extra.collide ? [{ pack: "collide" as const }] : []),
       { toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 1, discover: true },
+      ...(extra.collide
+        ? [{ toolbox: "tbx_00000000-0000-7000-8000-000000000002" as const, version: 1 }]
+        : []),
     ],
     skills: [],
     subagents: [],

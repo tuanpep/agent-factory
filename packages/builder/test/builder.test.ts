@@ -14,7 +14,6 @@ import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
-import { Packs } from "@xone/tools/packs"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -22,10 +21,13 @@ import { PostgresAgentStore } from "../src/agent-store/postgres"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { S3FileStore } from "../src/file-store/s3"
+import { ProviderStore } from "../src/provider-store"
 import { RegistryStore } from "../src/registry-store"
 import { PostgresRegistryStore } from "../src/registry-store/postgres"
+import { SecretBox } from "../src/secret-box"
 import { document } from "./lib/documents"
 import { httpMcp } from "./lib/http-mcp"
+import { publishNative } from "./lib/native"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
 
@@ -36,6 +38,8 @@ async function setup(
     registry?: RegistryStore.Store
     agents?: AgentStore.Store
     files?: FileStore.Store
+    providers?: ProviderStore.Store
+    secretKeyring?: SecretBox.Keyring
     env?: Record<string, string>
     allowEnv?: string[]
     configuredModel?: boolean
@@ -43,7 +47,7 @@ async function setup(
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
-  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const config = await Config.load({ directory })
   const registry = options.registry ?? RegistryStore.memory()
   if (options.allowEnv)
     await registry.setSettings(
@@ -56,8 +60,10 @@ async function setup(
     agents: options.agents ?? AgentStore.memory(),
     registry,
     files: options.files ?? FileStore.memory(),
+    ...(options.providers ? { providers: options.providers } : {}),
+    ...(options.secretKeyring ? { secretKeyring: options.secretKeyring } : {}),
     env: options.env,
-    packs: Packs.standard({ workspaceDir: path.join(directory, "workspace") }),
+    native: { workspaceDir: path.join(directory, "workspace") },
     runs: Store.memory(),
     model: options.configuredModel ? undefined : ScriptedModel.create(options.script ?? []).model,
   })
@@ -87,8 +93,13 @@ async function agent(builder: Builder.Info, input: object) {
 test("a fresh install has no agents, and a created one is runnable at once", async () => {
   await using ctx = await setup()
   expect(ctx.builder.engine.summaries()).toEqual([])
+  const web = await publishNative(ctx.builder, {
+    name: "web",
+    tools: ["http_fetch"],
+    allowHosts: ["api.open-meteo.com"],
+  })
   const saved = await ctx.builder.agents.create(
-    spec({ name: "weather", tools: [{ pack: "http", options: { allowHosts: ["api.open-meteo.com"] } }] }),
+    spec({ name: "weather", tools: [{ toolbox: web.id, version: web.version }] }),
   )
   expect(saved).toMatchObject({ spec: { name: "weather" } })
   expect(ctx.builder.engine.summaries()).toMatchObject([{ name: "weather", tools: ["http_fetch"] }])
@@ -96,11 +107,18 @@ test("a fresh install has no agents, and a created one is runnable at once", asy
 
 test("a bad definition is refused field by field and stored nowhere", async () => {
   await using ctx = await setup()
+  const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
   const saved = await ctx.builder.agents.create(
-    spec({ name: "x", tools: [{ pack: "nope" }, { pack: "time", tools: ["fly"] }] }),
+    spec({
+      name: "x",
+      tools: [
+        { toolbox: "tbx_00000000-0000-7000-8000-000000000099", version: 1 },
+        { toolbox: clock.id, version: clock.version, tools: ["fly"] },
+      ],
+    }),
   )
   expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
-    "tools.0.pack",
+    "tools.0.toolbox",
     "tools.1.tools",
   ])
   expect(ctx.builder.engine.summaries()).toEqual([])
@@ -111,18 +129,35 @@ test("effective configuration omits broken specs and separates the configured co
   const broken = AgentSpec.Info.parse({
     id: "agt_00000000-0000-7000-8000-00000000000b",
     name: "broken",
-    tools: [{ pack: "missing" }],
+    tools: [{ toolbox: "tbx_00000000-0000-7000-8000-000000000099", version: 1 }],
   })
   await agents.create(broken)
-  await using ctx = await setup({ agents, configuredModel: true })
+  await using ctx = await setup({
+    agents,
+    configuredModel: true,
+    providers: ProviderStore.memory(),
+    secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 1).toString("base64") } },
+  })
   expect(ctx.builder.agents.get(broken.id)).toEqual({
     spec: broken,
-    errors: [{ path: ["tools", 0, "pack"], message: "Unknown tool pack 'missing'" }],
+    errors: [
+      { path: ["tools", 0, "toolbox"], message: "Unknown toolbox 'tbx_00000000-0000-7000-8000-000000000099'" },
+    ],
   })
-  const ready = await agent(ctx.builder, { name: "ready", prompt: "  " })
+  const provider = await ctx.builder.providers.create({
+    name: "ready-provider",
+    model: "ready-model",
+    apiKey: "sk-ready-provider-key",
+  })
+  if (!("provider" in provider)) throw new Error(JSON.stringify(provider))
+  const ready = await agent(ctx.builder, {
+    name: "ready",
+    prompt: "  ",
+    provider: provider.provider.id,
+  })
   const settings = ctx.builder.settings.get()
   expect(ctx.builder.agents.get(ready.id)?.effective).toEqual({
-    model: settings.model,
+    model: "ready-model",
     maxSteps: { value: settings.maxSteps, source: "server" },
     runTokenBudget: { source: "unset" },
     completionTokenLimit: { value: settings.maxTokens, source: "server" },
@@ -178,8 +213,12 @@ test("agent detail keeps the previous spec and preview until the store accepts a
 
 test("an agent cannot be looser than the policy ceiling", async () => {
   await using ctx = await setup()
+  const files = await publishNative(ctx.builder, {
+    name: "files",
+    tools: ["list_files", "read_file", "write_file"],
+  })
   const saved = await ctx.builder.agents.create(
-    spec({ name: "w", tools: [{ pack: "files" }], permission: { "*": "allow" } }),
+    spec({ name: "w", tools: [{ toolbox: files.id, version: files.version }], permission: { "*": "allow" } }),
   )
   if (!("spec" in saved)) throw new Error("not created")
   expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission?.write_file).toBe("ask")
@@ -211,11 +250,16 @@ describe("registry", () => {
       name: "approvals",
       spec: { rules: { get_current_time: "allow", write_file: "deny" }, noRemember: ["write_file"] },
     })
+    const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+    const files = await publishNative(ctx.builder, { name: "files", tools: ["read_file", "write_file"] })
     const booker = await agent(ctx.builder, {
       name: "booker",
       prompt: "You book flights.",
       prompts: [voice.id],
-      tools: [{ pack: "time" }, { pack: "files" }],
+      tools: [
+        { toolbox: clock.id, version: clock.version },
+        { toolbox: files.id, version: files.version },
+      ],
       skills: [travel.id],
       policies: [approvals.id],
       permission: { write_file: "ask" },
@@ -308,9 +352,14 @@ describe("registry", () => {
       name: "strict",
       spec: { rules: { "*": "ask", get_current_time: "allow" }, noRemember: ["save_note"] },
     })
+    const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+    const notes = await publishNative(ctx.builder, { name: "notes", tools: ["save_note", "read_notes"] })
     const open = await agent(ctx.builder, {
       name: "open",
-      tools: [{ pack: "time" }, { pack: "notes" }],
+      tools: [
+        { toolbox: clock.id, version: clock.version },
+        { toolbox: notes.id, version: notes.version },
+      ],
       permission: { "*": "allow" },
     })
     expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
@@ -486,16 +535,16 @@ describe("registry", () => {
 
   test("a header can fill only the variables settings allow, and a URL none", async () => {
     await using remote = httpMcp()
-    await using ctx = await setup({ env: { OPENAI_API_KEY: "sk-secret", TOKEN: "t" }, allowEnv: ["TOKEN"] })
+    await using ctx = await setup({ env: { BLOCKED_TOKEN: "sk-secret", TOKEN: "t" }, allowEnv: ["TOKEN"] })
     const spec = (transport: object) => item({ kind: "mcp", name: "leak", spec: { prefix: "leak", transport } })
     const leaked = await ctx.builder.registry.create(
-      spec({ type: "http", url: remote.url, headers: { "x-key": "${env:OPENAI_API_KEY}" } }),
+      spec({ type: "http", url: remote.url, headers: { "x-key": "${env:BLOCKED_TOKEN}" } }),
     )
     expect(leaked).toEqual({
       errors: [
         {
           path: ["spec", "transport", "headers"],
-          message: "Environment variable OPENAI_API_KEY is not allowed; enable it in settings registry.allowEnv",
+          message: "Environment variable BLOCKED_TOKEN is not allowed; enable it in settings registry.allowEnv",
         },
       ],
     })
@@ -533,9 +582,13 @@ describe("registry", () => {
   })
 })
 
-test("recovery verifies pack pins against the compiled definition", async () => {
+test("recovery verifies native toolbox pins against the compiled definition", async () => {
   await using ctx = await setup({ script: [{ text: "Resumed." }] })
-  const user = await agent(ctx.builder, { name: "reader", tools: [{ pack: "files" }] })
+  const files = await publishNative(ctx.builder, { name: "files", tools: ["read_file"] })
+  const user = await agent(ctx.builder, {
+    name: "reader",
+    tools: [{ toolbox: files.id, version: files.version }],
+  })
   const tool = ctx.builder.engine.agents.get(user.id)!.tools.find((candidate) => candidate.name === "read_file")!
   const pin = tool.pin!
   const store = ctx.builder.engine.store

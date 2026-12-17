@@ -116,8 +116,32 @@ export const ApiSource = z.strictObject({
 })
 export type ApiSource = z.infer<typeof ApiSource>
 
-/** Phase 1 stores one API source in a toolbox. The shape keeps the reference explicit for later source kinds. */
-export const ToolboxSourceRef = ApiSource
+/** Core built-in tools a native toolbox source can offer. Names are fixed because permission rules key on them. */
+export const NATIVE_TOOLS = [
+  "list_files",
+  "read_file",
+  "write_file",
+  "save_note",
+  "read_notes",
+  "get_current_time",
+  "http_fetch",
+] as const
+export const NativeTool = z.enum(NATIVE_TOOLS)
+export type NativeTool = z.infer<typeof NativeTool>
+
+/** A toolbox source backed by built-in core tools from @xone/tools. No agent-supplied code or URLs. */
+export const NativeSource = z.strictObject({
+  type: z.literal("native"),
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -").default("core"),
+  name: z.string().min(1).max(80).default("Core tools"),
+  tools: z.array(NativeTool).default([]),
+  /** Author restriction for `http_fetch`; never approves internal destinations. */
+  allowHosts: z.array(z.string().min(1)).default([]),
+})
+export type NativeSource = z.infer<typeof NativeSource>
+
+/** Every toolbox source kind the builder can compile. */
+export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource])
 export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 
 export const Spec = z.object({

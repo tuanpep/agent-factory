@@ -1,20 +1,37 @@
 "use client";
 
 import {
+  ActionIcon,
   Box,
+  Group,
   Loader,
+  Modal,
   NavLink,
+  Skeleton,
   Stack,
   Tabs,
   Text,
   TextInput,
+  ThemeIcon,
   VisuallyHidden,
 } from "@mantine/core";
-import { IconCheck, IconDownload, IconFile } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconDownload,
+  IconFile,
+  IconSearch,
+  IconX,
+} from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Search } from "@xone/contracts/search";
 import type { Session } from "@xone/contracts/session";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { conversationHref } from "../lib/chat-location";
 import { downloadArtifact } from "../lib/download-artifact";
@@ -26,6 +43,8 @@ import classes from "./workspace.module.css";
 type SearchTab = "all" | "conversations" | "agents" | "files";
 
 export function MasterSearch({
+  opened,
+  onClose,
   search,
   sessionID,
   selectedAgentID,
@@ -34,6 +53,8 @@ export function MasterSearch({
   onNavigate,
   onChooseAgent,
 }: {
+  opened: boolean;
+  onClose: () => void;
   search: (query: Search.Query) => Promise<Search.Result>;
   sessionID: string | null;
   selectedAgentID?: string;
@@ -51,13 +72,24 @@ export function MasterSearch({
     failed: string | null;
   } | null>(null);
   const request = useRef(0);
+  const [wasOpened, setWasOpened] = useState(opened);
   const debouncedQuery = useDebouncedValue(query);
   const term = debouncedQuery.trim();
   const loading = settled?.term !== term;
   const results = settled?.results ?? null;
   const failed = settled?.term === term ? settled.failed : null;
 
+  if (wasOpened !== opened) {
+    setWasOpened(opened);
+    if (!opened) {
+      setQuery("");
+      setTab("all");
+      setSettled(null);
+    }
+  }
+
   useEffect(() => {
+    if (!opened) return;
     const version = ++request.current;
     let active = true;
     void search(term ? { q: term } : {})
@@ -72,7 +104,7 @@ export function MasterSearch({
     return () => {
       active = false;
     };
-  }, [term, search]);
+  }, [term, search, opened]);
 
   const conversationResults = results?.conversations ?? [];
   const agentResults = results?.agents ?? [];
@@ -88,15 +120,43 @@ export function MasterSearch({
       (tab === "all" || tab === "files") && fileResults.length > 0;
     if (!showConversations && !showAgents && !showFiles)
       return failed ? (
-        <Text size="sm" c="red" role="alert" title={failed}>
-          {t("searchError")}
-        </Text>
+        <Box className={classes["search-state"]}>
+          <Text size="sm" c="red" role="alert" title={failed}>
+            {t("searchError")}
+          </Text>
+        </Box>
       ) : loading && !results ? (
-        <Loader size="sm" aria-hidden />
+        <Box className={classes["search-results"]}>
+          <Stack gap="sm" px="xs" py="xs" role="status" aria-busy="true">
+            <VisuallyHidden>{t("loadingChat")}</VisuallyHidden>
+            {[0, 1, 2, 3].map((row) => (
+              <Group key={row} gap="sm" wrap="nowrap" aria-hidden>
+                <Skeleton circle height={28} width={28} />
+                <Stack gap={6} style={{ flex: 1 }}>
+                  <Skeleton height={12} width="42%" radius="sm" />
+                  <Skeleton height={10} width="24%" radius="sm" />
+                </Stack>
+              </Group>
+            ))}
+          </Stack>
+        </Box>
       ) : (
-        <Text size="sm" c="dimmed" role="status">
-          {t("searchNoResults")}
-        </Text>
+        <Box className={classes["search-state"]}>
+          <Stack align="center" gap="xs">
+            <ThemeIcon
+              variant="subtle"
+              color="gray"
+              size="lg"
+              radius="xl"
+              aria-hidden
+            >
+              <IconSearch size={18} aria-hidden />
+            </ThemeIcon>
+            <Text size="sm" c="dimmed" role="status">
+              {t("searchNoResults")}
+            </Text>
+          </Stack>
+        </Box>
       );
     return (
       <Box className={classes["search-results"]}>
@@ -121,7 +181,7 @@ export function MasterSearch({
                   key={agent.id}
                   component="button"
                   type="button"
-                  className={classes["nav-item"]}
+                  className={`${classes["nav-item"]} ${classes["search-item"]}`}
                   aria-label={agent.name}
                   aria-description={agent.description || undefined}
                   aria-pressed={selectedAgentID === agent.id}
@@ -163,20 +223,50 @@ export function MasterSearch({
   }
 
   return (
-    <Stack gap="sm">
-      <TextInput
-        type="search"
-        data-autofocus
-        aria-label={t("search")}
-        placeholder={t("searchPlaceholder")}
-        value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-      />
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      size="44rem"
+      styles={{
+        content: { borderRadius: "var(--mantine-radius-lg)" },
+        header: { borderBottom: "1px solid var(--chat-line)" },
+        title: { flex: 1 },
+        body: { paddingTop: "var(--mantine-spacing-md)" },
+      }}
+      title={
+        <>
+          <VisuallyHidden>{t("search")}</VisuallyHidden>
+          <TextInput
+            type="search"
+            data-autofocus
+            className={classes["search-input"]}
+            aria-label={t("search")}
+            placeholder={t("searchPlaceholder")}
+            leftSection={<IconSearch size={18} aria-hidden />}
+            rightSection={
+              query !== "" ? (
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={t("clear")}
+                  onClick={() => setQuery("")}
+                >
+                  <IconX size={16} aria-hidden />
+                </ActionIcon>
+              ) : undefined
+            }
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        </>
+      }
+    >
       <Tabs
         value={tab}
         onChange={(value) => setTab((value ?? "all") as SearchTab)}
       >
-        <Tabs.List className={classes["search-tabs"]}>
+        <Tabs.List>
           <Tabs.Tab value="all">{t("searchAll")}</Tabs.Tab>
           <Tabs.Tab value="conversations">
             {t("searchConversationsTab")}
@@ -184,20 +274,20 @@ export function MasterSearch({
           <Tabs.Tab value="agents">{t("searchAgentsTab")}</Tabs.Tab>
           <Tabs.Tab value="files">{t("searchFilesTab")}</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="all" pt="sm">
+        <Tabs.Panel value="all" pt="md">
           {resultsView("all")}
         </Tabs.Panel>
-        <Tabs.Panel value="conversations" pt="sm">
+        <Tabs.Panel value="conversations" pt="md">
           {resultsView("conversations")}
         </Tabs.Panel>
-        <Tabs.Panel value="agents" pt="sm">
+        <Tabs.Panel value="agents" pt="md">
           {resultsView("agents")}
         </Tabs.Panel>
-        <Tabs.Panel value="files" pt="sm">
+        <Tabs.Panel value="files" pt="md">
           {resultsView("files")}
         </Tabs.Panel>
       </Tabs>
-    </Stack>
+    </Modal>
   );
 }
 
@@ -209,11 +299,11 @@ function ResultGroup({
   children: ReactNode;
 }) {
   return (
-    <Stack gap={4}>
-      <Text size="xs" fw={600} c="dimmed" px="xs">
+    <Stack gap={6}>
+      <Text size="xs" fw={600} c="dimmed" px={4}>
         {title}
       </Text>
-      <Stack gap={0}>{children}</Stack>
+      <Box className={classes["search-list"]}>{children}</Box>
     </Stack>
   );
 }
@@ -249,7 +339,7 @@ function ConversationResult({
   return (
     <NavLink
       component="a"
-      className={classes["nav-item"]}
+      className={`${classes["nav-item"]} ${classes["search-item"]}`}
       href={href}
       active={session.id === sessionID}
       aria-current={session.id === sessionID ? "page" : undefined}
@@ -283,16 +373,26 @@ function FileResult({ file }: { file: Search.File }) {
   }
 
   return (
-    <Stack gap={2}>
+    <Stack gap={0}>
       <NavLink
         component="button"
         type="button"
-        className={classes["nav-item"]}
+        className={`${classes["nav-item"]} ${classes["search-item"]}`}
         label={file.filename}
         description={`${file.agent} · ${formatBytes(file.sizeBytes)}`}
         noWrap
         disabled={state === "downloading"}
-        leftSection={<IconFile size={18} aria-hidden />}
+        leftSection={
+          <ThemeIcon
+            variant="light"
+            color="gray"
+            size="md"
+            radius="md"
+            aria-hidden
+          >
+            <IconFile size={16} aria-hidden />
+          </ThemeIcon>
+        }
         rightSection={
           state === "downloading" ? (
             <Loader size={16} aria-hidden />
@@ -303,7 +403,7 @@ function FileResult({ file }: { file: Search.File }) {
         onClick={() => void download()}
       />
       {state === "failed" && (
-        <Text size="xs" c="red" role="alert">
+        <Text size="xs" c="red" role="alert" px="sm" pb="xs">
           {t("artifactDownloadFailed")}
         </Text>
       )}

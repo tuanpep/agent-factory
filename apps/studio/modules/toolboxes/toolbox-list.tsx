@@ -17,7 +17,7 @@ export function ToolboxList() {
   const { data, error } = useLoad(useCallback(() => client.toolbox.list(), []));
 
   return (
-    <Stack gap="md" maw={880} mx="auto">
+    <Stack gap="md">
       <PageHeader
         title={t("title")}
         actions={

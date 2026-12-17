@@ -13,31 +13,38 @@ vi.mock("../i18n/actions", () => ({
 }));
 
 const t = en.PersonalSettings.appearance;
+
+async function choose(label: string, option: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: label }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: option, hidden: true }),
+  );
+}
+
 beforeEach(() => {
   setLocale.mockReset().mockResolvedValue(undefined);
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-mantine-color-scheme");
 });
 
-it("offers color and language, but no density or motion preferences", () => {
+it("puts appearance and language in the General section using selects", () => {
   render(<SettingsPanel />);
 
   expect(
-    screen.getByRole("radiogroup", { name: t.colorScheme }),
+    screen.getByRole("tab", { name: en.PersonalSettings.general.title }),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("radiogroup", { name: "Density" })).toBeNull();
-  expect(screen.queryByRole("switch", { name: /^Reduce motion/ })).toBeNull();
-
-  fireEvent.click(screen.getByRole("tab", { name: en.App.language }));
+  expect(screen.getByRole("combobox", { name: t.title })).toBeInTheDocument();
   expect(
-    screen.getByRole("radiogroup", { name: en.App.language }),
+    screen.getByRole("combobox", { name: en.App.language }),
   ).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Density" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: /^Reduce motion/ })).toBeNull();
 });
 
 it("switches to dark mode on this device", async () => {
   render(<SettingsPanel />);
 
-  fireEvent.click(screen.getByRole("radio", { name: t.colorSchemes.dark }));
+  await choose(t.title, t.colorSchemes.dark);
 
   await waitFor(() =>
     expect(document.documentElement).toHaveAttribute(
@@ -53,8 +60,7 @@ it("switches to dark mode on this device", async () => {
 it("saves the language", async () => {
   render(<SettingsPanel />);
 
-  fireEvent.click(screen.getByRole("tab", { name: en.App.language }));
-  fireEvent.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
+  await choose(en.App.language, "Tiếng Việt");
 
   await waitFor(() => expect(setLocale).toHaveBeenCalledWith("vi"));
 });
@@ -63,8 +69,7 @@ it("reports when the language could not be saved", async () => {
   setLocale.mockRejectedValue(new Error("offline"));
   render(<SettingsPanel />);
 
-  fireEvent.click(screen.getByRole("tab", { name: en.App.language }));
-  fireEvent.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
+  await choose(en.App.language, "Tiếng Việt");
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
     en.App.languageError,

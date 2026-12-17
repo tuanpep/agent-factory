@@ -1,0 +1,391 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { Store } from "@xone/agent/store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
+import { Provider } from "@xone/contracts/provider"
+
+import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { AgentStore } from "../src/agent-store"
+import { Builder } from "../src/builder"
+import { FileStore } from "../src/file-store"
+import { ProviderStore } from "../src/provider-store"
+import { PostgresProviderStore } from "../src/provider-store/postgres"
+import { RegistryStore } from "../src/registry-store"
+import { SecretBox } from "../src/secret-box"
+
+function keyring(active = "k1"): SecretBox.Keyring {
+  const k1 = Buffer.alloc(32, 1).toString("base64")
+  const k2 = Buffer.alloc(32, 2).toString("base64")
+  return { active, keys: active === "k1" ? { k1 } : { k1, k2 } }
+}
+
+async function setup(
+  options: {
+    secretKeyring?: SecretBox.Keyring
+    providers?: ProviderStore.Store
+    agents?: AgentStore.Store
+    configuredModel?: boolean
+    script?: ScriptedModel.Reply[]
+  } = {},
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-providers-"))
+  const config = await Config.load({ directory })
+  const registry = RegistryStore.memory()
+  const scripted = ScriptedModel.create(options.script ?? [])
+  const providerStore = options.providers ?? ProviderStore.memory()
+  const builder = await Builder.create(config, {
+    agents: options.agents ?? AgentStore.memory(),
+    registry,
+    files: FileStore.memory(),
+    runs: Store.memory(),
+    providers: providerStore,
+    ...(options.secretKeyring ? { secretKeyring: options.secretKeyring } : {}),
+    native: { workspaceDir: path.join(directory, "workspace") },
+    model: options.configuredModel ? undefined : scripted.model,
+  })
+  return {
+    builder,
+    providerStore,
+    scripted,
+    async [Symbol.asyncDispose]() {
+      await builder.close()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
+
+const createInput = (input: Partial<Provider.CreateInput> & { name: string; model: string; apiKey: string }) =>
+  Provider.CreateInput.parse(input)
+
+function openAIStub(apiKey: string, seen: { model?: string; authorization: string | null; path: string }[]) {
+  return Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const body = (await request.json()) as { model?: string; stream?: boolean }
+      const url = new URL(request.url)
+      seen.push({
+        model: body.model,
+        authorization: request.headers.get("authorization"),
+        path: url.pathname,
+      })
+      const model = body.model ?? "provider-model"
+      const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
+      if (body.stream) {
+        const chunk = {
+          id: "chatcmpl-1",
+          object: "chat.completion.chunk",
+          created: 0,
+          model,
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: `Done with ${apiKey}` },
+              finish_reason: "stop",
+            },
+          ],
+          usage,
+        }
+        return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+      }
+      return Response.json({
+        id: "chatcmpl-1",
+        object: "chat.completion",
+        created: 0,
+        model,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: `Done with ${apiKey}` },
+            finish_reason: "stop",
+          },
+        ],
+        usage,
+      })
+    },
+  })
+}
+
+async function createdProvider(builder: Builder.Info, input: Provider.CreateInput) {
+  const result = await builder.providers.create(input)
+  if (!("provider" in result)) throw new Error(JSON.stringify(result))
+  return result.provider
+}
+
+async function createdAgent(builder: Builder.Info, input: object) {
+  const result = await builder.agents.create(AgentSpec.Input.parse(input))
+  if (!("spec" in result)) throw new Error(JSON.stringify(result))
+  return result.spec
+}
+
+describe("provider store contract", () => {
+  const databaseURL = process.env.XONE_TEST_DATABASE_URL
+  if (!databaseURL) {
+    console.log("Skipping the PostgreSQL provider store test: XONE_TEST_DATABASE_URL is not set")
+  }
+
+  const adapters: [string, boolean, () => Promise<{ store: ProviderStore.Store; dispose: () => Promise<void> }>][] = [
+    [
+      "memory",
+      false,
+      async () => {
+        const store = ProviderStore.memory()
+        return { store, dispose: () => store.close() }
+      },
+    ],
+    [
+      "postgres",
+      !databaseURL,
+      async () => {
+        const database = await tmpDatabase()
+        const store = await PostgresProviderStore.open(database.url)
+        return {
+          store,
+          dispose: async () => {
+            await store.close()
+            await database[Symbol.asyncDispose]()
+          },
+        }
+      },
+    ],
+  ]
+
+  for (const [name, skip, open] of adapters) {
+    describe.skipIf(skip)(`provider store: ${name}`, () => {
+      test("lists, gets, upserts and removes sealed provider records", async () => {
+        const { store, dispose } = await open()
+        try {
+          const box = await SecretBox.create(keyring())
+          const idA = Id.create("provider")
+          const idB = Id.create("provider")
+          const createdAt = "2026-01-01T00:00:00.000Z"
+          const a = {
+            info: Provider.Info.parse({
+              id: idA,
+              name: "Beta",
+              model: "model-b",
+              baseUrl: "https://api.example.com/v1",
+              createdAt,
+              updatedAt: createdAt,
+            }),
+            sealed: await box.seal(idA, "API_KEY", "secret-a"),
+          }
+          const b = {
+            info: Provider.Info.parse({
+              id: idB,
+              name: "Alpha",
+              model: "model-a",
+              createdAt,
+              updatedAt: createdAt,
+            }),
+            sealed: await box.seal(idB, "API_KEY", "secret-b"),
+          }
+          await store.put(a)
+          await store.put(b)
+          expect((await store.list()).map((record) => record.info.name)).toEqual(["Alpha", "Beta"])
+          expect(await store.get(idA)).toEqual(a)
+          expect(await store.get(Id.create("provider"))).toBeUndefined()
+          expect(JSON.stringify(await store.list())).not.toContain("secret-a")
+          expect(JSON.stringify(await store.list())).not.toContain("secret-b")
+
+          const nextSealed = await box.seal(idA, "API_KEY", "secret-a2")
+          const nextInfo = Provider.Info.parse({
+            id: a.info.id,
+            name: "Beta renamed",
+            model: a.info.model,
+            createdAt: a.info.createdAt,
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          })
+          await store.put({ info: nextInfo, sealed: nextSealed })
+          const got = (await store.get(idA))!
+          expect(got.info).toEqual(nextInfo)
+          expect(got.sealed).toEqual(nextSealed)
+          expect(got.info).not.toHaveProperty("baseUrl")
+          expect(await store.remove(idA)).toBe(true)
+          expect(await store.remove(idA)).toBe(false)
+          expect(await store.get(idA)).toBeUndefined()
+          expect(await store.list()).toHaveLength(1)
+        } finally {
+          await dispose()
+        }
+      })
+    })
+  }
+})
+
+describe("managed model providers", () => {
+  test("creating a provider needs a secret keyring", async () => {
+    await using ctx = await setup()
+    const refused = await ctx.builder.providers.create(
+      createInput({ name: "OpenAI", model: "gpt-4.1-mini", apiKey: "sk-provider-secret" }),
+    )
+    expect(refused).toMatchObject({
+      errors: [{ path: ["apiKey"], message: expect.stringContaining("keyring") }],
+    })
+    expect(ctx.builder.providers.list()).toEqual([])
+  })
+
+  test("stored providers without a keyring start up and report the key error on agents that use them", async () => {
+    const providers = ProviderStore.memory()
+    const id = Id.create("provider")
+    const now = new Date().toISOString()
+    const box = await SecretBox.create(keyring())
+    const info = Provider.Info.parse({ id, name: "Stored", model: "stored-model", createdAt: now, updatedAt: now })
+    await providers.put({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key") })
+    const agents = AgentStore.memory()
+    const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
+    await agents.create(spec)
+    await using ctx = await setup({ providers, agents })
+    expect(ctx.builder.providers.list()).toEqual([info])
+    expect(ctx.builder.agents.get(spec.id)).toEqual({
+      spec,
+      errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
+    })
+  })
+
+  test("create, list and get never expose the API key or plaintext", async () => {
+    const apiKey = "sk-super-secret-provider-key"
+    await using ctx = await setup({ secretKeyring: keyring() })
+    const created = await createdProvider(
+      ctx.builder,
+      createInput({
+        name: "OpenAI",
+        model: "gpt-4.1-mini",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey,
+      }),
+    )
+    expect(created).toMatchObject({
+      name: "OpenAI",
+      model: "gpt-4.1-mini",
+      baseUrl: "https://api.openai.com/v1",
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    })
+    expect(created).not.toHaveProperty("apiKey")
+    expect(JSON.stringify(created)).not.toContain(apiKey)
+    const listed = ctx.builder.providers.list()
+    expect(listed).toEqual([created])
+    expect(JSON.stringify(listed)).not.toContain(apiKey)
+    const got = ctx.builder.providers.get(created.id)
+    expect(got).toEqual(created)
+    expect(JSON.stringify(got)).not.toContain(apiKey)
+    const stored = await ctx.providerStore.list()
+    expect(JSON.stringify(stored)).not.toContain(apiKey)
+    expect(stored[0]?.sealed.ciphertext).toBeTruthy()
+  })
+
+  test("names are unique ignoring case and updates keep or re-seal the key", async () => {
+    const apiKey = "sk-first-provider-key"
+    await using ctx = await setup({ secretKeyring: keyring() })
+    const created = await createdProvider(
+      ctx.builder,
+      createInput({ name: "OpenAI", model: "model-1", baseUrl: "https://api.example.com/v1", apiKey }),
+    )
+    const duplicate = await ctx.builder.providers.create(
+      createInput({ name: "openai", model: "model-2", apiKey: "sk-other-provider-key" }),
+    )
+    expect(duplicate).toEqual({
+      errors: [{ path: ["name"], message: "A model provider named 'openai' already exists" }],
+    })
+
+    const sealedBefore = (await ctx.providerStore.get(created.id))!.sealed
+    const kept = await ctx.builder.providers.update(created.id, {
+      name: "OpenAI updated",
+      model: "model-2",
+    })
+    expect(kept).toMatchObject({
+      provider: {
+        id: created.id,
+        name: "OpenAI updated",
+        model: "model-2",
+        createdAt: created.createdAt,
+      },
+    })
+    if (!kept || !("provider" in kept)) throw new Error(JSON.stringify(kept))
+    expect(kept.provider).not.toHaveProperty("baseUrl")
+    expect(JSON.stringify(kept)).not.toContain(apiKey)
+    expect((await ctx.providerStore.get(created.id))!.sealed).toEqual(sealedBefore)
+    const agent = await createdAgent(ctx.builder, { name: "kept-agent", provider: created.id })
+    expect(ctx.builder.engine.agents.get(agent.id)).toBeDefined()
+
+    const resealed = await ctx.builder.providers.update(created.id, {
+      name: "OpenAI updated",
+      model: "model-2",
+      baseUrl: "https://api.example.com/v2",
+      apiKey: "sk-second-provider-key",
+    })
+    if (!resealed || !("provider" in resealed)) throw new Error(JSON.stringify(resealed))
+    expect(resealed.provider.baseUrl).toBe("https://api.example.com/v2")
+    expect((await ctx.providerStore.get(created.id))!.sealed).not.toEqual(sealedBefore)
+    expect(await ctx.builder.providers.update(Id.create("provider"), { name: "x", model: "y" })).toBeUndefined()
+  })
+
+  test("agents can only select known providers, and a used provider cannot be removed", async () => {
+    await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+    const missing = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "missing-provider" }))
+    expect(missing).toEqual({ errors: [{ path: ["provider"], message: "Select a model provider" }] })
+    const unknown = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({ name: "broken", provider: Id.create("provider") }),
+    )
+    expect(unknown).toMatchObject({
+      errors: [{ path: ["provider"], message: expect.stringContaining("Unknown model provider") }],
+    })
+
+    const provider = await createdProvider(
+      ctx.builder,
+      createInput({ name: "OpenAI", model: "gpt-4.1-mini", apiKey: "sk-provider-secret" }),
+    )
+    const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+    expect(ctx.builder.agents.get(agent.id)?.effective?.model).toBe("gpt-4.1-mini")
+    expect(await ctx.builder.providers.remove(provider.id)).toEqual({
+      errors: [{ path: ["id"], message: "Used by agents: runner" }],
+    })
+    expect(await ctx.builder.agents.remove(agent.id)).toBe(true)
+    expect(await ctx.builder.providers.remove(provider.id)).toBe(true)
+    expect(await ctx.builder.providers.remove(provider.id)).toBe(false)
+    expect(ctx.builder.providers.get(provider.id)).toBeUndefined()
+  })
+
+  test("an agent selects a provider and its model and key reach the OpenAI-compatible endpoint", async () => {
+    const apiKey = "sk-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = openAIStub(apiKey, seen)
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Local provider",
+          model: "provider-model",
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      expect(ctx.builder.agents.get(agent.id)?.effective?.model).toBe("provider-model")
+      expect(ctx.builder.engine.summaries().find((summary) => summary.id === agent.id)?.model).toBe("provider-model")
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(seen).toEqual([
+        { model: "provider-model", authorization: `Bearer ${apiKey}`, path: "/v1/chat/completions" },
+      ])
+      const stored = await ctx.builder.engine.store.get(run.runID)
+      expect(stored?.model).toBe("provider-model")
+      const events = await ctx.builder.engine.store.events(run.runID)
+      expect(JSON.stringify(events)).not.toContain(apiKey)
+      expect(JSON.stringify(stored)).not.toContain(apiKey)
+      expect(JSON.stringify(events)).toContain("***")
+    } finally {
+      await server.stop(true)
+    }
+  })
+})

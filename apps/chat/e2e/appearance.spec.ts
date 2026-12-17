@@ -16,9 +16,8 @@ async function openSettings(page: Page) {
 
 test("opens settings in a dialog from the sidebar", async ({ page }) => {
   await openSettings(page);
-  await page.getByRole("tab", { name: en.App.language }).click();
   await expect(
-    page.getByRole("radiogroup", { name: en.App.language }),
+    page.getByRole("combobox", { name: en.App.language }),
   ).toBeVisible();
 });
 
@@ -29,8 +28,8 @@ test("dark mode is kept after a reload", async ({ page }) => {
   const light = await body.evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   );
-  const scheme = page.getByRole("radiogroup", { name: t.colorScheme });
-  await scheme.getByText(t.colorSchemes.dark).click();
+  await page.getByRole("combobox", { name: t.title }).click();
+  await page.getByRole("option", { name: t.colorSchemes.dark }).click();
 
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-mantine-color-scheme", "dark");
@@ -56,10 +55,8 @@ test("ignores old density and motion cookies", async ({
   await expect(html).not.toHaveAttribute("data-density");
   await expect(html).not.toHaveAttribute("data-motion");
   const dialog = page.getByRole("dialog", { name: en.Shell.settings });
-  await expect(
-    dialog.getByRole("radiogroup", { name: t.colorScheme }),
-  ).toBeVisible();
-  await expect(dialog.getByRole("radiogroup", { name: "Density" })).toHaveCount(
+  await expect(dialog.getByRole("combobox", { name: t.title })).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "Density" })).toHaveCount(
     0,
   );
   await expect(

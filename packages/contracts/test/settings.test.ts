@@ -7,7 +7,6 @@ describe("Settings contracts", () => {
   test("fills behavior defaults including registry and egress", () => {
     const settings = Settings.Info.parse({})
     expect(settings).toMatchObject({
-      model: "gpt-4.1-mini",
       maxSteps: 10,
       maxTokens: 2048,
       workspace: "workspace",

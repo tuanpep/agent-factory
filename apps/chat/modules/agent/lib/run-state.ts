@@ -421,7 +421,8 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         }),
         typing: null,
         status: event.status,
-        answer: event.answer,
+        // The failure message is already in `error`; do not show it again as the answer.
+        answer: event.status === "failed" && next.error !== null ? null : event.answer,
         presentation: event.status === "completed" ? event.presentation : undefined,
         steps: event.steps,
         toolCalls: event.toolCalls,

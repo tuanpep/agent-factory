@@ -39,6 +39,7 @@ describe("Toolbox contracts", () => {
       enabled: true,
     })
     const source = spec.sources[0]!
+    if (source.type !== "api") throw new Error("Expected an API source")
     expect(source).toMatchObject({
       type: "api",
       id: "api",
@@ -59,6 +60,37 @@ describe("Toolbox contracts", () => {
       fixed: { query: {} },
       response: {},
     })
+  })
+
+  test("fills native source defaults and accepts only known core tools", () => {
+    const spec = Toolbox.Spec.parse({
+      name: "core",
+      prefix: "core",
+      sources: [{ type: "native" }],
+    })
+    expect(spec.sources[0]).toEqual({
+      type: "native",
+      id: "core",
+      name: "Core tools",
+      tools: [],
+      allowHosts: [],
+    })
+    const selected = Toolbox.Spec.parse({
+      name: "core",
+      prefix: "core",
+      sources: [{ type: "native", tools: ["read_file", "http_fetch"], allowHosts: ["api.example.com"] }],
+    })
+    expect(selected.sources[0]).toMatchObject({
+      type: "native",
+      tools: ["read_file", "http_fetch"],
+      allowHosts: ["api.example.com"],
+    })
+    expect(
+      Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success,
+    ).toBe(false)
+    expect(
+      Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success,
+    ).toBe(false)
   })
 
   test("rejects bad secret references, header names, risk and prefixes", () => {
@@ -196,12 +228,12 @@ describe("Toolbox contracts", () => {
     expect(tool.permission.default).toBe("ask")
     expect(tool.category).toBe("travel")
     expect(
-      Catalog.Tool.parse({
+      Catalog.Tool.safeParse({
         ...tool,
         source: { type: "pack", pack: "files" },
         version: null,
-      }).source.type,
-    ).toBe("pack")
+      }).success,
+    ).toBe(false)
     expect(
       Catalog.Tool.parse({
         ...tool,
@@ -294,6 +326,7 @@ describe("Toolbox contracts", () => {
     })
     expect(Api.routes.catalog.tools).toMatchObject({ method: "GET", path: "/api/catalog/tools" })
     expect(Api.routes.catalog.categories).toMatchObject({ method: "GET", path: "/api/catalog/categories" })
+    expect(Api.routes.catalog).not.toHaveProperty("packs")
     expect(Catalog.Query.parse({ q: "  orders ", category: " travel " })).toEqual({
       q: "orders",
       category: "travel",

@@ -272,9 +272,6 @@ for (const layout of ["desktop", "mobile"]) {
       name: researcher.name,
     });
     await expect(researcherRow).toBeVisible();
-    await expect(page.getByRole("tooltip")).toHaveCount(0);
-    await researcherRow.hover();
-    await expect(page.getByRole("tooltip")).toHaveText(researcher.description);
     await page
       .getByRole("button", { name: en.Agent.search, exact: true })
       .click();

@@ -136,7 +136,8 @@ test("styles line tabs like Ant", () => {
     color: "blue",
   });
 
-  expect(variables.variables["--antd-tab-gap"]).toBe("16px");
+  expect(variables.variables["--antd-tab-gap"]).toBe("4px");
+  expect(variables.variables["--antd-tab-padding"]).toBe("8px 12px");
   expect(resolveVar("var(--antd-tab-color)", "light")).toBe(
     lightColors.colorTextSecondary,
   );

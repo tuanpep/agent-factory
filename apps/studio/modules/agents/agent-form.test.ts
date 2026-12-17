@@ -9,8 +9,8 @@ it("saves an untouched stored agent unchanged", () => {
     name: "weather",
     prompt: "Forecasts.",
     tools: [
-      { pack: "http", options: { allowHosts: ["api.open-meteo.com"] } },
-      { pack: "files", tools: ["read_file"] },
+      { toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 2 },
+      { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["read_file"] },
     ],
     permission: { "*": "allow", write_file: { "*": "ask" } },
     limits: { maxSteps: 5, budget: { maxTokens: 1000 } },
@@ -30,7 +30,11 @@ it("keeps discover on toolbox tool refs and omits it when off", () => {
     id: "agt_00000000-0000-7000-8000-000000000001",
     name: "reader",
     tools: [
-      { toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 2, discover: true },
+      {
+        toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+        version: 2,
+        discover: true,
+      },
       { toolbox: "tbx_00000000-0000-7000-8000-000000000002", version: 1 },
     ],
   });
@@ -55,19 +59,42 @@ it("keeps discover on toolbox tool refs and omits it when off", () => {
         version: 2,
         discover: false,
         tools: [],
-        options: "",
       },
     ],
   });
   if ("input" in off) expect(off.input.tools[0]).not.toHaveProperty("discover");
 });
 
-it("reports a bad name and options that are not a JSON object", () => {
+it("reports a bad name", () => {
   const found = toInput({
     ...emptyDraft(),
     name: "has space",
-    tools: [{ source: "pack", ref: "http", tools: [], options: "[1]" }],
+    tools: [
+      {
+        source: "mcp",
+        ref: "mcp_00000000-0000-7000-8000-000000000001",
+        tools: [],
+      },
+    ],
   });
   expect(found).toHaveProperty("issues.name");
-  expect(found).toHaveProperty(["issues", "tools.0.options"], "json");
+});
+
+it("round-trips a selected provider and clears provider when unset", () => {
+  const providerID = "prv_00000000-0000-7000-8000-000000000001";
+  const spec = AgentSpec.Info.parse({
+    id: "agt_00000000-0000-7000-8000-000000000001",
+    name: "provider-agent",
+    provider: providerID,
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(toDraft(spec))).toEqual({ input });
+  const cleared = toInput({ ...toDraft(spec), provider: "" });
+  expect(cleared).toHaveProperty("input");
+  if ("input" in cleared) {
+    expect(cleared.input).not.toHaveProperty("provider");
+  }
+  const plain = toInput({ ...emptyDraft(), name: "plain" });
+  expect(plain).toHaveProperty("input");
+  if ("input" in plain) expect(plain.input).not.toHaveProperty("provider");
 });

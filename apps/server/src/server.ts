@@ -9,8 +9,6 @@ import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
-import { Contributed } from "@xone/packs/contributed"
-import { Packs } from "@xone/tools/packs"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { logger } from "hono/logger"
@@ -19,10 +17,12 @@ import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
 import { agentHandlers } from "./handlers/agent"
+import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
 import { authHandlers } from "./handlers/auth"
 import { healthHandlers } from "./handlers/health"
 import { permissionHandlers } from "./handlers/permission"
+import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
 import { searchHandlers } from "./handlers/search"
@@ -45,9 +45,8 @@ const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
 type Application = { builder: Builder.Info; artifacts: Artifacts.Service; identity: IdentityStore.Store }
 
-type ComposeOptions = Omit<Builder.Options, "packs" | "userName" | "isAdminOwner"> & {
+type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
   artifacts: Artifacts.Service
-  packs?: Builder.Options["packs"]
   identity?: IdentityStore.Store
 }
 
@@ -56,7 +55,7 @@ type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boo
 /** Use one artifact service for HTTP and the built-in files tools. */
 export async function compose(
   config: Config.Resolved,
-  { artifacts, packs = [], identity = IdentityStore.memory(), secretStore, secretKeyring, ...options }: ComposeOptions,
+  { artifacts, identity = IdentityStore.memory(), secretStore, secretKeyring, ...options }: ComposeOptions,
 ): Promise<Application> {
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
@@ -96,15 +95,11 @@ export async function compose(
     secretKeyring,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
-    packs: [
-      ...Packs.standard({
-        workspaceDir: () => path.resolve(config.directory, settings().workspace),
-        artifacts,
-        approvedInternalHosts: () => settings().egress.approvedInternalHosts,
-      }),
-      ...Contributed.all(),
-      ...packs,
-    ],
+    native: {
+      workspaceDir: () => path.resolve(config.directory, settings().workspace),
+      artifacts,
+      approvedInternalHosts: () => settings().egress.approvedInternalHosts,
+    },
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
@@ -142,6 +137,8 @@ export function create(
       .route("/", userHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))
+      .route("/", providerHandlers(app))
+      .route("/", artifactHandlers(app, artifacts))
       .route("/", runHandlers(app, artifacts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app))

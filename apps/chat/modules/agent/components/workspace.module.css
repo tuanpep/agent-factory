@@ -32,32 +32,39 @@
   padding-inline: var(--mantine-spacing-sm);
 }
 
-.search {
-  height: min(60dvh, 30rem);
+.search-input input:focus-within {
+  outline: none;
+  box-shadow: none !important;
 }
 
-.search-tabs {
+.search-state {
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.search-tab-list {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-
-.search-panel {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding-top: var(--mantine-spacing-sm);
+  align-items: center;
+  justify-content: center;
+  height: min(50dvh, 30rem);
+  padding: var(--mantine-spacing-lg);
+  text-align: center;
 }
 
 .search-results {
-  display: flex;
-  flex-direction: column;
+  height: min(50dvh, 30rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.search-list {
+  overflow: hidden;
+  border: 1px solid var(--chat-line);
+  border-radius: var(--mantine-radius-md);
+  background: var(--chat-surface);
+
+  & > * + * {
+    border-top: 1px solid var(--chat-line);
+  }
+}
+
+.nav-item.search-item {
+  border-radius: 0;
 }
 
 .history {
@@ -105,6 +112,85 @@
   }
 }
 
+.nav-row {
+  position: relative;
+}
+
+.item-menu {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 4px;
+  z-index: 1;
+  transform: translateY(-50%);
+  transition: opacity var(--chat-motion);
+}
+
+/* A touch screen has no hover, so it always shows the trigger. */
+@media (hover: hover) {
+  .nav-row .item-menu {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .nav-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .item-menu {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.library-page {
+  width: min(100%, 56rem);
+  margin-inline: auto;
+  padding: var(--mantine-spacing-lg);
+}
+
+.library-toolbar {
+  background: var(--chat-surface);
+}
+
+.library-search {
+  flex: 1 1 16rem;
+}
+
+.library-list {
+  overflow: hidden;
+  border: 1px solid var(--chat-line);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--chat-surface);
+
+  & > * + * {
+    border-top: 1px solid var(--chat-line);
+  }
+}
+
+.library-item {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  text-align: start;
+  transition: background-color var(--chat-motion);
+
+  &:hover {
+    background: var(--chat-hover);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+}
+
+.library-empty {
+  display: flex;
+  justify-content: center;
+  padding: var(--mantine-spacing-xl) var(--mantine-spacing-md);
+  border: 1px dashed var(--chat-line);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--chat-surface);
+}
+
 .waiting {
   width: 8px;
   height: 8px;
@@ -128,6 +214,10 @@
 }
 
 /* A new chat: the composer sits mid-page, with the greeting above and prompts below. */
+.library {
+  grid-template-rows: 3rem minmax(0, 1fr);
+}
+
 .home {
   grid-template-rows: 3rem minmax(0, 1fr) auto minmax(0, 1fr);
 

@@ -4,9 +4,8 @@ import { z } from "zod"
 
 import { Permission } from "./permission"
 
-/** Persisted platform behavior settings, managed through the admin settings API. Secrets stay in the environment. */
+/** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
-  model: z.string().min(1).default("gpt-4.1-mini"),
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */

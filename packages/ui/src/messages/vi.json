@@ -21,6 +21,9 @@
   },
   "PersonalSettings": {
     "title": "Cài đặt",
+    "general": {
+      "title": "Chung"
+    },
     "appearance": {
       "title": "Giao diện",
       "colorScheme": "Chế độ màu",

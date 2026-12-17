@@ -7,15 +7,6 @@ import { Id } from "./id"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
 
-/** One tool pack of the catalog, with the tools it offers (all when unset) and its options. */
-export const PackRef = z.strictObject({
-  pack: z.string().min(1),
-  tools: z.array(z.string().min(1)).optional(),
-  /** Checked against the pack's option schema when the agent compiles. */
-  options: z.record(z.string(), z.unknown()).optional(),
-})
-export type PackRef = z.infer<typeof PackRef>
-
 /** An MCP server from the registry, with the tools it offers (all when unset), named without the server's prefix. */
 export const McpRef = z.strictObject({
   mcp: Id.McpServer,
@@ -33,7 +24,7 @@ export const ToolboxRef = z.strictObject({
 })
 export type ToolboxRef = z.infer<typeof ToolboxRef>
 
-export const ToolRef = z.union([PackRef, McpRef, ToolboxRef])
+export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
 /** Unset fields fall back to the settings. */
@@ -64,6 +55,8 @@ export const Info = z.object({
   permission: Permission.Ruleset.default({}),
   limits: Limits.default({}),
   mode: Agent.Mode.default("primary"),
+  /** A Studio-managed model provider; unset uses the platform default model. */
+  provider: Id.Provider.optional(),
 })
 export type Info = z.infer<typeof Info>
 
@@ -71,7 +64,7 @@ export type Info = z.infer<typeof Info>
 export const Input = Info.omit({ id: true })
 export type Input = z.infer<typeof Input>
 
-/** One problem in a spec, at a path such as `["tools", 0, "options", "folder"]`. */
+/** One problem in a spec, at a path such as `["tools", 0, "mcp"]`. */
 export const FieldError = z.object({
   path: z.array(z.union([z.string(), z.number()])),
   message: z.string(),

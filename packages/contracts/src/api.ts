@@ -15,6 +15,7 @@ import { McpReview } from "./mcp-review"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
 import { Preferences } from "./preferences"
+import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Run } from "./run"
 import { Search } from "./search"
@@ -79,8 +80,19 @@ export const routes = {
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
   },
+  provider: {
+    list: { method: "GET", path: "/api/providers", response: z.array(Provider.Info) },
+    create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Info },
+    get: { method: "GET", path: "/api/providers/:providerID", response: Provider.Info },
+    update: {
+      method: "PUT",
+      path: "/api/providers/:providerID",
+      body: Provider.UpdateInput,
+      response: Provider.Info,
+    },
+    remove: { method: "DELETE", path: "/api/providers/:providerID" },
+  },
   catalog: {
-    packs: { method: "GET", path: "/api/catalog/packs", response: z.array(Catalog.Pack) },
     tools: {
       method: "GET",
       path: "/api/catalog/tools",
@@ -232,6 +244,14 @@ export const routes = {
       path: "/api/settings/preferences",
       body: Preferences.UpdateInput,
       response: Preferences.Info,
+    },
+  },
+  artifact: {
+    list: {
+      method: "GET",
+      path: "/api/artifacts",
+      query: Artifact.ListQuery,
+      response: Artifact.Page,
     },
   },
   run: {

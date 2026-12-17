@@ -2,20 +2,9 @@ export * as Catalog from "./catalog"
 
 import { z } from "zod"
 
-import { JsonSchema } from "./json-schema"
 import { McpReview } from "./mcp-review"
 import { Permission } from "./permission"
 import { Toolbox } from "./toolbox"
-
-/** A tool pack and the schema of its options. */
-export const Pack = z.object({
-  name: z.string(),
-  description: z.string(),
-  tools: z.array(z.string()),
-  options: JsonSchema.Info,
-  defaults: z.record(z.string(), z.unknown()),
-})
-export type Pack = z.infer<typeof Pack>
 
 export const ToolboxSource = z.object({
   type: z.literal("toolbox"),
@@ -24,7 +13,6 @@ export const ToolboxSource = z.object({
   toolboxName: z.string(),
   sourceID: z.string(),
 })
-export const PackSource = z.object({ type: z.literal("pack"), pack: z.string() })
 export const McpSource = z.object({
   type: z.literal("mcp"),
   mcpID: z.string(),
@@ -32,7 +20,7 @@ export const McpSource = z.object({
   prefix: z.string(),
   remoteName: z.string(),
 })
-export const Source = z.discriminatedUnion("type", [ToolboxSource, PackSource, McpSource])
+export const Source = z.discriminatedUnion("type", [ToolboxSource, McpSource])
 export type Source = z.infer<typeof Source>
 
 /** Provenance, definition hash and review state shown for every source kind. */
@@ -51,10 +39,10 @@ export const Tool = z.object({
   parameters: z.record(z.string(), z.unknown()),
   strict: z.boolean(),
   source: Source,
-  /** Published toolbox version, or null for pack and MCP tools. */
+  /** Published toolbox version, or null for MCP tools. */
   version: z.number().int().positive().nullable(),
   risk: Toolbox.Risk,
-  /** Operation category, the toolbox spec category, "packs" or the MCP item category. */
+  /** Operation category, the toolbox spec category or the MCP item category. */
   category: z.string(),
   pin: Toolbox.ToolPin,
   review: Review,

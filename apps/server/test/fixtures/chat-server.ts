@@ -12,13 +12,15 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
+import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Password } from "../../src/auth/password"
 import { Server } from "../../src/server"
 
 const directory = await mkdtemp(path.join(tmpdir(), "xone-chat-e2e-"))
-const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+const config = await Config.load({ directory })
 const files = FileStore.memory()
 const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
 const write = (filename: string, content: string) => ({
@@ -39,8 +41,9 @@ const scripted = ScriptedModel.create([
 ]).model
 const now = new Date().toISOString()
 const identity = IdentityStore.memory()
+const adminID = Id.create("user")
 await identity.createUser({
-  id: Id.create("user"),
+  id: adminID,
   email: "admin@example.com",
   name: "Admin",
   role: "admin",
@@ -65,14 +68,35 @@ const app = await Server.compose(config, {
     },
   },
 })
+const actor: Auth.Actor = {
+  id: adminID,
+  email: "admin@example.com",
+  name: "Admin",
+  role: "admin",
+}
+const filesToolbox = await app.builder.toolboxes.create(
+  Toolbox.Input.parse({
+    name: "files",
+    description: "Read local inputs and save downloadable artifacts.",
+    prefix: "files",
+    enabled: true,
+    sources: [{ type: "native", tools: ["list_files", "read_file", "write_file"] }],
+  }),
+  actor,
+)
+if (!("detail" in filesToolbox)) throw new Error("The fixture files toolbox was not created")
+const published = await app.builder.toolboxes.publish(filesToolbox.detail.id, {}, actor)
+if (!published || !("detail" in published) || published.detail.publishedVersion === null)
+  throw new Error("The fixture files toolbox was not published")
+const filesRef = { toolbox: filesToolbox.detail.id, version: published.detail.publishedVersion }
 const writer = await app.builder.agents.create(
-  AgentSpec.Input.parse({ name: "writer", mode: "subagent", tools: [{ pack: "files" }] }),
+  AgentSpec.Input.parse({ name: "writer", mode: "subagent", tools: [filesRef] }),
 )
 if (!("spec" in writer)) throw new Error("The fixture writer did not compile")
 const assistant = await app.builder.agents.create(
   AgentSpec.Input.parse({
     name: "assistant",
-    tools: [{ pack: "files" }],
+    tools: [filesRef],
     subagents: [writer.spec.id],
   }),
 )

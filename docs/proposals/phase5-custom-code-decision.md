@@ -11,12 +11,12 @@ settles this direction: a safe sandbox is a separate security project, not a sma
 configuration, and custom code remains an external MCP or later isolated execution integration.
 
 No product use case, owner or workload in the repository needs code execution that the existing HTTP/API toolbox,
-native packs or MCP servers cannot express. Adding a provider without an approved use case would introduce a second
-execution boundary, credential surface and network egress path without a consumer.
+native core tools or MCP servers cannot express. Adding a provider without an approved use case would introduce a
+second execution boundary, credential surface and network egress path without a consumer.
 
 Custom code today goes through external MCP servers, which already run outside Xone and compile into `Tool.Info`
 instances, so they use the existing parse → permission → execute ordering, approval policy, redaction and audit
-requirements. Toolbox contracts accept only `type: "api"` sources with strict source fields, so a `code`,
+requirements. Toolbox contracts accept only `api` and `native` sources with strict source fields, so a `code`,
 `custom-code` or `sandbox` source (or injected `code`/`command`/`runtime` fields) cannot be stored, validated or
 published as a toolbox version. Contract and builder tests cover this boundary.
 

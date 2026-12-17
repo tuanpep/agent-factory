@@ -53,6 +53,8 @@ describe("artifacts", () => {
     expect(found.items.map((item) => item.runID)).toEqual([f.runID, f.runID])
     expect((await rollback.search({ q: "missing" })).items).toEqual([])
     expect((await rollback.search({ limit: 1, offset: 1 })).total).toBe(2)
+    expect((await rollback.search({ since: 0 })).total).toBe(2)
+    expect((await rollback.search({ since: Date.now() + 60_000 })).items).toEqual([])
     await f.files.remove([`artifacts/${f.runID}/${saved.id}`])
     await expect(rollback.download(f.runID, saved.id)).rejects.toThrow("bytes are unavailable")
   })

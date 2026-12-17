@@ -1,7 +1,8 @@
 # Decision: the API service framework, for a cloud agent platform
 
-Status: proposal. Researched on 2026-12-14. Follows `agent-builder.md` and `agent-builder-storage.md` (Postgres
-only).
+Status: proposal. Researched on 2026-12-14. It followed `agent-builder.md` and `agent-builder-storage.md` (Postgres
+only); those superseded design records were removed, so read the current [README](../../README.md) for present storage
+behavior.
 
 ## Pick
 

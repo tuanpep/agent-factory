@@ -3,12 +3,14 @@
 Status: phases 1-4 implemented in the working tree; phase 5 evaluated with a no-provider decision record
 ([phase5-custom-code-decision.md](phase5-custom-code-decision.md)). Researched on 2026-12-16, checked against `50a51f8`;
 this document records the design and earlier rationale. Later additions include MCP definition review, persisted
-platform settings and live MCP configuration reconciliation. Phase 4's authentication roles, ownership/review workflow,
+platform settings and live MCP configuration reconciliation. Code-defined packs named in the original design were
+later replaced by the `native` toolbox source (core tools from `packages/tools`); MCP servers remain separate registry
+refs selected on an agent (see [README](../../README.md)). Phase 4's authentication roles, ownership/review workflow,
 encrypted per-user credentials and audit export are recorded in [phase4-auth-security.md](phase4-auth-security.md).
 
 This proposal replaces the earlier "define agent tools in Studio" design. It keeps the useful part of that proposal, a
-data-defined HTTP executor, but places it inside a versioned toolbox catalog that can also contain native packs and MCP
-tools.
+data-defined HTTP executor, but places it inside a versioned toolbox catalog that can also contain native core tools
+and MCP tools.
 
 ## Decision needed
 
@@ -31,7 +33,7 @@ Xone already has three ways to provide tools, but none is a good reusable contro
 
 | Source | Current path | Cost |
 | --- | --- | --- |
-| Native/code pack | Pull request in `packages/packs` | Review and deploy for each integration |
+| Native core tool | New `packages/tools` module behind a `native` toolbox source | Review and deploy in code for each core capability |
 | Remote MCP server | Configure a hosted server in Studio | A separate service for one simple API call |
 | Built-in `http_fetch` | Agent tool | GET only, no service credentials, arbitrary URL retrieval |
 
@@ -50,7 +52,7 @@ three gaps:
 
 - Let an operator define and reuse HTTP API operations without a code deploy.
 - Let an agent select all or part of a toolbox.
-- Normalize native packs, HTTP operations and MCP tools into the existing `Tool.Info` runtime port.
+- Normalize native core tools, HTTP operations and MCP tools into the existing `Tool.Info` runtime port.
 - Keep permissions, approvals, execution order and run events in `@xone/agent`.
 - Keep secrets out of prompts, agent specs, run records and exports.
 - Make published tool behavior reproducible and rollbackable.
@@ -83,7 +85,7 @@ flowchart LR
   agent --> compile["AgentSpec.compile<br/>resolve concrete tools"]
   compile --> run["Agent run<br/>parse → permission → execute"]
 
-  pack["Native pack"] --> compile
+  native["Native core tools"] --> compile
   api["HTTP/API source"] --> validate
   mcp["MCP source"] --> validate
 ```
@@ -97,9 +99,8 @@ Use these concepts even if phase 1 stores only one API source per toolbox:
 
 ```ts
 type ToolboxSourceRef =
-  | { type: "pack"; pack: string; tools?: string[]; options?: Record<string, unknown> }
+  | { type: "native"; tools?: string[]; allowHosts?: string[] }
   | { type: "api"; api: string; operations?: string[] }
-  | { type: "mcp"; mcp: string; tools?: string[] }
 
 type ToolboxSpec = {
   name: string
@@ -140,8 +141,8 @@ The API source supplies `baseUrl`, credential references and operator-controlled
 structured operation arguments. It never supplies a full URL, an authority, or arbitrary header names.
 
 Each operation becomes a tool named `<prefix>_<operation>`. The prefix is immutable because permission rules key on tool
-names. Names must be unique across the compiled agent, including pack, API and MCP tools. A collision is a compile error,
-not a last-write-wins choice.
+names. Names must be unique across the compiled agent, including native core, API and MCP tools. A collision is a
+compile error, not a last-write-wins choice.
 
 ### Runtime normalization
 
@@ -188,8 +189,7 @@ server behavior.
 | --- | --- | --- |
 | `@xone/contracts` | Toolbox, API operation, source, version, pin, catalog and route schemas | Execution, persistence, secrets, DNS, MCP connections |
 | `@xone/agent` | `AgentSpec.compile`, `Tool.Info`, parse/permission/execute ordering, approvals, run events | Builder, Studio, product tools, configuration tables |
-| `@xone/tools` | HTTP executor, request mapping, response shaping, egress checks, reusable packs | Which agent selects a tool, persistence, Studio policy |
-| `@xone/packs` | Product-specific code tools and cards | Generic HTTP execution or toolbox storage |
+| `@xone/tools` | HTTP executor, request mapping, response shaping, egress checks, native core tool modules | Which agent selects a tool, persistence, Studio policy |
 | `@xone/builder` | Config store, toolbox versions, secrets, catalog, MCP connections, validation, tests, publication | HTTP handlers, browser UI, network binding |
 | `apps/server` | Bootstrap, auth boundary, host/origin checks, thin handlers | Agent/tool business rules |
 | `apps/studio` | Forms, pickers, test and publication UI | Secret values, execution logic |
@@ -281,8 +281,8 @@ compiled model-facing definition, source, risk, and matching permission patterns
 
 ## Storage direction
 
-The toolbox should use the versioned configuration design in `agent-builder-storage.md`, not a separate mutable
-`http_tools` table. The conceptual records are:
+The toolbox uses the versioned per-scope store pattern described in `packages/builder/AGENTS.md`, not a separate
+mutable `http_tools` table. The conceptual records are:
 
 ```text
 config(kind='toolbox', id, head_version, ...)

@@ -30,6 +30,8 @@ export interface Info {
   noRemember?: string[]
   maxSteps: number
   mode: AgentContract.Mode
+  /** The Studio-managed model provider this agent selects; unset uses the platform default model. */
+  provider?: string
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]

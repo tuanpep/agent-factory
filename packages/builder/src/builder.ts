@@ -5,7 +5,6 @@ import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
-import type { Pack } from "@xone/agent/pack"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import type { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -20,13 +19,14 @@ import type { McpReview } from "@xone/contracts/mcp-review"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
+import { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { HttpOperation } from "@xone/tools/http-operation"
-import { z } from "zod"
+import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
@@ -36,6 +36,7 @@ import type { FileStore } from "./file-store"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
+import { ProviderStore } from "./provider-store"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
@@ -49,7 +50,8 @@ export interface Options {
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
-  packs: Pack.Info[]
+  /** Core native toolbox tools: workspace, artifacts and live internal-host approvals. */
+  native: Native.Options
   /**
    * Fills `${env:NAME}` in MCP server header values, for the names in settings `registry.allowEnv`. The app passes
    * `process.env`; this package never reads it.
@@ -57,6 +59,8 @@ export interface Options {
   env?: Record<string, string | undefined>
   /** Versioned toolbox storage. Defaults to memory (tests and when nothing should be kept). */
   toolboxes?: ToolboxStore.Store
+  /** Studio-managed model providers. Defaults to memory. */
+  providers?: ProviderStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
@@ -102,6 +106,19 @@ export interface Info extends Host.Info {
     /** Undefined when there is no such agent. */
     update(id: string, input: AgentSpecContract.Input): Promise<Saved | undefined>
     remove(id: string): Promise<Removed>
+  }
+  /** Studio-managed model providers: endpoints and write-only API keys. */
+  providers: {
+    list(): Provider.Info[]
+    get(id: string): Provider.Info | undefined
+    create(input: Provider.CreateInput): Promise<{ provider: Provider.Info } | { errors: Provider.FieldError[] }>
+    /** Undefined when there is no such provider. */
+    update(
+      id: string,
+      input: Provider.UpdateInput,
+    ): Promise<{ provider: Provider.Info } | { errors: Provider.FieldError[] } | undefined>
+    /** False when there is no such provider; errors when an agent uses it. */
+    remove(id: string): Promise<boolean | { errors: Provider.FieldError[] }>
   }
   /** Parts agents reuse: policies, skills, MCP servers and prompt blocks. */
   registry: {
@@ -151,7 +168,7 @@ export interface Info extends Host.Info {
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] }>
     remove(ownerID: string, name: string): Promise<boolean>
   }
-  /** Versioned API toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
+  /** Versioned toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
   toolboxes: {
     list(): Toolbox.Summary[]
     get(id: string): Toolbox.Detail | undefined
@@ -198,7 +215,6 @@ export interface Info extends Host.Info {
       input: McpReview.AcceptInput,
     ): Promise<{ record: McpReview.Record } | { errors: Toolbox.FieldError[] } | undefined>
   }
-  packs(): Catalog.Pack[]
   catalogTools(query?: Catalog.Query): Catalog.Tool[]
   catalogCategories(): Catalog.CategoryCount[]
   /** Closes the MCP connections. */
@@ -250,10 +266,32 @@ export async function create(config: Config.Resolved, options: Options): Promise
       .flat()
       .filter((version) => effectiveEnvFallback(version.ownerID, version.envFallback))
       .flatMap((version) => version.spec.sources)
-      .flatMap((source) => source.credentials.map((credential) => credential.secret)),
+      .flatMap((source) => (source.type === "api" ? source.credentials.map((credential) => credential.secret) : [])),
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
+  const providerStore = options.providers ?? ProviderStore.memory()
+  const providerRecords = new Map<string, ProviderStore.Record>()
+  const providerKeys = new Map<string, string>()
+  const providerKeyErrors = new Map<string, string>()
+  for (const record of await providerStore.list()) {
+    providerRecords.set(record.info.id, record)
+    if (!secretBox) {
+      providerKeyErrors.set(
+        record.info.id,
+        `The API key for model provider '${record.info.name}' cannot be decrypted: no secret keyring is configured`,
+      )
+      continue
+    }
+    try {
+      providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed))
+    } catch (cause) {
+      providerKeyErrors.set(
+        record.info.id,
+        `The API key for model provider '${record.info.name}' could not be decrypted: ${message(cause)}`,
+      )
+    }
+  }
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
   const secretMetadata = new Map<string, { ownerID: string; name: string; updatedAt: string }>()
@@ -283,15 +321,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     valuesFor(ownerID) {
       const prefix = `${ownerID}:`
-      return [...secretPlaintexts.entries()]
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([, value]) => value)
+      return [...secretPlaintexts.entries()].filter(([key]) => key.startsWith(prefix)).map(([, value]) => value)
     },
   })
+  const redactionValues = () =>
+    [...new Set([...secrets.values(), ...providerKeys.values()])]
+      .filter((value) => value.length > 0)
+      .toSorted((a, b) => b.length - a.length)
   const mcp = McpServers.pool(
     options.env ?? {},
     () => state.settings.registry.allowEnv,
-    () => secrets.values(),
+    () => redactionValues(),
   )
   await scrubMcpDefinitions()
   await reconnectMcp((item) => !trackedMcpServers.has(item.id))
@@ -342,26 +382,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return options.runs.checkpoint(runID, redactValue(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
     },
     createSession: (input) => {
-      const values = secrets.values()
+      const values = redactionValues()
       return options.runs.createSession(redactValue(input, values) as Parameters<Store.Store["createSession"]>[0])
     },
     updateSession: (sessionID, input) => {
-      const values = secrets.values()
+      const values = redactionValues()
       return options.runs.updateSession(
         sessionID,
         redactValue(input, values) as Parameters<Store.Store["updateSession"]>[1],
       )
     },
     renameSession: (sessionID, from, to) => {
-      const values = secrets.values()
+      const values = redactionValues()
       return options.runs.renameSession(sessionID, redactText(from, values), redactText(to, values))
     },
   }
-  const ephemeral = createEphemeralRedactor((runID) => runSecrets.get(runID) ?? secrets.values())
+  const ephemeral = createEphemeralRedactor((runID) => runSecrets.get(runID) ?? redactionValues())
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
-    settings: () => state.settings,
+    settings: (agent?: Agent.Info): Host.Settings => {
+      const base = state.settings
+      if (!agent?.provider) return base
+      const record = providerRecords.get(agent.provider)
+      const apiKey = providerKeys.get(agent.provider)
+      if (!record || apiKey === undefined) return base
+      return {
+        ...base,
+        provider: {
+          model: record.info.model,
+          apiKey,
+          ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+        },
+      }
+    },
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
@@ -387,7 +441,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           errors: [],
           effective: {
             ...sources,
-            model: host.engine.model.id,
+            model: host.engine.modelFor(agent).id,
             tools: host.engine.toolNames(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
@@ -410,6 +464,111 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           await options.agents.remove(id)
           specs.delete(id)
+          refresh()
+          return true
+        }),
+    },
+    providers: {
+      list: () =>
+        [...providerRecords.values()]
+          .map((record) => structuredClone(record.info))
+          .toSorted((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)),
+      get: (id) => {
+        const record = providerRecords.get(id)
+        return record ? structuredClone(record.info) : undefined
+      },
+      create: (input) =>
+        serialize(async () => {
+          const parsed = Provider.CreateInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          if (
+            [...providerRecords.values()].some((record) => record.info.name.toLowerCase() === data.name.toLowerCase())
+          )
+            return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
+          if (!secretBox)
+            return {
+              errors: [
+                {
+                  path: ["apiKey"],
+                  message:
+                    "Model provider API keys need a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
+                },
+              ],
+            }
+          const now = new Date().toISOString()
+          const id = Id.create("provider")
+          const info: Provider.Info = {
+            id,
+            name: data.name,
+            model: data.model,
+            ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
+            createdAt: now,
+            updatedAt: now,
+          }
+          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+          const record: ProviderStore.Record = { info, sealed }
+          await providerStore.put(record)
+          providerRecords.set(id, record)
+          providerKeys.set(id, data.apiKey)
+          providerKeyErrors.delete(id)
+          refresh()
+          return { provider: structuredClone(info) }
+        }),
+      update: (id, input) =>
+        serialize(async () => {
+          const previous = providerRecords.get(id)
+          if (!previous) return undefined
+          const parsed = Provider.UpdateInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          if (
+            [...providerRecords.values()].some(
+              (record) => record.info.id !== id && record.info.name.toLowerCase() === data.name.toLowerCase(),
+            )
+          )
+            return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
+          let sealed = previous.sealed
+          if (data.apiKey !== undefined) {
+            if (!secretBox)
+              return {
+                errors: [
+                  {
+                    path: ["apiKey"],
+                    message:
+                      "Model provider API keys need a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
+                  },
+                ],
+              }
+            sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+          }
+          const info: Provider.Info = {
+            id: previous.info.id,
+            name: data.name,
+            model: data.model,
+            ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
+            createdAt: previous.info.createdAt,
+            updatedAt: new Date().toISOString(),
+          }
+          const record: ProviderStore.Record = { info, sealed }
+          await providerStore.put(record)
+          providerRecords.set(id, record)
+          if (data.apiKey !== undefined) {
+            providerKeys.set(id, data.apiKey)
+            providerKeyErrors.delete(id)
+          }
+          refresh()
+          return { provider: structuredClone(info) }
+        }),
+      remove: (id) =>
+        serialize(async () => {
+          if (!providerRecords.has(id)) return false
+          const users = [...specs.values()].filter((spec) => spec.provider === id)
+          if (users.length) return inUse(["id"], "Used by agents", users)
+          await providerStore.remove(id)
+          providerRecords.delete(id)
+          providerKeys.delete(id)
+          providerKeyErrors.delete(id)
           refresh()
           return true
         }),
@@ -722,14 +881,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return { record: accepted }
         }),
     },
-    packs: () =>
-      options.packs.map((pack) => ({
-        name: pack.name,
-        description: pack.description,
-        tools: pack.tools({}).map((tool) => tool.name),
-        options: z.toJSONSchema(pack.options) as Record<string, unknown>,
-        defaults: {},
-      })),
     catalogTools: (query = {}) => filterCatalogTools(buildCatalogTools(), query),
     catalogCategories: () => {
       const grouped = Map.groupBy(buildCatalogTools(), (tool) => tool.category)
@@ -739,11 +890,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     auditToolboxCalls: (query = {}) =>
       AuditReport.toolboxCalls(options.runs, query, (call) => {
-        if (!call.toolboxID || call.toolboxVersion === undefined) return secrets.values()
+        if (!call.toolboxID || call.toolboxVersion === undefined) return redactionValues()
         const version = versionsOf(call.toolboxID).find(
           (entry) => entry.version === call.toolboxVersion && entry.status === "published",
         )
-        return version ? knownSecrets(version.spec, version.ownerID, version.envFallback) : secrets.values()
+        return version ? knownSecrets(version.spec, version.ownerID, version.envFallback) : redactionValues()
       }),
     close: () => mcp.closeAll(),
   }
@@ -821,7 +972,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const result = AgentSpec.compile(
       spec,
       {
-        pack: (name) => options.packs.find((pack) => pack.name === name),
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
         item: (id) => items.get(id),
         mcp: (id) => mcpForCompile(id),
@@ -831,10 +981,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
           return blob.text()
         },
+        provider: (id) => {
+          const record = providerRecords.get(id)
+          if (!record) return undefined
+          if (!providerKeys.has(id))
+            return {
+              error: providerKeyErrors.get(id) ?? `The API key for model provider '${record.info.name}' is unavailable`,
+            }
+          return { name: record.info.name }
+        },
       },
       { maxSteps: state.settings.maxSteps, ...defaults },
     )
-    return "errors" in result ? result : { ...result, ceilingSource }
+    if ("errors" in result) return result
+    if (options.model === undefined && spec.provider === undefined)
+      return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
+    return { ...result, ceilingSource }
   }
 
   /**
@@ -992,6 +1154,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return removed
   }
 
+  function publishedOperations(spec: Toolbox.Spec): string[] {
+    const source = spec.sources[0]
+    if (!source) return []
+    return source.type === "native" ? [...source.tools] : source.operations.map((operation) => operation.name)
+  }
+
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
     const draft = draftOf(head)
     const safe = draft ? redactSpec(draft.spec, head.ownerID, head.envFallback) : undefined
@@ -1006,7 +1174,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       enabled: head.enabled,
       draftVersion: head.draftVersion,
       publishedVersion: head.publishedVersion,
-      publishedOperations: published?.spec.sources[0]?.operations.map((operation) => operation.name) ?? [],
+      publishedOperations: published ? publishedOperations(published.spec) : [],
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
       reviewState: latest?.state ?? null,
@@ -1108,8 +1276,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
    */
   function knownSecrets(spec?: Toolbox.Spec, ownerID: string | null = null, envFallback = true): string[] {
     const fallback = effectiveEnvFallback(ownerID, envFallback)
-    const values = new Set(secrets.values())
+    const values = new Set(redactionValues())
     for (const source of spec?.sources ?? []) {
+      if (source.type !== "api") continue
       for (const credential of source.credentials) {
         if (!secrets.has(ownerID, credential.secret, fallback)) continue
         try {
@@ -1123,7 +1292,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function secretValuesForPins(pins?: Toolbox.ToolPin[]): string[] {
-    const values = new Set(secrets.values())
+    const values = new Set(redactionValues())
     for (const pin of pins ?? []) {
       if (!pin.toolboxID || pin.toolboxVersion === undefined) continue
       const version = versionsOf(pin.toolboxID).find(
@@ -1153,7 +1322,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return redactData(spec, spec, ownerID, envFallback)
   }
 
-  function redactedMcpTool(tool: Tool.Info, values: readonly string[] = secrets.values()): Tool.Info {
+  function redactedMcpTool(tool: Tool.Info, values: readonly string[] = redactionValues()): Tool.Info {
     if (!values.length) return tool
     const next: Tool.Info = {
       ...tool,
@@ -1181,7 +1350,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     record: ToolboxStore.McpDefinitionRecord
     changed: boolean
   } {
-    const values = secrets.values()
+    const values = redactionValues()
     const scrubbed = values.length ? (redactValue(record, values) as ToolboxStore.McpDefinitionRecord) : record
     const baselineHash = Hash.sha256(scrubbed.baseline)
     const currentHash = Hash.sha256(scrubbed.current)
@@ -1236,7 +1405,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const envFallback = context.envFallback ?? true
     const safe = redactSpec(spec, ownerID, envFallback)
     const source = safe.sources[0]
-    if (!source) throw new Error("Toolbox has no API source")
+    if (!source) throw new Error("Toolbox has no source")
+    if (source.type === "native")
+      return Native.tools({
+        ...options.native,
+        ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
+        ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
+        source,
+        category: safe.category,
+      })
     return HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
@@ -1266,7 +1443,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function validateSpec(spec: Toolbox.Spec, ownerID: string | null = null, envFallback = true): Toolbox.FieldError[] {
-    const errors = HttpOperation.validateSpec(spec)
+    const source = spec.sources[0]
+    const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
     if (errors.length) return errors
     try {
       compileTools(spec, { ownerID, envFallback })
@@ -1423,16 +1601,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = safe?.sources[0]
     const baseRequest: Toolbox.TestRequest = {
       method: "GET",
-      url: redactText(source?.baseUrl ?? "", values),
+      url: redactText(source?.type === "api" ? source.baseUrl : "", values),
       headers: {},
     }
-    if (!draft || !source) {
+    if (!draft || !source || source.type !== "api") {
       return {
         passed: false,
         confirmationRequired: false,
         operation: input.operation,
         request: baseRequest,
-        error: "The toolbox has no API source",
+        error:
+          source?.type === "native"
+            ? "Core toolbox tools are validated, not previewed here"
+            : "The toolbox has no API source",
       }
     }
     const operation = source.operations.find((entry) => entry.name === input.operation)
@@ -1679,10 +1860,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     input: OpenApiContract.Input,
     actor: Auth.Actor,
   ): Promise<SavedImport> {
-    const parsed = ToolboxOpenApi.importDocument(input.document)
-    if ("errors" in parsed) return { errors: parsed.errors }
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    if (draft.spec.sources[0]?.type === "native")
+      return { errors: [{ path: ["sources"], message: "OpenAPI import needs an API source" }] }
+    const parsed = ToolboxOpenApi.importDocument(input.document)
+    if ("errors" in parsed) return { errors: parsed.errors }
     const preview = (detail: Toolbox.Detail, imported: string[]): SavedImport => ({
       result: { detail, info: parsed.info, operations: parsed.operations, warnings: parsed.warnings, imported },
     })
@@ -1691,7 +1874,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!input.operations.length)
       errors.push({ path: ["operations"], message: "Select at least one operation to import" })
     const byKey = new Map(parsed.operations.map((candidate) => [candidate.key, candidate]))
-    const existingNames = new Set(draft.spec.sources[0]?.operations.map((entry) => entry.name) ?? [])
+    const firstSource = draft.spec.sources[0]
+    const existingNames = new Set(firstSource?.type === "api" ? firstSource.operations.map((entry) => entry.name) : [])
     const seenKeys = new Set<string>()
     const chosen: Toolbox.HttpOperation[] = []
     input.operations.forEach((key, index) => {
@@ -1722,7 +1906,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     })
     if (errors.length) return { errors }
     const source = draft.spec.sources[0]
-    if (!source) return { errors: [{ path: ["sources"], message: "The toolbox has no API source" }] }
+    if (!source || source.type !== "api")
+      return { errors: [{ path: ["sources"], message: "The toolbox has no API source" }] }
     const merged: Toolbox.UpdateInput = {
       ...draft.spec,
       sources: [{ ...source, operations: [...source.operations, ...chosen] }, ...draft.spec.sources.slice(1)],
@@ -1849,6 +2034,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
     const missingSecrets: Toolbox.FieldError[] = []
     draft.spec.sources.forEach((source, sourceIndex) => {
+      if (source.type !== "api") return
       source.credentials.forEach((credential, credentialIndex) => {
         if (secrets.has(head.ownerID, credential.secret, envFallback)) return
         missingSecrets.push({
@@ -1873,7 +2059,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const record = versionsOf(id).find((entry) => entry.version === version && entry.status === "published")
     if (!record) return { error: `Toolbox '${head.name}' has no published version ${version}` }
     const source = record.spec.sources[0]
-    if (!source) return { error: `Toolbox '${head.name}' has no API source` }
+    if (!source) return { error: `Toolbox '${head.name}' has no source` }
     try {
       const safe = redactSpec(record.spec, record.ownerID, record.envFallback)
       const tools = compileTools(record.spec, {
@@ -1884,7 +2070,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       })
       const operations = Object.fromEntries(
         tools.map((tool) => {
-          const operation = safe.sources[0]?.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
+          const first = safe.sources[0]
+          if (first?.type === "native") return [tool.name, tool.name]
+          const operation = first?.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
           return [tool.name, operation?.name ?? ""]
         }),
       )
@@ -1922,28 +2110,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })
         return
       }
-      const safe = redactSpec(version.spec, version.ownerID, version.envFallback)
-      const source = safe.sources[0]
-      const operation = source?.operations.find((entry) => `${safe.prefix}_${entry.name}` === pin.toolName)
-      if (!source || !operation) {
-        errors.push({
-          path: [...at, "toolName"],
-          message: `Tool '${pin.toolName}' is no longer in toolbox '${head.name}' version ${pin.toolboxVersion}`,
-        })
-        return
-      }
       try {
-        const tool = HttpOperation.create({
+        const tools = compileTools(version.spec, {
           toolboxID: pin.toolboxID,
           toolboxVersion: pin.toolboxVersion,
-          prefix: safe.prefix,
-          source,
-          operation,
-          category: safe.category,
-          resolveSecret: (name) => resolveSecretValue(name, version.ownerID, version.envFallback),
-          approvedInternalHosts: approvedInternalHosts(),
-          knownSecrets: knownSecrets(version.spec, version.ownerID, version.envFallback),
+          ownerID: version.ownerID,
+          envFallback: version.envFallback,
         })
+        const tool = tools.find((entry) => entry.name === pin.toolName)
+        if (!tool) {
+          errors.push({
+            path: [...at, "toolName"],
+            message: `Tool '${pin.toolName}' is no longer in toolbox '${head.name}' version ${pin.toolboxVersion}`,
+          })
+          return
+        }
         const hash = Tool.hash(tool)
         const snapshot = toolboxSnapshots
           .get(snapshotKey(pin.toolboxID, pin.toolboxVersion))
@@ -2019,10 +2200,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const version = versionsOf(pin.toolboxID).find(
         (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
       )
-      const operation = version?.spec.sources[0]?.operations.find(
-        (entry) => `${version.spec.prefix}_${entry.name}` === pin.toolName,
-      )
-      if (!version || !operation) continue
+      const operationName = version ? operationNameForPin(version.spec, pin.toolName) : undefined
+      if (!version || !operationName) continue
       const existing = pinnedByToolbox.get(pin.toolboxID)
       if (existing) {
         if (existing.version !== pin.toolboxVersion)
@@ -2034,9 +2213,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
               },
             ],
           }
-        if (!existing.operations.includes(operation.name)) existing.operations.push(operation.name)
+        if (!existing.operations.includes(operationName)) existing.operations.push(operationName)
       } else {
-        pinnedByToolbox.set(pin.toolboxID, { version: pin.toolboxVersion, operations: [operation.name] })
+        pinnedByToolbox.set(pin.toolboxID, { version: pin.toolboxVersion, operations: [operationName] })
       }
     }
     if (!pinnedByToolbox.size) return live.agent
@@ -2073,6 +2252,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return "errors" in result ? { errors: result.errors } : result.agent
   }
 
+  /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
+  function operationNameForPin(spec: Toolbox.Spec, toolName: string): string | undefined {
+    const source = spec.sources[0]
+    if (!source) return undefined
+    if (source.type === "native") return source.tools.some((entry) => entry === toolName) ? toolName : undefined
+    return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === toolName)?.name
+  }
+
   function buildCatalogTools(): Catalog.Tool[] {
     const ruleset = ceiling().policy
     const tools: Catalog.Tool[] = []
@@ -2088,8 +2275,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ownerID: published.ownerID,
         envFallback: published.envFallback,
       })) {
-        const risk = tool.risk ?? "read"
-        const host = new URL(source.baseUrl).hostname
+        const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
+        const resource = source.type === "api" ? new URL(source.baseUrl).hostname : tool.name
         const pin = tool.pin
         if (!pin) continue
         tools.push({
@@ -2116,35 +2303,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           },
           permission: {
             default: risk === "read" ? "allow" : "ask",
-            patterns: permissionPatterns(ruleset, tool.name, host),
-          },
-        })
-      }
-    }
-    for (const pack of options.packs) {
-      let offered: Tool.Info[]
-      try {
-        offered = pack.tools({})
-      } catch {
-        continue
-      }
-      for (const tool of offered) {
-        const hash = Tool.hash(tool)
-        const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
-        tools.push({
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-          strict: tool.strict ?? true,
-          source: { type: "pack", pack: pack.name },
-          version: null,
-          risk,
-          category: "packs",
-          pin: { sourceID: pack.name, toolName: tool.name, definitionHash: hash },
-          review: { state: "approved", baselineHash: hash, currentHash: hash, reviewedAt: null },
-          permission: {
-            default: risk === "read" ? "allow" : "ask",
-            patterns: permissionPatterns(ruleset, tool.name, tool.name),
+            patterns: permissionPatterns(ruleset, tool.name, resource),
           },
         })
       }
@@ -2189,7 +2348,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   async function recordMcpDiscovery(item: Registry.Of<"mcp">, rawTools: Tool.Info[], options: { initial: boolean }) {
     const now = new Date().toISOString()
-    const values = secrets.values()
+    const values = redactionValues()
     const tools = rawTools.map((tool) => redactedMcpTool(tool, values))
     const counts = new Map<string, number>()
     for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1)
@@ -2417,6 +2576,13 @@ function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+function zodErrors(issues: readonly { path: PropertyKey[]; message: string }[]) {
+  return issues.map((issue) => ({
+    path: issue.path.map((part) => (typeof part === "number" ? part : String(part))),
+    message: issue.message,
+  }))
+}
+
 function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
   const category = query.category
   const tokens = (query.q ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -2426,11 +2592,7 @@ function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
     if (!tokens.length) return true
     const source = tool.source
     const names =
-      source.type === "toolbox"
-        ? [source.toolboxName, source.sourceID]
-        : source.type === "pack"
-          ? [source.pack]
-          : [source.mcpName, source.remoteName]
+      source.type === "toolbox" ? [source.toolboxName, source.sourceID] : [source.mcpName, source.remoteName]
     const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   })

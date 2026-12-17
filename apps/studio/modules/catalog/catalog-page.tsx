@@ -38,7 +38,7 @@ export function CatalogPage() {
   );
 
   return (
-    <Stack gap="md" maw={1000} mx="auto">
+    <Stack gap="md">
       <PageHeader title={t("title")} />
       <Group grow align="flex-end">
         <TextInput
@@ -95,13 +95,13 @@ export function CatalogPage() {
                         name: tool.source.toolboxName,
                         value: tool.source.toolboxVersion,
                       })
-                    : tool.source.type === "pack"
-                      ? t("sourcePack", { name: tool.source.pack })
-                      : t("sourceMcp", {
-                          name: tool.source.mcpName,
-                          tool: tool.source.remoteName,
-                        })}
-                  {tool.source.type === "toolbox" ? ` · ${tool.source.sourceID}` : ""}
+                    : t("sourceMcp", {
+                        name: tool.source.mcpName,
+                        tool: tool.source.remoteName,
+                      })}
+                  {tool.source.type === "toolbox"
+                    ? ` · ${tool.source.sourceID}`
+                    : ""}
                   {tool.version === null ? "" : ` · v${tool.version}`}
                 </Text>
                 <Text size="xs" c="dimmed">

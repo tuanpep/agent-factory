@@ -101,7 +101,7 @@ for admin-owned/legacy toolboxes and the existing MCP `registry.allowEnv` behavi
   first. Only toolboxes marked `envFallback` (admin-created or legacy ownerless rows) may fall back to environment lookup,
   and the server's live `isAdminOwner` check must still see the owner as an admin (a demoted admin loses env fallback on
   their toolboxes); contributor-owned toolboxes never resolve environment names, so a contributor cannot reference
-  `OPENAI_API_KEY` or an operator secret by name and send it to an author-controlled host. Copying another user's toolbox
+  `OPERATOR_SECRET` or a secret by name and send it to an author-controlled host. Copying another user's toolbox
   spec cannot resolve that user's secrets.
 - Approval requires each referenced credential to resolve for the version owner; missing secrets produce field errors and
   no publication. Disabling or deleting a secret fails future calls closed; it never falls back to another user's secret or

@@ -16,7 +16,6 @@ import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
 import { CopyAction } from "./icon-action";
-import { OpenUIRunAnswer } from "./openui-run-answer";
 import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
 import { RunArtifacts } from "./run-artifacts";
@@ -81,12 +80,8 @@ export function RunCard({
         {delegated.map((child) => (
           <DelegatedDecisions key={child.runID} run={child} />
         ))}
-        {(streaming || text || run.presentation) && (
-          <OpenUIRunAnswer
-            text={text ?? ""}
-            streaming={streaming}
-            presentation={run.presentation}
-          />
+        {(streaming || text) && (
+          <AgentAnswer answer={text ?? ""} streaming={streaming} />
         )}
         {run.error && (
           <Alert color="red" title={t("errorTitle")}>

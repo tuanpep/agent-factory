@@ -23,9 +23,6 @@ const nextConfig: NextConfig = {
       { source: "/api/:path*", destination: `${xoneServerUrl}/api/:path*` },
     ];
   },
-  async redirects() {
-    return [{ source: "/", destination: "/agents", permanent: false }];
-  },
   /** Bottom-left would cover the navbar's collapse button in dev. */
   devIndicators: { position: "bottom-right" },
   async headers() {

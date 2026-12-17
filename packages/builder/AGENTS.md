@@ -1,16 +1,20 @@
 # @xone/builder
 
-Configuration managed through the API: agents, and the registry items they reuse (policies, skills, MCP servers,
-prompt blocks). `Builder.create(config, { agents, registry, packs, env })` loads persisted platform settings, connects
-the registry's MCP servers, compiles the stored agents into a live registry, and wires the engine to it. Any save or
-settings update recompiles every agent.
+Configuration managed through the API: agents, the registry items they reuse (policies, skills, MCP servers,
+prompt blocks) and model providers. `Builder.create(config, { agents, registry, native, env, providers })` loads
+persisted platform settings and model providers, connects the registry's MCP servers, compiles the stored agents into a
+live registry, and wires the engine to it. Any save or settings update recompiles every agent.
 
 ## Rules
 
 - Depends on `@xone/contracts`, `@xone/agent` and `@xone/tools`. Never import from `apps/`.
 - Do not read `process.env`. Apps pass config and the database URL in.
 - PostgreSQL code stays in the adapters: `agent-store/postgres.ts`, `registry-store/postgres.ts`,
-  `artifact-store/postgres.ts`, and `toolbox-store/postgres.ts`. A new adapter joins the store contract tests.
+  `artifact-store/postgres.ts`, `provider-store/postgres.ts`, and `toolbox-store/postgres.ts`. A new adapter joins the
+  store contract tests.
+- `provider-store.ts` and `provider-store/postgres.ts` persist Studio-managed model providers with their API keys only
+  as `SecretBox` sealed ciphertext; plaintext keys never leave the builder except when constructing the selected
+  provider's model client and are redacted from stored records, events and exports.
 - `toolbox-store.ts` and `toolbox-store/postgres.ts` own versioned toolboxes in the current per-scope pattern:
   `toolbox` head, immutable `toolbox_version`, `tool_definition_snapshot` and `toolbox_test` in scope `toolbox`.
   The unified `config`/`config_version` store proposal remains a future cross-cutting migration.

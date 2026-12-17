@@ -32,8 +32,10 @@ export type ToolboxDraft = {
   category: string;
   prefix: string;
   enabled: boolean;
+  sourceType: "api" | "native";
   sourceID: string;
   sourceName: string;
+  nativeTools: Toolbox.NativeTool[];
   baseUrl: string;
   allowHosts: string;
   credentials: CredentialDraft[];
@@ -76,8 +78,10 @@ export const emptyDraft = (): ToolboxDraft => ({
   category: "common",
   prefix: "",
   enabled: true,
+  sourceType: "api",
   sourceID: "api",
   sourceName: "API",
+  nativeTools: [],
   baseUrl: "https://",
   allowHosts: "",
   credentials: [],
@@ -92,26 +96,30 @@ export const emptyDraft = (): ToolboxDraft => ({
 
 export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
   const source = spec.sources[0];
+  const native = source?.type === "native" ? source : undefined;
+  const api = source?.type === "api" ? source : undefined;
   return {
     name: spec.name,
     description: spec.description,
     category: spec.category,
     prefix: spec.prefix,
     enabled: spec.enabled,
+    sourceType: native ? "native" : "api",
     sourceID: source?.id ?? "api",
     sourceName: source?.name ?? "API",
-    baseUrl: source?.baseUrl ?? "",
+    nativeTools: native?.tools ?? [],
+    baseUrl: api?.baseUrl ?? "",
     allowHosts: source?.allowHosts.join(", ") ?? "",
-    credentials: (source?.credentials ?? []).map((credential) => ({
+    credentials: (api?.credentials ?? []).map((credential) => ({
       ...credential,
     })),
-    timeoutMs: source?.limits.timeoutMs ?? 10_000,
-    maxRequestBytes: source?.limits.maxRequestBytes ?? 64 * 1024,
-    maxResponseBytes: source?.limits.maxResponseBytes ?? 20_000,
-    maxRedirects: source?.limits.maxRedirects ?? 5,
-    retries: source?.limits.retries ?? 0,
-    rateLimitPerMinute: source?.limits.rateLimitPerMinute ?? 60,
-    operations: (source?.operations ?? []).map((operation) => ({
+    timeoutMs: api?.limits.timeoutMs ?? 10_000,
+    maxRequestBytes: api?.limits.maxRequestBytes ?? 64 * 1024,
+    maxResponseBytes: api?.limits.maxResponseBytes ?? 20_000,
+    maxRedirects: api?.limits.maxRedirects ?? 5,
+    retries: api?.limits.retries ?? 0,
+    rateLimitPerMinute: api?.limits.rateLimitPerMinute ?? 60,
+    operations: (api?.operations ?? []).map((operation) => ({
       name: operation.name,
       description: operation.description,
       method: operation.method,
@@ -147,6 +155,35 @@ export function toInput(
   draft: ToolboxDraft,
 ): { input: Toolbox.Input } | { issues: Issues } {
   const local: Issues = {};
+  const source =
+    draft.sourceType === "native"
+      ? {
+          type: "native" as const,
+          id: draft.sourceID || "core",
+          name: draft.sourceName,
+          tools: draft.nativeTools,
+          allowHosts: splitList(draft.allowHosts),
+        }
+      : apiSource(draft, local);
+  const parsed = Toolbox.Input.safeParse({
+    name: draft.name,
+    description: draft.description,
+    category: draft.category || "common",
+    prefix: draft.prefix,
+    enabled: draft.enabled,
+    sources: [source],
+  });
+  if (parsed.success && !Object.keys(local).length)
+    return { input: parsed.data };
+  return {
+    issues: {
+      ...(parsed.success ? {} : toIssues(parsed.error.issues)),
+      ...local,
+    },
+  };
+}
+
+function apiSource(draft: ToolboxDraft, local: Issues) {
   const operations = draft.operations.map((operation, index) => {
     const parameters = parseObject(
       operation.parameters,
@@ -175,45 +212,28 @@ export function toInput(
       ...(operation.category.trim() ? { category: operation.category.trim() } : {}),
     };
   });
-  const parsed = Toolbox.Input.safeParse({
-    name: draft.name,
-    description: draft.description,
-    category: draft.category || "common",
-    prefix: draft.prefix,
-    enabled: draft.enabled,
-    sources: [
-      {
-        type: "api",
-        id: draft.sourceID || "api",
-        name: draft.sourceName,
-        baseUrl: draft.baseUrl,
-        credentials: draft.credentials.map((credential) => ({
-          secret: credential.secret,
-          header: credential.header,
-          prefix: credential.prefix,
-          host: credential.host,
-          scheme: credential.scheme,
-        })),
-        allowHosts: splitList(draft.allowHosts),
-        limits: compactNumbers({
-          timeoutMs: numberOrUndefined(draft.timeoutMs),
-          maxRequestBytes: numberOrUndefined(draft.maxRequestBytes),
-          maxResponseBytes: numberOrUndefined(draft.maxResponseBytes),
-          maxRedirects: numberOrUndefined(draft.maxRedirects),
-          retries: numberOrUndefined(draft.retries),
-          rateLimitPerMinute: numberOrUndefined(draft.rateLimitPerMinute),
-        }),
-        operations,
-      },
-    ],
-  });
-  if (parsed.success && !Object.keys(local).length)
-    return { input: parsed.data };
   return {
-    issues: {
-      ...(parsed.success ? {} : toIssues(parsed.error.issues)),
-      ...local,
-    },
+    type: "api" as const,
+    id: draft.sourceID || "api",
+    name: draft.sourceName,
+    baseUrl: draft.baseUrl,
+    credentials: draft.credentials.map((credential) => ({
+      secret: credential.secret,
+      header: credential.header,
+      prefix: credential.prefix,
+      host: credential.host,
+      scheme: credential.scheme,
+    })),
+    allowHosts: splitList(draft.allowHosts),
+    limits: compactNumbers({
+      timeoutMs: numberOrUndefined(draft.timeoutMs),
+      maxRequestBytes: numberOrUndefined(draft.maxRequestBytes),
+      maxResponseBytes: numberOrUndefined(draft.maxResponseBytes),
+      maxRedirects: numberOrUndefined(draft.maxRedirects),
+      retries: numberOrUndefined(draft.retries),
+      rateLimitPerMinute: numberOrUndefined(draft.rateLimitPerMinute),
+    }),
+    operations,
   };
 }
 

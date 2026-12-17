@@ -11,6 +11,7 @@ import {
   Checkbox,
   Group,
   List,
+  MultiSelect,
   NumberInput,
   Select,
   Stack,
@@ -226,6 +227,7 @@ export function ToolboxEditor({
   }
 
   async function previewTest() {
+    if (draft.sourceType !== "api") return;
     const args = parseTestArguments();
     if (!args) return;
     setConfirmation(undefined);
@@ -249,7 +251,7 @@ export function ToolboxEditor({
   }
 
   async function confirmTest() {
-    if (!id || !confirmation) return;
+    if (!id || !confirmation || draft.sourceType !== "api") return;
     const current = testFingerprint(draft, testOperation, testArguments);
     if (current !== confirmation.key) {
       setConfirmation(undefined);
@@ -458,7 +460,7 @@ export function ToolboxEditor({
 
   return (
     <form onSubmit={save} noValidate>
-      <Stack gap="md" maw={880} mx="auto">
+      <Stack gap="md" maw={1040}>
         <PageHeader
           breadcrumbs={
             <Breadcrumbs>
@@ -690,7 +692,7 @@ export function ToolboxEditor({
             </Stack>
           </Card>
         )}
-        {detail && (
+        {detail && draft.sourceType === "api" && (
           <Card withBorder padding="sm">
             <Stack gap="xs">
               <Title order={2} size="h4">
@@ -823,7 +825,7 @@ export function ToolboxEditor({
             </Stack>
           </Card>
         )}
-        {detail?.lastTest && (
+        {detail?.lastTest && draft.sourceType === "api" && (
           <Card withBorder padding="sm">
             <Text size="sm" fw={600}>
               {t("lastTest")}
@@ -898,6 +900,30 @@ export function ToolboxEditor({
         <Title order={2} size="h4">
           {t("source")}
         </Title>
+        <Select
+          label={t("sourceType")}
+          data={[
+            { value: "api", label: t("sourceApi") },
+            { value: "native", label: t("sourceNative") },
+          ]}
+          value={draft.sourceType}
+          onChange={(value) => {
+            if (value === "native") {
+              set({
+                sourceType: "native",
+                sourceID: "core",
+                sourceName: "Core tools",
+              });
+              return;
+            }
+            set({
+              sourceType: "api",
+              sourceID: "api",
+              sourceName: draft.sourceName || "API",
+            });
+          }}
+          allowDeselect={false}
+        />
         <Group grow align="flex-start">
           <TextInput label={t("sourceID")} value={draft.sourceID} readOnly />
           <TextInput
@@ -906,319 +932,361 @@ export function ToolboxEditor({
             onChange={(event) => set({ sourceName: event.currentTarget.value })}
           />
         </Group>
-        <TextInput
-          label={t("destination")}
-          value={draft.baseUrl}
-          onChange={(event) => set({ baseUrl: event.currentTarget.value })}
-          error={issues["sources.0.baseUrl"]}
-          required
-        />
+        {draft.sourceType === "native" ? (
+          <>
+            <MultiSelect
+              label={t("nativeTools")}
+              data={[...Toolbox.NATIVE_TOOLS]}
+              value={draft.nativeTools}
+              onChange={(nativeTools) =>
+                set({ nativeTools: nativeTools as Toolbox.NativeTool[] })
+              }
+              error={issues["sources.0.tools"]}
+            />
+            <Text size="xs" c="dimmed">
+              {t("coreToolsHint")}
+            </Text>
+          </>
+        ) : (
+          <TextInput
+            label={t("destination")}
+            value={draft.baseUrl}
+            onChange={(event) => set({ baseUrl: event.currentTarget.value })}
+            error={issues["sources.0.baseUrl"]}
+            required
+          />
+        )}
         <TextInput
           label={t("allowHosts")}
           value={draft.allowHosts}
           onChange={(event) => set({ allowHosts: event.currentTarget.value })}
           error={issues["sources.0.allowHosts"]}
+          {...(draft.sourceType === "native"
+            ? { description: t("nativeAllowHostsHint") }
+            : {})}
         />
-        <Group grow align="flex-start">
-          <NumberInput
-            label={t("timeoutMs")}
-            value={draft.timeoutMs}
-            onChange={(timeoutMs) => set({ timeoutMs })}
-            min={1}
-            allowDecimal={false}
-          />
-          <NumberInput
-            label={t("maxRequestBytes")}
-            value={draft.maxRequestBytes}
-            onChange={(maxRequestBytes) => set({ maxRequestBytes })}
-            min={1}
-            allowDecimal={false}
-          />
-          <NumberInput
-            label={t("maxResponseBytes")}
-            value={draft.maxResponseBytes}
-            onChange={(maxResponseBytes) => set({ maxResponseBytes })}
-            min={1}
-            allowDecimal={false}
-          />
-        </Group>
-        <Group grow align="flex-start">
-          <NumberInput
-            label={t("maxRedirects")}
-            value={draft.maxRedirects}
-            onChange={(maxRedirects) => set({ maxRedirects })}
-            min={0}
-            allowDecimal={false}
-          />
-          <NumberInput
-            label={t("retries")}
-            value={draft.retries}
-            onChange={(retries) => set({ retries })}
-            min={0}
-            allowDecimal={false}
-          />
-          <NumberInput
-            label={t("rateLimit")}
-            value={draft.rateLimitPerMinute}
-            onChange={(rateLimitPerMinute) => set({ rateLimitPerMinute })}
-            min={0}
-            allowDecimal={false}
-          />
-        </Group>
+        {draft.sourceType === "api" && (
+          <>
+            <Group grow align="flex-start">
+              <NumberInput
+                label={t("timeoutMs")}
+                value={draft.timeoutMs}
+                onChange={(timeoutMs) => set({ timeoutMs })}
+                min={1}
+                allowDecimal={false}
+              />
+              <NumberInput
+                label={t("maxRequestBytes")}
+                value={draft.maxRequestBytes}
+                onChange={(maxRequestBytes) => set({ maxRequestBytes })}
+                min={1}
+                allowDecimal={false}
+              />
+              <NumberInput
+                label={t("maxResponseBytes")}
+                value={draft.maxResponseBytes}
+                onChange={(maxResponseBytes) => set({ maxResponseBytes })}
+                min={1}
+                allowDecimal={false}
+              />
+            </Group>
+            <Group grow align="flex-start">
+              <NumberInput
+                label={t("maxRedirects")}
+                value={draft.maxRedirects}
+                onChange={(maxRedirects) => set({ maxRedirects })}
+                min={0}
+                allowDecimal={false}
+              />
+              <NumberInput
+                label={t("retries")}
+                value={draft.retries}
+                onChange={(retries) => set({ retries })}
+                min={0}
+                allowDecimal={false}
+              />
+              <NumberInput
+                label={t("rateLimit")}
+                value={draft.rateLimitPerMinute}
+                onChange={(rateLimitPerMinute) => set({ rateLimitPerMinute })}
+                min={0}
+                allowDecimal={false}
+              />
+            </Group>
 
-        <Title order={2} size="h4">
-          {t("credentials")}
-        </Title>
-        <Text size="sm" c="dimmed">
-          {t("credentialHint")}
-        </Text>
-        {draft.credentials.map((credential, index) => (
-          <Card key={index} withBorder padding="sm">
-            <Stack gap="xs">
-              <Group justify="space-between">
-                <Text size="sm" fw={600}>
-                  {t("credential")}
-                </Text>
-                <ActionIcon
-                  variant="subtle"
-                  color="red"
-                  aria-label={t("removeCredential")}
-                  onClick={() =>
-                    set({
-                      credentials: draft.credentials.filter(
-                        (_, at) => at !== index,
-                      ),
-                    })
-                  }
-                >
-                  <IconTrash size={16} aria-hidden />
-                </ActionIcon>
-              </Group>
-              <Group grow align="flex-start">
-                <TextInput
-                  label={t("secretName")}
-                  value={credential.secret}
-                  onChange={(event) =>
-                    setCredential(index, { secret: event.currentTarget.value })
-                  }
-                  error={issues[`sources.0.credentials.${index}.secret`]}
-                />
-                <TextInput
-                  label={t("header")}
-                  value={credential.header}
-                  onChange={(event) =>
-                    setCredential(index, { header: event.currentTarget.value })
-                  }
-                  error={issues[`sources.0.credentials.${index}.header`]}
-                />
-                <TextInput
-                  label={t("headerPrefix")}
-                  value={credential.prefix}
-                  onChange={(event) =>
-                    setCredential(index, { prefix: event.currentTarget.value })
-                  }
-                />
-              </Group>
-              <Group grow align="flex-start">
-                <TextInput
-                  label={t("credentialHost")}
-                  value={credential.host}
-                  onChange={(event) =>
-                    setCredential(index, { host: event.currentTarget.value })
-                  }
-                  error={issues[`sources.0.credentials.${index}.host`]}
-                />
-                <Select
-                  label={t("scheme")}
-                  data={["http", "https"]}
-                  value={credential.scheme}
-                  onChange={(value) =>
-                    setCredential(index, {
-                      scheme: value === "http" ? "http" : "https",
-                    })
-                  }
-                  error={issues[`sources.0.credentials.${index}.scheme`]}
-                  allowDeselect={false}
-                />
-              </Group>
-            </Stack>
-          </Card>
-        ))}
-        <Button
-          variant="light"
-          leftSection={<IconPlus size={16} aria-hidden />}
-          onClick={() =>
-            set({
-              credentials: [
-                ...draft.credentials,
-                {
-                  secret: "",
-                  header: "Authorization",
-                  prefix: "Bearer ",
-                  host: "",
-                  scheme: draft.baseUrl.startsWith("http://")
-                    ? "http"
-                    : "https",
-                },
-              ],
-            })
-          }
-        >
-          {t("addCredential")}
-        </Button>
-
-        <Title order={2} size="h4">
-          {t("operations")}
-        </Title>
-        {draft.operations.map((operation, index) => (
-          <Card key={index} withBorder padding="sm">
-            <Stack gap="xs">
-              <Group justify="space-between">
-                <Text size="sm" fw={600}>
-                  {operation.name || t("operation")}
-                </Text>
-                <ActionIcon
-                  variant="subtle"
-                  color="red"
-                  aria-label={t("removeOperation")}
-                  onClick={() =>
-                    set({
-                      operations: draft.operations.filter(
-                        (_, at) => at !== index,
-                      ),
-                    })
-                  }
-                >
-                  <IconTrash size={16} aria-hidden />
-                </ActionIcon>
-              </Group>
-              <Group grow align="flex-start">
-                <TextInput
-                  label={t("operationName")}
-                  value={operation.name}
-                  onChange={(event) =>
-                    setOperation(index, { name: event.currentTarget.value })
-                  }
-                  error={issues[`sources.0.operations.${index}.name`]}
-                />
-                <TextInput
-                  label={t("operationPath")}
-                  value={operation.path}
-                  onChange={(event) =>
-                    setOperation(index, { path: event.currentTarget.value })
-                  }
-                  error={issues[`sources.0.operations.${index}.path`]}
-                />
-              </Group>
-              <TextInput
-                label={t("operationDescription")}
-                value={operation.description}
-                onChange={(event) =>
-                  setOperation(index, {
-                    description: event.currentTarget.value,
-                  })
-                }
-                error={issues[`sources.0.operations.${index}.description`]}
-              />
-              <TextInput
-                label={t("operationCategory")}
-                value={operation.category}
-                onChange={(event) =>
-                  setOperation(index, { category: event.currentTarget.value })
-                }
-                error={issues[`sources.0.operations.${index}.category`]}
-              />
-              <Group grow align="flex-start">
-                <Select
-                  label={t("method")}
-                  data={Toolbox.HttpMethod.options}
-                  value={operation.method}
-                  onChange={(value) =>
-                    setOperation(index, {
-                      method: Toolbox.HttpMethod.parse(value),
-                    })
-                  }
-                  allowDeselect={false}
-                />
-                <Select
-                  label={t("risk")}
-                  data={Toolbox.Risk.options.map((value) => ({
-                    value,
-                    label: t(`risks.${value}`),
-                  }))}
-                  value={operation.risk}
-                  onChange={(value) =>
-                    setOperation(index, { risk: Toolbox.Risk.parse(value) })
-                  }
-                  allowDeselect={false}
-                />
-                <TextInput
-                  label={t("permissionDefault")}
-                  value={t(`actions.${permissionDefault(operation.risk)}`)}
-                  readOnly
-                />
-              </Group>
-              {operation.risk === "destructive" && (
-                <Text size="xs" c="dimmed">
-                  {t("destructiveNeverRemembered")}
-                </Text>
-              )}
-              <Textarea
-                label={t("parameters")}
-                value={operation.parameters}
-                onChange={(event) =>
-                  setOperation(index, { parameters: event.currentTarget.value })
-                }
-                error={issues[`sources.0.operations.${index}.parameters`]}
-                autosize
-                minRows={3}
-                ff="monospace"
-              />
-              <Group grow align="flex-start">
-                <Textarea
-                  label={t("fixedQuery")}
-                  value={operation.fixedQuery}
-                  onChange={(event) =>
-                    setOperation(index, {
-                      fixedQuery: event.currentTarget.value,
-                    })
-                  }
-                  error={issues[`sources.0.operations.${index}.fixed.query`]}
-                  autosize
-                  minRows={2}
-                  ff="monospace"
-                />
+            <Title order={2} size="h4">
+              {t("credentials")}
+            </Title>
+            <Text size="sm" c="dimmed">
+              {t("credentialHint")}
+            </Text>
+            {draft.credentials.map((credential, index) => (
+              <Card key={index} withBorder padding="sm">
                 <Stack gap="xs">
-                  <TextInput
-                    label={t("select")}
-                    value={operation.select}
-                    onChange={(event) =>
-                      setOperation(index, { select: event.currentTarget.value })
-                    }
-                  />
-                  <NumberInput
-                    label={t("maxBytes")}
-                    value={operation.maxBytes}
-                    onChange={(maxBytes) => setOperation(index, { maxBytes })}
-                    min={1}
-                    allowDecimal={false}
-                  />
+                  <Group justify="space-between">
+                    <Text size="sm" fw={600}>
+                      {t("credential")}
+                    </Text>
+                    <ActionIcon
+                      variant="subtle"
+                      color="red"
+                      aria-label={t("removeCredential")}
+                      onClick={() =>
+                        set({
+                          credentials: draft.credentials.filter(
+                            (_, at) => at !== index,
+                          ),
+                        })
+                      }
+                    >
+                      <IconTrash size={16} aria-hidden />
+                    </ActionIcon>
+                  </Group>
+                  <Group grow align="flex-start">
+                    <TextInput
+                      label={t("secretName")}
+                      value={credential.secret}
+                      onChange={(event) =>
+                        setCredential(index, {
+                          secret: event.currentTarget.value,
+                        })
+                      }
+                      error={issues[`sources.0.credentials.${index}.secret`]}
+                    />
+                    <TextInput
+                      label={t("header")}
+                      value={credential.header}
+                      onChange={(event) =>
+                        setCredential(index, {
+                          header: event.currentTarget.value,
+                        })
+                      }
+                      error={issues[`sources.0.credentials.${index}.header`]}
+                    />
+                    <TextInput
+                      label={t("headerPrefix")}
+                      value={credential.prefix}
+                      onChange={(event) =>
+                        setCredential(index, {
+                          prefix: event.currentTarget.value,
+                        })
+                      }
+                    />
+                  </Group>
+                  <Group grow align="flex-start">
+                    <TextInput
+                      label={t("credentialHost")}
+                      value={credential.host}
+                      onChange={(event) =>
+                        setCredential(index, {
+                          host: event.currentTarget.value,
+                        })
+                      }
+                      error={issues[`sources.0.credentials.${index}.host`]}
+                    />
+                    <Select
+                      label={t("scheme")}
+                      data={["http", "https"]}
+                      value={credential.scheme}
+                      onChange={(value) =>
+                        setCredential(index, {
+                          scheme: value === "http" ? "http" : "https",
+                        })
+                      }
+                      error={issues[`sources.0.credentials.${index}.scheme`]}
+                      allowDeselect={false}
+                    />
+                  </Group>
                 </Stack>
-              </Group>
-            </Stack>
-          </Card>
-        ))}
-        <Button
-          variant="light"
-          leftSection={<IconPlus size={16} aria-hidden />}
-          onClick={() =>
-            set({
-              operations: [...draft.operations, { ...emptyOperation() }],
-            })
-          }
-        >
-          {t("addOperation")}
-        </Button>
+              </Card>
+            ))}
+            <Button
+              variant="light"
+              leftSection={<IconPlus size={16} aria-hidden />}
+              onClick={() =>
+                set({
+                  credentials: [
+                    ...draft.credentials,
+                    {
+                      secret: "",
+                      header: "Authorization",
+                      prefix: "Bearer ",
+                      host: "",
+                      scheme: draft.baseUrl.startsWith("http://")
+                        ? "http"
+                        : "https",
+                    },
+                  ],
+                })
+              }
+            >
+              {t("addCredential")}
+            </Button>
+
+            <Title order={2} size="h4">
+              {t("operations")}
+            </Title>
+            {draft.operations.map((operation, index) => (
+              <Card key={index} withBorder padding="sm">
+                <Stack gap="xs">
+                  <Group justify="space-between">
+                    <Text size="sm" fw={600}>
+                      {operation.name || t("operation")}
+                    </Text>
+                    <ActionIcon
+                      variant="subtle"
+                      color="red"
+                      aria-label={t("removeOperation")}
+                      onClick={() =>
+                        set({
+                          operations: draft.operations.filter(
+                            (_, at) => at !== index,
+                          ),
+                        })
+                      }
+                    >
+                      <IconTrash size={16} aria-hidden />
+                    </ActionIcon>
+                  </Group>
+                  <Group grow align="flex-start">
+                    <TextInput
+                      label={t("operationName")}
+                      value={operation.name}
+                      onChange={(event) =>
+                        setOperation(index, { name: event.currentTarget.value })
+                      }
+                      error={issues[`sources.0.operations.${index}.name`]}
+                    />
+                    <TextInput
+                      label={t("operationPath")}
+                      value={operation.path}
+                      onChange={(event) =>
+                        setOperation(index, { path: event.currentTarget.value })
+                      }
+                      error={issues[`sources.0.operations.${index}.path`]}
+                    />
+                  </Group>
+                  <TextInput
+                    label={t("operationDescription")}
+                    value={operation.description}
+                    onChange={(event) =>
+                      setOperation(index, {
+                        description: event.currentTarget.value,
+                      })
+                    }
+                    error={issues[`sources.0.operations.${index}.description`]}
+                  />
+                  <TextInput
+                    label={t("operationCategory")}
+                    value={operation.category}
+                    onChange={(event) =>
+                      setOperation(index, {
+                        category: event.currentTarget.value,
+                      })
+                    }
+                    error={issues[`sources.0.operations.${index}.category`]}
+                  />
+                  <Group grow align="flex-start">
+                    <Select
+                      label={t("method")}
+                      data={Toolbox.HttpMethod.options}
+                      value={operation.method}
+                      onChange={(value) =>
+                        setOperation(index, {
+                          method: Toolbox.HttpMethod.parse(value),
+                        })
+                      }
+                      allowDeselect={false}
+                    />
+                    <Select
+                      label={t("risk")}
+                      data={Toolbox.Risk.options.map((value) => ({
+                        value,
+                        label: t(`risks.${value}`),
+                      }))}
+                      value={operation.risk}
+                      onChange={(value) =>
+                        setOperation(index, { risk: Toolbox.Risk.parse(value) })
+                      }
+                      allowDeselect={false}
+                    />
+                    <TextInput
+                      label={t("permissionDefault")}
+                      value={t(`actions.${permissionDefault(operation.risk)}`)}
+                      readOnly
+                    />
+                  </Group>
+                  {operation.risk === "destructive" && (
+                    <Text size="xs" c="dimmed">
+                      {t("destructiveNeverRemembered")}
+                    </Text>
+                  )}
+                  <Textarea
+                    label={t("parameters")}
+                    value={operation.parameters}
+                    onChange={(event) =>
+                      setOperation(index, {
+                        parameters: event.currentTarget.value,
+                      })
+                    }
+                    error={issues[`sources.0.operations.${index}.parameters`]}
+                    autosize
+                    minRows={3}
+                    ff="monospace"
+                  />
+                  <Group grow align="flex-start">
+                    <Textarea
+                      label={t("fixedQuery")}
+                      value={operation.fixedQuery}
+                      onChange={(event) =>
+                        setOperation(index, {
+                          fixedQuery: event.currentTarget.value,
+                        })
+                      }
+                      error={
+                        issues[`sources.0.operations.${index}.fixed.query`]
+                      }
+                      autosize
+                      minRows={2}
+                      ff="monospace"
+                    />
+                    <Stack gap="xs">
+                      <TextInput
+                        label={t("select")}
+                        value={operation.select}
+                        onChange={(event) =>
+                          setOperation(index, {
+                            select: event.currentTarget.value,
+                          })
+                        }
+                      />
+                      <NumberInput
+                        label={t("maxBytes")}
+                        value={operation.maxBytes}
+                        onChange={(maxBytes) =>
+                          setOperation(index, { maxBytes })
+                        }
+                        min={1}
+                        allowDecimal={false}
+                      />
+                    </Stack>
+                  </Group>
+                </Stack>
+              </Card>
+            ))}
+            <Button
+              variant="light"
+              leftSection={<IconPlus size={16} aria-hidden />}
+              onClick={() =>
+                set({
+                  operations: [...draft.operations, { ...emptyOperation() }],
+                })
+              }
+            >
+              {t("addOperation")}
+            </Button>
+          </>
+        )}
 
         {error && (
           <Alert color="red" title={tCommon("saveFailed")}>
@@ -1279,109 +1347,117 @@ export function ToolboxEditor({
           </Alert>
         )}
 
-        <Title order={2} size="h4">
-          {t("testTitle")}
-        </Title>
-        <Group grow align="flex-start">
-          <Select
-            label={t("testOperation")}
-            data={draft.operations
-              .map((operation) => operation.name)
-              .filter(Boolean)}
-            value={testOperation}
-            onChange={(value) => {
-              setTestOperation(value ?? "");
-              setConfirmation(undefined);
-              setTestResult(undefined);
-            }}
-            allowDeselect={false}
-          />
-          <Textarea
-            label={t("testArguments")}
-            value={testArguments}
-            onChange={(event) => {
-              setTestArguments(event.currentTarget.value);
-              setConfirmation(undefined);
-              setTestResult(undefined);
-            }}
-            error={argumentsIssue}
-            autosize
-            minRows={2}
-            ff="monospace"
-          />
-        </Group>
-        {testIssue && <Alert color="red">{testIssue}</Alert>}
-        <Button
-          variant="default"
-          disabled={!id}
-          onClick={() => void previewTest()}
-        >
-          {t("test")}
-        </Button>
-        {activeConfirmation && (
-          <Card withBorder padding="sm">
-            <Stack gap={4}>
-              <Alert color="yellow" title={t("confirmRequest")}>
-                <Text size="sm">{t("confirmHint")}</Text>
-              </Alert>
-              <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
-                {activeConfirmation.result.request.method}{" "}
-                {activeConfirmation.result.request.url}
-              </Text>
-              {Object.entries(activeConfirmation.result.request.headers).map(
-                ([name, value]) => (
-                  <Text key={name} size="sm" ff="monospace">
-                    {name}: {value}
+        {draft.sourceType === "api" && (
+          <>
+            <Title order={2} size="h4">
+              {t("testTitle")}
+            </Title>
+            <Group grow align="flex-start">
+              <Select
+                label={t("testOperation")}
+                data={draft.operations
+                  .map((operation) => operation.name)
+                  .filter(Boolean)}
+                value={testOperation}
+                onChange={(value) => {
+                  setTestOperation(value ?? "");
+                  setConfirmation(undefined);
+                  setTestResult(undefined);
+                }}
+                allowDeselect={false}
+              />
+              <Textarea
+                label={t("testArguments")}
+                value={testArguments}
+                onChange={(event) => {
+                  setTestArguments(event.currentTarget.value);
+                  setConfirmation(undefined);
+                  setTestResult(undefined);
+                }}
+                error={argumentsIssue}
+                autosize
+                minRows={2}
+                ff="monospace"
+              />
+            </Group>
+            {testIssue && <Alert color="red">{testIssue}</Alert>}
+            <Button
+              variant="default"
+              disabled={!id}
+              onClick={() => void previewTest()}
+            >
+              {t("test")}
+            </Button>
+            {activeConfirmation && (
+              <Card withBorder padding="sm">
+                <Stack gap={4}>
+                  <Alert color="yellow" title={t("confirmRequest")}>
+                    <Text size="sm">{t("confirmHint")}</Text>
+                  </Alert>
+                  <Text
+                    size="sm"
+                    ff="monospace"
+                    style={{ whiteSpace: "pre-wrap" }}
+                  >
+                    {activeConfirmation.result.request.method}{" "}
+                    {activeConfirmation.result.request.url}
                   </Text>
-                ),
-              )}
-              {activeConfirmation.result.request.body !== undefined && (
-                <Text
-                  size="sm"
-                  ff="monospace"
-                  style={{ whiteSpace: "pre-wrap" }}
-                >
-                  {JSON.stringify(activeConfirmation.result.request.body)}
-                </Text>
-              )}
-              <Group>
-                <Button color="red" onClick={() => void confirmTest()}>
-                  {t("confirmTest")}
-                </Button>
-              </Group>
-            </Stack>
-          </Card>
-        )}
-        {testResult && (
-          <Card withBorder padding="sm">
-            <Stack gap={4}>
-              <Text size="sm">
-                <Badge
-                  color={testResult.passed ? "green" : "red"}
-                  variant="light"
-                >
-                  {testResult.passed ? t("passed") : t("failed")}
-                </Badge>
-              </Text>
-              <Text size="xs" c="dimmed">
-                {testResult.request.method} {testResult.request.url}
-              </Text>
-              {testResult.error && (
-                <Text size="sm" c="red">
-                  {testResult.error}
-                </Text>
-              )}
-              {testResult.output && (
-                <Text
-                  size="sm"
-                  ff="monospace"
-                  style={{ whiteSpace: "pre-wrap" }}
-                >
-                  {testResult.output}
-                </Text>
-              )}
-            </Stack>
-          </Card>
+                  {Object.entries(
+                    activeConfirmation.result.request.headers,
+                  ).map(([name, value]) => (
+                    <Text key={name} size="sm" ff="monospace">
+                      {name}: {value}
+                    </Text>
+                  ))}
+                  {activeConfirmation.result.request.body !== undefined && (
+                    <Text
+                      size="sm"
+                      ff="monospace"
+                      style={{ whiteSpace: "pre-wrap" }}
+                    >
+                      {JSON.stringify(activeConfirmation.result.request.body)}
+                    </Text>
+                  )}
+                  <Group>
+                    <Button color="red" onClick={() => void confirmTest()}>
+                      {t("confirmTest")}
+                    </Button>
+                  </Group>
+                </Stack>
+              </Card>
+            )}
+            {testResult && (
+              <Card withBorder padding="sm">
+                <Stack gap={4}>
+                  <Text size="sm">
+                    <Badge
+                      color={testResult.passed ? "green" : "red"}
+                      variant="light"
+                    >
+                      {testResult.passed ? t("passed") : t("failed")}
+                    </Badge>
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    {testResult.request.method} {testResult.request.url}
+                  </Text>
+                  {testResult.error && (
+                    <Text size="sm" c="red">
+                      {testResult.error}
+                    </Text>
+                  )}
+                  {testResult.output && (
+                    <Text
+                      size="sm"
+                      ff="monospace"
+                      style={{ whiteSpace: "pre-wrap" }}
+                    >
+                      {testResult.output}
+                    </Text>
+                  )}
+                </Stack>
+              </Card>
+            )}
+          </>
         )}
 
         {versions.length > 0 && (

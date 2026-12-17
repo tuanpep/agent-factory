@@ -37,10 +37,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 
 | Module                 | Owns                                                                                                                                                |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host.ts`              | `Host.create(config, registry, { store, settings(), model? })`: engine wired to a live settings provider's model (with retries), store and policy; active runs keep their start snapshot. |
-| `config.ts`            | `Config.load({ env, directory? })`: bootstrap environment (API key, base URL, port, database URL, S3, working directory) into `Config.Resolved`. |
+| `host.ts`              | `Host.create(config, registry, { store, settings(agent), model? })`: engine wired to each agent's selected Studio provider model (with retries), store and policy; active runs keep their start snapshot. |
+| `config.ts`            | `Config.load({ env?, directory? })`: bootstrap environment (port, database URL, S3, working directory) into `Config.Resolved`; model providers are managed through the API. |
 | `agent.ts`             | `Agent.define` (prompt, tool instances, rules, limits, `budget`, `subagents` by ID) and `Agent.registry` (by ID).                                   |
-| `agent-spec.ts`        | `AgentSpec.compile`: a stored definition to an `Agent.Info`, or field errors. `pack.ts`: tool packs with option schemas.                            |
+| `agent-spec.ts`        | `AgentSpec.compile`: a stored definition to an `Agent.Info`, or field errors, resolving toolbox and MCP tool refs.                                 |
 | `tool/task.ts`         | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                |
 | `tool/mcp.ts`          | `McpTools.connect`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`.                                                             |
 | `tool/skill.ts`        | `SkillTool`: the `skill` tool that loads a skill's instructions and pages through its attached files' text.                                         |

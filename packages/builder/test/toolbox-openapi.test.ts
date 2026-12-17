@@ -5,15 +5,12 @@ import path from "node:path"
 
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
-import { Pack } from "@xone/agent/pack"
 import { Store } from "@xone/agent/store"
-import { Tool } from "@xone/agent/tool"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import type { Permission } from "@xone/contracts/permission"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
-import { z } from "zod"
 
 import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
@@ -21,35 +18,32 @@ import { FileStore } from "../src/file-store"
 import { RegistryStore } from "../src/registry-store"
 import { ToolboxOpenApi } from "../src/toolbox-openapi"
 import { ToolboxStore } from "../src/toolbox-store"
+import { publishNative } from "./lib/native"
 
 async function setup(
-  options:
-    | Pack.Info[]
-    | {
-        packs?: Pack.Info[]
-        script?: ScriptedModel.Reply[]
-        approvedInternalHosts?: string[]
-        permission?: Permission.Ruleset
-      } = [],
+  options: {
+    script?: ScriptedModel.Reply[]
+    approvedInternalHosts?: string[]
+    permission?: Permission.Ruleset
+  } = {},
 ) {
-  const resolved = Array.isArray(options) ? { packs: options } : options
   const directory = await mkdtemp(path.join(tmpdir(), "xone-openapi-"))
-  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const config = await Config.load({ directory })
   const registry = RegistryStore.memory()
   await registry.setSettings(
     Settings.Info.parse({
-      permission: resolved.permission ?? { "*": "allow" },
-      egress: { approvedInternalHosts: resolved.approvedInternalHosts ?? [] },
+      permission: options.permission ?? { "*": "allow" },
+      egress: { approvedInternalHosts: options.approvedInternalHosts ?? [] },
     }),
   )
-  const scripted = ScriptedModel.create(resolved.script ?? [])
+  const scripted = ScriptedModel.create(options.script ?? [])
   const builder = await Builder.create(config, {
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),
     toolboxes: ToolboxStore.memory(),
     env: {},
-    packs: resolved.packs ?? [],
+    native: { workspaceDir: path.join(directory, "workspace") },
     runs: Store.memory(),
     model: scripted.model,
   })
@@ -415,7 +409,9 @@ describe("OpenAPI document import", () => {
     if (!initialPublish || !("detail" in initialPublish)) throw new Error(JSON.stringify(initialPublish))
     expect(initialPublish.detail.publishedVersion).toBe(2)
     const publishedBefore = ctx.builder.toolboxes.version(id, 2)!
-    expect(publishedBefore.spec.sources[0]?.operations.map((entry) => entry.name)).toEqual(["ping"])
+    const beforeSource = publishedBefore.spec.sources[0]!
+    if (beforeSource.type !== "api") throw new Error("Expected an API source")
+    expect(beforeSource.operations.map((entry) => entry.name)).toEqual(["ping"])
 
     const preview = await ctx.builder.toolboxes.import(id, { document })
     if (!preview || !("result" in preview)) throw new Error(JSON.stringify(preview))
@@ -436,7 +432,9 @@ describe("OpenAPI document import", () => {
     if (!applied || !("result" in applied)) throw new Error(JSON.stringify(applied))
     expect(applied.result.imported).toEqual(["GET /orders", "POST /orders", "GET /orders/{id}"])
     expect(applied.result.detail).toMatchObject({ draftVersion: 3, publishedVersion: 2 })
-    expect(applied.result.detail.spec.sources[0]?.operations.map((entry) => entry.name)).toEqual([
+    const appliedSource = applied.result.detail.spec.sources[0]!
+    if (appliedSource.type !== "api") throw new Error("Expected an API source")
+    expect(appliedSource.operations.map((entry) => entry.name)).toEqual([
       "ping",
       "list_orders",
       "create_order",
@@ -674,20 +672,7 @@ describe("Deferred toolbox discovery end to end", () => {
 
 describe("Catalog search, categories and categories endpoint", () => {
   test("filters tools by query tokens and category and counts categories", async () => {
-    const pack = Pack.define({
-      name: "sample",
-      description: "Sample pack.",
-      options: z.strictObject({}),
-      tools: () => [
-        Tool.define({
-          name: "sample_tool",
-          description: "Sample pack tool.",
-          input: z.object({}),
-          execute: async () => "ok",
-        }),
-      ],
-    })
-    await using ctx = await setup([pack])
+    await using ctx = await setup()
     const travel = await ctx.builder.toolboxes.create(
       catalogInput("travel", "travel", "travel", [
         operation("book_trip", "Book a reservation."),
@@ -701,11 +686,12 @@ describe("Catalog search, categories and categories endpoint", () => {
     if (!("detail" in finance)) throw new Error(JSON.stringify(finance))
     await ctx.builder.toolboxes.publish(travel.detail.id)
     await ctx.builder.toolboxes.publish(finance.detail.id)
+    await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"], category: "core" })
 
     const all = ctx.builder.catalogTools()
     expect(all.map((tool) => [tool.name, tool.category])).toEqual([
       ["finance_list_invoices", "finance"],
-      ["sample_tool", "packs"],
+      ["get_current_time", "core"],
       ["travel_book_trip", "travel"],
       ["travel_find_trip", "booking"],
     ])
@@ -720,11 +706,12 @@ describe("Catalog search, categories and categories endpoint", () => {
     expect(ctx.builder.catalogTools({ q: "travel API", category: "travel" }).map((tool) => tool.name)).toEqual([
       "travel_book_trip",
     ])
+    expect(ctx.builder.catalogTools({ q: "current time" }).map((tool) => tool.name)).toEqual(["get_current_time"])
     expect(ctx.builder.catalogTools({ q: "nothing-matches" })).toEqual([])
     expect(ctx.builder.catalogCategories()).toEqual([
       { name: "booking", count: 1 },
+      { name: "core", count: 1 },
       { name: "finance", count: 1 },
-      { name: "packs", count: 1 },
       { name: "travel", count: 1 },
     ])
   })

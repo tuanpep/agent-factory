@@ -144,6 +144,10 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
   if (spec.sources.length !== 1) fail(["sources"], "Phase 1 needs exactly one API source")
   const source = spec.sources[0]
   if (!source) return errors
+  if (source.type !== "api") {
+    fail(["sources", 0, "type"], "The source must be an API source")
+    return errors
+  }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.prefix) || spec.prefix.length > 24)
     fail(["prefix"], "Use lowercase letters, digits and - (at most 24)")
   let base: URL | undefined

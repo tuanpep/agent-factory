@@ -183,21 +183,6 @@ body {
   }
 }
 
-/* Selected nav item: neutral fill plus a brand bar on the leading edge. */
-.mantine-NavLink-root {
-  position: relative;
-
-  &[data-active]::before {
-    position: absolute;
-    inset-block: 8px;
-    inset-inline-start: 0;
-    width: var(--antd-nav-indicator-width);
-    border-radius: var(--antd-nav-indicator-width);
-    background-color: var(--antd-nav-indicator);
-    content: "";
-  }
-}
-
 @media (hover: hover) {
   .mantine-NavLink-root:hover:not([data-active], [data-disabled]) {
     background-color: var(--antd-nav-hover-bg);

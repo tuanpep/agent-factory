@@ -6,7 +6,7 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 ## Rules
 
 - Imports `@xone/agent` (for `Tool`) only. Never import a product or anything from `apps/`;
-  tools for a product go in `@xone/packs`.
+  tools for a product or service are Studio toolboxes (HTTP API operations or registry MCP servers).
 - Tool names, descriptions and parameters are part of the model's prompt. Change them deliberately.
 - Every model-supplied path goes through `Workspace.resolve`. A new file tool must call it before touching the disk.
 - Tools declare `resources` (file names, hosts) so the permission policy can match them.
@@ -29,10 +29,9 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 | `http-request.ts` | Shared `HttpRequest.send`: per-hop `Egress.inspect`, pinned `node:http`/`https` lookup, redirect limit, per-attempt timeout, cancellation, byte cap and typed `Failure` kinds; GET-only retries for transient network/timeouts and eligible 5xx. |
 | `http.ts`      | `Http.tools({ allowHosts?, approvedInternalHosts?(), maxBytes? })`: `http_fetch`, GET only, host allowlist, shared pinned transport and response cap. |
 | `http-operation.ts` | `HttpOperation.tools/create`: strict toolbox operation schemas (supported-keyword whitelist), request mapping, path/origin validation, response projection, secret redaction and shared transport execution. |
-
-`packs.ts`: `Packs.standard({ workspaceDir, artifacts?, approvedInternalHosts?() })`, the modules above as the tool packs agents pick from. `workspaceDir` and `approvedInternalHosts` may be live providers so settings updates apply without a restart.
+| `native.ts`    | `Native.tools/validateSpec`: the core native toolbox source. Selects the modules above by canonical tool name, attaches category and toolbox pins, and validates a native `Toolbox.Spec`. `workspaceDir` and `approvedInternalHosts` may be live providers so settings updates apply without a restart. |
 
 ## Tests
 
-`test/`: `files` (sandbox, files, notes, time), `egress`, `http`, `http-request`, `http-operation` (real local `Bun.serve` servers).
+`test/`: `files` (sandbox, files, notes, time), `native` (core native toolbox source), `egress`, `http`, `http-request`, `http-operation` (real local `Bun.serve` servers).
 `test/lib/project.ts` has `tmpWorkspace()` (use with `await using`) and `call(tools, name, args)`.

@@ -7,6 +7,7 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("POST", "/api/runs")).toBe(true);
   expect(isAllowed("GET", "/api/runs/run_1-a/events")).toBe(true);
   expect(isAllowed("GET", "/api/search")).toBe(true);
+  expect(isAllowed("GET", "/api/artifacts")).toBe(true);
   expect(isAllowed("PATCH", "/api/sessions/session_1-a")).toBe(true);
   expect(isAllowed("DELETE", "/api/sessions/session_1-a")).toBe(true);
   expect(isAllowed("GET", "/api/settings/preferences")).toBe(true);

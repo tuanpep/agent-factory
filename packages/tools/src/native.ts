@@ -1,0 +1,74 @@
+export * as Native from "./native"
+
+import { Tool } from "@xone/agent/tool"
+import type { Toolbox } from "@xone/contracts/toolbox"
+
+import { Files } from "./files"
+import { Http } from "./http"
+import { Notes } from "./notes"
+import { Time } from "./time"
+
+export interface Options extends Files.Options {
+  /** Operator-managed internal destination approvals for `http_fetch`; agent options cannot widen them. */
+  approvedInternalHosts?: () => readonly string[]
+}
+
+export interface ToolOptions extends Options {
+  source: Toolbox.NativeSource
+  toolboxID?: string
+  toolboxVersion?: number
+  category?: string
+}
+
+/** Core built-in tools selected by a native toolbox source, with the same definitions as the modules offer. */
+export function tools(options: ToolOptions): Tool.Info[] {
+  const available = [
+    ...Files.tools({ workspaceDir: options.workspaceDir, artifacts: options.artifacts }),
+    ...Notes.tools({ workspaceDir: options.workspaceDir }),
+    ...Time.tools(),
+    ...Http.tools({
+      allowHosts: options.source.allowHosts,
+      approvedInternalHosts: options.approvedInternalHosts,
+    }),
+  ]
+  const byName = new Map(available.map((tool) => [tool.name, tool]))
+  const seen = new Set<string>()
+  return options.source.tools.flatMap((name) => {
+    const tool = byName.get(name)
+    if (!tool || seen.has(name)) return []
+    seen.add(name)
+    const withCategory =
+      options.category !== undefined && tool.category === undefined
+        ? { ...tool, category: options.category }
+        : tool
+    const pin: Toolbox.ToolPin = {
+      ...(options.toolboxID ? { toolboxID: options.toolboxID, toolboxVersion: options.toolboxVersion } : {}),
+      sourceID: options.source.id,
+      toolName: withCategory.name,
+      definitionHash: Tool.hash(withCategory),
+    }
+    return [{ ...withCategory, pin }]
+  })
+}
+
+/** Field errors for a native toolbox spec. */
+export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
+  const errors: Toolbox.FieldError[] = []
+  const fail = (path: (string | number)[], message: string) => void errors.push({ path, message })
+  if (spec.sources.length !== 1) fail(["sources"], "A toolbox needs exactly one source")
+  const source = spec.sources[0]
+  if (!source) return errors
+  if (source.type !== "native") {
+    fail(["sources", 0, "type"], "The source must be a native source")
+    return errors
+  }
+  if (!source.tools.length) fail(["sources", 0, "tools"], "Choose at least one core tool")
+  const seen = new Set<string>()
+  source.tools.forEach((name, index) => {
+    if (seen.has(name)) fail(["sources", 0, "tools", index], `Tool '${name}' is listed twice`)
+    seen.add(name)
+  })
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.prefix) || spec.prefix.length > 24)
+    fail(["prefix"], "Use lowercase letters, digits and - (at most 24)")
+  return errors
+}

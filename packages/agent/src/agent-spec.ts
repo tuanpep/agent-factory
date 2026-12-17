@@ -6,7 +6,6 @@ import type { Permission } from "@xone/contracts/permission"
 import type { Registry } from "@xone/contracts/registry"
 
 import { Agent } from "./agent"
-import type { Pack } from "./pack"
 import { PermissionPolicy } from "./permission/policy"
 import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
@@ -14,7 +13,6 @@ import { SkillTool } from "./tool/skill"
 import { TaskTool } from "./tool/task"
 
 export interface Catalog {
-  pack(name: string): Pack.Info | undefined
   /** Another stored agent, for `subagents`. */
   agent(id: string): { name: string; mode: AgentSpecContract.Info["mode"] } | undefined
   /** A registry item, for `prompts`, `skills`, `policies` and MCP tool refs. */
@@ -31,6 +29,8 @@ export interface Catalog {
   ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
+  /** A Studio-managed model provider, for `provider`: its display name, or why it cannot be used. */
+  provider?(id: string): { name: string } | { error: string } | undefined
 }
 
 export interface Defaults {
@@ -110,15 +110,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       }
       return pinned
     }
-    const pack = catalog.pack(ref.pack)
-    if (!pack) return fail(`Unknown tool pack '${ref.pack}'`, "pack")
-    const options = pack.options.safeParse(ref.options ?? {})
-    if (!options.success) return fail(options.error.issues.map((issue) => issue.message).join("; "), "options")
-    const offered = pack.tools(options.data)
-    const missing = (ref.tools ?? []).filter((name) => !offered.some((tool) => tool.name === name))
-    if (missing.length) return fail(`Pack '${ref.pack}' has no tool ${missing.join(", ")}`, "tools")
-    const picked = ref.tools ? offered.filter((tool) => ref.tools!.includes(tool.name)) : offered
-    return picked.map((tool) => pinTool(tool, { sourceID: ref.pack }))
+    return []
   })
   const loadable = skills.map((skill) => ({
     name: skill.name,
@@ -146,6 +138,11 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   })
   if (subagents.length && names.includes(TaskTool.NAME))
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
+  if (spec.provider !== undefined && catalog.provider) {
+    const found = catalog.provider(spec.provider)
+    if (!found) errors.push({ path: ["provider"], message: `Unknown model provider '${spec.provider}'` })
+    else if ("error" in found) errors.push({ path: ["provider"], message: found.error })
+  }
 
   if (errors.length) return { errors }
   // Operations that change data default to ask, below policies and the agent's own rules. Destructive tools are never remembered by default.
@@ -198,6 +195,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       maxSteps,
       budget: spec.limits.budget,
       mode: spec.mode,
+      ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       subagents,
     }),
   }

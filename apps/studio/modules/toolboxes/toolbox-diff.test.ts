@@ -39,15 +39,17 @@ const base = Toolbox.Spec.parse({
 });
 
 it("reports leaf-level definition changes with their paths", () => {
+  const source = base.sources[0]!;
+  if (source.type !== "api") throw new Error("Expected an API source");
   const changed = {
     ...base,
     description: "Read orders now.",
     sources: [
       {
-        ...base.sources[0]!,
+        ...source,
         operations: [
           {
-            ...base.sources[0]!.operations[0]!,
+            ...source.operations[0]!,
             response: { select: ["id"] },
             risk: "write" as const,
             method: "POST" as const,

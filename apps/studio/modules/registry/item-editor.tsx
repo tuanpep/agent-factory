@@ -110,7 +110,7 @@ export function ItemEditor({
   }
 
   return (
-    <Stack gap="md" maw={720} mx="auto">
+    <Stack gap="md" maw={880}>
       <PageHeader
         breadcrumbs={
           <Breadcrumbs>
@@ -256,9 +256,7 @@ export function ItemEditor({
                         </Text>
                         <Badge
                           variant="light"
-                          color={
-                            record.state === "approved" ? "green" : "red"
-                          }
+                          color={record.state === "approved" ? "green" : "red"}
                         >
                           {t(
                             record.state === "approved"
@@ -279,9 +277,7 @@ export function ItemEditor({
                           {record.currentHash}
                         </Text>
                       </Text>
-                      {record.note && (
-                        <Text size="xs">{record.note}</Text>
-                      )}
+                      {record.note && <Text size="xs">{record.note}</Text>}
                       {record.state !== "approved" && (
                         <>
                           <Text

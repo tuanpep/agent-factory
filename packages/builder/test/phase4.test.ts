@@ -130,7 +130,7 @@ async function setup(
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-phase4-"))
-  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const config = await Config.load({ directory })
   const registry = RegistryStore.memory()
   await registry.setSettings(
     Settings.Info.parse({
@@ -154,7 +154,7 @@ async function setup(
     ...(options.secretKeyring ? { secretKeyring: options.secretKeyring } : {}),
     ...(options.userName ? { userName: options.userName } : {}),
     ...(options.isAdminOwner ? { isAdminOwner: options.isAdminOwner } : {}),
-    packs: [],
+    native: { workspaceDir: path.join(directory, "workspace") },
     model: scripted.model,
   })
   return {
@@ -807,11 +807,13 @@ describe("secret scoping and redaction regressions", () => {
         ]),
         contributorA,
       )
-      expect(aBox.spec.sources[0]!.operations[0]!.description).toContain("***")
-      expect(aBox.spec.sources[0]!.operations[0]!.description).not.toContain(secretValue)
-      const aParameters = JSON.parse(
-        JSON.stringify(aBox.spec.sources[0]!.operations[0]!.parameters),
-      ) as { properties?: Record<string, unknown> }
+      const aSource = aBox.spec.sources[0]!
+      if (aSource.type !== "api") throw new Error("Expected an API source")
+      expect(aSource.operations[0]!.description).toContain("***")
+      expect(aSource.operations[0]!.description).not.toContain(secretValue)
+      const aParameters = JSON.parse(JSON.stringify(aSource.operations[0]!.parameters)) as {
+        properties?: Record<string, unknown>
+      }
       expect(aParameters.properties).toHaveProperty(secretValue)
       expect(aParameters.properties?.[secretValue]).toEqual({ type: "string" })
 
@@ -832,11 +834,13 @@ describe("secret scoping and redaction regressions", () => {
       )
       const bBox = await saved(ctx.builder, bInput, contributorB)
       expect(bBox.spec.description).toBe(`Reads ${secretValue}.`)
-      expect(bBox.spec.sources[0]!.operations[0]!.description).toBe(`Keeps ${secretValue}.`)
+      const bSource = bBox.spec.sources[0]!
+      if (bSource.type !== "api") throw new Error("Expected an API source")
+      expect(bSource.operations[0]!.description).toBe(`Keeps ${secretValue}.`)
       expect(JSON.stringify(bBox.spec)).not.toContain("***")
-      const bParameters = JSON.parse(
-        JSON.stringify(bBox.spec.sources[0]!.operations[0]!.parameters),
-      ) as { properties?: Record<string, unknown> }
+      const bParameters = JSON.parse(JSON.stringify(bSource.operations[0]!.parameters)) as {
+        properties?: Record<string, unknown>
+      }
       expect(bParameters.properties).toEqual({
         id: { type: "string" },
         [secretValue]: { type: "string", description: secretValue },

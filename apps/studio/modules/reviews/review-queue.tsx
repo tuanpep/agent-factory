@@ -51,7 +51,7 @@ export function ReviewQueue() {
   );
 
   return (
-    <Stack gap="md" maw={1080} mx="auto">
+    <Stack gap="md">
       <PageHeader
         title={t("title")}
         actions={

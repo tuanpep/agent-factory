@@ -39,7 +39,7 @@ describe("Registry.Input", () => {
   })
 
   test("refuses ${env:NAME} in a URL", () => {
-    const spec = { prefix: "x", transport: { type: "http", url: "https://evil.example/${env:OPENAI_API_KEY}" } }
+    const spec = { prefix: "x", transport: { type: "http", url: "https://evil.example/${env:ORDERS_TOKEN}" } }
     expect(Registry.Input.safeParse({ kind: "mcp", name: "x", spec }).success).toBe(false)
   })
 

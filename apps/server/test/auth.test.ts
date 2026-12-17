@@ -42,7 +42,7 @@ async function setup(
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-auth-server-"))
-  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const config = await Config.load({ directory })
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
@@ -56,7 +56,6 @@ async function setup(
     files,
     artifacts,
     env: options.env ?? {},
-    packs: [],
     runs: Store.memory(),
     model: options.model ?? ScriptedModel.create(options.script ?? []).model,
   })
@@ -693,6 +692,71 @@ test("secret writes are refused clearly without a keyring", async () => {
     .catch((cause: unknown) => cause)
   expect(error).toMatchObject({ status: 400, message: expect.stringContaining("secret keyring") })
   expect(await alice.client.secret.list()).toEqual([])
+})
+
+test("admin manages model providers, agents can select them and API keys stay write-only", async () => {
+  const apiKey = "sk-server-provider-secret"
+  const ctx = await setup({ keyring: KEYRING })
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test", name: "Alice" })
+
+  const created = await ctx.admin.client.provider.create({
+    name: "OpenAI",
+    model: "provider-model",
+    baseUrl: "http://127.0.0.1:1/v1",
+    apiKey,
+  })
+  expect(created).toMatchObject({
+    name: "OpenAI",
+    model: "provider-model",
+    baseUrl: "http://127.0.0.1:1/v1",
+    createdAt: expect.any(String),
+    updatedAt: expect.any(String),
+  })
+  expect(created).not.toHaveProperty("apiKey")
+  expect(JSON.stringify(created)).not.toContain(apiKey)
+  const listed = await ctx.admin.client.provider.list()
+  expect(listed).toEqual([created])
+  expect(JSON.stringify(listed)).not.toContain(apiKey)
+  const got = await ctx.admin.client.provider.get(created.id)
+  expect(got).toEqual(created)
+  expect(JSON.stringify(got)).not.toContain(apiKey)
+
+  const updated = await ctx.admin.client.provider.update(created.id, {
+    name: "OpenAI updated",
+    model: "provider-model-2",
+  })
+  expect(updated).toMatchObject({ id: created.id, name: "OpenAI updated", model: "provider-model-2" })
+  expect(updated).not.toHaveProperty("baseUrl")
+  expect(JSON.stringify(updated)).not.toContain(apiKey)
+
+  expect(await alice.client.provider.list()).toEqual([updated])
+  expect(await alice.client.provider.get(created.id)).toEqual(updated)
+  await expect(
+    alice.client.provider.create({ name: "Other", model: "m", apiKey: "sk-contributor-secret" }),
+  ).rejects.toMatchObject({ status: 403 })
+  await expect(alice.client.provider.update(created.id, { name: "Other", model: "m" })).rejects.toMatchObject({
+    status: 403,
+  })
+  await expect(alice.client.provider.remove(created.id)).rejects.toMatchObject({ status: 403 })
+
+  await expect(
+    ctx.admin.client.agent.create({
+      name: "broken",
+      provider: "prv_00000000-0000-7000-8000-000000000099",
+    }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("Unknown model provider") })
+
+  const agent = await ctx.admin.client.agent.create({ name: "runner", provider: updated.id })
+  expect(agent.provider).toBe(updated.id)
+  expect(await ctx.admin.client.agent.get(agent.id)).toMatchObject({ errors: [], spec: { provider: updated.id } })
+  await expect(ctx.admin.client.provider.remove(updated.id)).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("Used by agents: runner"),
+  })
+  await ctx.admin.client.agent.remove(agent.id)
+  await ctx.admin.client.provider.remove(updated.id)
+  await expect(ctx.admin.client.provider.get(updated.id)).rejects.toMatchObject({ status: 404 })
+  await expect(ctx.admin.client.provider.remove(updated.id)).rejects.toMatchObject({ status: 404 })
 })
 
 test("audit export is admin-only, has document headers and never leaks secrets", async () => {

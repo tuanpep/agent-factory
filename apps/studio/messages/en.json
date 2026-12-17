@@ -17,16 +17,24 @@
   },
   "Shell": {
     "nav": {
+      "overview": "Overview",
       "agents": "Agents",
       "registry": "Registry",
       "ceiling": "Ceiling",
       "toolboxes": "Toolboxes",
       "catalog": "Catalog",
+      "providers": "Model providers",
       "reviews": "Reviews",
       "secrets": "Secrets",
       "users": "Users",
       "audit": "Audit"
     },
+    "groups": {
+      "build": "Build",
+      "govern": "Govern",
+      "account": "Account"
+    },
+    "accountMenu": "Account menu",
     "logout": "Log out",
     "roles": {
       "admin": "Admin",
@@ -61,6 +69,9 @@
     "description": "Description",
     "category": "Category",
     "mode": "Mode",
+    "provider": "Model provider",
+    "providerHint": "The Studio-managed provider and model this agent uses.",
+    "providerPlaceholder": "Select a model provider",
     "modes": {
       "primary": "Takes tasks",
       "subagent": "Subagent only",
@@ -74,14 +85,11 @@
     "prompt": "Prompt",
     "tools": "Tools",
     "addTool": "Add tools",
-    "packs": "Tool packs",
     "mcpServers": "MCP servers",
     "mcpServer": "MCP: {name}",
     "removeTool": "Remove {name}",
     "onlyTools": "Only these tools",
     "allTools": "All tools",
-    "options": "Options (JSON)",
-    "invalidJson": "Enter a JSON object.",
     "skills": "Skills",
     "subagents": "Subagents",
     "policies": "Policies",
@@ -191,8 +199,15 @@
     "enabled": "Enabled",
     "yes": "Yes",
     "no": "No",
-    "source": "API source",
+    "source": "Source",
+    "sourceType": "Source type",
+    "sourceApi": "API (HTTP operations)",
+    "sourceNative": "Native core tools",
     "sourceName": "Source name",
+    "nativeTools": "Core tools",
+    "coreTools": "Core tools",
+    "coreToolsHint": "Built-in tools from this server. Tool names stay canonical and are not prefixed.",
+    "nativeAllowHostsHint": "Limits which hosts http_fetch may reach. Internal hosts still need operator approval.",
     "destination": "Destination base URL",
     "allowHosts": "Allowed hosts",
     "timeoutMs": "Timeout (ms)",
@@ -350,6 +365,24 @@
     "updatedAt": "Updated",
     "actions": "Actions"
   },
+  "Providers": {
+    "title": "Model providers",
+    "hint": "Model endpoints and API keys managed in Studio. Each agent selects the provider it uses.",
+    "createTitle": "Add model provider",
+    "editTitle": "Edit model provider",
+    "name": "Name",
+    "model": "Model",
+    "baseUrl": "Base URL",
+    "baseUrlHint": "Optional OpenAI-compatible endpoint, for example https://api.openai.com/v1. Leave empty for OpenAI's default endpoint.",
+    "apiKey": "API key",
+    "apiKeyHintCreate": "Stored encrypted and never shown again.",
+    "apiKeyHintEdit": "Leave empty to keep the stored key.",
+    "defaultBaseUrl": "OpenAI default",
+    "empty": "No model providers yet.",
+    "updatedAt": "Updated",
+    "actions": "Actions",
+    "edit": "Edit"
+  },
   "Users": {
     "title": "Users",
     "createTitle": "Create user",
@@ -393,7 +426,6 @@
     "allCategories": "All categories",
     "categoryOption": "{name} ({count})",
     "source": "Source: {name} v{value}",
-    "sourcePack": "Source: pack {name}",
     "sourceMcp": "Source: MCP server {name} · {tool}",
     "reviewApproved": "Approved",
     "reviewChanged": "Needs review",
@@ -411,5 +443,21 @@
       "ask": "Ask",
       "deny": "Deny"
     }
+  },
+  "Overview": {
+    "title": "Overview",
+    "newAgent": "New agent",
+    "newToolbox": "New toolbox",
+    "attentionTitle": "Needs attention",
+    "allClear": "Nothing needs attention.",
+    "brokenAgents": "Broken agents",
+    "agentErrors": "{count} errors",
+    "unpublishedToolboxes": "Unpublished toolboxes",
+    "pendingReviews": "Pending reviews",
+    "mcpNeedsReview": "MCP definitions needing review",
+    "summaryTitle": "Summary",
+    "agents": "Agents",
+    "toolboxes": "Toolboxes",
+    "catalogTools": "Catalog tools"
   }
 }

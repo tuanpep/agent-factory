@@ -16,7 +16,7 @@ export function AgentList() {
   const { data, error } = useLoad(useCallback(() => client.agent.specs(), []));
 
   return (
-    <Stack gap="md" maw={880} mx="auto">
+    <Stack gap="md">
       <PageHeader
         title={t("title")}
         actions={

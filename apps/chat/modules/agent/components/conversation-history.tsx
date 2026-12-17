@@ -9,16 +9,17 @@ import {
   Menu,
   Modal,
   NavLink,
+  Skeleton,
   Stack,
   Text,
   TextInput,
-  Tooltip,
   VisuallyHidden,
 } from "@mantine/core";
 import {
   IconCheck,
   IconChevronDown,
   IconHistory,
+  IconLibrary,
   IconPlus,
   IconSelector,
   IconSettings,
@@ -30,6 +31,7 @@ import {
   IconTrash,
   IconArchiveOff,
   IconPinFilled,
+  IconSearch,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
@@ -38,7 +40,11 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { AgentAvatar } from "./agent-avatar";
 import { SessionFilterPopover } from "./session-filter-popover";
-import { conversationHref, historyHref } from "../lib/chat-location";
+import {
+  conversationHref,
+  historyHref,
+  libraryHref,
+} from "../lib/chat-location";
 import { countActiveFilters, type SessionFilter } from "../lib/session-filter";
 import classes from "./workspace.module.css";
 
@@ -56,8 +62,11 @@ export function ConversationHistory({
   showArchived,
   sessionID,
   history,
+  library,
+  loading,
   approvalSessions,
   onNavigate,
+  onSearch,
   onSettings,
   onPermissions,
   onFilterChange,
@@ -79,8 +88,11 @@ export function ConversationHistory({
   showArchived: boolean;
   sessionID: string | null;
   history: boolean;
+  library: boolean;
+  loading: boolean;
   approvalSessions: ReadonlySet<string>;
   onNavigate: (href: string) => void;
+  onSearch: () => void;
   onSettings: () => void;
   onPermissions: () => void;
   onFilterChange: (filter: SessionFilter) => void;
@@ -160,7 +172,7 @@ export function ConversationHistory({
     onNavigate(href);
   }
 
-  const startingChat = !history && sessionID === null;
+  const startingChat = !history && !library && sessionID === null;
   return (
     <Stack
       className={classes.history}
@@ -169,273 +181,306 @@ export function ConversationHistory({
       gap={0}
     >
       <Box className={classes["nav-group"]}>
-        <NavLink
-          component="a"
-          className={classes["nav-item"]}
-          href="/"
-          active={startingChat}
-          aria-current={startingChat ? "page" : undefined}
-          label={t("newChat")}
-          leftSection={<IconPlus size={18} aria-hidden />}
-          onClick={(event) => navigate(event, "/")}
-        />
+        <Stack gap={2}>
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/"
+            active={startingChat}
+            aria-current={startingChat ? "page" : undefined}
+            label={t("newChat")}
+            leftSection={<IconPlus size={18} aria-hidden />}
+            onClick={(event) => navigate(event, "/")}
+          />
+          <NavLink
+            component="button"
+            type="button"
+            className={classes["nav-item"]}
+            label={t("search")}
+            leftSection={<IconSearch size={18} aria-hidden />}
+            aria-haspopup="dialog"
+            onClick={onSearch}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href={libraryHref}
+            active={library}
+            aria-current={library ? "page" : undefined}
+            label={t("library")}
+            leftSection={<IconLibrary size={18} aria-hidden />}
+            onClick={(event) => navigate(event, libraryHref)}
+          />
+        </Stack>
       </Box>
       <Box className={classes["history-list"]}>
-        <Accordion
-          multiple
-          value={openSections}
-          onChange={setOpenSections}
-          chevronPosition="right"
-          chevron={<IconChevronDown size={14} stroke={1.75} aria-hidden />}
-          chevronSize={14}
-          classNames={{ control: classes["section-control"] }}
-          styles={{
-            item: { border: 0 },
-            control: {
-              paddingInline: "var(--mantine-spacing-sm)",
-              borderRadius: "var(--mantine-radius-sm)",
-              justifyContent: "flex-end",
-              alignItems: "center",
-            },
-            label: {
-              paddingBlock: 4,
-              flex: "0 1 auto",
-              display: "flex",
-              alignItems: "center",
-            },
-            chevron: { marginInlineStart: 4, alignItems: "center" },
-            content: { padding: 0 },
-          }}
-        >
-          {agents.length > 0 && (
-            <Accordion.Item value="agents" mb="md">
-              <Accordion.Control c="dimmed">
-                <Text component="span" size="xs" fw={600}>
-                  {t("catalog")}
-                </Text>
-              </Accordion.Control>
-              <Accordion.Panel>
-                {orderedAgents.map((agent) => (
-                  <Tooltip
-                    key={agent.id}
-                    label={agent.description}
-                    disabled={!agent.description}
-                    multiline
-                    w={240}
-                    position="right"
-                    openDelay={300}
-                  >
-                    <NavLink
-                      component="button"
-                      type="button"
-                      className={classes["nav-item"]}
-                      aria-label={agent.name}
-                      aria-description={agent.description || undefined}
-                      aria-pressed={selectedAgentID === agent.id}
-                      disabled={agentSelectionLocked}
-                      aria-disabled={agentSelectionLocked || undefined}
-                      tabIndex={agentSelectionLocked ? -1 : undefined}
-                      leftSection={<AgentAvatar name={agent.name} size={22} />}
-                      rightSection={
-                        <Group gap={4} wrap="nowrap">
-                          {pinnedAgents.includes(agent.id) && (
-                            <IconPinFilled size={13} aria-hidden />
-                          )}
-                          {selectedAgentID === agent.id && (
-                            <IconCheck size={16} aria-hidden />
-                          )}
-                          <Menu withinPortal position="right-start">
-                            <Menu.Target>
-                              <ActionIcon
-                                variant="subtle"
-                                color="gray"
-                                size="sm"
-                                aria-label={t("agentActions")}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                }}
-                                onMouseDown={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                }}
-                              >
-                                <IconDots size={16} aria-hidden />
-                              </ActionIcon>
-                            </Menu.Target>
-                            <Menu.Dropdown>
-                              <Menu.Item
-                                leftSection={<IconPin size={15} />}
-                                onClick={() => onToggleAgentPin(agent.id)}
-                              >
-                                {pinnedAgents.includes(agent.id)
-                                  ? t("unpinAgent")
-                                  : t("pinAgent")}
-                              </Menu.Item>
-                            </Menu.Dropdown>
-                          </Menu>
-                        </Group>
-                      }
-                      label={agent.name}
-                      description={agent.description || undefined}
-                      styles={{
-                        description: {
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        },
-                      }}
-                      onClick={() => {
-                        if (!agentSelectionLocked) onChooseAgent(agent.id);
-                      }}
-                    />
-                  </Tooltip>
-                ))}
-              </Accordion.Panel>
-            </Accordion.Item>
-          )}
-          {(sessionCounts.active > 0 ||
-            sessionCounts.archived > 0 ||
-            sessions.length > 0 ||
-            showArchived) && (
-            <Accordion.Item value="sessions">
-              <Group gap={4} wrap="nowrap">
-                <Box flex={1} miw={0}>
-                  <Accordion.Control c="dimmed">
-                    <Text component="span" size="xs" fw={600}>
-                      {showArchived
-                        ? t("archivedConversations")
-                        : t("conversations")}
-                    </Text>
-                  </Accordion.Control>
-                </Box>
-                <SessionFilterPopover
-                  filter={sessionFilter}
-                  agents={sessionAgents}
-                  onChange={updateFilter}
-                />
+        {loading ? (
+          <Stack gap="sm" px="xs" py="xs" role="status" aria-busy="true">
+            <VisuallyHidden>{t("loadingSidebar")}</VisuallyHidden>
+            {[0, 1, 2, 3, 4, 5].map((row) => (
+              <Group key={row} gap="xs" wrap="nowrap">
+                <Skeleton circle height={22} width={22} />
+                <Skeleton height={12} radius="sm" style={{ flex: 1 }} />
               </Group>
-              <Accordion.Panel>
-                {(sessionCounts.archived > 0 || showArchived) && (
-                  <Group justify="flex-end" mb={4}>
-                    <Button
-                      variant="subtle"
-                      size="compact-xs"
-                      onClick={() => onShowArchivedChange(!showArchived)}
-                    >
-                      {showArchived ? t("showRecents") : t("showArchived")}
-                    </Button>
-                  </Group>
-                )}
-                {sessions.length === 0 && activeFilters > 0 && (
-                  <Text size="sm" c="dimmed" mt="xs" px="xs" role="status">
-                    {t("noMatchingConversations")}
+            ))}
+          </Stack>
+        ) : (
+          <Accordion
+            multiple
+            value={openSections}
+            onChange={setOpenSections}
+            chevronPosition="right"
+            chevron={<IconChevronDown size={14} stroke={1.75} aria-hidden />}
+            chevronSize={14}
+            classNames={{ control: classes["section-control"] }}
+            styles={{
+              item: { border: 0 },
+              control: {
+                paddingInline: "var(--mantine-spacing-sm)",
+                borderRadius: "var(--mantine-radius-sm)",
+                justifyContent: "flex-end",
+                alignItems: "center",
+              },
+              label: {
+                paddingBlock: 4,
+                flex: "0 1 auto",
+                display: "flex",
+                alignItems: "center",
+              },
+              chevron: { marginInlineStart: 4, alignItems: "center" },
+              content: { padding: 0 },
+            }}
+          >
+            {agents.length > 0 && (
+              <Accordion.Item value="agents" mb="md">
+                <Accordion.Control c="dimmed">
+                  <Text component="span" size="xs" fw={600}>
+                    {t("catalog")}
                   </Text>
-                )}
-                {sessions.map((session) => {
-                  const href = conversationHref(session.id);
-                  const waiting = approvalSessions.has(session.id);
-                  return (
-                    <NavLink
-                      key={session.id}
-                      component="a"
-                      className={classes["nav-item"]}
-                      href={href}
-                      active={session.id === sessionID}
-                      aria-current={
-                        session.id === sessionID ? "page" : undefined
-                      }
-                      title={
-                        waiting
-                          ? `${session.title} · ${t("waiting")}`
-                          : session.title
-                      }
-                      label={session.title}
-                      noWrap
-                      rightSection={
-                        <Group gap={4} wrap="nowrap">
-                          {waiting && (
-                            <Box className={classes.waiting}>
-                              <VisuallyHidden>{t("waiting")}</VisuallyHidden>
-                            </Box>
-                          )}
-                          <Menu withinPortal position="right-start">
-                            <Menu.Target>
-                              <ActionIcon
-                                variant="subtle"
-                                color="gray"
-                                size="sm"
-                                aria-label={t("sessionActions")}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                }}
-                                onMouseDown={(event) => {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                }}
-                              >
-                                <IconDots size={16} aria-hidden />
-                              </ActionIcon>
-                            </Menu.Target>
-                            <Menu.Dropdown>
-                              <Menu.Item
-                                leftSection={<IconEdit size={15} />}
-                                onClick={() => startRename(session)}
-                              >
-                                {t("renameSession")}
-                              </Menu.Item>
-                              <Menu.Item
-                                leftSection={<IconPin size={15} />}
-                                onClick={() =>
-                                  void onUpdateSession(session.id, {
-                                    pinned: !session.pinned,
-                                  })
-                                }
-                              >
-                                {session.pinned
-                                  ? t("unpinSession")
-                                  : t("pinSession")}
-                              </Menu.Item>
-                              <Menu.Item
-                                leftSection={
-                                  session.archived ? (
-                                    <IconArchiveOff size={15} />
-                                  ) : (
-                                    <IconArchive size={15} />
-                                  )
-                                }
-                                onClick={() =>
-                                  void onUpdateSession(session.id, {
-                                    archived: !session.archived,
-                                  })
-                                }
-                              >
-                                {session.archived
-                                  ? t("unarchiveSession")
-                                  : t("archiveSession")}
-                              </Menu.Item>
-                              <Menu.Divider />
-                              <Menu.Item
-                                color="red"
-                                leftSection={<IconTrash size={15} />}
-                                onClick={() => setDeleting(session)}
-                              >
-                                {t("deleteSession")}
-                              </Menu.Item>
-                            </Menu.Dropdown>
-                          </Menu>
-                        </Group>
-                      }
-                      onClick={(event) => navigate(event, href)}
-                    />
-                  );
-                })}
-                {hasMoreSessions && <Box ref={loadMoreRef} h={1} aria-hidden />}
-              </Accordion.Panel>
-            </Accordion.Item>
-          )}
-        </Accordion>
+                </Accordion.Control>
+                <Accordion.Panel>
+                  {orderedAgents.map((agent) => (
+                    <Box key={agent.id} className={classes["nav-row"]}>
+                      <NavLink
+                        component="button"
+                        type="button"
+                        className={classes["nav-item"]}
+                        aria-label={agent.name}
+                        aria-description={agent.description || undefined}
+                        aria-pressed={selectedAgentID === agent.id}
+                        disabled={agentSelectionLocked}
+                        aria-disabled={agentSelectionLocked || undefined}
+                        tabIndex={agentSelectionLocked ? -1 : undefined}
+                        leftSection={
+                          <AgentAvatar name={agent.name} size={22} />
+                        }
+                        rightSection={
+                          pinnedAgents.includes(agent.id) ||
+                          selectedAgentID === agent.id ? (
+                            <Group gap={4} wrap="nowrap">
+                              {pinnedAgents.includes(agent.id) && (
+                                <IconPinFilled size={13} aria-hidden />
+                              )}
+                              {selectedAgentID === agent.id && (
+                                <IconCheck size={16} aria-hidden />
+                              )}
+                            </Group>
+                          ) : undefined
+                        }
+                        label={agent.name}
+                        description={agent.description || undefined}
+                        styles={{
+                          description: {
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          },
+                        }}
+                        onClick={() => {
+                          if (!agentSelectionLocked) onChooseAgent(agent.id);
+                        }}
+                      />
+                      <Menu withinPortal position="right-start">
+                        <Menu.Target>
+                          <ActionIcon
+                            className={classes["item-menu"]}
+                            variant="subtle"
+                            color="gray"
+                            size="sm"
+                            aria-label={t("agentActions")}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                            }}
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                            }}
+                          >
+                            <IconDots size={16} aria-hidden />
+                          </ActionIcon>
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                          <Menu.Item
+                            leftSection={<IconPin size={15} />}
+                            onClick={() => onToggleAgentPin(agent.id)}
+                          >
+                            {pinnedAgents.includes(agent.id)
+                              ? t("unpinAgent")
+                              : t("pinAgent")}
+                          </Menu.Item>
+                        </Menu.Dropdown>
+                      </Menu>
+                    </Box>
+                  ))}
+                </Accordion.Panel>
+              </Accordion.Item>
+            )}
+            {(sessionCounts.active > 0 ||
+              sessionCounts.archived > 0 ||
+              sessions.length > 0 ||
+              showArchived) && (
+              <Accordion.Item value="sessions">
+                <Group gap={4} wrap="nowrap">
+                  <Box flex={1} miw={0}>
+                    <Accordion.Control c="dimmed">
+                      <Text component="span" size="xs" fw={600}>
+                        {showArchived
+                          ? t("archivedConversations")
+                          : t("conversations")}
+                      </Text>
+                    </Accordion.Control>
+                  </Box>
+                  <SessionFilterPopover
+                    filter={sessionFilter}
+                    agents={sessionAgents}
+                    onChange={updateFilter}
+                  />
+                </Group>
+                <Accordion.Panel>
+                  {(sessionCounts.archived > 0 || showArchived) && (
+                    <Group justify="flex-end" mb={4}>
+                      <Button
+                        variant="subtle"
+                        size="compact-xs"
+                        onClick={() => onShowArchivedChange(!showArchived)}
+                      >
+                        {showArchived ? t("showRecents") : t("showArchived")}
+                      </Button>
+                    </Group>
+                  )}
+                  {sessions.length === 0 && activeFilters > 0 && (
+                    <Text size="sm" c="dimmed" mt="xs" px="xs" role="status">
+                      {t("noMatchingConversations")}
+                    </Text>
+                  )}
+                  {sessions.map((session) => {
+                    const href = conversationHref(session.id);
+                    const waiting = approvalSessions.has(session.id);
+                    return (
+                      <Box key={session.id} className={classes["nav-row"]}>
+                        <NavLink
+                          component="a"
+                          className={classes["nav-item"]}
+                          href={href}
+                          active={session.id === sessionID}
+                          aria-current={
+                            session.id === sessionID ? "page" : undefined
+                          }
+                          title={
+                            waiting
+                              ? `${session.title} · ${t("waiting")}`
+                              : session.title
+                          }
+                          label={session.title}
+                          noWrap
+                          rightSection={
+                            waiting ? (
+                              <Box className={classes.waiting}>
+                                <VisuallyHidden>{t("waiting")}</VisuallyHidden>
+                              </Box>
+                            ) : undefined
+                          }
+                          onClick={(event) => navigate(event, href)}
+                        />
+                        <Menu withinPortal position="right-start">
+                          <Menu.Target>
+                            <ActionIcon
+                              className={classes["item-menu"]}
+                              variant="subtle"
+                              color="gray"
+                              size="sm"
+                              aria-label={t("sessionActions")}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                              }}
+                              onMouseDown={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                              }}
+                            >
+                              <IconDots size={16} aria-hidden />
+                            </ActionIcon>
+                          </Menu.Target>
+                          <Menu.Dropdown>
+                            <Menu.Item
+                              leftSection={<IconEdit size={15} />}
+                              onClick={() => startRename(session)}
+                            >
+                              {t("renameSession")}
+                            </Menu.Item>
+                            <Menu.Item
+                              leftSection={<IconPin size={15} />}
+                              onClick={() =>
+                                void onUpdateSession(session.id, {
+                                  pinned: !session.pinned,
+                                })
+                              }
+                            >
+                              {session.pinned
+                                ? t("unpinSession")
+                                : t("pinSession")}
+                            </Menu.Item>
+                            <Menu.Item
+                              leftSection={
+                                session.archived ? (
+                                  <IconArchiveOff size={15} />
+                                ) : (
+                                  <IconArchive size={15} />
+                                )
+                              }
+                              onClick={() =>
+                                void onUpdateSession(session.id, {
+                                  archived: !session.archived,
+                                })
+                              }
+                            >
+                              {session.archived
+                                ? t("unarchiveSession")
+                                : t("archiveSession")}
+                            </Menu.Item>
+                            <Menu.Divider />
+                            <Menu.Item
+                              color="red"
+                              leftSection={<IconTrash size={15} />}
+                              onClick={() => setDeleting(session)}
+                            >
+                              {t("deleteSession")}
+                            </Menu.Item>
+                          </Menu.Dropdown>
+                        </Menu>
+                      </Box>
+                    );
+                  })}
+                  {hasMoreSessions && (
+                    <Box ref={loadMoreRef} h={1} aria-hidden />
+                  )}
+                </Accordion.Panel>
+              </Accordion.Item>
+            )}
+          </Accordion>
+        )}
       </Box>
       <Box className={classes["nav-footer"]}>
         <Menu position="top-start" width="target" withinPortal>
@@ -444,12 +489,13 @@ export function ConversationHistory({
               component="button"
               type="button"
               className={classes["nav-item"]}
-              label={shell("settings")}
-              leftSection={<IconSettings size={18} aria-hidden />}
+              label={t("menu")}
+              leftSection={<IconDots size={18} aria-hidden />}
               rightSection={<IconSelector size={14} aria-hidden />}
             />
           </Menu.Target>
           <Menu.Dropdown>
+            <Menu.Label>{t("menuActivity")}</Menu.Label>
             <Menu.Item
               component="a"
               href={historyHref}
@@ -467,6 +513,7 @@ export function ConversationHistory({
               {t("savedApprovals")}
             </Menu.Item>
             <Menu.Divider />
+            <Menu.Label>{t("menuPreferences")}</Menu.Label>
             <Menu.Item
               leftSection={<IconSettings size={16} aria-hidden />}
               onClick={onSettings}

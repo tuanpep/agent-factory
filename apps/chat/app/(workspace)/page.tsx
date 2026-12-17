@@ -1,9 +1,9 @@
-import { AppSettings } from "@xone/ui/components/app-settings";
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
 import { AgentConsole } from "@/modules/agent/components/agent-console";
+import { WorkspaceSkeleton } from "@/modules/agent/components/workspace-skeleton";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("Agent");
@@ -12,8 +12,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function Page() {
   return (
-    <Suspense>
-      <AgentConsole settings={<AppSettings />} />
+    <Suspense fallback={<WorkspaceSkeleton />}>
+      <AgentConsole />
     </Suspense>
   );
 }

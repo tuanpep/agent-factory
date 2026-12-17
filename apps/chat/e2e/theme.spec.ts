@@ -103,7 +103,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/");
 
     const selector = page.getByRole("button", {
-      name: en.Shell.settings,
+      name: en.Agent.menu,
       exact: true,
     });
     await expect(selector).toBeVisible();
@@ -142,7 +142,7 @@ test("run history and saved approvals open from the footer menu", async ({
   page,
 }) => {
   await page.goto("/");
-  const menu = page.getByRole("button", { name: en.Shell.settings });
+  const menu = page.getByRole("button", { name: en.Agent.menu });
   await expect(async () => {
     await menu.click({ timeout: 2000 });
     await expect(

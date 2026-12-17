@@ -56,7 +56,7 @@ describe("AgentSpec.Info", () => {
   test("parses a full spec", () => {
     const spec = AgentSpec.Info.parse({
       ...minimal,
-      tools: [{ pack: "files", tools: ["read_file"], options: { folder: "docs" } }],
+      tools: [{ toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 2, tools: ["read_file"] }],
       subagents: ["agt_00000000-0000-7000-8000-000000000002"],
       permission: { write_file: "ask" },
       limits: { maxSteps: 5, budget: { maxTokens: 50000 } },
@@ -70,12 +70,15 @@ describe("AgentSpec.Info", () => {
       ...minimal,
       category: "travel",
       prompts: ["prm_00000000-0000-7000-8000-000000000001"],
-      tools: [{ pack: "time" }, { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["search_flights"] }],
+      tools: [
+        { toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 1 },
+        { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["search_flights"] },
+      ],
       skills: ["skl_00000000-0000-7000-8000-000000000001"],
       policies: ["pol_00000000-0000-7000-8000-000000000001", "pol_00000000-0000-7000-8000-000000000002"],
     })
     expect(spec.tools).toEqual([
-      { pack: "time" },
+      { toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 1 },
       { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["search_flights"] },
     ])
   })
@@ -95,8 +98,9 @@ describe("AgentSpec.Info", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, category: "Travel Team" }).success).toBe(false)
   })
 
-  test("rejects names as references, mixed tool refs and bad limits", () => {
+  test("rejects names as references, pack refs, mixed tool refs and bad limits", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, subagents: ["helper"] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ pack: "files" }] }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ pack: "files", http: "htl_1" }] }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, name: "has space" }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, mode: "admin" }).success).toBe(false)

@@ -5,7 +5,6 @@ import path from "node:path"
 
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
-import { Pack } from "@xone/agent/pack"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import { AgentSpec } from "@xone/contracts/agent-spec"
@@ -16,8 +15,6 @@ import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
-import { Packs } from "@xone/tools/packs"
-import { z } from "zod"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -28,6 +25,7 @@ import { Secrets } from "../src/secrets"
 import { ToolboxStore } from "../src/toolbox-store"
 import { PostgresToolboxStore } from "../src/toolbox-store/postgres"
 import { httpMcp } from "./lib/http-mcp"
+import { publishNative } from "./lib/native"
 
 const token = "orders-secret-token"
 const otherSecret = "other-known-secret"
@@ -48,13 +46,12 @@ async function setup(
     agents?: AgentStore.Store
     preserveEgress?: boolean
     permission?: Permission.Ruleset
-    packs?: Pack.Info[]
     confirmationTtlMs?: number
     allowEnv?: string[]
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-toolbox-"))
-  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const config = await Config.load({ directory })
   const scripted = ScriptedModel.create(options.script ?? [])
   const registry = options.registry ?? RegistryStore.memory()
   if (!options.preserveEgress)
@@ -72,7 +69,7 @@ async function setup(
     toolboxes: options.toolboxes ?? ToolboxStore.memory(),
     env: options.env ?? { ORDERS_TOKEN: token, OTHER_SECRET: otherSecret },
     ...(options.confirmationTtlMs === undefined ? {} : { confirmationTtlMs: options.confirmationTtlMs }),
-    packs: [...Packs.standard({ workspaceDir: path.join(directory, "workspace") }), ...(options.packs ?? [])],
+    native: { workspaceDir: path.join(directory, "workspace") },
     runs: Store.memory(),
     model: scripted.model,
   })
@@ -321,7 +318,9 @@ test("toolbox writes validate field errors, enforce unique names and prefixes, a
   await using ctx = await setup()
   try {
     const mismatched = toolboxInput(api.url)
-    mismatched.sources[0]!.credentials[0]!.host = "other.example"
+    const mismatchedSource = mismatched.sources[0]!
+    if (mismatchedSource.type !== "api") throw new Error("Expected an API source")
+    mismatchedSource.credentials[0]!.host = "other.example"
     const refused = await ctx.builder.toolboxes.create(mismatched)
     expect(refused).toMatchObject({
       errors: [
@@ -384,6 +383,120 @@ test("custom-code sources are rejected at the boundary and nothing is stored or 
   })
   expect(ctx.builder.toolboxes.list()).toEqual([])
   expect(ctx.builder.catalogTools().filter((tool) => tool.source.type === "toolbox")).toEqual([])
+})
+
+test("native toolboxes validate selected tools, refuse import and report test failures without recording", async () => {
+  await using ctx = await setup()
+  const empty = await ctx.builder.toolboxes.create(
+    Toolbox.Input.parse({ name: "core", prefix: "core", sources: [{ type: "native", tools: [] }] }),
+  )
+  expect(empty).toMatchObject({
+    errors: [{ path: ["sources", 0, "tools"], message: "Choose at least one core tool" }],
+  })
+  const duplicate = await ctx.builder.toolboxes.create(
+    Toolbox.Input.parse({
+      name: "core",
+      prefix: "core",
+      sources: [{ type: "native", tools: ["read_file", "read_file"] }],
+    }),
+  )
+  expect(duplicate).toMatchObject({
+    errors: [{ path: ["sources", 0, "tools", 1], message: expect.stringContaining("listed twice") }],
+  })
+  expect(ctx.builder.toolboxes.list()).toEqual([])
+
+  const created = await saved(ctx.builder, {
+    name: "core",
+    description: "Core tools.",
+    category: "core",
+    prefix: "core",
+    enabled: true,
+    sources: [
+      {
+        type: "native",
+        id: "core",
+        name: "Core tools",
+        tools: ["read_file", "get_current_time"],
+        allowHosts: ["api.example.com"],
+      },
+    ],
+  })
+  expect(created).toMatchObject({ draftVersion: 1, publishedVersion: null })
+  const validation = ctx.builder.toolboxes.validate(created.id)!
+  expect(validation.ok).toBe(true)
+  expect(validation.errors).toEqual([])
+  expect(validation.tools.map((tool) => tool.toolName)).toEqual(["read_file", "get_current_time"])
+
+  const tested = await ctx.builder.toolboxes.test(created.id, {
+    operation: "read_file",
+    arguments: {},
+    confirm: false,
+  })
+  expect(tested).toMatchObject({
+    passed: false,
+    confirmationRequired: false,
+    operation: "read_file",
+    request: { method: "GET", url: "", headers: {} },
+    error: expect.stringContaining("validated"),
+  })
+  expect(ctx.builder.toolboxes.get(created.id)?.lastTest).toBeNull()
+
+  const imported = await ctx.builder.toolboxes.import(created.id, {
+    document: { openapi: "3.0.0", info: { title: "x", version: "1" }, paths: {} },
+  })
+  expect(imported).toMatchObject({
+    errors: [{ path: ["sources"], message: "OpenAPI import needs an API source" }],
+  })
+
+  const published = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+  expect(ctx.builder.toolboxes.list().find((entry) => entry.id === published.id)?.publishedOperations).toEqual([
+    "get_current_time",
+  ])
+})
+
+test("native toolbox tools publish, catalog and run with canonical names and pins", async () => {
+  await using ctx = await setup({
+    script: [{ calls: [{ name: "get_current_time", arguments: {} }] }, { text: "Now." }],
+  })
+  const created = await saved(ctx.builder, {
+    name: "clock",
+    description: "Time.",
+    category: "core",
+    prefix: "clock",
+    enabled: true,
+    sources: [{ type: "native", id: "core", name: "Core tools", tools: ["get_current_time"], allowHosts: [] }],
+  })
+  const published = await ctx.builder.toolboxes.publish(created.id)
+  expect(published).toHaveProperty("detail")
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "timer", tools: [{ toolbox: created.id, version: 2 }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+  const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
+  expect(compiled.tools.map((tool) => tool.name)).toEqual(["get_current_time"])
+  const pin = compiled.tools[0]!.pin!
+  expect(pin).toMatchObject({
+    toolboxID: created.id,
+    toolboxVersion: 2,
+    sourceID: "core",
+    toolName: "get_current_time",
+  })
+  expect(ctx.builder.catalogTools().find((tool) => tool.name === "get_current_time")).toMatchObject({
+    source: {
+      type: "toolbox",
+      toolboxID: created.id,
+      toolboxVersion: 2,
+      toolboxName: "clock",
+      sourceID: "core",
+    },
+    version: 2,
+    risk: "read",
+    category: "core",
+    permission: { default: "allow" },
+  })
+  const run = await ctx.builder.engine.run({ task: "time", agentID: agent.spec.id })
+  expect(run.status).toBe("completed")
+  expect((await ctx.builder.engine.store.get(run.runID))?.pins).toEqual([pin])
 })
 
 test("egress approvals update through the persisted admin setting and apply without restart", async () => {
@@ -923,20 +1036,7 @@ test("a saved allow rule never auto-allows a destructive toolbox tool", async ()
 
 test("tool name collisions, missing versions, operations and unpublished refs are compile errors", async () => {
   const api = serve()
-  const colliding = Pack.define({
-    name: "collision",
-    description: "A pack with the same tool name.",
-    options: z.strictObject({}),
-    tools: () => [
-      Tool.define({
-        name: "orders_get_order",
-        description: "Collision.",
-        input: z.object({}),
-        execute: async () => "ok",
-      }),
-    ],
-  })
-  await using ctx = await setup({ packs: [colliding] })
+  await using ctx = await setup()
   try {
     const created = await saved(ctx.builder, toolboxInput(api.url))
     // Version 2 does not exist yet; the draft is version 1 and is not published.
@@ -949,10 +1049,15 @@ test("tool name collisions, missing versions, operations and unpublished refs ar
     })
     const published = await ctx.builder.toolboxes.publish(created.id)
     expect(published && "detail" in published && published.detail.publishedVersion).toBe(2)
+    const clockA = await publishNative(ctx.builder, { name: "clock-a", tools: ["get_current_time"] })
+    const clockB = await publishNative(ctx.builder, { name: "clock-b", tools: ["get_current_time"] })
     const collision = await ctx.builder.agents.create(
       AgentSpec.Input.parse({
         name: "collision",
-        tools: [{ toolbox: created.id, version: 2 }, { pack: "collision" }],
+        tools: [
+          { toolbox: clockA.id, version: clockA.version },
+          { toolbox: clockB.id, version: clockB.version },
+        ],
       }),
     )
     expect("errors" in collision && collision.errors[0]?.message).toContain("Tool name collision")
@@ -1545,15 +1650,29 @@ test("rollback adds a new version pointing at prior content, and the catalog sho
     })
     expect(entry.pin.definitionHash).toBe(Tool.hash(entry))
     expect(entry.parameters).toMatchObject({ type: "object", additionalProperties: false })
-    const packEntry = catalog.find((tool) => tool.name === "read_file")!
-    expect(packEntry).toMatchObject({
-      source: { type: "pack", pack: "files" },
-      version: null,
-      risk: "read",
-      review: { state: "approved" },
-      pin: { sourceID: "files", toolName: "read_file" },
+    const files = await publishNative(ctx.builder, {
+      name: "files",
+      tools: ["read_file"],
+      category: "core",
     })
-    expect(packEntry.pin.definitionHash).toBe(Tool.hash(packEntry))
+    const nativeCatalog = ctx.builder.catalogTools()
+    const nativeEntry = nativeCatalog.find((tool) => tool.name === "read_file")!
+    expect(nativeEntry).toMatchObject({
+      source: {
+        type: "toolbox",
+        toolboxID: files.id,
+        toolboxVersion: files.version,
+        toolboxName: "files",
+        sourceID: "core",
+      },
+      version: files.version,
+      risk: "read",
+      category: "core",
+      review: { state: "approved" },
+      permission: { default: "allow" },
+      pin: { sourceID: "core", toolName: "read_file" },
+    })
+    expect(nativeEntry.pin.definitionHash).toBe(Tool.hash(nativeEntry))
   } finally {
     api.server.stop(true)
   }

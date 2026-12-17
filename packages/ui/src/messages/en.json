@@ -21,6 +21,9 @@
   },
   "PersonalSettings": {
     "title": "Settings",
+    "general": {
+      "title": "General"
+    },
     "appearance": {
       "title": "Appearance",
       "colorScheme": "Color mode",

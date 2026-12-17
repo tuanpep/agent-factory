@@ -6,6 +6,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 
@@ -18,6 +19,7 @@ const stores = {
   registry: PostgresRegistryStore.connect,
   identity: PostgresIdentityStore.connect,
   secret: PostgresSecretStore.connect,
+  provider: PostgresProviderStore.connect,
 }
 
 for (const [name, connect] of Object.entries(stores)) {
@@ -31,12 +33,14 @@ for (const [name, connect] of Object.entries(stores)) {
         PostgresRegistryStore.migration,
         PostgresIdentityStore.migration,
         PostgresSecretStore.migration,
+        PostgresProviderStore.migration,
       ])
       const runs = PostgresStore.connect(sql)
       const agents = PostgresAgentStore.connect(sql)
       const registry = PostgresRegistryStore.connect(sql)
       const identity = PostgresIdentityStore.connect(sql)
       const secret = PostgresSecretStore.connect(sql)
+      const provider = PostgresProviderStore.connect(sql)
 
       await connect(sql).close()
       expect(await runs.list()).toEqual([])
@@ -44,6 +48,7 @@ for (const [name, connect] of Object.entries(stores)) {
       expect(await registry.list()).toEqual([])
       expect(await identity.listUsers()).toEqual([])
       expect(await secret.all()).toEqual([])
+      expect(await provider.list()).toEqual([])
     } finally {
       await sql.close()
     }
@@ -70,7 +75,6 @@ test.skipIf(!url)(
         env: {
           ...process.env,
           XONE_DATABASE_URL: database.url,
-          OPENAI_API_KEY: "sk-test",
           XONE_HOST: "127.0.0.1",
           XONE_PORT: "0",
         },
@@ -102,7 +106,6 @@ test.skipIf(!url)(
       env: {
         ...process.env,
         XONE_DATABASE_URL: database.url,
-        OPENAI_API_KEY: "sk-test",
         XONE_HOST: "127.0.0.1",
         XONE_PORT: "0",
         XONE_BOOTSTRAP_ADMIN_EMAIL: "",

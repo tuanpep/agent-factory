@@ -81,8 +81,11 @@ it("round-trips operation categories and omits an empty category", () => {
   };
   const result = toInput(cleared);
   expect(result).toHaveProperty("input");
-  if ("input" in result)
-    expect(result.input.sources[0]?.operations[0]?.category).toBeUndefined();
+  if ("input" in result) {
+    const source = result.input.sources[0]!;
+    if (source.type !== "api") throw new Error("Expected an API source");
+    expect(source.operations[0]?.category).toBeUndefined();
+  }
 });
 
 it("builds a form row for an imported operation", () => {
@@ -150,6 +153,47 @@ it("keeps a non-default source ID through edit, save and publish input", () => {
   expect(toInput({ ...draft, description: "Edited." })).toMatchObject({
     input: { description: "Edited.", sources: [{ id: "orders-api" }] },
   });
+});
+
+it("round-trips a native source through the draft form", () => {
+  const native = Toolbox.Spec.parse({
+    name: "core",
+    description: "Core tools.",
+    category: "common",
+    prefix: "core",
+    enabled: true,
+    sources: [
+      {
+        type: "native",
+        id: "core",
+        name: "Core tools",
+        tools: ["read_file", "get_current_time"],
+        allowHosts: ["api.example.com"],
+      },
+    ],
+  });
+  const draft = toDraft(native);
+  expect(draft).toMatchObject({
+    sourceType: "native",
+    sourceID: "core",
+    sourceName: "Core tools",
+    nativeTools: ["read_file", "get_current_time"],
+    allowHosts: "api.example.com",
+  });
+  expect(toInput(draft)).toEqual({ input: native });
+});
+
+it("rejects an unknown native tool name through the contracts schema", () => {
+  const found = toInput({
+    ...emptyDraft(),
+    name: "core",
+    prefix: "core",
+    sourceType: "native",
+    sourceID: "core",
+    sourceName: "Core tools",
+    nativeTools: ["not_a_tool" as Toolbox.NativeTool],
+  });
+  expect(found).toHaveProperty("issues");
 });
 
 it("reports invalid JSON and a bad prefix through the contracts schema", () => {

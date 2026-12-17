@@ -23,13 +23,14 @@ parsing and framing.
 | `search.ts`      | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.               |
 | `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.               |
 | `preferences.ts` | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                     |
+| `provider.ts`    | `Info`, `Input`, `CreateInput`, `UpdateInput`, `FieldError`: Studio-managed model providers with write-only API keys. |
 | `settings.ts`    | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.   |
-| `toolbox.ts`     | `Toolbox.Spec`, API source, HTTP operation, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`.   |
+| `toolbox.ts`     | `Toolbox.Spec`, API and native sources, HTTP operation, `NATIVE_TOOLS`/`NativeTool`, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`. |
 | `mcp-review.ts`  | `McpReview.Record`, `AcceptInput`: MCP tool definition baselines, change state and operator acceptance.        |
 | `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                           |
-| `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `PackRef`, `McpRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`. |
+| `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `McpRef`, `ToolboxRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`. |
 | `registry.ts`    | `Registry.Item`/`Input`: reusable policies, skills, MCP servers and prompts. `Summary`, `Usage`, `Ceiling`.    |
-| `catalog.ts`     | `Catalog.Pack`, `Catalog.Tool`: tool packs and compiled model-facing tools with source, risk, pin and permissions. |
+| `catalog.ts`     | `Catalog.Tool`: compiled model-facing tools with source, risk, pin and permissions.                            |
 | `health.ts`      | `Health.Info`.                                                                                                 |
 | `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                               |
 | `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                             |
@@ -43,5 +44,5 @@ parsing and framing.
 ## Tests
 
 `test/contracts.test.ts`: schemas, SSE framing, route paths. No server needed. `test/agent-spec.test.ts`: agent IDs
-and specs. `test/registry.test.ts`: registry items and routes. `test/toolbox.test.ts` and `test/settings.test.ts`:
-toolbox and platform settings schemas and routes.
+and specs. `test/registry.test.ts`: registry items and routes. `test/provider.test.ts`: model provider schemas and
+routes. `test/toolbox.test.ts` and `test/settings.test.ts`: toolbox and platform settings schemas and routes.

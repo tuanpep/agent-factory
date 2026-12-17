@@ -9,8 +9,6 @@ test("loads bootstrap settings and resolves the working directory", async () => 
   const config = await Config.load({
     directory: `${project.directory}/workspace`,
     env: {
-      OPENAI_API_KEY: "sk",
-      OPENAI_BASE_URL: "http://localhost:11434/v1",
       XONE_PORT: "4321",
       XONE_DATABASE_URL: "postgres://example/xone",
       XONE_S3_ENDPOINT: "http://minio:9000",
@@ -21,8 +19,6 @@ test("loads bootstrap settings and resolves the working directory", async () => 
   })
   expect(config).toEqual({
     directory: expect.stringContaining("workspace"),
-    apiKey: "sk",
-    baseURL: "http://localhost:11434/v1",
     port: 4321,
     databaseURL: "postgres://example/xone",
     files: {
@@ -37,18 +33,20 @@ test("loads bootstrap settings and resolves the working directory", async () => 
 test("uses bootstrap defaults and treats blank env values as unset", async () => {
   const config = await Config.load({
     directory: ".",
-    env: { OPENAI_API_KEY: "sk", OPENAI_BASE_URL: " ", XONE_PORT: "" },
+    env: { XONE_PORT: "", XONE_DATABASE_URL: " " },
   })
-  expect(config.baseURL).toBeUndefined()
   expect(config.port).toBe(3001)
   expect(config.databaseURL).toBe("postgres://xone:xone@127.0.0.1:5433/xone")
 })
 
-test("explains a missing key", async () => {
-  await expect(Config.load({ directory: ".", env: {} })).rejects.toThrow("OPENAI_API_KEY")
+test("loads without any environment variables", async () => {
+  const config = await Config.load({ directory: "." })
+  expect(config).not.toHaveProperty("apiKey")
+  expect(config).not.toHaveProperty("baseURL")
+  expect(config.port).toBe(3001)
 })
 
 test("defaults the working directory to the repository root, not the caller's cwd", async () => {
-  const config = await Config.load({ env: { OPENAI_API_KEY: "sk" } })
+  const config = await Config.load()
   expect(config.directory).toBe(path.resolve(import.meta.dir, "../../.."))
 })

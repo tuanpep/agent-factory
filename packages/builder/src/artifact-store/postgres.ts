@@ -88,10 +88,12 @@ export function connect(sql: SQL): ArtifactStore.Store {
       const offset = query.offset ?? 0
       const limit = query.limit ?? 20
       const match = term ? sql`strpos(lower(filename), ${term}) > 0` : sql`TRUE`
+      const since =
+        query.since === undefined ? sql`TRUE` : sql`created_at >= ${new Date(query.since).toISOString()}::timestamptz`
       const [count]: { total: number }[] = await sql`SELECT count(*)::int AS total FROM run_artifact
-        WHERE status = 'ready' AND ${match}`
+        WHERE status = 'ready' AND ${match} AND ${since}`
       const rows: (InfoRow & { runID: string })[] = await sql`SELECT ${columns}, run_id AS "runID"
-        FROM run_artifact WHERE status = 'ready' AND ${match}
+        FROM run_artifact WHERE status = 'ready' AND ${match} AND ${since}
         ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`
       return {
         items: rows.map((row) => ({ runID: row.runID, artifact: info(row) })),

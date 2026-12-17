@@ -30,7 +30,12 @@ export const MATRIX: Record<string, Policy> = {
   "agent.remove": "admin",
   "agent.specs": "authenticated",
 
-  "catalog.packs": "authenticated",
+  "provider.list": "authenticated",
+  "provider.get": "authenticated",
+  "provider.create": "admin",
+  "provider.update": "admin",
+  "provider.remove": "admin",
+
   "catalog.tools": "authenticated",
   "catalog.categories": "authenticated",
 
@@ -76,6 +81,8 @@ export const MATRIX: Record<string, Policy> = {
   "settings.setCeiling": "admin",
   "settings.preferences": "authenticated",
   "settings.updatePreferences": "authenticated",
+
+  "artifact.list": "authenticated",
 
   "run.list": "authenticated",
   "run.create": "authenticated",

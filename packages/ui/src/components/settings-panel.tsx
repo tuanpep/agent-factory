@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  Divider,
   Group,
-  SegmentedControl,
+  Select,
+  Stack,
   Tabs,
   Text,
   Title,
@@ -10,14 +12,12 @@ import {
   type MantineColorScheme,
 } from "@mantine/core";
 import { useMediaQuery, useMounted } from "@mantine/hooks";
-import { IconLanguage, IconPalette } from "@tabler/icons-react";
+import { IconAdjustments } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useId, type ReactNode } from "react";
 
 import { localeLabels, locales } from "../i18n/config";
 import { useSetLocale } from "../i18n/use-set-locale";
-
-import classes from "./settings-panel.module.css";
 
 const colorSchemes = ["light", "dark", "auto"] as const;
 
@@ -31,7 +31,7 @@ function SettingRow({
 }) {
   const labelId = useId();
   return (
-    <Group className={classes.row} justify="space-between" gap="sm">
+    <Group py="lg" justify="space-between" gap="md">
       <Text id={labelId} size="sm" fw={500}>
         {label}
       </Text>
@@ -51,73 +51,76 @@ export function SettingsPanel() {
 
   return (
     <Tabs
-      defaultValue="appearance"
+      defaultValue="general"
       variant="pills"
       orientation={narrow ? "horizontal" : "vertical"}
-      classNames={{
-        root: classes.root,
-        list: classes.list,
-        tab: classes.tab,
-        panel: classes.panel,
-      }}
+      mih={384}
     >
-      <Tabs.List aria-label={t("title")}>
+      <Tabs.List
+        aria-label={t("title")}
+        w={narrow ? undefined : 200}
+        pe={narrow ? 0 : "lg"}
+      >
         <Tabs.Tab
-          value="appearance"
-          leftSection={<IconPalette size={18} aria-hidden />}
+          value="general"
+          leftSection={<IconAdjustments size={18} aria-hidden />}
         >
-          {t("appearance.title")}
-        </Tabs.Tab>
-        <Tabs.Tab
-          value="language"
-          leftSection={<IconLanguage size={18} aria-hidden />}
-        >
-          {tApp("language")}
+          {t("general.title")}
         </Tabs.Tab>
       </Tabs.List>
 
-      <Tabs.Panel value="appearance">
-        <Title order={3}>{t("appearance.title")}</Title>
-        <SettingRow label={t("appearance.colorScheme")}>
-          {(labelId) => (
-            <SegmentedControl
-              role="radiogroup"
-              aria-labelledby={labelId}
-              // The saved scheme is read from storage after hydration.
-              disabled={!mounted}
-              value={mounted ? colorScheme : "light"}
-              onChange={(value) => setColorScheme(value as MantineColorScheme)}
-              data={colorSchemes.map((value) => ({
-                value,
-                label: t(`appearance.colorSchemes.${value}`),
-              }))}
-            />
+      <Tabs.Panel
+        value="general"
+        miw={0}
+        ps={narrow ? 0 : "xl"}
+        pt={narrow ? "md" : 0}
+      >
+        <Title order={3}>{t("general.title")}</Title>
+        <Stack gap={0} mt="sm">
+          <SettingRow label={t("appearance.title")}>
+            {(labelId) => (
+              <Select
+                aria-labelledby={labelId}
+                w={220}
+                allowDeselect={false}
+                // The saved scheme is read from storage after hydration.
+                disabled={!mounted}
+                value={mounted ? colorScheme : "light"}
+                onChange={(value) => {
+                  if (value) setColorScheme(value as MantineColorScheme);
+                }}
+                data={colorSchemes.map((value) => ({
+                  value,
+                  label: t(`appearance.colorSchemes.${value}`),
+                }))}
+              />
+            )}
+          </SettingRow>
+          <Divider />
+          <SettingRow label={tApp("language")}>
+            {(labelId) => (
+              <Select
+                aria-labelledby={labelId}
+                w={220}
+                allowDeselect={false}
+                disabled={language.pending}
+                value={language.locale}
+                onChange={(value) => {
+                  if (value) language.change(value);
+                }}
+                data={locales.map((value) => ({
+                  value,
+                  label: localeLabels[value],
+                }))}
+              />
+            )}
+          </SettingRow>
+          {language.failed && (
+            <Text role="alert" c="red" size="sm">
+              {tApp("languageError")}
+            </Text>
           )}
-        </SettingRow>
-      </Tabs.Panel>
-
-      <Tabs.Panel value="language">
-        <Title order={3}>{tApp("language")}</Title>
-        <SettingRow label={tApp("language")}>
-          {(labelId) => (
-            <SegmentedControl
-              role="radiogroup"
-              aria-labelledby={labelId}
-              disabled={language.pending}
-              value={language.locale}
-              onChange={language.change}
-              data={locales.map((value) => ({
-                value,
-                label: localeLabels[value],
-              }))}
-            />
-          )}
-        </SettingRow>
-        {language.failed && (
-          <Text role="alert" c="red" size="sm">
-            {tApp("languageError")}
-          </Text>
-        )}
+        </Stack>
       </Tabs.Panel>
     </Tabs>
   );

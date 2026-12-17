@@ -31,7 +31,7 @@ afterEach(async () => {
 
 async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-toolbox-server-"))
-  const config = await Config.load({ directory, env: { OPENAI_API_KEY: "sk-test" } })
+  const config = await Config.load({ directory })
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
@@ -44,7 +44,6 @@ async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
     files,
     artifacts,
     env: { ORDERS_TOKEN: token },
-    packs: [],
     runs: Store.memory(),
     model: model ?? ScriptedModel.create(script).model,
   })
@@ -603,10 +602,9 @@ test("OpenAPI import preview and apply route adds selected operations without pu
   })
   expect(applied.imported).toEqual(["GET /orders"])
   expect(applied.detail).toMatchObject({ draftVersion: 2, publishedVersion: null })
-  expect(applied.detail.spec.sources[0]?.operations.map((operation) => operation.name)).toEqual([
-    "get_order",
-    "list_orders",
-  ])
+  const appliedSource = applied.detail.spec.sources[0]!
+  if (appliedSource.type !== "api") throw new Error("Expected an API source")
+  expect(appliedSource.operations.map((operation) => operation.name)).toEqual(["get_order", "list_orders"])
   expect(applied.operations.find((candidate) => candidate.key === "GET /orders")?.operation).toMatchObject({
     category: "orders",
   })

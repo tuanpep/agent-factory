@@ -2,7 +2,6 @@ import {
   Alert,
   Button,
   Group,
-  Loader,
   Stack,
   Text,
   ThemeIcon,
@@ -16,6 +15,7 @@ import type { useAgentRuns } from "../lib/use-agent-runs";
 import type { RunStop } from "./run-actions";
 import { RunCard } from "./run-card";
 import { Transcript } from "./transcript";
+import { TurnSkeleton } from "./workspace-skeleton";
 
 export function ChatThread({
   threadKey,
@@ -97,10 +97,12 @@ export function ChatThread({
       )}
       {(state.loading || state.conversationLoading || state.historyLoading) &&
         turns.length === 0 && (
-          <Group justify="center" role="status">
-            <Loader size="xs" aria-hidden />
-            <Text size="sm">{t("loadingChat")}</Text>
-          </Group>
+          <Stack gap="xl" role="status" aria-busy="true">
+            <VisuallyHidden>{t("loadingChat")}</VisuallyHidden>
+            {[0, 1].map((turn) => (
+              <TurnSkeleton key={turn} />
+            ))}
+          </Stack>
         )}
       {!state.loading &&
         !state.conversationLoading &&

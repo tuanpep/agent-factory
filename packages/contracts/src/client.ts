@@ -4,6 +4,7 @@ import type { z } from "zod"
 
 import type { AgentSpec } from "./agent-spec"
 import { Api } from "./api"
+import type { Artifact } from "./artifact"
 import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
@@ -138,8 +139,21 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
     },
 
+    provider: {
+      list: async () => read(await send(Api.routes.provider.list), Api.routes.provider.list.response),
+      create: async (input: z.input<typeof Api.routes.provider.create.body>) =>
+        read(await send(Api.routes.provider.create, { body: input }), Api.routes.provider.create.response),
+      get: async (providerID: string) =>
+        read(await send(Api.routes.provider.get, { params: { providerID } }), Api.routes.provider.get.response),
+      update: async (providerID: string, input: z.input<typeof Api.routes.provider.update.body>) =>
+        read(
+          await send(Api.routes.provider.update, { params: { providerID }, body: input }),
+          Api.routes.provider.update.response,
+        ),
+      remove: async (providerID: string) => void (await send(Api.routes.provider.remove, { params: { providerID } })),
+    },
+
     catalog: {
-      packs: async () => read(await send(Api.routes.catalog.packs), Api.routes.catalog.packs.response),
       tools: async (query: Catalog.Query = {}) =>
         read(await send(Api.routes.catalog.tools, { query: defined(query) }), Api.routes.catalog.tools.response),
       categories: async () => read(await send(Api.routes.catalog.categories), Api.routes.catalog.categories.response),
@@ -279,6 +293,11 @@ export function create(options: Options = {}) {
           await send(Api.routes.settings.updatePreferences, { body: input }),
           Api.routes.settings.updatePreferences.response,
         ),
+    },
+
+    artifact: {
+      list: async (query: Artifact.ListQuery = {}) =>
+        read(await send(Api.routes.artifact.list, { query: definedNumbers(query) }), Api.routes.artifact.list.response),
     },
 
     run: {

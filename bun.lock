@@ -62,7 +62,6 @@
         "@xone/agent": "workspace:*",
         "@xone/builder": "workspace:*",
         "@xone/contracts": "workspace:*",
-        "@xone/packs": "workspace:*",
         "@xone/tools": "workspace:*",
         "hono": "4.13.26",
         "zod": "catalog:",
@@ -145,21 +144,6 @@
       "name": "@xone/contracts",
       "version": "0.1.0",
       "dependencies": {
-        "zod": "catalog:",
-      },
-      "devDependencies": {
-        "@tsconfig/bun": "catalog:",
-        "@types/bun": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
-    "packages/packs": {
-      "name": "@xone/packs",
-      "version": "0.1.0",
-      "dependencies": {
-        "@xone/agent": "workspace:*",
-        "@xone/contracts": "workspace:*",
-        "@xone/tools": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -832,8 +816,6 @@
     "@xone/chat": ["@xone/chat@workspace:apps/chat"],
 
     "@xone/contracts": ["@xone/contracts@workspace:packages/contracts"],
-
-    "@xone/packs": ["@xone/packs@workspace:packages/packs"],
 
     "@xone/server": ["@xone/server@workspace:apps/server"],
 

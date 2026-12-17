@@ -12,7 +12,6 @@ import { RetryModel } from "./model/retry"
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
-  model: string
   maxTokens: number
   retry: { attempts: number; baseMs: number; maxMs: number }
   permission: Permission.Ruleset
@@ -21,13 +20,15 @@ export interface Settings {
   toolOutputMaxChars: number
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
+  /** The Studio-managed provider selected by the agent, with its endpoint and write-only key. */
+  provider?: { model: string; apiKey: string; baseURL?: string }
 }
 
 export interface Options {
   /** Where runs are kept. The caller opens it and closes it. */
   store: Store.Store
-  /** Live persisted settings; new runs snapshot current values. */
-  settings: () => Settings
+  /** Live persisted settings for an agent (unset for the default); new runs snapshot current values. */
+  settings: (agent?: Agent.Info) => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
   /** Redacts live-only events before they reach listeners. */
@@ -45,18 +46,31 @@ export interface Info {
   engine: Engine.Engine
 }
 
+/** A model for an agent with no provider: calls fail clearly instead of using an environment key. */
+const unconfigured: Model.Info = {
+  id: "no-model-provider",
+  async generate() {
+    throw new Model.Error(
+      "provider",
+      "No model provider is selected for this agent. Add one in Studio and select it on the agent.",
+    )
+  },
+}
+
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model
-    const key = JSON.stringify([settings.model, settings.maxTokens, settings.retry])
+    const provider = settings.provider
+    if (!provider) return unconfigured
+    const key = JSON.stringify([provider.model, provider.apiKey, provider.baseURL, settings.maxTokens, settings.retry])
     const cached = models.get(key)
     if (cached) return cached
     const built = RetryModel.wrap(
       OpenAIModel.create({
-        apiKey: config.apiKey,
-        baseURL: config.baseURL,
-        model: settings.model,
+        apiKey: provider.apiKey,
+        baseURL: provider.baseURL,
+        model: provider.model,
         maxTokens: settings.maxTokens,
       }),
       settings.retry,
@@ -65,8 +79,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     return built
   }
   const engine = Engine.create({
-    settings: () => {
-      const settings = options.settings()
+    settings: (agent?: Agent.Info) => {
+      const settings = options.settings(agent)
       return {
         model: currentModel(settings),
         ruleset: settings.permission,

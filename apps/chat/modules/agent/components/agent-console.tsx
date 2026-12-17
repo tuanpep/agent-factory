@@ -19,18 +19,19 @@ import {
   IconArrowLeft,
   IconLayoutSidebar,
   IconLayoutSidebarLeftCollapse,
-  IconSearch,
   IconX,
 } from "@tabler/icons-react";
+import { SettingsDialog } from "@xone/ui/components/settings-dialog";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 
 import { errorMessage } from "../lib/format";
 import { pendingApprovals } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { useChatDraft } from "../lib/use-chat-draft";
 import { ConversationHistory } from "./conversation-history";
+import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
 import { ChatThread, delegatedRuns } from "./chat-thread";
 import { IconAction } from "./icon-action";
@@ -43,13 +44,14 @@ import classes from "./workspace.module.css";
 type Overlay = "history" | "search" | "settings" | "permissions" | null;
 type StopAttempt = { resumedAtSeq: number; error?: string };
 
-export function AgentConsole({ settings }: { settings: ReactNode }) {
+export function AgentConsole() {
   const t = useTranslations("Agent");
   const shell = useTranslations("Shell");
   const app = useTranslations("App");
   const search = useSearchParams();
   const history = search.get("view") === "runs";
-  const sessionID = history ? null : search.get("chat");
+  const library = search.get("view") === "library";
+  const sessionID = history || library ? null : search.get("chat");
   const state = useAgentRuns(sessionID, history);
   const [chosen, setChosen] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
@@ -70,12 +72,16 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
   const desktop = useMediaQuery("(min-width: 48em)");
 
   const pinnedAgents = state.pinnedAgentIDs;
-  const key = history ? "runs" : (sessionID ?? "new");
+  const key = history ? "runs" : library ? "library" : (sessionID ?? "new");
   const session = state.session;
   const agent =
     state.agents.find((item) => item.id === chosen) ?? state.agents[0];
-  const startingChat = !history && sessionID === null;
-  const title = history ? t("runHistory") : (session?.title ?? t("newChat"));
+  const startingChat = !history && !library && sessionID === null;
+  const title = library
+    ? t("library")
+    : history
+      ? t("runHistory")
+      : (session?.title ?? t("newChat"));
   const byID = new Map(state.runs.map((run) => [run.runID, run]));
   const turns = state.runs
     .filter((run) =>
@@ -99,6 +105,7 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
   // A chat with no messages yet puts the composer mid-page.
   const home =
     !history &&
+    !library &&
     turns.length === 0 &&
     !state.conversationLoading &&
     !state.conversationError &&
@@ -210,8 +217,11 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       showArchived={state.showArchived}
       sessionID={sessionID}
       history={history}
+      library={library}
+      loading={state.loading || state.sessionsLoading}
       approvalSessions={approvalSessions}
       onNavigate={navigate}
+      onSearch={() => setOverlay("search")}
       onSettings={() => setOverlay("settings")}
       onPermissions={() => setOverlay("permissions")}
       onFilterChange={state.setSessionFilter}
@@ -268,18 +278,9 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
         >
           <Group
             className={classes["sidebar-header"]}
-            justify="space-between"
+            justify="flex-end"
             wrap="nowrap"
           >
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="lg"
-              aria-label={t("search")}
-              onClick={() => setOverlay("search")}
-            >
-              <IconSearch size={18} aria-hidden />
-            </ActionIcon>
             <ActionIcon
               variant="subtle"
               color="gray"
@@ -300,7 +301,9 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
           component="main"
           id="main-content"
           tabIndex={-1}
-          className={`${classes.chat} ${home ? classes.home : ""}`}
+          className={`${classes.chat} ${home ? classes.home : ""} ${
+            library ? classes.library : ""
+          }`}
         >
           <Group className={classes["chat-header"]} gap="xs" wrap="nowrap">
             <ActionIcon
@@ -343,88 +346,94 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
             )}
           </Group>
 
-          <ChatThread
-            threadKey={key}
-            history={history}
-            state={state}
-            turns={turns}
-            session={session}
-            byID={byID}
-            stopFor={(runID) =>
-              stopControls(runID, history || runID !== activeRun?.runID)
-            }
-            onOpenActivity={(id) => {
-              setActivity({ key, ids: [id] });
-            }}
-          />
-
-          {!history && (
-            <Box className={classes.footer}>
-              {currentIssue?.kind === "uncertain" && (
-                <Alert color="orange" title={t("sendUncertain")} mb="xs">
-                  <Text size="sm">
-                    {checkError ??
-                      (currentIssue.checked
-                        ? t("checkSendUnconfirmed")
-                        : t(
-                            sessionID
-                              ? "checkConversationHint"
-                              : "checkHistoryHint",
-                          ))}
-                  </Text>
-                  <Button
-                    variant="subtle"
-                    size="compact-sm"
-                    loading={checking}
-                    onClick={() => void checkSend()}
-                  >
-                    {t("checkSend")}
-                  </Button>
-                  {currentIssue.checked && (
-                    <Button
-                      variant="subtle"
-                      color="orange"
-                      size="compact-sm"
-                      onClick={enableSend}
-                    >
-                      {t("enableSend")}
-                    </Button>
-                  )}
-                </Alert>
-              )}
-              <TaskComposer
-                agentChoice={
-                  startingChat && agent
-                    ? {
-                        agents: state.agents,
-                        selected: agent.id,
-                        onChange: setChosen,
-                        locked: sendingKey !== null,
-                        pinnedAgentIDs: pinnedAgents,
-                        recentAgentIDs,
-                      }
-                    : undefined
+          {library ? (
+            <LibraryPage agents={state.agents} onNavigate={navigate} />
+          ) : (
+            <>
+              <ChatThread
+                threadKey={key}
+                history={history}
+                state={state}
+                turns={turns}
+                session={session}
+                byID={byID}
+                stopFor={(runID) =>
+                  stopControls(runID, history || runID !== activeRun?.runID)
                 }
-                draft={draft}
-                onDraftChange={setDraft}
-                onSubmit={send}
-                stop={activeRun && stopControls(activeRun.runID, true)}
-                isSending={sendingKey === key}
-                disabled={
-                  (sendingKey !== null && sendingKey !== key) ||
-                  restoring ||
-                  state.conversationLoading ||
-                  !!state.conversationError ||
-                  currentIssue?.kind === "uncertain" ||
-                  (!sessionID && !agent)
-                }
-                error={
-                  currentIssue?.kind === "rejected"
-                    ? currentIssue.message
-                    : null
-                }
+                onOpenActivity={(id) => {
+                  setActivity({ key, ids: [id] });
+                }}
               />
-            </Box>
+
+              {!history && (
+                <Box className={classes.footer}>
+                  {currentIssue?.kind === "uncertain" && (
+                    <Alert color="orange" title={t("sendUncertain")} mb="xs">
+                      <Text size="sm">
+                        {checkError ??
+                          (currentIssue.checked
+                            ? t("checkSendUnconfirmed")
+                            : t(
+                                sessionID
+                                  ? "checkConversationHint"
+                                  : "checkHistoryHint",
+                              ))}
+                      </Text>
+                      <Button
+                        variant="subtle"
+                        size="compact-sm"
+                        loading={checking}
+                        onClick={() => void checkSend()}
+                      >
+                        {t("checkSend")}
+                      </Button>
+                      {currentIssue.checked && (
+                        <Button
+                          variant="subtle"
+                          color="orange"
+                          size="compact-sm"
+                          onClick={enableSend}
+                        >
+                          {t("enableSend")}
+                        </Button>
+                      )}
+                    </Alert>
+                  )}
+                  <TaskComposer
+                    agentChoice={
+                      startingChat && agent
+                        ? {
+                            agents: state.agents,
+                            selected: agent.id,
+                            onChange: setChosen,
+                            locked: sendingKey !== null,
+                            pinnedAgentIDs: pinnedAgents,
+                            recentAgentIDs,
+                          }
+                        : undefined
+                    }
+                    draft={draft}
+                    onDraftChange={setDraft}
+                    onSubmit={send}
+                    stop={activeRun && stopControls(activeRun.runID, true)}
+                    isSending={sendingKey === key}
+                    disabled={
+                      (sendingKey !== null && sendingKey !== key) ||
+                      restoring ||
+                      state.conversationLoading ||
+                      !!state.conversationError ||
+                      currentIssue?.kind === "uncertain" ||
+                      (!sessionID && !agent)
+                    }
+                    error={
+                      currentIssue?.kind === "rejected"
+                        ? currentIssue.message
+                        : null
+                    }
+                  />
+                </Box>
+              )}
+            </>
           )}
         </Box>
 
@@ -453,20 +462,7 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       <Drawer
         opened={overlay === "history" && !desktop}
         onClose={() => setOverlay(null)}
-        title={
-          <Group gap="xs" wrap="nowrap">
-            <Text fw={600}>{t("historyLabel")}</Text>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="lg"
-              aria-label={t("search")}
-              onClick={() => setOverlay("search")}
-            >
-              <IconSearch size={18} aria-hidden />
-            </ActionIcon>
-          </Group>
-        }
+        title={t("historyLabel")}
         closeButtonProps={{ "aria-label": shell("closeNavigation") }}
         styles={{
           content: { display: "flex", flexDirection: "column" },
@@ -484,37 +480,21 @@ export function AgentConsole({ settings }: { settings: ReactNode }) {
       >
         {activityContent}
       </Drawer>
-      <Modal
+      <MasterSearch
         opened={overlay === "search"}
         onClose={() => setOverlay(null)}
-        title={t("search")}
-        size="40rem"
-        centered
-        styles={{ body: { paddingTop: "var(--mantine-spacing-md)" } }}
-      >
-        {overlay === "search" && (
-          <MasterSearch
-            search={state.search}
-            sessionID={sessionID}
-            selectedAgentID={startingChat ? agent?.id : undefined}
-            agentSelectionLocked={sendingKey !== null}
-            approvalSessions={approvalSessions}
-            onNavigate={navigate}
-            onChooseAgent={chooseAgent}
-          />
-        )}
-      </Modal>
-      <Modal
+        search={state.search}
+        sessionID={sessionID}
+        selectedAgentID={startingChat ? agent?.id : undefined}
+        agentSelectionLocked={sendingKey !== null}
+        approvalSessions={approvalSessions}
+        onNavigate={navigate}
+        onChooseAgent={chooseAgent}
+      />
+      <SettingsDialog
         opened={overlay === "settings"}
         onClose={() => setOverlay(null)}
-        title={shell("settings")}
-        size="54rem"
-        centered
-        fullScreen={!desktop}
-        closeButtonProps={{ "aria-label": shell("closeSettings") }}
-      >
-        {settings}
-      </Modal>
+      />
       <Modal
         opened={overlay === "permissions"}
         onClose={() => setOverlay(null)}

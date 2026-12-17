@@ -1,12 +1,26 @@
 "use client";
 
-import { ActionIcon, Alert, Loader, Group, Stack, Text } from "@mantine/core";
+import {
+  ActionIcon,
+  Alert,
+  Group,
+  Skeleton,
+  Stack,
+  Text,
+  VisuallyHidden,
+} from "@mantine/core";
 import type { Permission } from "@xone/contracts/permission";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { errorMessage } from "../lib/format";
+
+const RULE_ROWS = [
+  { key: 0, width: "68%" },
+  { key: 1, width: "56%" },
+  { key: 2, width: "62%" },
+];
 
 /** Approvals kept beyond a run. Loaded when opened, so they are current. */
 export function SavedApprovals({
@@ -42,10 +56,21 @@ export function SavedApprovals({
     <Stack gap="xs">
       {error && <Alert color="red">{error}</Alert>}
       {loading ? (
-        <Group role="status">
-          <Loader size="xs" aria-hidden />
-          <Text size="sm">{t("loadingChat")}</Text>
-        </Group>
+        <Stack gap="sm" role="status" aria-busy="true">
+          <VisuallyHidden>{t("loadingChat")}</VisuallyHidden>
+          {RULE_ROWS.map((row) => (
+            <Group
+              key={row.key}
+              justify="space-between"
+              gap="xs"
+              wrap="nowrap"
+              aria-hidden
+            >
+              <Skeleton height={14} width={row.width} radius="sm" />
+              <Skeleton circle height={24} width={24} />
+            </Group>
+          ))}
+        </Stack>
       ) : rules.length === 0 ? (
         !error && (
           <Text size="sm" c="dimmed">

@@ -410,5 +410,87 @@ describe("Engine", () => {
         },
       ])
     })
+
+    test("settings receive the agent so a selected provider runs a different model", async () => {
+      const fallback = ScriptedModel.create([{ text: "default answer" }])
+      const selected = ScriptedModel.create([{ text: "provider answer" }])
+      const defaultModel = { ...fallback.model, id: "default-model" }
+      const providerModel = { ...selected.model, id: "provider-model" }
+      const agents = Agent.registry([
+        Agent.define({ name: "plain", description: "Plain.", prompt: "Help.", tools: [] }),
+        Agent.define({
+          name: "special",
+          description: "Uses a provider.",
+          prompt: "Help.",
+          tools: [],
+          provider: "prv_00000000-0000-7000-8000-000000000001",
+        }),
+      ])
+      const engine = Engine.create({
+        settings: (agent) => ({
+          model: agent?.provider ? providerModel : defaultModel,
+          ruleset: { "*": "allow" },
+          permissionTimeoutMs: 60_000,
+        }),
+        agents,
+        store: Store.memory(),
+      })
+      expect(engine.model.id).toBe("default-model")
+      expect(engine.modelFor(agents.get("special")!).id).toBe("provider-model")
+      expect(engine.summaries().map((summary) => summary.model)).toEqual(["default-model", "provider-model"])
+
+      const run = await engine.run({ task: "hi", agentID: "special" })
+      expect(run.status).toBe("completed")
+      expect(run.answer).toBe("provider answer")
+      expect(await engine.store.get(run.runID)).toMatchObject({ model: "provider-model" })
+      const events = await engine.store.events(run.runID)
+      expect(events[0]).toMatchObject({ type: "run.started", model: "provider-model" })
+      expect(selected.requests).toHaveLength(1)
+      expect(fallback.requests).toHaveLength(0)
+    })
+
+    test("a subagent without a provider uses the default model, not its parent's provider model", async () => {
+      const parentScripted = ScriptedModel.create([
+        { calls: [{ name: "task", arguments: { agent: "child", description: "work", prompt: "do" } }] },
+        { text: "parent answer" },
+      ])
+      const childScripted = ScriptedModel.create([{ text: "child answer" }])
+      const defaultModel = { ...childScripted.model, id: "default-model" }
+      const providerModel = { ...parentScripted.model, id: "provider-model" }
+      const agents = Agent.registry([
+        Agent.define({
+          name: "lead",
+          description: "Leads.",
+          prompt: "Lead.",
+          tools: [],
+          provider: "prv_00000000-0000-7000-8000-000000000001",
+          subagents: ["child"],
+        }),
+        Agent.define({ name: "child", description: "Child.", prompt: "Help.", tools: [], mode: "subagent" }),
+      ])
+      const engine = Engine.create({
+        settings: (agent) => ({
+          model: agent?.provider ? providerModel : defaultModel,
+          ruleset: { "*": "allow" },
+          permissionTimeoutMs: 60_000,
+        }),
+        agents,
+        store: Store.memory(),
+      })
+
+      const run = await engine.run({ task: "go", agentID: "lead" })
+      expect(run.status).toBe("completed")
+      expect(run.answer).toBe("parent answer")
+      expect(await engine.store.get(run.runID)).toMatchObject({ model: "provider-model" })
+      const events = await engine.store.events(run.runID)
+      const started = events.find((event) => event.type === "subagent.started")
+      if (!started || started.type !== "subagent.started") throw new Error("missing subagent.started event")
+      expect(await engine.store.get(started.childRunID)).toMatchObject({
+        agent: "child",
+        model: "default-model",
+      })
+      expect(parentScripted.requests).toHaveLength(2)
+      expect(childScripted.requests).toHaveLength(1)
+    })
   })
 })

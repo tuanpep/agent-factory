@@ -57,6 +57,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     pinnedAgentIDs: [],
   });
   const [loading, setLoading] = useState(true);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -170,44 +171,54 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       const version = options.append
         ? sessionListVersion.current
         : ++sessionListVersion.current;
-      const page = await client.session.list(query);
-      if (mounted.current && version === sessionListVersion.current) {
-        setSessions((current) => {
-          const next = options.append
-            ? [
-                ...current,
-                ...page.items.filter(
-                  (item) => !current.some((existing) => existing.id === item.id),
-                ),
-              ]
-            : page.items;
-          sessionsLoaded.current = next.length;
-          return next;
-        });
-        setSessionsTotal(page.total);
-        setSessionCounts(page.counts);
-        setCurrentSession((current) => {
-          if (!current) return current;
-          const match = page.items.find((item) => item.id === current.id);
-          return match && match.title !== current.title
-            ? { ...current, title: match.title }
-            : current;
-        });
-        if (
-          !options.append &&
-          !options.archived &&
-          !hasActiveFilters(options.filter)
-        ) {
-          setRecentAgentIDs(
-            page.items
-              .filter((item) => !item.archived)
-              .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-              .map((item) => item.agentID)
-              .filter((id, index, ids) => ids.indexOf(id) === index),
-          );
+      try {
+        const page = await client.session.list(query);
+        if (mounted.current && version === sessionListVersion.current) {
+          setSessions((current) => {
+            const next = options.append
+              ? [
+                  ...current,
+                  ...page.items.filter(
+                    (item) =>
+                      !current.some((existing) => existing.id === item.id),
+                  ),
+                ]
+              : page.items;
+            sessionsLoaded.current = next.length;
+            return next;
+          });
+          setSessionsTotal(page.total);
+          setSessionCounts(page.counts);
+          setCurrentSession((current) => {
+            if (!current) return current;
+            const match = page.items.find((item) => item.id === current.id);
+            return match && match.title !== current.title
+              ? { ...current, title: match.title }
+              : current;
+          });
+          if (
+            !options.append &&
+            !options.archived &&
+            !hasActiveFilters(options.filter)
+          ) {
+            setRecentAgentIDs(
+              page.items
+                .filter((item) => !item.archived)
+                .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+                .map((item) => item.agentID)
+                .filter((id, index, ids) => ids.indexOf(id) === index),
+            );
+          }
         }
+        return page;
+      } finally {
+        if (
+          mounted.current &&
+          !options.append &&
+          version === sessionListVersion.current
+        )
+          setSessionsLoading(false);
       }
-      return page;
     },
     [],
   );
@@ -702,6 +713,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     agents: allAgents.filter((item) => item.mode !== "subagent"),
     agentName,
     loading,
+    sessionsLoading,
     error,
     historyError,
     historyLoading: history && !historyLoaded && !historyError,

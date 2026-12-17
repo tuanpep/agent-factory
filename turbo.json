@@ -3,8 +3,6 @@
   "ui": "tui",
   "globalDependencies": ["bunfig.toml", "package.json", "tsconfig.json"],
   "globalPassThroughEnv": [
-    "OPENAI_API_KEY",
-    "OPENAI_BASE_URL",
     "XONE_PORT",
     "XONE_HOST",
     "XONE_SERVER_URL",

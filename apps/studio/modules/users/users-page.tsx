@@ -67,9 +67,9 @@ export function UsersPage() {
   }
 
   return (
-    <Stack gap="md" maw={960} mx="auto">
+    <Stack gap="md">
       <PageHeader title={t("title")} />
-      <Card withBorder padding="md">
+      <Card withBorder padding="md" maw={760}>
         <form onSubmit={create} noValidate>
           <Stack gap="sm">
             <Title order={2} size="h4">
@@ -223,7 +223,7 @@ function UserCard({ user, onDone }: { user: Auth.User; onDone: () => void }) {
           </Button>
         </Group>
         <form onSubmit={save} noValidate>
-          <Stack gap="xs">
+          <Stack gap="xs" maw={640}>
             {updateAction.error && (
               <Alert color="red">{updateAction.error}</Alert>
             )}

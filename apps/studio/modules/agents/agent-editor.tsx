@@ -18,7 +18,7 @@ import {
 } from "@mantine/core";
 import { Agent } from "@xone/contracts/agent";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
-import type { Catalog } from "@xone/contracts/catalog";
+import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { PageHeader } from "@xone/ui/components/page-header";
@@ -37,18 +37,18 @@ import { ToolFields } from "./tool-fields";
 
 export function AgentEditor({
   detail,
-  packs,
   items,
   agents,
   toolboxes,
+  providers,
   onSaved,
 }: {
   /** Undefined while creating. */
   detail?: Awaited<ReturnType<typeof client.agent.get>>;
-  packs: Catalog.Pack[];
   items: Registry.Summary[];
   agents: AgentSpec.Detail[];
   toolboxes: Toolbox.Summary[];
+  providers: Provider.Info[];
   onSaved: () => void;
 }) {
   const t = useTranslations("Agents");
@@ -113,7 +113,7 @@ export function AgentEditor({
 
   return (
     <form onSubmit={save} noValidate>
-      <Stack gap="md" maw={720} mx="auto">
+      <Stack gap="md" maw={880}>
         <PageHeader
           breadcrumbs={
             <Breadcrumbs>
@@ -178,6 +178,20 @@ export function AgentEditor({
             allowDeselect={false}
           />
         </Group>
+        <Select
+          label={t("provider")}
+          description={t("providerHint")}
+          data={providers.map((provider) => ({
+            value: provider.id,
+            label: `${provider.name} · ${provider.model}`,
+          }))}
+          value={draft.provider ?? null}
+          onChange={(value) => set({ provider: value ?? undefined })}
+          error={issues.provider}
+          placeholder={t("providerPlaceholder")}
+          allowDeselect={false}
+          required
+        />
         {reference("prompts", "prompt")}
         <Textarea
           label={t("prompt")}
@@ -189,10 +203,8 @@ export function AgentEditor({
         <ToolFields
           value={draft.tools}
           onChange={(tools) => set({ tools })}
-          packs={packs}
           servers={ofKind("mcp")}
           toolboxes={toolboxes}
-          issues={issues}
         />
         {reference("skills", "skill")}
         <MultiSelect

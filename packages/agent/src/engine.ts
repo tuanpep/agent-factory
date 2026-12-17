@@ -44,8 +44,8 @@ export interface Options {
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
-  /** Live behavior provider; each new run and recovery snapshot current values. */
-  settings?: () => Behavior
+  /** Live behavior provider; each new run and recovery snapshot current values for its agent. */
+  settings?: (agent?: Agent.Info) => Behavior
   /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
   owner?: string
   /** How long the owner's lease lasts: runs of an owner that has not called `heartbeat` for this long are orphans. */
@@ -292,7 +292,6 @@ export function create(options: Options) {
 
   /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
   async function begin(input: StartInput, inheritedSettings?: Behavior) {
-    const settings = inheritedSettings ?? snapshot(options)
     // Taken now: while the run is being stored its parent can end, and with it what the child must inherit.
     const parent: Parent | undefined =
       input.parentRunID === undefined
@@ -310,6 +309,9 @@ export function create(options: Options) {
     const agentID = session?.agentID ?? input.agentID
     const agent = agentID === undefined ? options.agents.default() : options.agents.get(agentID)
     if (!agent) throw unknownAgent(agentID)
+    const own = snapshot(options, agent)
+    // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
+    const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
     const tools = toolsFor(agent)
     const previous = session?.lastRunID ? await options.store.get(session.lastRunID) : undefined
     if (previous?.status === "running") throw stillRunning()
@@ -450,6 +452,8 @@ export function create(options: Options) {
     get model() {
       return snapshot(options).model
     },
+    /** The model an agent runs with under the current settings and its provider selection. */
+    modelFor: (agent: Agent.Info): Model.Info => snapshot(options, agent).model,
     agents: options.agents,
     store: options.store,
     permission,
@@ -489,7 +493,7 @@ export function create(options: Options) {
         name: agent.name,
         description: agent.description,
         mode: agent.mode,
-        model: snapshot(options).model.id,
+        model: snapshot(options, agent).model.id,
         tools: toolsFor(agent).names(),
       }))
     },
@@ -590,7 +594,11 @@ export function create(options: Options) {
             continue
           }
           if (resolved) {
-            void launch(info, resolved, { tools: toolsFor(resolved), resume: checkpoint, settings: current })
+            void launch(info, resolved, {
+              tools: toolsFor(resolved),
+              resume: checkpoint,
+              settings: snapshot(options, resolved),
+            })
             resumed.push(runID)
             continue
           }
@@ -618,8 +626,8 @@ export function create(options: Options) {
 }
 export type Engine = ReturnType<typeof create>
 
-function snapshot(options: Options): Behavior {
-  if (options.settings) return options.settings()
+function snapshot(options: Options, agent?: Agent.Info): Behavior {
+  if (options.settings) return options.settings(agent)
   if (!options.model || !options.ruleset || options.permissionTimeoutMs === undefined)
     throw new globalThis.Error("Engine needs model, ruleset and permissionTimeoutMs, or a settings provider")
   return {

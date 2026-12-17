@@ -221,7 +221,7 @@ category: string            // default "common"
 prompts: string[]           // prm_ IDs
 policies: string[]          // pol_ IDs, applied in order before `permission`
 skills: string[]            // skl_ IDs
-tools: (PackRef | { mcp: string; tools?: string[] })[]   // built-in packs, or an MCP server from the registry
+tools: (ToolboxRef | { mcp: string; tools?: string[] })[]  // a published toolbox version, or an MCP server from the registry
 permission: Ruleset         // the agent's own rules, last
 ```
 
@@ -243,8 +243,8 @@ in `api.ts`)
 | `GET /api/registry/categories` | Categories with item counts per kind |
 | `GET/PUT /api/settings/ceiling` | `{ policyID }`: which policy is the ceiling |
 
-The fixed `mcp` pack in `apps/server/src/main.ts` goes away: MCP servers are connected by the builder when created
-or edited, and dropped when deleted.
+The fixed MCP server wiring in `apps/server/src/main.ts` goes away: MCP servers are connected by the builder when
+created or edited, and dropped when deleted.
 
 **Storage**: one table owned by `@xone/builder`, next to the agents, with a memory adapter and the Postgres adapter
 running one contract suite:
@@ -296,7 +296,7 @@ Registry items, created once:
   "description": "Books, changes and cancels employee flights within the travel policy",
   "prompts": ["<company-voice id>"],
   "prompt": "You book business flights for employees. Load the travel-policy skill first. Check every option with policy-checker before offering it. Never book without the traveler's confirmation.",
-  "tools": [{ "pack": "time" }, { "pack": "notes" }, { "mcp": "<flights id>" }],
+  "tools": [{ "toolbox": "<time-and-notes toolbox id>", "version": 1 }, { "mcp": "<flights id>" }],
   "skills": ["<travel-policy id>"],
   "policies": ["<flight-approvals id>"],
   "subagents": ["<policy-checker id>"],

@@ -39,7 +39,7 @@ export function CeilingPage() {
   }
 
   return (
-    <Stack gap="md" maw={560} mx="auto">
+    <Stack gap="md" maw={640}>
       <PageHeader title={t("title")} />
       {!data ? (
         <LoadState error={error} />

@@ -23,6 +23,8 @@ export interface Row extends Artifact.Info {
 
 export interface SearchQuery {
   q?: string
+  /** Earliest creation time, epoch milliseconds. */
+  since?: number
   limit?: number
   offset?: number
 }
@@ -100,18 +102,17 @@ export function memory(now = Date.now): Store {
     async search(query = {}) {
       const term = query.q?.trim().toLowerCase() ?? ""
       const matching = [...ids.values()]
-        .filter((row) => row.status === "ready" && (!term || row.info.filename.toLowerCase().includes(term)))
-        .toSorted(
-          (a, b) =>
-            b.info.createdAt.localeCompare(a.info.createdAt) ||
-            b.info.id.localeCompare(a.info.id),
+        .filter(
+          (row) =>
+            row.status === "ready" &&
+            (!term || row.info.filename.toLowerCase().includes(term)) &&
+            (query.since === undefined || row.created >= query.since),
         )
+        .toSorted((a, b) => b.info.createdAt.localeCompare(a.info.createdAt) || b.info.id.localeCompare(a.info.id))
       const offset = query.offset ?? 0
       const limit = query.limit ?? 20
       return {
-        items: matching
-          .slice(offset, offset + limit)
-          .map((row) => ({ runID: row.runID, artifact: row.info })),
+        items: matching.slice(offset, offset + limit).map((row) => ({ runID: row.runID, artifact: row.info })),
         total: matching.length,
       }
     },
