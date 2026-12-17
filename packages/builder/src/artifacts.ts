@@ -29,6 +29,8 @@ export interface Service extends Files.Artifacts {
   download(runID: string, id: string, signal?: AbortSignal): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
   search(query?: ArtifactStore.SearchQuery): Promise<ArtifactStore.SearchResult>
   sweep(): Promise<void>
+  /** Tombstones, deletes object bytes and removes index rows for every artifact of these runs. */
+  deleteRuns(runIDs: string[]): Promise<void>
 }
 
 export class Unavailable extends Tool.Error {}
@@ -68,8 +70,7 @@ export function create(options: {
   let sweeping: Promise<void> | undefined
   return {
     list,
-    search: (query) =>
-      readWithin(undefined, (budget) => readStorage(budget, () => store.search(query), "index")),
+    search: (query) => readWithin(undefined, (budget) => readStorage(budget, () => store.search(query), "index")),
     download: (runID, id, signal) => readWithin(signal, (budget) => load(runID, id, budget)),
     read: (runID, id, signal) => readWithin(signal, async (budget) => (await load(runID, id, budget))?.blob.text()),
     async write({ filename, content }, { runID, step, callID, signal }) {
@@ -166,6 +167,20 @@ export function create(options: {
       (sweeping ??= sweep().finally(() => {
         sweeping = undefined
       })),
+    async deleteRuns(runIDs) {
+      if (!runIDs.length) return
+      const scopes = await store.tombstone(runIDs)
+      if (!scopes.length) return
+      try {
+        await until(AbortSignal.timeout(WRITE_MS), files.remove(scopes.map(key)))
+      } catch {
+        report?.({ event: "cleanup_failed", category: "delete" })
+        return
+      }
+      await store.remove(scopes).catch(() => {
+        report?.({ event: "cleanup_failed", category: "index" })
+      })
+    },
   }
 
   async function sweep() {
@@ -192,7 +207,10 @@ export function create(options: {
 function readWithin<T>(signal: AbortSignal | undefined, operation: (budget: AbortSignal) => Promise<T>) {
   const timeout = AbortSignal.timeout(READ_MS)
   const budget = signal ? AbortSignal.any([signal, timeout]) : timeout
-  return until(budget, Promise.resolve().then(() => operation(budget))).catch((cause: unknown) => {
+  return until(
+    budget,
+    Promise.resolve().then(() => operation(budget)),
+  ).catch((cause: unknown) => {
     if (signal?.aborted) throw new Tool.Error("Artifact read was cancelled.")
     if (timeout.aborted) throw new Unavailable("Artifact read timed out.")
     throw cause

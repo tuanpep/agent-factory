@@ -40,6 +40,15 @@ export function empty(headers?: HeadersInit) {
   return new Response(null, { status: 204, headers })
 }
 
+/** Validates a route's query string once, at the boundary. Returns the data or a standard 400 response. */
+export function query<T>(req: Request, schema: z.ZodType<T>): { data: T } | { response: Response } {
+  const raw: Record<string, string> = {}
+  for (const [key, value] of new URL(req.url).searchParams) raw[key] = value
+  const parsed = schema.safeParse(raw)
+  if (parsed.success) return { data: parsed.data }
+  return { response: error("bad_request", parsed.error.issues.map((issue) => issue.message).join("; ")) }
+}
+
 /** Validates a JSON body once, at the boundary. Returns the data or a 400 response. */
 export async function body<T>(req: Request, schema: z.ZodType<T>): Promise<{ data: T } | { response: Response }> {
   // A page on another site can post `text/plain` without a preflight, so only JSON is accepted.

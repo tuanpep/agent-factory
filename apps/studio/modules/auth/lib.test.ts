@@ -13,12 +13,12 @@ it("accepts only relative same-site next paths", () => {
     "/toolboxes/tbx_1?tab=versions",
   );
   expect(safeNext("/agents#tools")).toBe("/agents#tools");
-  expect(safeNext("//evil.example/path")).toBe("/agents");
-  expect(safeNext("/\\evil.example")).toBe("/agents");
-  expect(safeNext("https://evil.example/path")).toBe("/agents");
-  expect(safeNext("javascript:alert(1)")).toBe("/agents");
-  expect(safeNext("/login?next=/agents")).toBe("/agents");
-  expect(safeNext(undefined)).toBe("/agents");
+  expect(safeNext("//evil.example/path")).toBe("/");
+  expect(safeNext("/\\evil.example")).toBe("/");
+  expect(safeNext("https://evil.example/path")).toBe("/");
+  expect(safeNext("javascript:alert(1)")).toBe("/");
+  expect(safeNext("/login?next=/")).toBe("/");
+  expect(safeNext(undefined)).toBe("/");
   expect(safeNext("/secrets", "/fallback")).toBe("/secrets");
 });
 

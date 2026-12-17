@@ -34,6 +34,11 @@ export interface SearchResult {
   total: number
 }
 
+export interface Scope {
+  runID: string
+  id: string
+}
+
 export interface Store {
   reserve(input: Reservation, expiresAt: number): Promise<Row>
   ready(runID: string, id: string, expiresAt: number, signal?: AbortSignal): Promise<boolean>
@@ -42,7 +47,11 @@ export interface Store {
   search(query?: SearchQuery): Promise<SearchResult>
   abandon(graceMs: number): Promise<{ runID: string; id: string; ageMs: number }[]>
   /** Claim durable tombstones for deletion, revisiting them even after a successful delete. */
-  due(recheckMs: number): Promise<{ runID: string; id: string }[]>
+  due(recheckMs: number): Promise<Scope[]>
+  /** Hides every artifact of these runs and blocks late finalization, returning the bytes to delete. */
+  tombstone(runIDs: string[]): Promise<Scope[]>
+  /** Removes index rows after their object bytes were removed. */
+  remove(scopes: Scope[]): Promise<void>
 }
 
 export const BATCH = 100
@@ -136,6 +145,25 @@ export function memory(now = Date.now): Store {
           row.recheckAt = time + recheckMs
           return { runID: row.runID, id: row.info.id }
         })
+    },
+    async tombstone(runIDs) {
+      const wanted = new Set(runIDs)
+      return [...ids.values()]
+        .filter((row) => wanted.has(row.runID))
+        .map((row) => {
+          row.status = "abandoned"
+          return { runID: row.runID, id: row.info.id }
+        })
+    },
+    async remove(scopes) {
+      for (const scope of scopes) {
+        const row = ids.get(scope.id)
+        if (!row || row.runID !== scope.runID) continue
+        ids.delete(scope.id)
+        for (const [execution, entry] of executions) {
+          if (entry === row) executions.delete(execution)
+        }
+      }
     },
   }
 }

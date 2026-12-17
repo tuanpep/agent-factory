@@ -129,13 +129,13 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       return saved ? savedReview(saved) : missing()
     })
     .get(Api.routes.review.queue.path, async (c) => {
-      const query = Api.routes.review.queue.query.safeParse(c.req.query())
-      if (!query.success) return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+      const query = Http.query(c.req.raw, Api.routes.review.queue.query)
+      if ("response" in query) return query.response
       return Http.json(await toolboxes.reviewQueue(query.data, Middleware.actorOf(c)))
     })
     .get(Api.routes.catalog.tools.path, (c) => {
-      const query = Api.routes.catalog.tools.query.safeParse(c.req.query())
-      if (!query.success) return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+      const query = Http.query(c.req.raw, Api.routes.catalog.tools.query)
+      if ("response" in query) return query.response
       return Http.json(app.catalogTools(query.data))
     })
     .get(Api.routes.catalog.categories.path, () => Http.json(app.catalogCategories()))

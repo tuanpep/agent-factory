@@ -11,8 +11,7 @@ export function agentHandlers(app: Builder.Info) {
     .post(Api.routes.agent.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
       if ("response" in input) return input.response
-      const saved = await app.agents.create(input.data)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.spec, 201)
+      return respond(await app.agents.create(input.data), 201)
     })
     .get(Api.routes.agent.get.path, (c) => {
       const found = app.agents.get(c.req.param("agentID"))
@@ -22,8 +21,7 @@ export function agentHandlers(app: Builder.Info) {
       const input = await Http.body(c.req.raw, Api.routes.agent.update.body)
       if ("response" in input) return input.response
       const saved = await app.agents.update(c.req.param("agentID"), input.data)
-      if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.spec)
+      return saved ? respond(saved) : missing()
     })
     .delete(Api.routes.agent.remove.path, async (c) => {
       const removed = await app.agents.remove(c.req.param("agentID"))
@@ -35,6 +33,11 @@ export function agentHandlers(app: Builder.Info) {
 
 function missing() {
   return Http.error("not_found", "No agent with that ID")
+}
+
+function respond(saved: Builder.Saved, status = 200) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? invalid(saved.errors) : Http.json(saved.spec, status)
 }
 
 function invalid(errors: AgentSpec.FieldError[]) {

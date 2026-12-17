@@ -9,15 +9,14 @@ export function registryHandlers(app: Builder.Info) {
   const registry = app.registry
   return new Hono()
     .get(Api.routes.registry.list.path, (c) => {
-      const query = Api.routes.registry.list.query.safeParse(c.req.query())
-      if (!query.success) return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+      const query = Http.query(c.req.raw, Api.routes.registry.list.query)
+      if ("response" in query) return query.response
       return Http.json(registry.list(query.data))
     })
     .post(Api.routes.registry.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.registry.create.body)
       if ("response" in input) return input.response
-      const saved = await registry.create(input.data)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.item, 201)
+      return savedItem(await registry.create(input.data), 201)
     })
     .get(Api.routes.registry.get.path, (c) => {
       const item = registry.get(c.req.param("itemID"))
@@ -27,8 +26,7 @@ export function registryHandlers(app: Builder.Info) {
       const input = await Http.body(c.req.raw, Api.routes.registry.update.body)
       if ("response" in input) return input.response
       const saved = await registry.update(c.req.param("itemID"), input.data)
-      if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.item)
+      return saved ? savedItem(saved) : missing()
     })
     .delete(Api.routes.registry.remove.path, async (c) => {
       const removed = await registry.remove(c.req.param("itemID"))
@@ -70,6 +68,7 @@ export function registryHandlers(app: Builder.Info) {
       if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
       const saved = await registry.upload(c.req.param("itemID"), { name, contentType, bytes })
       if (!saved) return Http.error("not_found", "No skill with that ID")
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? invalid(saved.errors) : Http.json(saved.file, 201)
     })
     .get(Api.routes.registry.download.path, async (c) => {
@@ -86,18 +85,24 @@ export function registryHandlers(app: Builder.Info) {
       const text = await registry.fileText(c.req.param("itemID"), c.req.param("fileID"))
       return text === undefined ? Http.error("not_found", "No file with that ID") : Http.json({ text })
     })
-    .delete(Api.routes.registry.removeFile.path, async (c) =>
-      (await registry.removeFile(c.req.param("itemID"), c.req.param("fileID")))
-        ? Http.empty()
-        : Http.error("not_found", "No file with that ID"),
-    )
+    .delete(Api.routes.registry.removeFile.path, async (c) => {
+      const removed = await registry.removeFile(c.req.param("itemID"), c.req.param("fileID"))
+      if (typeof removed === "object") return Http.conflict(removed.conflict.fields, removed.conflict.current)
+      return removed ? Http.empty() : Http.error("not_found", "No file with that ID")
+    })
     .get(Api.routes.settings.ceiling.path, () => Http.json(app.ceiling.get()))
     .put(Api.routes.settings.setCeiling.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.settings.setCeiling.body)
       if ("response" in input) return input.response
       const saved = await app.ceiling.set(input.data)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? invalid(saved.errors) : Http.json(saved)
     })
+}
+
+function savedItem(saved: Builder.SavedItem, status = 200) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? invalid(saved.errors) : Http.json(saved.item, status)
 }
 
 function safeDecode(value: string) {

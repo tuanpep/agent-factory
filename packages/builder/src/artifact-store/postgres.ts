@@ -1,5 +1,6 @@
 export * as PostgresArtifactStore from "./postgres"
 
+import { Database } from "@xone/agent/store/database"
 import type { Migrations } from "@xone/agent/store/migrations"
 import type { Artifact } from "@xone/contracts/artifact"
 import type { SQL } from "bun"
@@ -40,11 +41,10 @@ function info(row: InfoRow): Artifact.Info {
 export function connect(sql: SQL): ArtifactStore.Store {
   const columns = sql`id, filename, media_type AS "mediaType", size_bytes AS "sizeBytes", created_at AS "createdAt"`
   function bounded<T>(work: (tx: SQL) => Promise<T>) {
-    return sql.begin(async (tx) => {
-      await tx`SET LOCAL statement_timeout = '3s'`
-      await tx`SET LOCAL lock_timeout = '1s'`
-      await tx`SET LOCAL idle_in_transaction_session_timeout = '5s'`
-      return work(tx)
+    return Database.transaction(sql, work, {
+      statementTimeout: "3s",
+      lockTimeout: "1s",
+      idleInTransactionTimeout: "5s",
     })
   }
   return {
@@ -117,5 +117,17 @@ export function connect(sql: SQL): ArtifactStore.Store {
           ORDER BY recheck_at LIMIT ${ArtifactStore.BATCH} FOR UPDATE SKIP LOCKED)
         RETURNING run_id AS "runID", id`,
       ),
+    async tombstone(runIDs) {
+      if (!runIDs.length) return []
+      return await sql`UPDATE run_artifact SET status = 'abandoned', recheck_at = now()
+        WHERE run_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))
+        RETURNING run_id AS "runID", id`
+    },
+    async remove(scopes) {
+      if (!scopes.length) return
+      const ids = scopes.map((scope) => scope.id)
+      await sql`DELETE FROM run_artifact
+        WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb))`
+    },
   }
 }

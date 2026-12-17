@@ -12,8 +12,7 @@ export function providerHandlers(app: Builder.Info) {
     .post(Api.routes.provider.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.provider.create.body)
       if ("response" in input) return input.response
-      const saved = await providers.create(input.data)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.provider, 201)
+      return respond(await providers.create(input.data), 201)
     })
     .get(Api.routes.provider.get.path, (c) => {
       const found = providers.get(c.req.param("providerID"))
@@ -23,8 +22,7 @@ export function providerHandlers(app: Builder.Info) {
       const input = await Http.body(c.req.raw, Api.routes.provider.update.body)
       if ("response" in input) return input.response
       const saved = await providers.update(c.req.param("providerID"), input.data)
-      if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.provider)
+      return saved ? respond(saved) : missing()
     })
     .delete(Api.routes.provider.remove.path, async (c) => {
       const removed = await providers.remove(c.req.param("providerID"))
@@ -35,6 +33,15 @@ export function providerHandlers(app: Builder.Info) {
 
 function missing() {
   return Http.error("not_found", "No model provider with that ID")
+}
+
+function respond(
+  saved:
+    { provider: Provider.Info } | { errors: Provider.FieldError[] } | { conflict: Builder.Conflict<Provider.Info> },
+  status = 200,
+) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? invalid(saved.errors) : Http.json(saved.provider, status)
 }
 
 function invalid(errors: Provider.FieldError[]) {

@@ -35,6 +35,7 @@ async function setup(
       permission: options.permission ?? { "*": "allow" },
       egress: { approvedInternalHosts: options.approvedInternalHosts ?? [] },
     }),
+    (await registry.state()).settings.revision,
   )
   const scripted = ScriptedModel.create(options.script ?? [])
   const builder = await Builder.create(config, {
@@ -291,7 +292,7 @@ describe("OpenAPI document import", () => {
   test("shapes compatible operations, selects and publishes through the existing flow without auto-publishing", async () => {
     const document = documentFixture()
     const parsed = ToolboxOpenApi.importDocument(document)
-    if ("errors" in parsed) throw new Error(JSON.stringify(parsed.errors))
+    if ("errors" in parsed) throw new Error("unexpected errors")
     expect(parsed.info).toEqual({ title: "Orders API", version: "1.2", baseUrl: "https://orders.example/api" })
     expect(parsed.warnings.some((warning) => warning.message.includes("first server"))).toBe(true)
     const byKey = new Map(parsed.operations.map((candidate) => [candidate.key, candidate]))
@@ -588,7 +589,7 @@ describe("Deferred toolbox discovery end to end", () => {
           tools: [{ toolbox: created.detail.id, version: 2, discover: true }],
         }),
       )
-      if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+      if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
       const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
       expect(compiled.tools).toEqual([])
       expect(compiled.deferred).toHaveLength(22)

@@ -9,6 +9,7 @@ import { SQL } from "bun"
 import type { Loop } from "../loop"
 import type { Model } from "../model"
 import { Store } from "../store"
+import { Database } from "./database"
 import { Migrations } from "./migrations"
 
 /**
@@ -69,7 +70,7 @@ export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
 
 /** Runs, their events, checkpoints, sessions, leases and saved approvals. Brings its tables up to date first. */
 export async function open(url: string): Promise<Store.Store> {
-  const sql = new SQL(url)
+  const sql = Database.open(url)
   await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
     await sql.close()
     throw cause
@@ -121,6 +122,12 @@ export function connect(sql: SQL): Store.Store {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE id = ${runID}`
       return rows[0] && readInfo(rows[0])
     },
+    async getRuns(ids) {
+      if (!ids.length) return new Map()
+      const rows: (InfoRow & { id: string })[] = await sql`SELECT id, info::text AS info FROM run
+        WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb))`
+      return new Map(rows.map((row) => [row.id, readInfo(row)]))
+    },
     async list(limit = 50) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run ORDER BY id DESC LIMIT ${limit}`
       return rows.map(readInfo)
@@ -170,13 +177,17 @@ export function connect(sql: SQL): Store.Store {
         WHERE id = ${sessionID} RETURNING *`
       return rows[0] && readSession(rows[0])
     },
-    async deleteSession(sessionID) {
-      return sql.begin(async (tx) => {
+    deleteSession: (sessionID) =>
+      sql.begin(async (tx) => {
+        const locked: unknown[] = await tx`SELECT id FROM session WHERE id = ${sessionID} FOR UPDATE`
+        if (!locked.length) return false
+        const active: { id: string }[] =
+          await tx`SELECT id FROM run WHERE session_id = ${sessionID} AND status = 'running' ORDER BY id`
+        if (active.length) throw new Store.SessionActiveError(active.map((row) => row.id))
         await tx`DELETE FROM run WHERE session_id = ${sessionID}`
-        const rows: unknown[] = await tx`DELETE FROM session WHERE id = ${sessionID} RETURNING id`
-        return rows.length > 0
-      })
-    },
+        await tx`DELETE FROM session WHERE id = ${sessionID}`
+        return true
+      }),
     async renameSession(sessionID, from, to) {
       const rows: unknown[] = await sql`UPDATE session SET title = ${printable(to)}
         WHERE id = ${sessionID} AND title = ${printable(from)} RETURNING id`
@@ -192,14 +203,19 @@ export function connect(sql: SQL): Store.Store {
         AND ( ${!term} OR strpos(lower(title), ${term}) > 0 OR strpos(lower(agent), ${term}) > 0 )
         AND ( ${!hasAgents} OR agent_id IN (SELECT jsonb_array_elements_text(${agentIDs}::text::jsonb)) )
         AND ( ${since}::timestamptz IS NULL OR updated_at >= ${since}::timestamptz )`
-      const [totalRow]: { total: number }[] = await sql`SELECT count(*)::int AS total FROM session WHERE ${where()}`
-      const [countRow]: { active: number; archived: number }[] = await sql`SELECT
-        count(*) FILTER (WHERE NOT archived)::int AS active,
-        count(*) FILTER (WHERE archived)::int AS archived FROM session`
       const offset = query.offset ?? 0
       const limit = query.limit ?? 50
-      const rows: SessionRow[] = await sql`SELECT * FROM session WHERE ${where()}
-        ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`
+      // The three read-only queries are independent, so run them together instead of serially.
+      const [totalRows, countRows, rows] = await Promise.all([
+        sql<{ total: number }[]>`SELECT count(*)::int AS total FROM session WHERE ${where()}`,
+        sql<{ active: number; archived: number }[]>`SELECT
+          count(*) FILTER (WHERE NOT archived)::int AS active,
+          count(*) FILTER (WHERE archived)::int AS archived FROM session`,
+        sql<SessionRow[]>`SELECT * FROM session WHERE ${where()}
+          ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
+      ])
+      const totalRow = totalRows[0]
+      const countRow = countRows[0]
       return {
         items: rows.map(readSession),
         total: totalRow?.total ?? 0,

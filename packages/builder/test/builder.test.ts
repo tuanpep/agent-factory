@@ -22,6 +22,8 @@ import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { S3FileStore } from "../src/file-store/s3"
 import { ProviderStore } from "../src/provider-store"
+import { PostgresProviderStore } from "../src/provider-store/postgres"
+import { PostgresSecretStore } from "../src/secret-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { PostgresRegistryStore } from "../src/registry-store/postgres"
 import { SecretBox } from "../src/secret-box"
@@ -49,13 +51,16 @@ async function setup(
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
   const config = await Config.load({ directory })
   const registry = options.registry ?? RegistryStore.memory()
-  if (options.allowEnv)
+  if (options.allowEnv) {
+    const current = await registry.state()
     await registry.setSettings(
       Settings.Info.parse({
-        ...(await registry.settings()),
+        ...current.settings.value,
         registry: { allowEnv: options.allowEnv },
       }),
+      current.settings.revision,
     )
+  }
   const builder = await Builder.create(config, {
     agents: options.agents ?? AgentStore.memory(),
     registry,
@@ -80,13 +85,13 @@ async function setup(
 /** Creates an item and returns it, or fails the test with the errors. */
 async function created(builder: Builder.Info, input: object) {
   const saved = await builder.registry.create(item(input))
-  if ("errors" in saved) throw new Error(JSON.stringify(saved.errors))
+  if (!("item" in saved)) throw new Error(JSON.stringify(saved))
   return saved.item
 }
 
 async function agent(builder: Builder.Info, input: object) {
   const saved = await builder.agents.create(spec(input))
-  if ("errors" in saved) throw new Error(JSON.stringify(saved.errors))
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
 
@@ -174,6 +179,7 @@ test("settings updates persist and recompile agent defaults and permissions", as
   const initial = ctx.builder.settings.get()
   expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: initial.maxSteps, source: "server" })
   const updated = await ctx.builder.settings.update({ ...initial, maxSteps: 4, permission: { "*": "ask" } })
+  if ("conflict" in updated) throw new Error(JSON.stringify(updated))
   expect(updated).toMatchObject({ maxSteps: 4, permission: { "*": "ask" } })
   expect(await registry.settings()).toEqual(updated)
   expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: 4, source: "server" })
@@ -187,10 +193,10 @@ test("agent detail keeps the previous spec and preview until the store accepts a
   await using ctx = await setup({
     agents: {
       ...store,
-      async update(spec) {
+      async update(spec, expectedRevision) {
         writing.resolve()
         await release.promise
-        await store.update(spec)
+        return store.update(spec, expectedRevision)
       },
     },
   })
@@ -701,7 +707,7 @@ describe("skill files", () => {
       spec: { body: "Read the policy." },
     })
     const saved = await ctx.builder.registry.upload(skill.id, await upload("docx"))
-    if (!saved || "errors" in saved) throw new Error("not uploaded")
+    if (!saved || !("file" in saved)) throw new Error(JSON.stringify(saved))
     expect(saved.file.name).toBe("travel-policy.docx")
     expect(saved.file.chars).toBeGreaterThan(0)
     const downloaded = await ctx.builder.registry.download(skill.id, saved.file.id)
@@ -730,7 +736,7 @@ describe("skill files", () => {
     await using ctx = await setup()
     const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: {} })
     const pdf = await ctx.builder.registry.upload(skill.id, await upload("pdf"))
-    if (!pdf || "errors" in pdf) throw new Error("not uploaded")
+    if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
     expect(await ctx.builder.registry.upload(skill.id, await upload("pdf"))).toEqual({
       errors: [{ path: ["name"], message: "The skill already has a file named 'travel-policy.pdf'" }],
     })
@@ -759,10 +765,16 @@ adapters.forEach(([name, skip, open]) => {
       const store = await open()
       const id = Id.create("agent")
       const info = AgentSpec.Info.parse({ id, name: id, prompt: "p", starters: ["hi"] })
-      await store.create(info)
+      const created = await store.create(info)
+      expect(created.revision).toBe(1)
       expect((await store.list()).find((found) => found.id === id)).toEqual(info)
-      await store.update({ ...info, prompt: "q" })
+      const updated = await store.update({ ...info, prompt: "q" }, created.revision)
+      expect(updated.revision).toBe(2)
       expect((await store.list()).find((found) => found.id === id)?.prompt).toBe("q")
+      await expect(store.update({ ...info, prompt: "stale" }, created.revision)).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { id, prompt: "q" }, revision: 2 },
+      })
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
       await store.close()
@@ -789,27 +801,46 @@ registryAdapters.forEach(([name, skip, open]) => {
         createdAt: now,
         updatedAt: now,
       })
-      await store.create(info)
+      const created = await store.create(info)
+      expect(created.revision).toBe(1)
       expect((await store.list()).find((found) => found.id === id)).toEqual(info)
-      await store.update({ ...info, category: "travel" })
+      const updated = await store.update({ ...info, category: "travel" }, created.revision)
+      expect(updated.revision).toBe(2)
       expect((await store.list()).find((found) => found.id === id)?.category).toBe("travel")
-      await store.setCeiling(id)
+      const ceiling = await store.setCeiling(id, (await store.state()).ceiling.revision)
       expect(await store.ceiling()).toBe(id)
-      await store.setCeiling(null)
+      await store.setCeiling(null, ceiling.revision)
       expect(await store.ceiling()).toBeNull()
       expect(await store.preferences()).toEqual({ pinnedAgentIDs: [] })
-      await store.setPreferences({ pinnedAgentIDs: ["agent_1", "agent_2"] })
+      await store.setPreferences({ pinnedAgentIDs: ["agent_1", "agent_2"] }, (await store.state()).preferences.revision)
       expect(await store.preferences()).toEqual({ pinnedAgentIDs: ["agent_1", "agent_2"] })
       expect((await store.settings()).egress).toEqual({ approvedInternalHosts: [] })
       const settings = Settings.Info.parse({
         egress: { approvedInternalHosts: ["127.0.0.1", "localhost"] },
         permission: { write_file: { "*": "allow", "report*.md": "deny" } },
       })
-      await store.setSettings(settings)
+      await store.setSettings(settings, (await store.state()).settings.revision)
       const reloaded = await store.settings()
       expect(reloaded).toEqual(settings)
       expect(Object.keys(reloaded.permission.write_file as Record<string, unknown>)).toEqual(["*", "report*.md"])
       expect(PermissionPolicy.evaluate(reloaded.permission, "write_file", "report.md")).toBe("deny")
+      await expect(store.update({ ...info, category: "stale" }, created.revision)).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { id, category: "travel" }, revision: 2 },
+      })
+      const staleSettings = Settings.Info.parse({ maxSteps: 8 })
+      await expect(store.setSettings(staleSettings, 0)).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: settings, revision: 1 },
+      })
+      await expect(store.setCeiling("policy_stale", 0)).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: null, revision: 2 },
+      })
+      await expect(store.setPreferences({ pinnedAgentIDs: [] }, 0)).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { pinnedAgentIDs: ["agent_1", "agent_2"] }, revision: 1 },
+      })
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
       await store.close()
@@ -932,8 +963,8 @@ test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match o
     })
     await expectOrder("allow")
     await withStores(async (agents, registry) => {
-      await agents.update({ ...spec, permission: narrowLast })
-      await registry.update({ ...policy, spec: { ...policy.spec, rules: narrowLast } })
+      await agents.update({ ...spec, permission: narrowLast }, 1)
+      await registry.update({ ...policy, spec: { ...policy.spec, rules: narrowLast } }, 1)
     })
     await expectOrder("deny")
   } finally {
@@ -942,6 +973,128 @@ test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match o
     })
   }
 })
+
+test.skipIf(!url)(
+  "PostgreSQL: two builders on one database detect stale config writes and reload current state",
+  async () => {
+    await using database = await tmpDatabase()
+    const directory = await mkdtemp(path.join(tmpdir(), "xone-builders-"))
+    const config = await Config.load({ directory })
+    const opened: { close: () => Promise<void> }[] = []
+    const secretKeyring = { active: "k1", keys: { k1: Buffer.alloc(32, 1).toString("base64") } }
+    const openBuilder = async () => {
+      const agents = await PostgresAgentStore.open(database.url)
+      const registry = await PostgresRegistryStore.open(database.url)
+      const providers = await PostgresProviderStore.open(database.url)
+      const secretStore = await PostgresSecretStore.open(database.url)
+      opened.push({
+        close: () =>
+          Promise.all([agents.close(), registry.close(), providers.close(), secretStore.close()]).then(() => {}),
+      })
+      const builder = await Builder.create(config, {
+        agents,
+        registry,
+        providers,
+        secretStore,
+        secretKeyring,
+        files: FileStore.memory(),
+        runs: Store.memory(),
+        native: { workspaceDir: path.join(directory, "workspace") },
+        model: ScriptedModel.create([]).model,
+      })
+      return builder
+    }
+    try {
+      const first = await openBuilder()
+      const createdAgent = await first.agents.create(spec({ name: "shared-agent", prompt: "Before" }))
+      if (!("spec" in createdAgent)) throw new Error(JSON.stringify(createdAgent))
+      const agentID = createdAgent.spec.id
+      const createdItem = await first.registry.create(
+        item({ kind: "policy", name: "shared-policy", spec: { rules: {} } }),
+      )
+      if (!("item" in createdItem)) throw new Error(JSON.stringify(createdItem))
+      const itemID = createdItem.item.id
+      const createdProvider = await first.providers.create({
+        name: "shared-provider",
+        models: ["model-1"],
+        apiKey: "sk-shared-provider-key",
+      })
+      if (!("provider" in createdProvider)) throw new Error(JSON.stringify(createdProvider))
+      const providerID = createdProvider.provider.id
+      const ownerID = Id.create("user")
+      expect(await first.secrets.put(ownerID, "SHARED_SECRET", "shared-secret-value")).toHaveProperty("secret")
+      const second = await openBuilder()
+
+      const updatedAgent = await first.agents.update(agentID, spec({ name: "shared-agent", prompt: "After" }))
+      expect(updatedAgent).toHaveProperty("spec")
+      const staleAgent = await second.agents.update(agentID, spec({ name: "shared-agent", prompt: "Stale" }))
+      expect(staleAgent).toEqual({
+        conflict: {
+          fields: [{ path: ["revision"], message: expect.any(String) }],
+          current: expect.objectContaining({ id: agentID, prompt: "After" }),
+        },
+      })
+      expect(second.agents.get(agentID)?.spec).toMatchObject({ prompt: "After" })
+      const retriedAgent = await second.agents.update(agentID, spec({ name: "shared-agent", prompt: "Second" }))
+      expect(retriedAgent).toHaveProperty("spec")
+
+      const updatedItem = await first.registry.update(
+        itemID,
+        item({ kind: "policy", name: "shared-policy", spec: { rules: { "*": "allow" } } }),
+      )
+      expect(updatedItem).toHaveProperty("item")
+      const staleItem = await second.registry.update(
+        itemID,
+        item({ kind: "policy", name: "shared-policy", spec: { rules: { "*": "ask" } } }),
+      )
+      expect(staleItem).toMatchObject({
+        conflict: {
+          fields: [{ path: ["revision"], message: expect.any(String) }],
+          current: { id: itemID, spec: { rules: { "*": "allow" }, noRemember: [] } },
+        },
+      })
+      expect(second.registry.get(itemID)?.spec).toEqual({ rules: { "*": "allow" }, noRemember: [] })
+
+      const updatedSettings = await first.settings.update({ ...first.settings.get(), maxSteps: 4 })
+      expect(updatedSettings).toMatchObject({ maxSteps: 4 })
+      const staleSettings = await second.settings.update({ ...second.settings.get(), maxSteps: 7 })
+      expect(staleSettings).toMatchObject({
+        conflict: {
+          fields: [{ path: ["revision"], message: expect.any(String) }],
+          current: expect.objectContaining({ maxSteps: 4 }),
+        },
+      })
+      expect(second.settings.get().maxSteps).toBe(4)
+
+      const updatedProvider = await first.providers.update(providerID, { name: "shared-provider", models: ["model-2"] })
+      expect(updatedProvider).toHaveProperty("provider")
+      const staleProvider = await second.providers.update(providerID, {
+        name: "shared-provider",
+        models: ["model-3"],
+      })
+      expect(staleProvider).toMatchObject({
+        conflict: {
+          fields: [{ path: ["revision"], message: expect.any(String) }],
+          current: { id: providerID, models: ["model-2"] },
+        },
+      })
+      expect(second.providers.get(providerID)?.models).toEqual(["model-2"])
+
+      await first.secrets.put(ownerID, "SHARED_SECRET", "shared-secret-value-2")
+      const staleSecret = await second.secrets.put(ownerID, "SHARED_SECRET", "stale-secret-value")
+      expect(staleSecret).toMatchObject({
+        conflict: {
+          fields: [{ path: ["revision"], message: expect.any(String) }],
+          current: { name: "SHARED_SECRET", updatedAt: expect.any(String) },
+        },
+      })
+      expect(await second.secrets.put(ownerID, "SHARED_SECRET", "retried-secret-value")).toHaveProperty("secret")
+    } finally {
+      await Promise.all(opened.map((entry) => entry.close()))
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
 
 /** The file store contract: memory, and S3 (MinIO) when `XONE_TEST_S3_ENDPOINT` is set. */
 const s3 = process.env.XONE_TEST_S3_ENDPOINT

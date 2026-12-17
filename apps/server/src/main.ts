@@ -1,6 +1,7 @@
 import path from "node:path"
 
 import { Config } from "@xone/agent/config"
+import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
@@ -14,17 +15,16 @@ import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
-import { SQL } from "bun"
-
 import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
 import { Server } from "./server"
+import { Shutdown } from "./shutdown"
 
 const config = await Config.load({ env: process.env }).catch((cause: unknown) => {
   console.error(cause instanceof Error ? cause.message : cause)
   process.exit(1)
 })
-const sql = new SQL(config.databaseURL)
+const sql = Database.open(config.databaseURL)
 const adapters = [
   PostgresStore,
   PostgresAgentStore,
@@ -127,12 +127,23 @@ if (recovered.interrupted.length) {
 }
 if (recovered.resumed.length) console.log(`Resumed ${recovered.resumed.length} run(s) from a previous process.`)
 
+let shuttingDown = false
 const shutdown = () => {
+  if (shuttingDown) return
+  shuttingDown = true
   stopped = true
   stopLease()
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
-  void Promise.all([app.close(), sql.close()]).finally(() => process.exit(0))
+  void Shutdown.stop({
+    server,
+    close: async () => {
+      await app.close()
+      await sql.close()
+    },
+  })
+    .catch((cause: unknown) => console.error("Shutdown did not close cleanly:", cause))
+    .finally(() => process.exit(0))
 }
 process.on("SIGINT", shutdown)
 process.on("SIGTERM", shutdown)

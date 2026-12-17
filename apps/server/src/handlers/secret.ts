@@ -14,6 +14,7 @@ export function secretHandlers(app: Builder.Info) {
       const input = await Http.body(c.req.raw, Api.routes.secret.put.body)
       if ("response" in input) return input.response
       const saved = await secrets.put(Middleware.actorOf(c).id, c.req.param("name"), input.data.value)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? invalid(saved.errors) : Http.json(saved.secret)
     })
     .delete(Api.routes.secret.remove.path, async (c) => {

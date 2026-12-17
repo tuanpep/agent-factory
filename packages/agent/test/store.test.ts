@@ -123,9 +123,9 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(active.items.map((session) => session.id)).toEqual(["session_b"])
       expect(active.total).toBe(2)
       expect(active.counts).toEqual({ active: 2, archived: 1 })
-      expect((await store.listSessions({ archived: false, limit: 1, offset: 1 })).items.map((session) => session.id)).toEqual([
-        "session_a",
-      ])
+      expect(
+        (await store.listSessions({ archived: false, limit: 1, offset: 1 })).items.map((session) => session.id),
+      ).toEqual(["session_a"])
       expect((await store.listSessions({ q: "research" })).items.map((session) => session.id)).toEqual(["session_b"])
       expect((await store.listSessions({ agentIDs: ["agent_a"] })).items.map((session) => session.id)).toEqual([
         "session_c",
@@ -253,6 +253,50 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.events("run_a")).toEqual([first!])
     })
 
+    test("batches run lookups and omits unknown IDs", async () => {
+      await using made = await make()
+      const store = made.store
+      const makeRun = (id: string) =>
+        store.create({ id, task: id, agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      await makeRun("run_a")
+      await makeRun("run_b")
+      const found = await store.getRuns(["run_a", "run_missing", "run_b"])
+      expect(found.size).toBe(2)
+      expect(found.get("run_a")).toMatchObject({ id: "run_a", task: "run_a" })
+      expect(found.get("run_b")).toMatchObject({ id: "run_b", task: "run_b" })
+      expect(found.has("run_missing")).toBe(false)
+      expect((await store.getRuns([])).size).toBe(0)
+    })
+
+    test("refuses to delete a session with a running run, then deletes idle runs", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "a", agent: "a", title: "A" })
+      await store.create({
+        id: "run_a",
+        task: "t",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        sessionID: "session_a",
+      })
+      await expect(store.deleteSession("session_a")).rejects.toBeInstanceOf(Store.SessionActiveError)
+      expect(await store.getSession("session_a")).toBeDefined()
+      await store.finish("run_a", "proc_1", {
+        status: "completed",
+        answer: "",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0 },
+        messages: [],
+      })
+      expect(await store.deleteSession("session_a")).toBe(true)
+      expect(await store.getSession("session_a")).toBeUndefined()
+      expect(await store.get("run_a")).toBeUndefined()
+    })
+
     test("keeps any text a model or tool can produce", async () => {
       await using made = await make()
       const store = made.store
@@ -355,4 +399,27 @@ describe.skipIf(!url)("Migrations", () => {
     expect((await second.list()).map((run) => run.id)).toEqual(["run_a"])
     await second.close()
   })
+})
+
+test.skipIf(!url)("PostgreSQL listSessions keeps page, total and counts aligned", async () => {
+  await using database = await tmpDatabase()
+  const store = await PostgresStore.open(database.url)
+  try {
+    await store.createSession({ id: "session_a", agentID: "agent_a", agent: "Assistant", title: "First" })
+    await Bun.sleep(5)
+    await store.createSession({ id: "session_b", agentID: "agent_a", agent: "Assistant", title: "Second" })
+    await Bun.sleep(5)
+    await store.createSession({ id: "session_c", agentID: "agent_b", agent: "Researcher", title: "Third" })
+    await store.updateSession("session_c", { archived: true })
+    const page = await store.listSessions({ archived: false, limit: 1, offset: 1 })
+    expect(page.items.map((session) => session.id)).toEqual(["session_a"])
+    expect(page.total).toBe(2)
+    expect(page.counts).toEqual({ active: 2, archived: 1 })
+    expect((await store.listSessions({ agentIDs: ["agent_a"] })).items.map((session) => session.id)).toEqual([
+      "session_b",
+      "session_a",
+    ])
+  } finally {
+    await store.close()
+  }
 })

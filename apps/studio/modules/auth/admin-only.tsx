@@ -17,8 +17,8 @@ export function AdminOnly({ children }: { children: ReactNode }) {
       <Alert color="red" title={t("adminOnly")}>
         <Stack gap="xs">
           <Text size="sm">{t("adminOnlyHint")}</Text>
-          <Anchor component={Link} href="/agents" size="sm">
-            {t("backToAgents")}
+          <Anchor component={Link} href="/" size="sm">
+            {t("backHome")}
           </Anchor>
         </Stack>
       </Alert>

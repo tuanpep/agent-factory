@@ -1,5 +1,6 @@
 export * as PostgresToolboxStore from "./postgres"
 
+import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { McpReview } from "@xone/contracts/mcp-review"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -117,7 +118,7 @@ const STEPS = [
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
 
 export async function open(url: string): Promise<Store> {
-  const sql = new SQL(url)
+  const sql = Database.open(url)
   await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
     await sql.close()
     throw cause

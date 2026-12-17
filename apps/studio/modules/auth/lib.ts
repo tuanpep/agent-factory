@@ -2,7 +2,7 @@ import { Auth } from "@xone/contracts/auth";
 
 import { toIssues, type Issues } from "../lib/issues";
 
-export const DEFAULT_AFTER_LOGIN = "/agents";
+export const DEFAULT_AFTER_LOGIN = "/";
 
 /** A safe same-site relative path from `next`, or the fallback. */
 export function safeNext(

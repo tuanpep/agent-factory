@@ -260,7 +260,10 @@ export const routes = {
     get: { method: "GET", path: "/api/runs/:runID", response: Run.Info },
     artifacts: { method: "GET", path: "/api/runs/:runID/artifacts", response: z.array(Artifact.Info) },
     download: { method: "GET", path: "/api/runs/:runID/artifacts/:artifactID/download" },
-    /** Replays stored events after `?after=<seq>` (or Last-Event-ID), then follows live ones until the run finishes. */
+    /**
+     * Replays stored events after `?after=<seq>` (or Last-Event-ID), then follows live ones until the run finishes.
+     * A missing cursor starts at 0; an invalid one answers `400 bad_request`.
+     */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
   },

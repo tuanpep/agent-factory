@@ -54,8 +54,8 @@ export function userHandlers(identity: IdentityStore.Store) {
         if (!otherAdmins.length)
           return Http.error("bad_request", "The last admin account cannot be disabled or demoted")
       }
-      await identity.updateUser(next)
-      if (disabling) await identity.deleteSessionsForUser(account.id)
+      if (disabling) await identity.updateUserAndRevokeSessions(next)
+      else await identity.updateUser(next)
       return Http.json(Account.publicUser(next))
     })
     .post(Api.routes.user.resetPassword.path, async (c) => {
@@ -68,8 +68,7 @@ export function userHandlers(identity: IdentityStore.Store) {
         passwordHash: await Password.hash(input.data.password),
         updatedAt: new Date().toISOString(),
       }
-      await identity.updateUser(updated)
-      await identity.deleteSessionsForUser(account.id)
+      await identity.updateUserAndRevokeSessions(updated)
       return Http.json(Account.publicUser(updated))
     })
 }

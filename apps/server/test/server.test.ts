@@ -909,3 +909,100 @@ test("a body that is not sent as JSON is refused", async () => {
   expect(response.status).toBe(400)
   expect(await client.agent.list()).toHaveLength(1)
 })
+
+test("deleting a session refuses active runs with a typed 409, then deletes it once idle", async () => {
+  const ctx = await setup(writeScript())
+  const session = await ctx.client.session.create({})
+  const run = await ctx.client.run.create({ task: "write", sessionID: session.id })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "permission.asked")
+  const refused = await ctx.client.session.remove(session.id).catch((cause: unknown) => cause)
+  expect(refused).toMatchObject({
+    status: 409,
+    fields: [{ path: ["sessionID"], message: expect.any(String) }],
+    current: {
+      session: { id: session.id },
+      runs: [expect.objectContaining({ id: run.id, status: "running" })],
+    },
+  })
+  expect((await ctx.client.session.get(session.id)).session.id).toBe(session.id)
+  await ctx.client.run.cancel(run.id)
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  await ctx.client.session.remove(session.id)
+  await expect(ctx.client.session.get(session.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("deleting a session removes its ready artifacts and index rows", async () => {
+  const ctx = await setup(writeScript())
+  const session = await ctx.client.session.create({})
+  const run = await ctx.client.run.create({ task: "write", sessionID: session.id })
+  await ctx.client.run.events(run.id, {
+    onEvent(event) {
+      if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
+    },
+  })
+  const before = await ctx.client.artifact.list()
+  expect(before.items.some((item) => item.runID === run.id)).toBe(true)
+  await ctx.client.session.remove(session.id)
+  expect((await ctx.client.artifact.list()).items.filter((item) => item.runID === run.id)).toEqual([])
+  await expect(ctx.client.run.artifacts(run.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("invalid SSE after cursors are refused with 400 before replaying events", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const run = await ctx.client.run.create({ task: "hi" })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  for (const value of ["abc", "-1", "1.5", "", " 1", "01x", "9007199254740993"]) {
+    const response = await fetch(`${ctx.url}/api/runs/${run.id}/events?after=${encodeURIComponent(value)}`, {
+      headers: { authorization: `Bearer ${ctx.token}` },
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
+  }
+  for (const value of ["abc", "-1"]) {
+    const response = await fetch(`${ctx.url}/api/runs/${run.id}/events`, {
+      headers: { authorization: `Bearer ${ctx.token}`, "Last-Event-ID": value },
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
+  }
+  const replay = await fetch(`${ctx.url}/api/runs/${run.id}/events?after=1`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(replay.status).toBe(200)
+  expect(replay.headers.get("content-type")).toContain("text/event-stream")
+  const ids = [...(await replay.text()).matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]))
+  expect(ids.length).toBeGreaterThan(0)
+  expect(ids.every((id) => id > 1)).toBe(true)
+})
+
+test("authenticated API responses default to no-store while SSE keeps its stream headers", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const agents = await fetch(`${ctx.url}/api/agents`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(agents.status).toBe(200)
+  expect(agents.headers.get("cache-control")).toBe("no-store")
+  const missing = await fetch(`${ctx.url}/api/agents/agt_00000000-0000-7000-8000-000000000000`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(missing.status).toBe(404)
+  expect(missing.headers.get("cache-control")).toBe("no-store")
+  const run = await ctx.client.run.create({ task: "hi" })
+  const stream = await fetch(`${ctx.url}/api/runs/${run.id}/events`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(stream.status).toBe(200)
+  expect(stream.headers.get("cache-control")).toBe("no-cache, no-transform")
+  await stream.body?.cancel()
+})
+
+test("query routes validate their query string with the standard bad_request envelope", async () => {
+  const ctx = await setup([])
+  for (const request of ["/api/sessions?limit=0", "/api/search?limit=99", "/api/artifacts?limit=0"]) {
+    const response = await fetch(`${ctx.url}${request}`, {
+      headers: { authorization: `Bearer ${ctx.token}` },
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
+  }
+})

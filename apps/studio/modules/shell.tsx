@@ -256,8 +256,8 @@ export function Shell({ children }: { children: ReactNode }) {
                 aria-expanded={opened && !desktop}
                 aria-haspopup="dialog"
               />
-              <ThemeIcon size={24} radius="md" variant="filled" aria-hidden>
-                <IconTool size={14} />
+              <ThemeIcon size={28} radius="sm" variant="light" aria-hidden>
+                <IconTool size={16} />
               </ThemeIcon>
             </>
           }

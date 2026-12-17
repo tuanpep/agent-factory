@@ -64,7 +64,9 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       .get(Api.routes.run.events.path, async (c) => {
         const runID = c.req.param("runID")
         if (!(await engine.store.get(runID))) return Http.error("not_found", "No run with that ID")
-        const after = Number(c.req.query("after") ?? c.req.header("Last-Event-ID") ?? 0)
+        const after = parseAfter(c.req.query("after") ?? c.req.header("Last-Event-ID"))
+        if (after === undefined)
+          return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")
         return EventFeed.response(c.req.raw, (send, disconnected) => follow(runID, after, send, disconnected))
       })
       .post(Api.routes.run.cancel.path, (c) =>
@@ -90,6 +92,14 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
     await ended.promise
     unsubscribe()
   }
+}
+
+/** Absent means replay from the start; present must be a non-negative integer, never silently coerced. */
+function parseAfter(raw: string | undefined): number | undefined {
+  if (raw === undefined) return 0
+  if (!/^\d+$/.test(raw)) return undefined
+  const value = Number(raw)
+  return Number.isSafeInteger(value) ? value : undefined
 }
 
 async function artifactResponse(make: () => Promise<Response>) {

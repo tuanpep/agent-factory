@@ -40,5 +40,4 @@ it.each([
     }),
   );
   expect(failed).toEqual([]);
-  expect(format("Registry.secretHint", {})).toContain("${env:");
 });

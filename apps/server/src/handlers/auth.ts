@@ -77,9 +77,8 @@ export function authHandlers(identity: IdentityStore.Store, options: { cookieSec
         passwordHash: await Password.hash(input.data.newPassword),
         updatedAt: new Date().toISOString(),
       }
-      await identity.updateUser(updated)
       // Change revokes every session, including the current one, and clears the cookie: sign in again with the new password.
-      await identity.deleteSessionsForUser(account.id)
+      await identity.updateUserAndRevokeSessions(updated)
       return Http.json(Account.publicUser(updated), 200, {
         "Set-Cookie": Session.clearCookieHeader(cookieSecure),
       })

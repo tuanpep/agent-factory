@@ -188,8 +188,8 @@ describe("provider store contract", () => {
             }),
             sealed: await box.seal(idB, "API_KEY", "secret-b"),
           }
-          await store.put(a)
-          await store.put(b)
+          const createdA = await store.create(a)
+          await store.create(b)
           expect((await store.list()).map((record) => record.info.name)).toEqual(["Alpha", "Beta"])
           expect(await store.get(idA)).toEqual(a)
           expect(await store.get(Id.create("provider"))).toBeUndefined()
@@ -204,11 +204,15 @@ describe("provider store contract", () => {
             createdAt: a.info.createdAt,
             updatedAt: "2026-01-02T00:00:00.000Z",
           })
-          await store.put({ info: nextInfo, sealed: nextSealed })
+          await store.update({ info: nextInfo, sealed: nextSealed }, createdA.revision)
           const got = (await store.get(idA))!
           expect(got.info).toEqual(nextInfo)
           expect(got.sealed).toEqual(nextSealed)
           expect(got.info).not.toHaveProperty("baseUrl")
+          await expect(store.update({ info: nextInfo, sealed: nextSealed }, createdA.revision)).rejects.toMatchObject({
+            name: "ConfigConflict",
+            current: { value: { info: nextInfo }, revision: 2 },
+          })
           expect(await store.remove(idA)).toBe(true)
           expect(await store.remove(idA)).toBe(false)
           expect(await store.get(idA)).toBeUndefined()
@@ -239,7 +243,7 @@ describe("managed model providers", () => {
     const now = new Date().toISOString()
     const box = await SecretBox.create(keyring())
     const info = Provider.Info.parse({ id, name: "Stored", models: ["stored-model"], createdAt: now, updatedAt: now })
-    await providers.put({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key") })
+    await providers.create({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key") })
     const agents = AgentStore.memory()
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)

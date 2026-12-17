@@ -3,11 +3,11 @@
 import {
   Alert,
   Button,
-  Card,
   Center,
   Loader,
   PasswordInput,
   Stack,
+  Text,
   TextInput,
   Title,
 } from "@mantine/core";
@@ -21,6 +21,7 @@ import { safeNext, validateLogin } from "./lib";
 
 export function LoginPage() {
   const t = useTranslations("Auth");
+  const tApp = useTranslations("App");
   const tCommon = useTranslations("Common");
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -73,36 +74,46 @@ export function LoginPage() {
 
   return (
     <Center mih="100vh" px="md">
-      <Card withBorder padding="lg" w="100%" maw={380}>
-        <form onSubmit={submit} noValidate>
-          <Stack gap="md">
+      <form
+        onSubmit={submit}
+        noValidate
+        style={{ width: "100%", maxWidth: 360 }}
+      >
+        <Stack gap="md">
+          <Stack gap={4}>
+            <Text size="sm" c="dimmed">
+              {tApp("name")}
+            </Text>
             <Title order={1} size="h3">
               {t("title")}
             </Title>
-            {failed && <Alert color="red">{t("invalid")}</Alert>}
-            <TextInput
-              label={t("email")}
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => setEmail(event.currentTarget.value)}
-              error={issues.email}
-              required
-            />
-            <PasswordInput
-              label={t("password")}
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.currentTarget.value)}
-              error={issues.password}
-              required
-            />
-            <Button type="submit" loading={pending}>
-              {t("submit")}
-            </Button>
+            <Text size="sm" c="dimmed">
+              {t("subtitle")}
+            </Text>
           </Stack>
-        </form>
-      </Card>
+          {failed && <Alert color="red">{t("invalid")}</Alert>}
+          <TextInput
+            label={t("email")}
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={(event) => setEmail(event.currentTarget.value)}
+            error={issues.email}
+            required
+          />
+          <PasswordInput
+            label={t("password")}
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.currentTarget.value)}
+            error={issues.password}
+            required
+          />
+          <Button type="submit" loading={pending}>
+            {t("submit")}
+          </Button>
+        </Stack>
+      </form>
     </Center>
   );
 }

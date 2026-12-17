@@ -1,5 +1,6 @@
 export * as PostgresIdentityStore from "./postgres"
 
+import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
 import { SQL } from "bun"
@@ -33,7 +34,7 @@ const STEPS = [
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
 
 export async function open(url: string): Promise<Store> {
-  const sql = new SQL(url)
+  const sql = Database.open(url)
   await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
     await sql.close()
     throw cause
@@ -111,6 +112,16 @@ export function connect(sql: SQL): Store {
         password_hash = ${account.passwordHash}, disabled = ${account.disabled},
         updated_at = ${account.updatedAt}::timestamptz
         WHERE id = ${account.id}`
+    },
+    async updateUserAndRevokeSessions(account) {
+      await Database.transaction(sql, async (tx) => {
+        await tx`UPDATE account SET
+          email = ${account.email}, name = ${account.name}, role = ${account.role},
+          password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+          updated_at = ${account.updatedAt}::timestamptz
+          WHERE id = ${account.id}`
+        await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`
+      })
     },
     async deleteSessionsForUser(userID) {
       await sql`DELETE FROM auth_session WHERE user_id = ${userID}`

@@ -28,6 +28,8 @@ export interface Store {
   userByEmail(email: string): Promise<Account | undefined>
   createUser(account: Account): Promise<void>
   updateUser(account: Account): Promise<void>
+  /** Updates an account and revokes all its sessions in one transaction. */
+  updateUserAndRevokeSessions(account: Account): Promise<void>
   deleteSessionsForUser(userID: string): Promise<void>
   createSession(session: Session): Promise<void>
   session(tokenHash: string): Promise<Session | undefined>
@@ -54,6 +56,10 @@ export function memory(): Store {
     },
     createUser: async (account) => void accounts.set(account.id, clone(account)),
     updateUser: async (account) => void accounts.set(account.id, clone(account)),
+    updateUserAndRevokeSessions: async (account) => {
+      accounts.set(account.id, clone(account))
+      for (const [tokenHash, session] of sessions) if (session.userID === account.id) sessions.delete(tokenHash)
+    },
     deleteSessionsForUser: async (userID) => {
       for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)
     },

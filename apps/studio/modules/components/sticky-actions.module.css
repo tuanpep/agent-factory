@@ -1,0 +1,17 @@
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-inline: calc(-1 * var(--mantine-spacing-lg));
+  margin-bottom: calc(-1 * var(--mantine-spacing-lg));
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mantine-color-default-border);
+  background: var(--mantine-color-body);
+}
+
+@media (width < 48em) {
+  .bar {
+    margin-inline: 0;
+    margin-bottom: 0;
+  }
+}

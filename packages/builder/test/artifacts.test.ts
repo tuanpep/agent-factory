@@ -59,6 +59,90 @@ describe("artifacts", () => {
     await expect(rollback.download(f.runID, saved.id)).rejects.toThrow("bytes are unavailable")
   })
 
+  test("tombstone hides ready, pending and abandoned rows and remove deletes the index", async () => {
+    const clock = { ms: Date.now() }
+    const store = ArtifactStore.memory(() => clock.ms)
+    const runID = Id.create("run")
+    const reservation = (step: number, id: string, name = runID) => ({
+      id,
+      runID: name,
+      step,
+      callID: `call_${step}`,
+      filename: `f${step}.md`,
+      mediaType: "text/plain; charset=utf-8",
+      sizeBytes: 1,
+      digest: `digest_${step}`,
+    })
+    const deadline = clock.ms + 10_000
+    const ready = await store.reserve(reservation(1, "art_ready"), deadline)
+    expect(await store.ready(runID, ready.id, deadline)).toBe(true)
+    await store.reserve(reservation(2, "art_pending"), deadline)
+    await store.reserve(reservation(3, "art_abandoned"), clock.ms - 1)
+    expect(await store.abandon(0)).toEqual([{ runID, id: "art_abandoned", ageMs: expect.any(Number) }])
+    const other = Id.create("run")
+    await store.reserve(reservation(1, "art_other", other), deadline)
+    expect((await store.list(runID)).map((item) => item.id)).toEqual(["art_ready"])
+
+    const scopes = await store.tombstone([runID])
+    expect(scopes.map((scope) => scope.id).sort()).toEqual(["art_abandoned", "art_pending", "art_ready"])
+    expect(await store.list(runID)).toEqual([])
+    expect(await store.get(runID, ready.id)).toBeUndefined()
+    expect(await store.ready(runID, "art_pending", deadline)).toBe(false)
+    expect((await store.search({})).items).toEqual([])
+    await store.remove(scopes)
+    expect((await store.due(0)).filter((scope) => scope.runID === runID)).toEqual([])
+    expect(await store.get(other, "art_other")).toBeUndefined()
+  })
+
+  test("deleteRuns tombstones every state and removes bytes and index rows", async () => {
+    const clock = { ms: Date.now() }
+    const f = fixture(
+      ArtifactStore.memory(() => clock.ms),
+      FileStore.memory(),
+    )
+    const service = Artifacts.create({ ...f, writes: true })
+    const saved = await service.write(f.input, f.context)
+    const deadline = Date.now() + 60_000
+    const pending = await f.store.reserve(
+      {
+        id: "art_cleanup_pending",
+        runID: f.runID,
+        step: 5,
+        callID: "pending",
+        filename: "p.txt",
+        mediaType: "text/plain",
+        sizeBytes: 1,
+        digest: "p",
+      },
+      deadline,
+    )
+    const abandoned = await f.store.reserve(
+      {
+        id: "art_cleanup_abandoned",
+        runID: f.runID,
+        step: 6,
+        callID: "abandoned",
+        filename: "a.txt",
+        mediaType: "text/plain",
+        sizeBytes: 1,
+        digest: "a",
+      },
+      clock.ms - 1,
+    )
+    await f.store.abandon(0)
+    for (const id of [saved.id, pending.id, abandoned.id])
+      await f.files.put(`artifacts/${f.runID}/${id}`, "x", "text/plain")
+
+    await service.deleteRuns([f.runID])
+    expect(await service.list(f.runID)).toEqual([])
+    expect((await service.search({})).total).toBe(0)
+    expect(await service.download(f.runID, saved.id)).toBeUndefined()
+    for (const id of [saved.id, pending.id, abandoned.id])
+      expect(await f.files.get(`artifacts/${f.runID}/${id}`)).toBeUndefined()
+    expect(await f.store.get(f.runID, saved.id)).toBeUndefined()
+    expect(await f.store.due(0)).toEqual([])
+  })
+
   test("artifact writes follow a live settings provider without restart", async () => {
     const f = fixture(ArtifactStore.memory(), FileStore.memory())
     let allowed = false
@@ -128,6 +212,41 @@ describe("artifacts", () => {
     const delayed = await store.reserve({ ...input, id: "art_delayed", step: 2 }, Date.now() - 1000)
     expect(delayed).toMatchObject({ status: "pending", writable: false })
     expect(await store.ready(input.runID, delayed.id, expiresAt)).toBe(false)
+  })
+
+  test.skipIf(!db)("PostgreSQL tombstones and removes ready, pending and abandoned rows", async () => {
+    await using database = await tmpDatabase()
+    await using sql = new SQL(database.url)
+    await Migrations.applyAll(sql, [PostgresArtifactStore.migration])
+    const store = PostgresArtifactStore.connect(sql)
+    const runID = "run_cleanup_store"
+    const reservation = (step: number, id: string) => ({
+      id,
+      runID,
+      step,
+      callID: `call_${step}`,
+      filename: `f${step}.md`,
+      mediaType: "text/plain",
+      sizeBytes: 1,
+      digest: `digest_${step}`,
+    })
+    const deadline = Date.now() + 60_000
+    const ready = await store.reserve(reservation(1, "art_store_ready"), deadline)
+    expect(await store.ready(runID, ready.id, deadline)).toBe(true)
+    await store.reserve(reservation(2, "art_store_pending"), deadline)
+    await store.reserve(reservation(3, "art_store_abandoned"), deadline)
+    await sql`UPDATE run_artifact SET status = 'abandoned' WHERE id = 'art_store_abandoned'`
+    const scopes = await store.tombstone([runID])
+    expect(scopes.map((scope) => scope.id).sort()).toEqual([
+      "art_store_abandoned",
+      "art_store_pending",
+      "art_store_ready",
+    ])
+    const rows: { status: string }[] = await sql`SELECT status FROM run_artifact WHERE run_id = ${runID} ORDER BY id`
+    expect(rows.map((row) => row.status)).toEqual(["abandoned", "abandoned", "abandoned"])
+    expect(await store.list(runID)).toEqual([])
+    await store.remove(scopes)
+    expect(await sql`SELECT id FROM run_artifact WHERE run_id = ${runID}`).toEqual([])
   })
 
   for (const late of ["before cleanup", "after cleanup"]) {

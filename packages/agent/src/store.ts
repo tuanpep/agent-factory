@@ -11,6 +11,14 @@ import type { Toolbox } from "@xone/contracts/toolbox"
 import type { Loop } from "./loop"
 import type { Model } from "./model"
 
+/** A session still has running runs; cancel or wait for them before deleting it. */
+export class SessionActiveError extends Error {
+  override name = "SessionActiveError"
+  constructor(readonly activeRunIDs: string[]) {
+    super(`The session has ${activeRunIDs.length} active run(s)`)
+  }
+}
+
 export interface CreateInput {
   id: string
   task: string
@@ -76,6 +84,8 @@ export interface Store {
    */
   finish(runID: string, owner: string, outcome: Outcome): Promise<Event.Info | undefined>
   get(runID: string): Promise<Run.Info | undefined>
+  /** Batched lookup by ID: only the runs that exist, keyed by ID. */
+  getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
   events(runID: string, after?: number): Promise<Event.Info[]>
@@ -165,6 +175,14 @@ export function memory(): Store {
       return push(runID, finishedEvent(outcome))
     },
     get: async (runID) => runs.get(runID)?.info,
+    getRuns: async (ids) => {
+      const found = new Map<string, Run.Info>()
+      for (const id of ids) {
+        const run = runs.get(id)
+        if (run) found.set(id, run.info)
+      }
+      return found
+    },
     list: async (limit = 50) =>
       [...runs.values()]
         .map((run) => run.info)
@@ -198,6 +216,10 @@ export function memory(): Store {
       return next
     },
     async deleteSession(sessionID) {
+      const active = [...runs.values()]
+        .filter((run) => run.info.sessionID === sessionID && run.info.status === "running")
+        .map((run) => run.info.id)
+      if (active.length) throw new SessionActiveError(active)
       if (!sessions.delete(sessionID)) return false
       runs.forEach((run, id) => {
         if (run.info.sessionID === sessionID) runs.delete(id)
@@ -226,9 +248,7 @@ export function memory(): Store {
         )
         .toSorted(
           (a, b) =>
-            Number(b.pinned) - Number(a.pinned) ||
-            b.updatedAt.localeCompare(a.updatedAt) ||
-            b.id.localeCompare(a.id),
+            Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
         )
       const offset = query.offset ?? 0
       const limit = query.limit ?? 50

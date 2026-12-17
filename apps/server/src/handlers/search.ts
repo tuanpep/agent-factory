@@ -7,9 +7,8 @@ import { Http } from "../http"
 
 export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   return new Hono().get(Api.routes.search.query.path, async (c) => {
-    const parsed = Api.routes.search.query.query.safeParse(c.req.query())
-    if (!parsed.success)
-      return Http.error("bad_request", parsed.error.issues.map((issue) => issue.message).join("; "))
+    const parsed = Http.query(c.req.raw, Api.routes.search.query.query)
+    if ("response" in parsed) return parsed.response
     const term = parsed.data.q?.trim() ?? ""
     const limit = parsed.data.limit ?? 20
     const needle = term.toLowerCase()
@@ -21,18 +20,16 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
       .summaries()
       .filter(
         (agent) =>
-          !needle ||
-          agent.name.toLowerCase().includes(needle) ||
-          agent.description.toLowerCase().includes(needle),
+          !needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle),
       )
       .slice(0, limit)
-    const runs = await Promise.all(files.items.map((hit) => app.engine.store.get(hit.runID)))
+    const runs = await app.engine.store.getRuns([...new Set(files.items.map((hit) => hit.runID))])
     return Http.json({
       conversations: sessions.items,
       agents,
-      files: files.items.map((hit, index) => ({
+      files: files.items.map((hit) => ({
         runID: hit.runID,
-        agent: runs[index]?.agent ?? "",
+        agent: runs.get(hit.runID)?.agent ?? "",
         ...hit.artifact,
       })),
     })

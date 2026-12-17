@@ -8,8 +8,8 @@ import { Http } from "../http"
 
 export function artifactHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   return new Hono().get(Api.routes.artifact.list.path, async (c) => {
-    const query = Api.routes.artifact.list.query.safeParse(c.req.query())
-    if (!query.success) return Http.error("bad_request", query.error.issues.map((issue) => issue.message).join("; "))
+    const query = Http.query(c.req.raw, Api.routes.artifact.list.query)
+    if ("response" in query) return query.response
     const since = timeSince(query.data.time)
     const result = await artifacts
       .search({
@@ -24,9 +24,7 @@ export function artifactHandlers(app: Builder.Info, artifacts: Artifacts.Service
       })
     if (result instanceof Response) return result
     const runIDs = [...new Set(result.items.map((hit) => hit.runID))]
-    const runs = new Map(
-      await Promise.all(runIDs.map(async (runID) => [runID, await app.engine.store.get(runID)] as const)),
-    )
+    const runs = await app.engine.store.getRuns(runIDs)
     return Http.json(
       {
         items: result.items.map((hit) => {

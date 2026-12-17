@@ -49,10 +49,12 @@ For a child run, open its activity details. Existing workspace files are not mov
 
 Set `artifactWrites` to `false` through the settings API to stop new writes without removing access to saved artifacts. Keep the
 bucket private and the apps local or behind trusted access: the API checks run IDs, not caller ownership.
-Ready files are retained indefinitely by default. Agree on retention and quotas before wider deployment; don't
-expire objects independently of the index. Server `artifact` logs report stored bytes, failed writes, abandoned
-pending age, cleanup failures and missing objects without logging filenames or contents. The existing tool-call
-transcript still contains generated text.
+Ready files in existing sessions are retained indefinitely by default; deleting a session cleans up its artifacts (see
+[Database and API hardening notes](#database-and-api-hardening-notes)). Agree on retention and quotas before wider
+deployment; don't expire objects independently of the index. Server `artifact` logs report stored bytes, failed writes,
+abandoned pending age, cleanup failures and missing objects without logging filenames or contents. The existing
+tool-call transcript still contains generated text.
+
 - Change the host ports with `XONE_CHAT_PORT`, `XONE_STUDIO_PORT` and `XONE_SERVER_PORT`.
 
 ## Upgrading PostgreSQL storage
@@ -81,20 +83,51 @@ This closes orphaned runs as interrupted instead of resuming them under unreview
 registry policies (including the ceiling) against a trusted copy, re-save them in the intended order, and verify the
 overlapping patterns: the last match wins. Restore your recovery setting before reopening access.
 
+## Database and API hardening notes
+
+- Configuration writes (agents, registry items, settings, preferences, ceiling, model providers and per-user secrets)
+  store an optimistic revision. Each server's builder compares-and-swaps against the revision it loaded. A concurrent
+  change from another server makes the write fail with the typed `409 conflict` body (`fields` with path `["revision"]`
+  and the latest `current` state); the losing builder reloads that value into memory before returning, so a retry uses
+  the reloaded state. Deletes remain last-writer-wins. MCP server connections, MCP review definitions and in-process
+  write serialization are still per-process: a concurrent registry change from another server is picked up when a
+  conflict reloads that item, but live MCP connections are not hot-reloaded across processes, so restart or re-save
+  after concurrent MCP registry changes. Model provider names are checked in the builder rather than by a database
+  unique index, so simultaneous creates of the same name on two servers can still both succeed.
+- PostgreSQL unique-constraint races (SQLSTATE `23505`) on account email, agent name, registry item name and toolbox
+  name map to the typed 409 conflict envelope through one server helper; the ordinary duplicate checks stay friendly.
+  The server's HTTP error mapper owns this translation instead of duplicating catches in handlers.
+- Stores opened through `Database.open` use bounded connection defaults (`statement_timeout = 15s`,
+  `lock_timeout = 3s`, `idle_in_transaction_session_timeout = 10s`). Multi-write transactions use
+  `Database.transaction` with explicit local limits; artifact store transactions keep tighter limits (`3s`, `1s`,
+  `5s`). Migrations intentionally use a larger budget (`5min`, `1min`, `1min`) because they may wait for another
+  process migrating the same database. Password changes/resets and user disable revoke sessions in the same
+  identity-store transaction.
+- HTTP query parsing is centralized in `Http.query`. SSE `after` and `Last-Event-ID` must be non-negative integers or
+  the server answers `400 bad_request`; it never silently coerces an invalid cursor. Authenticated API responses
+  default to `Cache-Control: no-store`, while SSE keeps `no-cache, no-transform` and attachments keep their own
+  headers.
+- Deleting a session is refused with a typed 409 while any run in it is running. Once idle, deleting it also
+  tombstones, deletes object bytes and removes index rows for the session's artifacts through the artifact service.
+- `toolbox_test` remains append-only and is loaded in full at startup with toolbox versions, snapshots and reviews. At
+  local scale this is accepted as an audit trail; there is no automatic pruning or pagination yet. Deployments
+  expecting long-lived, heavy toolbox test usage need a retention/pagination policy or manual pruning of old test rows
+  before history dominates startup; published toolbox versions and their snapshots stay immutable.
+
 ## Layout
 
 `apps/` are deployables: thin wiring and I/O. `packages/` are libraries.
 
-| Path                 | What it is                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------- |
-| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.  |
-| `apps/studio`        | Xone Studio: agents, toolboxes, the catalog, registry and permission ceiling.             |
-| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.               |
-| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.    |
+| Path                 | What it is                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.    |
+| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.     |
+| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                 |
+| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.      |
 | `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring). |
 | `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch. |
-| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                          |
-| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.       |
+| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                            |
+| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.         |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 
@@ -220,87 +253,87 @@ Defined once in `packages/contracts/src/api.ts`. Errors are `{ "error": { "code"
 Runs, sessions and saved approvals refer to an agent by `agentID`, so renaming an agent breaks nothing; their `agent`
 field is the agent's name at the time, for display.
 
-| Method And Path                                | Purpose                                                                                                     |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                              | `{ ok, model }`                                                                                             |
-| `GET /api/auth/me`                             | Current signed-in user (`Auth.User`), or `401` when signed out.                                             |
-| `POST /api/auth/login`                         | Browser sign-in (allowed `Origin` required); sets the HttpOnly `xone_session` cookie.                       |
-| `POST /api/auth/token`                         | Create a bearer session for non-browser clients: `{ token, expiresAt, user }`.                              |
-| `POST /api/auth/logout`                        | Revoke the current session and clear the cookie.                                                            |
-| `POST /api/auth/password`                      | Change own password (`Auth.PasswordInput`); revokes all sessions.                                           |
-| `GET /api/users`                               | Admin: list users (`Auth.User`, never password hashes).                                                     |
-| `POST /api/users`                              | Admin: create an account (`Auth.CreateUserInput`, password at least 12 characters).                         |
-| `PATCH /api/users/:userID`                     | Admin: update name, role or disabled; disabling revokes sessions.                                           |
-| `POST /api/users/:userID/password`             | Admin: reset a user's password; revokes sessions.                                                           |
-| `GET /api/secrets`                             | Own per-user secret metadata (`name`, `updatedAt`); never values.                                           |
-| `PUT /api/secrets/:name`                       | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                    |
-| `DELETE /api/secrets/:name`                    | Remove an own secret.                                                                                       |
-| `GET /api/agents`                              | What clients may know about each runnable agent.                                                            |
-| `GET /api/agent-specs`                         | Every stored agent with its errors, those that cannot run included.                                         |
-| `POST /api/agents`                             | Create an agent. Body `AgentSpec.Input`. Answers `201`.                                                     |
-| `GET /api/agents/:agentID`                     | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.  |
-| `PUT /api/agents/:agentID`                     | Replace an agent.                                                                                           |
-| `DELETE /api/agents/:agentID`                  | Remove an agent. Refused while another delegates to it.                                                     |
-| `GET /api/providers`                           | Model provider settings (`name`, `model`, optional `baseUrl`); API keys are never returned.                 |
-| `POST /api/providers`                          | Admin: create a model provider with its write-only API key (`Provider.CreateInput`). Answers `201`.         |
-| `GET /api/providers/:providerID`               | One model provider's settings.                                                                              |
-| `PUT /api/providers/:providerID`               | Admin: update a model provider; an omitted `apiKey` keeps the stored key.                                   |
-| `DELETE /api/providers/:providerID`            | Admin: remove a model provider. Refused while an agent selects it.                                          |
-| `GET /api/catalog/tools`                       | Compiled model-facing tools with source, risk, review state and permission patterns. Query `q`, `category`. |
-| `GET /api/catalog/categories`                  | Catalog tool counts by category.                                                                            |
-| `GET /api/toolboxes`                           | Toolbox summaries.                                                                                          |
-| `POST /api/toolboxes`                          | Create a toolbox draft. Answers `201`.                                                                      |
-| `GET /api/toolboxes/:toolboxID`                | One toolbox draft and its last test.                                                                        |
-| `PUT /api/toolboxes/:toolboxID`                | Update a toolbox draft, optionally with expected version checks.                                            |
-| `DELETE /api/toolboxes/:toolboxID`             | Remove a toolbox. Refused while an agent pins it.                                                           |
-| `POST /api/toolboxes/:toolboxID/validate`      | Validate the current draft.                                                                                 |
-| `POST /api/toolboxes/:toolboxID/test`          | Preview or run an operation test. Writes and destructive tests require confirmation.                        |
-| `POST /api/toolboxes/:toolboxID/publish`       | Admin: publish an own/legacy toolbox as an immutable version; contributor-owned toolboxes go through review. |
-| `GET /api/toolboxes/:toolboxID/versions`       | List versions with notes and agent references.                                                              |
-| `GET /api/toolboxes/:toolboxID/versions/:version` | Version detail with tools, tests and references.                                                          |
-| `POST /api/toolboxes/:toolboxID/rollback`      | Admin: roll back by publishing a new version pointing at prior content.                                    |
-| `POST /api/toolboxes/:toolboxID/import`        | Inspect or import selected OpenAPI operations into the draft. Never publishes.                              |
-| `POST /api/toolboxes/:toolboxID/submit`        | Owner or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                           |
-| `GET /api/toolboxes/:toolboxID/reviews`        | Review history for a toolbox.                                                                               |
-| `POST /api/toolboxes/:toolboxID/reviews/:reviewID/approve` | Admin: validate and publish the reviewed draft as a new immutable version.                      |
-| `POST /api/toolboxes/:toolboxID/reviews/:reviewID/reject` | Admin: reject a pending review without changing drafts or published versions.                     |
-| `GET /api/toolbox-reviews`                     | Admin: review queue, optionally filtered by `state`.                                                       |
-| `GET /api/audit/toolbox-calls`                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.          |
-| `GET /api/runs`                                | Runs, newest first.                                                                                         |
-| `POST /api/runs`                               | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                  |
-| `GET /api/runs/:runID`                         | One run.                                                                                                    |
-| `GET /api/runs/:runID/artifacts`                | Ready artifact metadata for one run.                                                                        |
-| `GET /api/runs/:runID/artifacts/:artifactID/download` | Private file download as an attachment.                                                                |
-| `GET /api/runs/:runID/events`                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                      |
-| `POST /api/runs/:runID/cancel`                 | Cancel a running run.                                                                                       |
-| `GET /api/sessions`                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`. |
-| `GET /api/search`                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                        |
-| `POST /api/sessions`                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                |
-| `GET /api/sessions/:sessionID`                 | `{ session, runs }`.                                                                                        |
-| `GET /api/registry`                            | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                    |
-| `POST /api/registry`                           | Create an item. Body `Registry.Input`. An MCP server must connect first, and only `http` ones are accepted. |
-| `GET /api/registry/:itemID`                    | One item.                                                                                                   |
-| `PUT /api/registry/:itemID`                    | Replace an item. `kind` and an MCP server's `prefix` cannot change.                                         |
-| `DELETE /api/registry/:itemID`                 | Remove an item. Refused while an agent uses it or it is the ceiling.                                        |
-| `GET /api/registry/:itemID/usage`              | Agents that use the item, and whether it is the ceiling.                                                    |
-| `POST /api/registry/:itemID/test`              | MCP servers: connect and list the tools, changing nothing.                                                  |
-| `GET /api/registry/:itemID/reviews`            | MCP servers: discovered definitions, approved baselines and review state.                                   |
-| `POST /api/registry/:itemID/reviews/:toolName/accept` | MCP servers: accept a changed definition as the new selection baseline.                             |
-| `GET /api/categories`                          | Categories with how many items of each kind they hold.                                                      |
-| `POST /api/registry/:itemID/files`             | Skills: upload a document (raw body, `X-File-Name` header). Its text is extracted first.                    |
-| `GET /api/registry/:itemID/files/:fileID`      | Download the original file.                                                                                 |
-| `GET /api/registry/:itemID/files/:fileID/text` | The extracted text the model reads.                                                                         |
-| `DELETE /api/registry/:itemID/files/:fileID`   | Remove a file from a skill.                                                                                 |
-| `GET /api/settings`                            | Persisted platform behavior settings (`Settings.Info`).                                                     |
-| `PUT /api/settings`                            | Replace platform settings. Applies to later compiles, runs and live tool behavior without restart.          |
-| `GET /api/settings/ceiling`                    | The policy that caps every agent's permissions (`{ policyID }`, null: the platform settings `permission`).  |
-| `PUT /api/settings/ceiling`                    | Set or clear the ceiling. Recompiles every agent.                                                           |
-| `GET /api/settings/preferences`                | Chat preferences stored on the server: `{ pinnedAgentIDs }`.                                                |
-| `PATCH /api/settings/preferences`              | Update Chat preferences. Omitted fields keep their value.                                                   |
-| `GET /api/permissions`                         | Pending approval requests.                                                                                  |
-| `POST /api/permissions/:requestID/reply`       | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.  |
-| `GET /api/permissions/rules`                   | Saved approvals.                                                                                            |
-| `DELETE /api/permissions/rules/:ruleID`        | Forget a saved approval.                                                                                    |
+| Method And Path                                            | Purpose                                                                                                                                                             |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                                          | `{ ok, model }`                                                                                                                                                     |
+| `GET /api/auth/me`                                         | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                     |
+| `POST /api/auth/login`                                     | Browser sign-in (allowed `Origin` required); sets the HttpOnly `xone_session` cookie.                                                                               |
+| `POST /api/auth/token`                                     | Create a bearer session for non-browser clients: `{ token, expiresAt, user }`.                                                                                      |
+| `POST /api/auth/logout`                                    | Revoke the current session and clear the cookie.                                                                                                                    |
+| `POST /api/auth/password`                                  | Change own password (`Auth.PasswordInput`); revokes all sessions.                                                                                                   |
+| `GET /api/users`                                           | Admin: list users (`Auth.User`, never password hashes).                                                                                                             |
+| `POST /api/users`                                          | Admin: create an account (`Auth.CreateUserInput`, password at least 12 characters).                                                                                 |
+| `PATCH /api/users/:userID`                                 | Admin: update name, role or disabled; disabling revokes sessions.                                                                                                   |
+| `POST /api/users/:userID/password`                         | Admin: reset a user's password; revokes sessions.                                                                                                                   |
+| `GET /api/secrets`                                         | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                   |
+| `PUT /api/secrets/:name`                                   | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                            |
+| `DELETE /api/secrets/:name`                                | Remove an own secret.                                                                                                                                               |
+| `GET /api/agents`                                          | What clients may know about each runnable agent.                                                                                                                    |
+| `GET /api/agent-specs`                                     | Every stored agent with its errors, those that cannot run included.                                                                                                 |
+| `POST /api/agents`                                         | Create an agent. Body `AgentSpec.Input`. Answers `201`.                                                                                                             |
+| `GET /api/agents/:agentID`                                 | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.                                                          |
+| `PUT /api/agents/:agentID`                                 | Replace an agent.                                                                                                                                                   |
+| `DELETE /api/agents/:agentID`                              | Remove an agent. Refused while another delegates to it.                                                                                                             |
+| `GET /api/providers`                                       | Model provider settings (`name`, `model`, optional `baseUrl`); API keys are never returned.                                                                         |
+| `POST /api/providers`                                      | Admin: create a model provider with its write-only API key (`Provider.CreateInput`). Answers `201`.                                                                 |
+| `GET /api/providers/:providerID`                           | One model provider's settings.                                                                                                                                      |
+| `PUT /api/providers/:providerID`                           | Admin: update a model provider; an omitted `apiKey` keeps the stored key.                                                                                           |
+| `DELETE /api/providers/:providerID`                        | Admin: remove a model provider. Refused while an agent selects it.                                                                                                  |
+| `GET /api/catalog/tools`                                   | Compiled model-facing tools with source, risk, review state and permission patterns. Query `q`, `category`.                                                         |
+| `GET /api/catalog/categories`                              | Catalog tool counts by category.                                                                                                                                    |
+| `GET /api/toolboxes`                                       | Toolbox summaries.                                                                                                                                                  |
+| `POST /api/toolboxes`                                      | Create a toolbox draft. Answers `201`.                                                                                                                              |
+| `GET /api/toolboxes/:toolboxID`                            | One toolbox draft and its last test.                                                                                                                                |
+| `PUT /api/toolboxes/:toolboxID`                            | Update a toolbox draft, optionally with expected version checks.                                                                                                    |
+| `DELETE /api/toolboxes/:toolboxID`                         | Remove a toolbox. Refused while an agent pins it.                                                                                                                   |
+| `POST /api/toolboxes/:toolboxID/validate`                  | Validate the current draft.                                                                                                                                         |
+| `POST /api/toolboxes/:toolboxID/test`                      | Preview or run an operation test. Writes and destructive tests require confirmation.                                                                                |
+| `POST /api/toolboxes/:toolboxID/publish`                   | Admin: publish an own/legacy toolbox as an immutable version; contributor-owned toolboxes go through review.                                                        |
+| `GET /api/toolboxes/:toolboxID/versions`                   | List versions with notes and agent references.                                                                                                                      |
+| `GET /api/toolboxes/:toolboxID/versions/:version`          | Version detail with tools, tests and references.                                                                                                                    |
+| `POST /api/toolboxes/:toolboxID/rollback`                  | Admin: roll back by publishing a new version pointing at prior content.                                                                                             |
+| `POST /api/toolboxes/:toolboxID/import`                    | Inspect or import selected OpenAPI operations into the draft. Never publishes.                                                                                      |
+| `POST /api/toolboxes/:toolboxID/submit`                    | Owner or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                                                                                  |
+| `GET /api/toolboxes/:toolboxID/reviews`                    | Review history for a toolbox.                                                                                                                                       |
+| `POST /api/toolboxes/:toolboxID/reviews/:reviewID/approve` | Admin: validate and publish the reviewed draft as a new immutable version.                                                                                          |
+| `POST /api/toolboxes/:toolboxID/reviews/:reviewID/reject`  | Admin: reject a pending review without changing drafts or published versions.                                                                                       |
+| `GET /api/toolbox-reviews`                                 | Admin: review queue, optionally filtered by `state`.                                                                                                                |
+| `GET /api/audit/toolbox-calls`                             | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                  |
+| `GET /api/runs`                                            | Runs, newest first.                                                                                                                                                 |
+| `POST /api/runs`                                           | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                                                                          |
+| `GET /api/runs/:runID`                                     | One run.                                                                                                                                                            |
+| `GET /api/runs/:runID/artifacts`                           | Ready artifact metadata for one run.                                                                                                                                |
+| `GET /api/runs/:runID/artifacts/:artifactID/download`      | Private file download as an attachment.                                                                                                                             |
+| `GET /api/runs/:runID/events`                              | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                              |
+| `POST /api/runs/:runID/cancel`                             | Cancel a running run.                                                                                                                                               |
+| `GET /api/sessions`                                        | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`. |
+| `GET /api/search`                                          | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                |
+| `POST /api/sessions`                                       | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                        |
+| `GET /api/sessions/:sessionID`                             | `{ session, runs }`.                                                                                                                                                |
+| `GET /api/registry`                                        | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                                                                            |
+| `POST /api/registry`                                       | Create an item. Body `Registry.Input`. An MCP server must connect first, and only `http` ones are accepted.                                                         |
+| `GET /api/registry/:itemID`                                | One item.                                                                                                                                                           |
+| `PUT /api/registry/:itemID`                                | Replace an item. `kind` and an MCP server's `prefix` cannot change.                                                                                                 |
+| `DELETE /api/registry/:itemID`                             | Remove an item. Refused while an agent uses it or it is the ceiling.                                                                                                |
+| `GET /api/registry/:itemID/usage`                          | Agents that use the item, and whether it is the ceiling.                                                                                                            |
+| `POST /api/registry/:itemID/test`                          | MCP servers: connect and list the tools, changing nothing.                                                                                                          |
+| `GET /api/registry/:itemID/reviews`                        | MCP servers: discovered definitions, approved baselines and review state.                                                                                           |
+| `POST /api/registry/:itemID/reviews/:toolName/accept`      | MCP servers: accept a changed definition as the new selection baseline.                                                                                             |
+| `GET /api/categories`                                      | Categories with how many items of each kind they hold.                                                                                                              |
+| `POST /api/registry/:itemID/files`                         | Skills: upload a document (raw body, `X-File-Name` header). Its text is extracted first.                                                                            |
+| `GET /api/registry/:itemID/files/:fileID`                  | Download the original file.                                                                                                                                         |
+| `GET /api/registry/:itemID/files/:fileID/text`             | The extracted text the model reads.                                                                                                                                 |
+| `DELETE /api/registry/:itemID/files/:fileID`               | Remove a file from a skill.                                                                                                                                         |
+| `GET /api/settings`                                        | Persisted platform behavior settings (`Settings.Info`).                                                                                                             |
+| `PUT /api/settings`                                        | Replace platform settings. Applies to later compiles, runs and live tool behavior without restart.                                                                  |
+| `GET /api/settings/ceiling`                                | The policy that caps every agent's permissions (`{ policyID }`, null: the platform settings `permission`).                                                          |
+| `PUT /api/settings/ceiling`                                | Set or clear the ceiling. Recompiles every agent.                                                                                                                   |
+| `GET /api/settings/preferences`                            | Chat preferences stored on the server: `{ pinnedAgentIDs }`.                                                                                                        |
+| `PATCH /api/settings/preferences`                          | Update Chat preferences. Omitted fields keep their value.                                                                                                           |
+| `GET /api/permissions`                                     | Pending approval requests.                                                                                                                                          |
+| `POST /api/permissions/:requestID/reply`                   | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.                                                          |
+| `GET /api/permissions/rules`                               | Saved approvals.                                                                                                                                                    |
+| `DELETE /api/permissions/rules/:ruleID`                    | Forget a saved approval.                                                                                                                                            |
 
 ## Authentication, roles and secrets
 

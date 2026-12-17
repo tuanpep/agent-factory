@@ -1,10 +1,12 @@
 export * as PostgresSecretStore from "./postgres"
 
+import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { SQL } from "bun"
 
 import type { SecretBox } from "../secret-box"
 import type { Record, Store } from "../secret-store"
+import { Revision } from "../revision"
 
 const STEPS = [
   `CREATE TABLE user_secret (
@@ -18,12 +20,13 @@ const STEPS = [
       updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
       PRIMARY KEY (owner_id, name)
     );`,
+  `ALTER TABLE user_secret ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "secret", steps: STEPS }
 
 export async function open(url: string): Promise<Store> {
-  const sql = new SQL(url)
+  const sql = Database.open(url)
   await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
     await sql.close()
     throw cause
@@ -40,6 +43,7 @@ interface SecretRow {
   ciphertext: string
   created_at: Date | string
   updated_at: Date | string
+  revision: number
 }
 
 function iso(value: Date | string) {
@@ -62,34 +66,56 @@ function readSecret(row: SecretRow): Record {
 }
 
 export function connect(sql: SQL): Store {
+  const entries = async (): Promise<Revision.Entry<Record>[]> => {
+    const rows = await sql<SecretRow[]>`SELECT *, revision::int AS revision FROM user_secret ORDER BY owner_id, name`
+    return rows.map((row) => ({ value: readSecret(row), revision: row.revision }))
+  }
+  const current = async (ownerID: string, name: string): Promise<Revision.Entry<Record> | undefined> => {
+    const rows = await sql<SecretRow[]>`SELECT *, revision::int AS revision FROM user_secret
+        WHERE owner_id = ${ownerID} AND name = ${name}`
+    const row = rows[0]
+    return row && { value: readSecret(row), revision: row.revision }
+  }
   return {
     async list(ownerID) {
-      const rows = await sql<SecretRow[]>`SELECT * FROM user_secret WHERE owner_id = ${ownerID} ORDER BY name`
+      const rows = await sql<SecretRow[]>`SELECT *, revision::int AS revision FROM user_secret
+        WHERE owner_id = ${ownerID} ORDER BY name`
       return rows.map(readSecret)
     },
     async get(ownerID, name) {
-      const rows = await sql<SecretRow[]>`SELECT * FROM user_secret WHERE owner_id = ${ownerID} AND name = ${name}`
+      const rows = await sql<SecretRow[]>`SELECT *, revision::int AS revision FROM user_secret
+          WHERE owner_id = ${ownerID} AND name = ${name}`
       return rows[0] ? readSecret(rows[0]) : undefined
     },
-    async put(record) {
-      await sql`INSERT INTO user_secret
+    async create(record) {
+      const rows: { revision: number }[] = await sql`INSERT INTO user_secret
         (owner_id, name, key_id, alg, nonce, ciphertext, created_at, updated_at)
         VALUES (${record.ownerID}, ${record.name}, ${record.sealed.keyID}, ${record.sealed.alg},
           ${record.sealed.nonce}, ${record.sealed.ciphertext}, ${record.createdAt}::timestamptz,
           ${record.updatedAt}::timestamptz)
-        ON CONFLICT (owner_id, name) DO UPDATE SET
-          key_id = EXCLUDED.key_id, alg = EXCLUDED.alg, nonce = EXCLUDED.nonce,
-          ciphertext = EXCLUDED.ciphertext, updated_at = EXCLUDED.updated_at`
+        RETURNING revision::int AS revision`
+      return { value: record, revision: rows[0]!.revision }
+    },
+    async update(record, expectedRevision) {
+      const rows: { revision: number }[] = await sql`UPDATE user_secret SET
+          key_id = ${record.sealed.keyID}, alg = ${record.sealed.alg}, nonce = ${record.sealed.nonce},
+          ciphertext = ${record.sealed.ciphertext}, updated_at = ${record.updatedAt}::timestamptz,
+          revision = revision + 1
+        WHERE owner_id = ${record.ownerID} AND name = ${record.name} AND revision = ${expectedRevision}
+        RETURNING revision::int AS revision`
+      if (rows[0]) return { value: record, revision: rows[0].revision }
+      throw new Revision.ConflictError(
+        `Secret ${record.name} changed while saving`,
+        await current(record.ownerID, record.name),
+      )
     },
     async remove(ownerID, name) {
       const rows: unknown[] =
         await sql`DELETE FROM user_secret WHERE owner_id = ${ownerID} AND name = ${name} RETURNING name`
       return rows.length > 0
     },
-    async all() {
-      const rows = await sql<SecretRow[]>`SELECT * FROM user_secret ORDER BY owner_id, name`
-      return rows.map(readSecret)
-    },
+    all: async () => (await entries()).map((entry) => entry.value),
+    entries,
     close: async () => {},
   }
 }

@@ -37,6 +37,7 @@ import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
+import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
@@ -78,8 +79,14 @@ export interface Options {
 }
 
 type FieldError = AgentSpecContract.FieldError
-export type Saved = { spec: AgentSpecContract.Info } | { errors: FieldError[] }
-export type SavedItem = { item: Registry.Item } | { errors: FieldError[] }
+/** A typed conflict: the field errors to show and the latest stored state to reconcile against. */
+export interface Conflict<T> {
+  fields: FieldError[]
+  current: T | undefined
+}
+export type Saved =
+  { spec: AgentSpecContract.Info } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Info> }
+export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedImport =
@@ -111,12 +118,19 @@ export interface Info extends Host.Info {
   providers: {
     list(): Provider.Info[]
     get(id: string): Provider.Info | undefined
-    create(input: Provider.CreateInput): Promise<{ provider: Provider.Info } | { errors: Provider.FieldError[] }>
+    create(
+      input: Provider.CreateInput,
+    ): Promise<{ provider: Provider.Info } | { errors: Provider.FieldError[] } | { conflict: Conflict<Provider.Info> }>
     /** Undefined when there is no such provider. */
     update(
       id: string,
       input: Provider.UpdateInput,
-    ): Promise<{ provider: Provider.Info } | { errors: Provider.FieldError[] } | undefined>
+    ): Promise<
+      | { provider: Provider.Info }
+      | { errors: Provider.FieldError[] }
+      | { conflict: Conflict<Provider.Info> }
+      | undefined
+    >
     /** False when there is no such provider; errors when an agent uses it. */
     remove(id: string): Promise<boolean | { errors: Provider.FieldError[] }>
   }
@@ -134,27 +148,34 @@ export interface Info extends Host.Info {
     test(id: string): Promise<Registry.McpTest | { error: string } | undefined>
     categories(): Registry.CategoryCount[]
     /** Attaches a file to a skill. Undefined when there is no such skill. */
-    upload(id: string, upload: Upload): Promise<{ file: Registry.SkillFile } | { errors: FieldError[] } | undefined>
+    upload(
+      id: string,
+      upload: Upload,
+    ): Promise<
+      { file: Registry.SkillFile } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> } | undefined
+    >
     /** The original file. Undefined when the skill or file does not exist. */
     download(id: string, fileID: string): Promise<{ file: Registry.SkillFile; blob: Blob } | undefined>
     /** The text the model reads. Undefined when the skill or file does not exist. */
     fileText(id: string, fileID: string): Promise<string | undefined>
     /** False when the skill or file does not exist. */
-    removeFile(id: string, fileID: string): Promise<boolean>
+    removeFile(id: string, fileID: string): Promise<boolean | { conflict: Conflict<Registry.Item> }>
   }
   ceiling: {
     get(): Registry.Ceiling
-    set(input: Registry.Ceiling): Promise<Registry.Ceiling | { errors: FieldError[] }>
+    set(
+      input: Registry.Ceiling,
+    ): Promise<Registry.Ceiling | { errors: FieldError[] } | { conflict: Conflict<Registry.Ceiling> }>
   }
   /** Chat preferences stored on the server, so every browser sees the same pins. */
   preferences: {
     get(): Promise<Preferences.Info>
-    update(input: Preferences.UpdateInput): Promise<Preferences.Info>
+    update(input: Preferences.UpdateInput): Promise<Preferences.Info | { conflict: Conflict<Preferences.Info> }>
   }
   /** Persisted platform behavior settings, managed through the admin settings API. */
   settings: {
     get(): Settings.Info
-    update(input: Settings.Info): Promise<Settings.Info>
+    update(input: Settings.Info): Promise<Settings.Info | { conflict: Conflict<Settings.Info> }>
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
   }
@@ -165,7 +186,7 @@ export interface Info extends Host.Info {
       ownerID: string,
       name: string,
       value: string,
-    ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] }>
+    ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
     remove(ownerID: string, name: string): Promise<boolean>
   }
   /** Versioned toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
@@ -222,9 +243,28 @@ export interface Info extends Host.Info {
 }
 
 export async function create(config: Config.Resolved, options: Options): Promise<Info> {
-  const specs = new Map((await options.agents.list()).map((spec) => [spec.id, spec]))
-  const items = new Map((await options.registry.list()).map((item) => [item.id, item]))
-  const state = { ceiling: await options.registry.ceiling(), settings: await options.registry.settings() }
+  const agentEntries = await options.agents.entries()
+  const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
+  const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
+  const itemEntries = await options.registry.entries()
+  const items = new Map(itemEntries.map((entry) => [entry.value.id, entry.value]))
+  const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
+  const configState = await options.registry.state()
+  const state: {
+    ceiling: string | null
+    ceilingRevision: number
+    settings: Settings.Info
+    settingsRevision: number
+    preferences: Preferences.Info
+    preferencesRevision: number
+  } = {
+    ceiling: configState.ceiling.value,
+    ceilingRevision: configState.ceiling.revision,
+    settings: configState.settings.value,
+    settingsRevision: configState.settings.revision,
+    preferences: configState.preferences.value,
+    preferencesRevision: configState.preferences.revision,
+  }
   const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
   const toolboxStore = options.toolboxes ?? ToolboxStore.memory()
   const toolboxState = await toolboxStore.load()
@@ -272,16 +312,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const providerRecords = new Map<string, ProviderStore.Record>()
+  const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
   const providerKeyErrors = new Map<string, string>()
-  for (const record of await providerStore.list()) {
+  const rememberProvider = async (record: ProviderStore.Record) => {
     providerRecords.set(record.info.id, record)
+    providerKeys.delete(record.info.id)
+    providerKeyErrors.delete(record.info.id)
     if (!secretBox) {
       providerKeyErrors.set(
         record.info.id,
         `The API key for model provider '${record.info.name}' cannot be decrypted: no secret keyring is configured`,
       )
-      continue
+      return
     }
     try {
       providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed))
@@ -292,22 +335,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
       )
     }
   }
+  for (const entry of await providerStore.entries()) {
+    providerRevisions.set(entry.value.info.id, entry.revision)
+    await rememberProvider(entry.value)
+  }
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
   const secretMetadata = new Map<string, { ownerID: string; name: string; updatedAt: string }>()
+  const secretRevisions = new Map<string, number>()
+  const secretCreated = new Map<string, string>()
   const secretKey = (ownerID: string, name: string) => `${ownerID}:${name}`
-  for (const record of await secretStore.all()) {
+  const rememberSecret = async (entry: Revision.Entry<SecretStore.Record>, plaintext: string | undefined) => {
+    const record = entry.value
     const key = secretKey(record.ownerID, record.name)
+    secretRevisions.set(key, entry.revision)
+    secretCreated.set(key, record.createdAt)
     secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
+    secretErrors.delete(key)
+    if (plaintext !== undefined) {
+      secretPlaintexts.set(key, plaintext)
+      return
+    }
+    secretPlaintexts.delete(key)
     if (!secretBox) {
       secretErrors.set(key, `Secret '${record.name}' cannot be decrypted: no secret keyring is configured`)
-      continue
+      return
     }
     try {
       secretPlaintexts.set(key, await secretBox.open(record.ownerID, record.name, record.sealed))
     } catch (cause) {
       secretErrors.set(key, message(cause))
     }
+  }
+  for (const entry of await secretStore.entries()) {
+    await rememberSecret(entry, undefined)
   }
   const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
   const secrets = Secrets.scoped(envResolver, {
@@ -455,9 +516,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         [...specs.values()]
           .map((spec) => ({ spec, errors: broken.get(spec.id) ?? [] }))
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
-      create: (input) => serialize(() => save({ ...input, id: Id.agent() }, options.agents.create)),
+      create: (input) => serialize(() => save({ ...input, id: Id.agent() })),
       update: (id, input) =>
-        serialize(async () => (specs.has(id) ? save({ ...input, id }, options.agents.update) : undefined)),
+        serialize(async () => (specs.has(id) ? save({ ...input, id }, specRevisions.get(id) ?? 0) : undefined)),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
@@ -465,6 +526,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           await options.agents.remove(id)
           specs.delete(id)
+          specRevisions.delete(id)
           refresh()
           return true
         }),
@@ -509,8 +571,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }
           const sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
           const record: ProviderStore.Record = { info, sealed }
-          await providerStore.put(record)
-          providerRecords.set(id, record)
+          const entry = await providerStore.create(record)
+          providerRecords.set(id, entry.value)
+          providerRevisions.set(id, entry.revision)
           providerKeys.set(id, data.apiKey)
           providerKeyErrors.delete(id)
           refresh()
@@ -552,8 +615,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt: new Date().toISOString(),
           }
           const record: ProviderStore.Record = { info, sealed }
-          await providerStore.put(record)
-          providerRecords.set(id, record)
+          let entry: Revision.Entry<ProviderStore.Record>
+          try {
+            entry = await providerStore.update(record, providerRevisions.get(id) ?? 0)
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const current = cause.current as Revision.Entry<ProviderStore.Record> | undefined
+            if (current) {
+              providerRevisions.set(id, current.revision)
+              await rememberProvider(current.value)
+            } else {
+              providerRecords.delete(id)
+              providerRevisions.delete(id)
+              providerKeys.delete(id)
+              providerKeyErrors.delete(id)
+            }
+            refresh()
+            return {
+              conflict: {
+                fields: conflictFields("The model provider changed in storage; reload and retry."),
+                current: current?.value.info,
+              },
+            }
+          }
+          providerRecords.set(id, entry.value)
+          providerRevisions.set(id, entry.revision)
           if (data.apiKey !== undefined) {
             providerKeys.set(id, data.apiKey)
             providerKeyErrors.delete(id)
@@ -568,6 +654,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (users.length) return inUse(["id"], "Used by agents", users)
           await providerStore.remove(id)
           providerRecords.delete(id)
+          providerRevisions.delete(id)
           providerKeys.delete(id)
           providerKeyErrors.delete(id)
           refresh()
@@ -601,6 +688,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (users.length) return inUse(["id"], "Used by", users)
           await options.registry.remove(id)
           items.delete(id)
+          itemRevisions.delete(id)
           if (item.kind === "mcp") {
             await mcp.close(id)
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
@@ -654,7 +742,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const [original, extracted] = keys(skill.id, file.id)
           await options.files.put(original!, upload.bytes, upload.contentType)
           await options.files.put(extracted!, text, "text/plain; charset=utf-8")
-          await replaceItem({ ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } })
+          const replaced = await replaceItem({ ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } })
+          if (!replaced.ok) {
+            await options.files.remove(keys(skill.id, file.id))
+            return { conflict: replaced.conflict }
+          }
           return { file }
         }),
       async download(id, fileID) {
@@ -670,10 +762,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const skill = items.get(id)
           if (skill?.kind !== "skill" || !fileOf(id, fileID)) return false
-          await replaceItem({
+          const replaced = await replaceItem({
             ...skill,
             spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
           })
+          if (!replaced.ok) return { conflict: replaced.conflict }
           await options.files.remove(keys(id, fileID))
           return true
         }),
@@ -684,8 +777,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           if (input.policyID !== null && items.get(input.policyID)?.kind !== "policy")
             return { errors: [{ path: ["policyID"], message: `Unknown policy '${input.policyID}'` }] }
-          await options.registry.setCeiling(input.policyID)
-          state.ceiling = input.policyID
+          let entry: Revision.Entry<string | null>
+          try {
+            entry = await options.registry.setCeiling(input.policyID, state.ceilingRevision)
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const current = cause.current as Revision.Entry<string | null> | undefined
+            if (current) {
+              state.ceiling = current.value
+              state.ceilingRevision = current.revision
+            }
+            refresh()
+            return {
+              conflict: {
+                fields: conflictFields("The policy ceiling changed in storage; reload and retry."),
+                current: current ? { policyID: current.value } : undefined,
+              },
+            }
+          }
+          state.ceiling = entry.value
+          state.ceilingRevision = entry.revision
           refresh()
           return { policyID: state.ceiling }
         }),
@@ -694,10 +805,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
       get: () => options.registry.preferences(),
       update: (input) =>
         serialize(async () => {
-          const current = await options.registry.preferences()
-          const next = { pinnedAgentIDs: input.pinnedAgentIDs ?? current.pinnedAgentIDs }
-          await options.registry.setPreferences(next)
-          return next
+          const next = { pinnedAgentIDs: input.pinnedAgentIDs ?? state.preferences.pinnedAgentIDs }
+          let entry: Revision.Entry<Preferences.Info>
+          try {
+            entry = await options.registry.setPreferences(next, state.preferencesRevision)
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const current = cause.current as Revision.Entry<Preferences.Info> | undefined
+            if (current) {
+              state.preferences = current.value
+              state.preferencesRevision = current.revision
+            }
+            return {
+              conflict: {
+                fields: conflictFields("Chat preferences changed in storage; reload and retry."),
+                current: current?.value,
+              },
+            }
+          }
+          state.preferences = entry.value
+          state.preferencesRevision = entry.revision
+          return entry.value
         }),
     },
     settings: {
@@ -706,12 +834,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const previous = state.settings
           const next = Settings.Info.parse(input)
-          await options.registry.setSettings(next)
-          state.settings = next
+          let entry: Revision.Entry<Settings.Info>
+          try {
+            entry = await options.registry.setSettings(next, state.settingsRevision)
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const current = cause.current as Revision.Entry<Settings.Info> | undefined
+            if (current) {
+              state.settings = current.value
+              state.settingsRevision = current.revision
+            }
+            refresh()
+            return {
+              conflict: {
+                fields: conflictFields("The platform settings changed in storage; reload and retry."),
+                current: current?.value,
+              },
+            }
+          }
+          state.settings = entry.value
+          state.settingsRevision = entry.revision
           await scrubMcpDefinitions()
-          if (!sameAllowEnv(previous.registry.allowEnv, next.registry.allowEnv)) await reconnectMcp(() => false)
+          if (!sameAllowEnv(previous.registry.allowEnv, entry.value.registry.allowEnv)) await reconnectMcp(() => false)
           refresh()
-          return structuredClone(next)
+          return structuredClone(entry.value)
         }),
       current: () => structuredClone(state.settings),
     },
@@ -900,7 +1046,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     close: () => mcp.closeAll(),
   }
 
-  async function save(spec: AgentSpecContract.Info, write: AgentStore.Store["create"]): Promise<Saved> {
+  async function save(spec: AgentSpecContract.Info, expectedRevision?: number): Promise<Saved> {
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -912,8 +1058,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
-    await write(spec)
-    specs.set(spec.id, spec)
+    try {
+      const entry =
+        expectedRevision === undefined
+          ? await options.agents.create(spec)
+          : await options.agents.update(spec, expectedRevision)
+      specs.set(entry.value.id, entry.value)
+      specRevisions.set(entry.value.id, entry.revision)
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
+      if (current) {
+        specs.set(spec.id, current.value)
+        specRevisions.set(spec.id, current.revision)
+      } else {
+        specs.delete(spec.id)
+        specRevisions.delete(spec.id)
+      }
+      refresh()
+      return {
+        conflict: {
+          fields: conflictFields("The agent changed in storage; reload and retry."),
+          current: current?.value,
+        },
+      }
+    }
     refresh()
     return { spec }
   }
@@ -962,8 +1131,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
     }
-    await (previous ? options.registry.update(item) : options.registry.create(item))
-    items.set(item.id, item)
+    try {
+      const entry = previous
+        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
+        : await options.registry.create(item)
+      items.set(item.id, entry.value)
+      itemRevisions.set(item.id, entry.revision)
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<Registry.Item> | undefined
+      if (current) {
+        items.set(item.id, current.value)
+        itemRevisions.set(item.id, current.revision)
+      } else {
+        items.delete(item.id)
+        itemRevisions.delete(item.id)
+      }
+      refresh()
+      return {
+        conflict: {
+          fields: conflictFields("The registry item changed in storage; reload and retry."),
+          current: current?.value,
+        },
+      }
+    }
     refresh()
     return { item }
   }
@@ -1117,7 +1308,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     ownerID: string,
     rawName: string,
     rawValue: string,
-  ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] }> {
+  ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }> {
     const parsedName = Secret.Name.safeParse(rawName)
     if (!parsedName.success)
       return { errors: [{ path: ["name"], message: parsedName.error.issues[0]?.message ?? "Invalid secret name" }] }
@@ -1129,26 +1320,48 @@ export async function create(config: Config.Resolved, options: Options): Promise
         errors: [{ path: ["value"], message: "Secret storage is not configured: the server needs a secret keyring" }],
       }
     const now = new Date().toISOString()
-    const existing = await secretStore.get(ownerID, parsedName.data)
+    const key = secretKey(ownerID, parsedName.data)
+    const expectedRevision = secretRevisions.get(key)
     const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value)
     const record: SecretStore.Record = {
       ownerID,
       name: parsedName.data,
       sealed,
-      createdAt: existing?.createdAt ?? now,
+      createdAt: secretCreated.get(key) ?? now,
       updatedAt: now,
     }
-    await secretStore.put(record)
-    const key = secretKey(ownerID, parsedName.data)
-    secretPlaintexts.set(key, parsedValue.data.value)
-    secretErrors.delete(key)
-    secretMetadata.set(key, { ownerID, name: parsedName.data, updatedAt: now })
-    return { secret: { name: parsedName.data, updatedAt: now } }
+    try {
+      const entry =
+        expectedRevision === undefined
+          ? await secretStore.create(record)
+          : await secretStore.update(record, expectedRevision)
+      await rememberSecret(entry, parsedValue.data.value)
+      return { secret: { name: parsedName.data, updatedAt: entry.value.updatedAt } }
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
+      if (current) await rememberSecret(current, undefined)
+      else {
+        secretRevisions.delete(key)
+        secretCreated.delete(key)
+        secretPlaintexts.delete(key)
+        secretErrors.delete(key)
+        secretMetadata.delete(key)
+      }
+      return {
+        conflict: {
+          fields: conflictFields("The secret changed in storage; reload and retry."),
+          current: current ? { name: current.value.name, updatedAt: current.value.updatedAt } : undefined,
+        },
+      }
+    }
   }
 
   async function removeSecret(ownerID: string, name: string): Promise<boolean> {
     const removed = await secretStore.remove(ownerID, name)
     const key = secretKey(ownerID, name)
+    secretRevisions.delete(key)
+    secretCreated.delete(key)
     secretPlaintexts.delete(key)
     secretErrors.delete(key)
     secretMetadata.delete(key)
@@ -2514,11 +2727,35 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
-  async function replaceItem(item: Registry.Item) {
+  async function replaceItem(
+    item: Registry.Item,
+  ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
-    await options.registry.update(updated)
-    items.set(updated.id, updated)
-    refresh()
+    try {
+      const entry = await options.registry.update(updated, itemRevisions.get(updated.id) ?? 0)
+      items.set(updated.id, entry.value)
+      itemRevisions.set(updated.id, entry.revision)
+      refresh()
+      return { ok: true }
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<Registry.Item> | undefined
+      if (current) {
+        items.set(updated.id, current.value)
+        itemRevisions.set(updated.id, current.revision)
+      } else {
+        items.delete(updated.id)
+        itemRevisions.delete(updated.id)
+      }
+      refresh()
+      return {
+        ok: false,
+        conflict: {
+          fields: conflictFields("The registry item changed in storage; reload and retry."),
+          current: current?.value,
+        },
+      }
+    }
   }
 
   function fileOf(id: string, fileID: string) {
@@ -2575,6 +2812,10 @@ function inUse(path: FieldError["path"], label: string, users: { name: string }[
 
 function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+function conflictFields(message: string): FieldError[] {
+  return [{ path: ["revision"], message }]
 }
 
 function zodErrors(issues: readonly { path: PropertyKey[]; message: string }[]) {

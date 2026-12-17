@@ -61,6 +61,7 @@ async function setup(
         registry: { allowEnv: options.allowEnv ?? [] },
         egress: { approvedInternalHosts: options.approvedInternalHosts ?? ["127.0.0.1"] },
       }),
+      (await registry.state()).settings.revision,
     )
   const builder = await Builder.create(config, {
     agents: options.agents ?? AgentStore.memory(),
@@ -260,7 +261,7 @@ test("the operator publishes an API toolbox and a real run uses the pinned publi
         tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
       }),
     )
-    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
     const tool = compiled.tools.find((candidate) => candidate.name === "orders_get_order")!
     expect(tool.readOnly).toBe(true)
@@ -358,7 +359,7 @@ test("toolbox writes validate field errors, enforce unique names and prefixes, a
         tools: [{ toolbox: first.id, version: 2 }],
       }),
     )
-    if (!("spec" in using)) throw new Error(JSON.stringify(using.errors))
+    if (!("spec" in using)) throw new Error(JSON.stringify(using))
     expect(await ctx.builder.toolboxes.remove(first.id)).toMatchObject({
       errors: [{ path: ["id"], message: "Used by: user" }],
     })
@@ -471,7 +472,7 @@ test("native toolbox tools publish, catalog and run with canonical names and pin
   const agent = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "timer", tools: [{ toolbox: created.id, version: 2 }] }),
   )
-  if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
   expect(compiled.tools.map((tool) => tool.name)).toEqual(["get_current_time"])
   const pin = compiled.tools[0]!.pin!
@@ -822,6 +823,7 @@ test("builder loads persisted settings at startup", async () => {
       permission: { "*": "allow" },
       egress: { approvedInternalHosts: ["127.0.0.1"] },
     }),
+    (await registry.state()).settings.revision,
   )
   await using ctx = await setup({ registry, preserveEgress: true })
   try {
@@ -944,7 +946,7 @@ test("write operations default to ask, destructive ones are never remembered, an
         tools: [{ toolbox: created.id, version: 2 }],
       }),
     )
-    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
     expect(compiled.permission).toMatchObject({
       orders_create_order: "ask",
@@ -1010,7 +1012,7 @@ test("a saved allow rule never auto-allows a destructive toolbox tool", async ()
         tools: [{ toolbox: created.id, version: 2 }],
       }),
     )
-    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     await ctx.builder.engine.store.saveRule({
       id: Id.create("rule"),
       agentID: agent.spec.id,
@@ -1092,7 +1094,7 @@ test("recovery recompiles the original pin and refuses a disabled, missing or in
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
     )
-    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const tool = ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!
     const pin = tool.pin!
     const store = ctx.builder.engine.store
@@ -1201,7 +1203,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
     )
-    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const pinnedTool = ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!
     const pin = pinnedTool.pin!
     expect(pin.toolboxVersion).toBe(2)
@@ -1281,7 +1283,7 @@ test("recovery refuses a run when the live agent no longer includes the pinned t
         tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
       }),
     )
-    if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const pin = ctx.builder.engine.agents
       .get(agent.spec.id)!
       .tools.find((tool) => tool.name === "orders_get_order")!.pin!
@@ -1786,7 +1788,7 @@ test("MCP output, tool errors and connection errors redact every known secret va
   const agent = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id }] }),
   )
-  if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
   const leak = tools.find((tool) => tool.name === "secret_leak")!
   const fail = tools.find((tool) => tool.name === "secret_fail")!
@@ -1860,7 +1862,7 @@ test("MCP tool names, resources and provenance redact known secrets while execut
   const agent = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id }] }),
   )
-  if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
   const named = tools.find((tool) => tool.name === "secret_named_***")
   expect(named).toBeDefined()

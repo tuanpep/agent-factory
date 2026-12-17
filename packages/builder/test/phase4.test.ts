@@ -138,6 +138,7 @@ async function setup(
       registry: { allowEnv: options.allowEnv ?? [] },
       egress: { approvedInternalHosts: ["127.0.0.1"] },
     }),
+    (await registry.state()).settings.revision,
   )
   const runs = options.runs ?? Store.memory()
   const secretStore = options.secretStore ?? SecretStore.memory()
@@ -223,11 +224,7 @@ describe("secret box and scoped resolution", () => {
     expect(scoped.has(contributorB.id, "ENV_TOKEN", false)).toBe(false)
     expect(scoped.has(contributorB.id, "ENV_TOKEN", true)).toBe(true)
     expect(scoped.values()).toEqual(["environment-token"])
-    expect(scoped.valuesFor(contributorA.id)).toEqual([
-      "environment-token",
-      "db-other-secret",
-      "user-token",
-    ])
+    expect(scoped.valuesFor(contributorA.id)).toEqual(["environment-token", "db-other-secret", "user-token"])
     expect(scoped.valuesFor(contributorB.id)).toEqual(["environment-token"])
   })
 })
@@ -560,7 +557,7 @@ describe("toolbox ownership and review workflow", () => {
           tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
         }),
       )
-      if (!("spec" in agent)) throw new Error(JSON.stringify(agent.errors))
+      if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
       const run = await ctx.builder.engine.run({ task: "read", agentID: agent.spec.id })
       expect(run.status).toBe("completed")
       expect(api.seen.at(-1)).toBe("Bearer contributor-secret")
@@ -817,21 +814,17 @@ describe("secret scoping and redaction regressions", () => {
       expect(aParameters.properties).toHaveProperty(secretValue)
       expect(aParameters.properties?.[secretValue]).toEqual({ type: "string" })
 
-      const bInput = toolboxInput(
-        api.url,
-        { name: "other", prefix: "other", description: `Reads ${secretValue}.` },
-        [
-          getOrderOperation({
-            description: `Keeps ${secretValue}.`,
-            parameters: {
-              type: "object",
-              additionalProperties: false,
-              required: ["id"],
-              properties: { id: { type: "string" }, [secretValue]: { type: "string", description: secretValue } },
-            },
-          }),
-        ],
-      )
+      const bInput = toolboxInput(api.url, { name: "other", prefix: "other", description: `Reads ${secretValue}.` }, [
+        getOrderOperation({
+          description: `Keeps ${secretValue}.`,
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id"],
+            properties: { id: { type: "string" }, [secretValue]: { type: "string", description: secretValue } },
+          },
+        }),
+      ])
       const bBox = await saved(ctx.builder, bInput, contributorB)
       expect(bBox.spec.description).toBe(`Reads ${secretValue}.`)
       const bSource = bBox.spec.sources[0]!
@@ -912,11 +905,11 @@ describe("secret scoping and redaction regressions", () => {
           tools: [{ toolbox: box.id, version: 2, tools: ["get_order"] }],
         }),
       )
-      if (!("spec" in pinned)) throw new Error(JSON.stringify(pinned.errors))
+      if (!("spec" in pinned)) throw new Error(JSON.stringify(pinned))
       const plain = await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "plain", prompt: "Help.", tools: [] }),
       )
-      if (!("spec" in plain)) throw new Error(JSON.stringify(plain.errors))
+      if (!("spec" in plain)) throw new Error(JSON.stringify(plain))
 
       const pinnedDeltas: string[] = []
       let unsubscribe = ctx.builder.engine.subscribeAll((event) => {
@@ -1124,6 +1117,11 @@ identityAdapters.forEach(([name, skip, open]) => {
         await store.createSession(live)
         expect(await store.deleteSession("hash-live")).toBe(true)
         expect(await store.deleteSession("hash-live")).toBe(false)
+        await store.createSession(live)
+        const revoked = { ...updated, name: "Revoked", updatedAt: "2026-01-03T00:00:00.000Z" }
+        await store.updateUserAndRevokeSessions(revoked)
+        expect(await store.user(account.id)).toEqual(revoked)
+        expect(await store.session("hash-live")).toBeUndefined()
       } finally {
         await dispose()
       }
@@ -1174,14 +1172,14 @@ secretAdapters.forEach(([name, skip, open]) => {
           createdAt,
           updatedAt: createdAt,
         }
-        await store.put(record)
+        const created = await store.create(record)
         expect(await store.get(contributorA.id, "ORDERS_TOKEN")).toEqual(record)
         expect(await store.list(contributorA.id)).toEqual([record])
         expect(await store.list(contributorB.id)).toEqual([])
         expect(await store.all()).toEqual([record])
         expect(JSON.stringify(await store.all())).not.toContain("plaintext-value")
         const other = await box.seal(contributorB.id, "ORDERS_TOKEN", "other-plaintext")
-        await store.put({
+        await store.create({
           ownerID: contributorB.id,
           name: "ORDERS_TOKEN",
           sealed: other,
@@ -1190,9 +1188,12 @@ secretAdapters.forEach(([name, skip, open]) => {
         })
         expect(await store.all()).toHaveLength(2)
         const nextSealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "updated-plaintext")
-        await store.put({ ...record, sealed: nextSealed, updatedAt: "2026-01-02T00:00:00.000Z" })
+        await store.update({ ...record, sealed: nextSealed, updatedAt: "2026-01-02T00:00:00.000Z" }, created.revision)
         const updated = (await store.get(contributorA.id, "ORDERS_TOKEN"))!
         expect(updated.sealed).toEqual(nextSealed)
+        await expect(
+          store.update({ ...record, sealed: nextSealed, updatedAt: "2026-01-03T00:00:00.000Z" }, created.revision),
+        ).rejects.toMatchObject({ name: "ConfigConflict", current: { value: updated, revision: 2 } })
         expect(await store.remove(contributorA.id, "ORDERS_TOKEN")).toBe(true)
         expect(await store.remove(contributorA.id, "ORDERS_TOKEN")).toBe(false)
         expect(await store.get(contributorA.id, "ORDERS_TOKEN")).toBeUndefined()

@@ -16,6 +16,7 @@ import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
+import { Policy } from "./auth/policy"
 import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
@@ -32,6 +33,7 @@ import { settingsHandlers } from "./handlers/settings"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
+import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
 const MAX_BODY_BYTES = 1024 * 1024
@@ -78,6 +80,10 @@ export async function compose(
     },
     updateUser: async (account) => {
       await identity.updateUser(account)
+      remember(account)
+    },
+    updateUserAndRevokeSessions: async (account) => {
+      await identity.updateUserAndRevokeSessions(account)
       remember(account)
     },
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
@@ -131,6 +137,13 @@ export function create(
       .use(secureHeaders())
       .use(options.log ? logger() : async (_, next) => next())
       .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? uploadLimit : jsonLimit)(c, next))
+      // Authenticated API responses default to no-store; SSE and attachment routes keep their own Cache-Control.
+      .use(async (c, next) => {
+        await next()
+        const route = Policy.match(c.req.method.toUpperCase(), c.req.path)
+        if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
+          c.res.headers.set("Cache-Control", "no-store")
+      })
       .use(Middleware.authenticate({ identity, allowedHosts }))
       .route("/", healthHandlers(app))
       .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure }))
@@ -141,7 +154,7 @@ export function create(
       .route("/", artifactHandlers(app, artifacts))
       .route("/", runHandlers(app, artifacts))
       .route("/", searchHandlers(app, artifacts))
-      .route("/", sessionHandlers(app))
+      .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))
       .route("/", registryHandlers(app))
       .route("/", settingsHandlers(app))
@@ -150,6 +163,8 @@ export function create(
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
         if (cause instanceof Access.ForbiddenError) return Http.error("forbidden", cause.message)
+        const fields = Unique.fields(cause)
+        if (fields) return Http.conflict(fields, undefined)
         console.error(cause)
         return Http.error("internal", "Internal error")
       })
