@@ -2,6 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { ProvidersPage } from "./providers-page";
 
@@ -25,6 +27,17 @@ vi.mock("@/app/_lib/client", () => ({
 
 const STAMP = "2026-01-01T00:00:00.000Z";
 const PROVIDER_ID = "prv_01900000-0000-7000-8000-000000000001";
+const CONTRIBUTOR_ID = "usr_01900000-0000-7000-8000-000000000002";
+
+const contributor = {
+  id: CONTRIBUTOR_ID,
+  email: "alice@example.test",
+  name: "Alice",
+  role: "contributor",
+  disabled: false,
+  createdAt: STAMP,
+  updatedAt: STAMP,
+} as const;
 
 const openai = {
   id: PROVIDER_ID,
@@ -70,6 +83,43 @@ it("lists provider metadata only and never renders an API key", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByText(/sk-must-not-render/)).toBeNull();
   expect(document.querySelectorAll("time")).toHaveLength(2);
+});
+
+it("shows the default endpoint when a provider has no base URL", async () => {
+  mocks.list.mockResolvedValue([
+    {
+      id: PROVIDER_ID,
+      name: "Local",
+      models: ["llama-3"],
+      createdAt: STAMP,
+      updatedAt: STAMP,
+    },
+  ]);
+  render(<ProvidersPage />);
+
+  expect(
+    await screen.findByRole("cell", { name: "Local" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Default endpoint")).toBeInTheDocument();
+  expect(screen.getByText("llama-3")).toBeInTheDocument();
+  expect(screen.getByText("Default")).toBeInTheDocument();
+});
+
+it("refuses contributors with the AdminOnly message and no provider request", () => {
+  render(
+    <AuthProvider value={{ user: contributor, logout: vi.fn() }}>
+      <AdminOnly>
+        <ProvidersPage />
+      </AdminOnly>
+    </AuthProvider>,
+  );
+
+  expect(screen.getByText("Admin role required")).toBeInTheDocument();
+  expect(
+    screen.getByText("This page is limited to administrators."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Providers" })).toBeNull();
+  expect(mocks.list).not.toHaveBeenCalled();
 });
 
 it("validates create fields and creates a multi-model provider", async () => {
