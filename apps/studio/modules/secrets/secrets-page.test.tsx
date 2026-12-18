@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { clearClientCache, resourceCache } from "../lib/use-request";
+import { clearClientCache, resourceCache } from "@/app/_lib/use-request";
 import { SecretsPage } from "./secrets-page";
 
 const mocks = vi.hoisted(() => ({
@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     secret: {
       list: (...args: unknown[]) => mocks.list(...args),

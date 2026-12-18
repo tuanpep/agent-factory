@@ -43,7 +43,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { useAuth } from "./auth/auth-context";
+import { useAuth } from "@/app/_components/auth/auth-context";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
 const NAV_WIDTH = 220;

@@ -26,13 +26,13 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { useAuth } from "../auth/auth-context";
-import { PageContainer } from "../components/page-container";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { errorMessage } from "../lib/errors";
-import { isAdmin } from "../lib/roles";
-import { useResource, type ResourceState } from "../lib/use-request";
+import { useAuth } from "@/app/_components/auth/auth-context";
+import { PageContainer } from "@/app/_components/page-container";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { errorMessage } from "@/app/_lib/errors";
+import { isAdmin } from "@/app/_lib/roles";
+import { useResource, type ResourceState } from "@/app/_lib/use-request";
 import { summarizeOverview, type OverviewSummary } from "./summary";
 
 const MAX_ROWS = 5;

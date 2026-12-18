@@ -25,22 +25,22 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { ConfirmModal } from "../components/confirm-modal";
-import { DeleteButton } from "../components/delete-button";
-import { EditorGrid, EditorPage } from "../components/editor-page";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { DeleteButton } from "@/app/_components/delete-button";
+import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   focusFirstInvalid,
-} from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { SaveStatus, type SaveState } from "../components/save-status";
-import { StatusBadge } from "../components/status-badge";
-import { StickyActionBar } from "../components/sticky-actions";
-import { useDirtyGuard } from "../components/dirty-guard";
-import { client } from "../lib/client";
-import { conflictOf, errorMessage, mapError } from "../lib/errors";
-import { fieldLabel, type Issues } from "../lib/issues";
-import { invalidate, useAction } from "../lib/use-request";
+} from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { SaveStatus, type SaveState } from "@/app/_components/save-status";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { StickyActionBar } from "@/app/_components/sticky-actions";
+import { useDirtyGuard } from "@/app/_components/dirty-guard";
+import { client } from "@/app/_lib/client";
+import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
+import { fieldLabel, type Issues } from "@/app/_lib/issues";
+import { invalidate, useAction } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
   emptyDraft,

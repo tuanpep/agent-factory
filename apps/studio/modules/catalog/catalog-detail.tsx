@@ -14,9 +14,9 @@ import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { FormSection } from "../components/form-section";
-import { StatusBadge } from "../components/status-badge";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { FormSection } from "@/app/_components/form-section";
+import { StatusBadge } from "@/app/_components/status-badge";
 import {
   formatDateTime,
   formatHash,

@@ -18,16 +18,16 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 
-import { useAuth } from "../auth/auth-context";
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { EmptyState } from "../components/empty-state";
-import { ListToolbar } from "../components/list-toolbar";
-import { PageContainer } from "../components/page-container";
-import { client } from "../lib/client";
-import { errorMessage } from "../lib/errors";
-import { withQuery } from "../lib/list-search";
-import { isAdmin } from "../lib/roles";
-import { useResource } from "../lib/use-request";
+import { useAuth } from "@/app/_components/auth/auth-context";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { EmptyState } from "@/app/_components/empty-state";
+import { ListToolbar } from "@/app/_components/list-toolbar";
+import { PageContainer } from "@/app/_components/page-container";
+import { client } from "@/app/_lib/client";
+import { errorMessage } from "@/app/_lib/errors";
+import { withQuery } from "@/app/_lib/list-search";
+import { isAdmin } from "@/app/_lib/roles";
+import { useResource } from "@/app/_lib/use-request";
 import {
   activeRegistryFilterCount,
   categoryItemCount,

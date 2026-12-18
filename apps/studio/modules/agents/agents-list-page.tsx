@@ -16,17 +16,17 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
-import { useAuth } from "../auth/auth-context";
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { DeleteButton } from "../components/delete-button";
-import { ListPage } from "../components/list-page";
-import { ListToolbar } from "../components/list-toolbar";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { errorMessage } from "../lib/errors";
-import { withQuery } from "../lib/list-search";
-import { isAdmin } from "../lib/roles";
-import { invalidate, useResource } from "../lib/use-request";
+import { useAuth } from "@/app/_components/auth/auth-context";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { DeleteButton } from "@/app/_components/delete-button";
+import { ListPage } from "@/app/_components/list-page";
+import { ListToolbar } from "@/app/_components/list-toolbar";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { errorMessage } from "@/app/_lib/errors";
+import { withQuery } from "@/app/_lib/list-search";
+import { isAdmin } from "@/app/_lib/roles";
+import { invalidate, useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   agentCategories,

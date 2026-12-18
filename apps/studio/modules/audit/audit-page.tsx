@@ -18,19 +18,19 @@ import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { EmptyState } from "../components/empty-state";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { EmptyState } from "@/app/_components/empty-state";
 import {
   FieldIssueSummary,
   fieldAnchorId,
   focusFirstInvalid,
-} from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { PageContainer } from "../components/page-container";
-import { client } from "../lib/client";
-import type { Issues } from "../lib/issues";
-import { withQuery } from "../lib/list-search";
-import { useAction } from "../lib/use-request";
+} from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { PageContainer } from "@/app/_components/page-container";
+import { client } from "@/app/_lib/client";
+import type { Issues } from "@/app/_lib/issues";
+import { withQuery } from "@/app/_lib/list-search";
+import { useAction } from "@/app/_lib/use-request";
 import {
   callRowKey,
   emptyFilters,

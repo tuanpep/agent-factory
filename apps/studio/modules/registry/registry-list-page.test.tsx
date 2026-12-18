@@ -4,8 +4,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { AuthProvider } from "../auth/auth-context";
-import { clearClientCache } from "../lib/use-request";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { RegistryListPage } from "./registry-list-page";
 
 const mocks = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     registry: {
       categories: (...args: unknown[]) => mocks.categories(...args),

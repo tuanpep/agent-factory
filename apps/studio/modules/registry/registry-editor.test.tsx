@@ -6,7 +6,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { clearClientCache } from "../lib/use-request";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { RegistryEditor } from "./registry-editor";
 
 vi.setConfig({ testTimeout: 20000 });
@@ -31,7 +31,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     registry: {
       create: (...args: unknown[]) => mocks.create(...args),

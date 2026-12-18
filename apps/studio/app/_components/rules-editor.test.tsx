@@ -2,8 +2,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { render } from "../../test/render";
-import type { RuleRow } from "../lib/rules";
+import { render } from "@/test/render";
+import type { RuleRow } from "../_lib/rules";
 import { RulesEditor } from "./rules-editor";
 
 function Harness({

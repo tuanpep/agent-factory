@@ -17,9 +17,9 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import { CollectionCard } from "../components/collection-card";
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { issueAt, type Issues } from "../lib/issues";
+import { CollectionCard } from "@/app/_components/collection-card";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { issueAt, type Issues } from "@/app/_lib/issues";
 import type { ToolDraft } from "./agent-form";
 
 /** The MCP servers and published toolbox versions an agent takes its tools from. */

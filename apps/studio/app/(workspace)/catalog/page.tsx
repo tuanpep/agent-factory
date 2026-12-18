@@ -3,8 +3,8 @@ import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
 import { CatalogPage } from "@/modules/catalog/catalog-page";
-import { LoadState } from "@/modules/components/load-state";
-import { PageContainer } from "@/modules/components/page-container";
+import { LoadState } from "@/app/_components/load-state";
+import { PageContainer } from "@/app/_components/page-container";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("Catalog");

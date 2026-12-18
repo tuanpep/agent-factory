@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   importDocument: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     toolbox: {
       import: (...args: unknown[]) => mocks.importDocument(...args),

@@ -1,6 +1,6 @@
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 
-import { readParam } from "../lib/list-search";
+import { readParam } from "@/app/_lib/list-search";
 
 export const STATUSES = ["all", "ready", "broken"] as const;
 export type StatusFilter = (typeof STATUSES)[number];

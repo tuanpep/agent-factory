@@ -4,9 +4,9 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { AdminOnly } from "../auth/admin-only";
-import { AuthProvider } from "../auth/auth-context";
-import { clearClientCache } from "../lib/use-request";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { ReviewQueue } from "./review-queue";
 
 const mocks = vi.hoisted(() => ({
@@ -24,7 +24,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     review: {
       queue: (...args: unknown[]) => mocks.queue(...args),

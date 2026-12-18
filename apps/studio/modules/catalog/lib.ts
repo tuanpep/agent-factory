@@ -1,6 +1,6 @@
 import { Catalog } from "@xone/contracts/catalog";
 
-import { readParam } from "../lib/list-search";
+import { readParam } from "@/app/_lib/list-search";
 
 export const MAX_TOOL_PARAM_LENGTH = 200;
 

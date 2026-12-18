@@ -6,7 +6,7 @@ import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 
-import { isAdmin } from "../lib/roles";
+import { isAdmin } from "@/app/_lib/roles";
 
 export type OverviewInput = {
   user: Pick<Auth.User, "id" | "role">;

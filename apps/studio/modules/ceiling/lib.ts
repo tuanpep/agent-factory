@@ -1,6 +1,6 @@
 import { Registry } from "@xone/contracts/registry";
 
-import { choices, toIssues, type Issues } from "../lib/issues";
+import { choices, toIssues, type Issues } from "@/app/_lib/issues";
 
 /** Select value for the platform settings default (`{ policyID: null }`). */
 export const DEFAULT_CEILING = "";

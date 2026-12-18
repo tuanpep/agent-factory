@@ -21,11 +21,11 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { OrderedList } from "../components/ordered-list";
-import { RulesEditor } from "../components/rules-editor";
-import { choices, issueAt, type Issues } from "../lib/issues";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { OrderedList } from "@/app/_components/ordered-list";
+import { RulesEditor } from "@/app/_components/rules-editor";
+import { choices, issueAt, type Issues } from "@/app/_lib/issues";
 import { moveItem, type AgentDraft } from "./agent-form";
 import { ToolFields } from "./tool-fields";
 

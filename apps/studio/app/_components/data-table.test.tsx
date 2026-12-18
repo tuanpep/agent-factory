@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { DataTable, type DataTableColumn } from "./data-table";
 
 type Row = { id: string; name: string; role: string };

@@ -1,7 +1,7 @@
 import { Audit } from "@xone/contracts/audit";
 
-import type { Issues } from "../lib/issues";
-import { readParam } from "../lib/list-search";
+import type { Issues } from "@/app/_lib/issues";
+import { readParam } from "@/app/_lib/list-search";
 
 export const FILTER_KEYS = [
   "from",

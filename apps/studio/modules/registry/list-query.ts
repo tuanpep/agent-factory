@@ -1,6 +1,6 @@
 import { Registry } from "@xone/contracts/registry";
 
-import { readParam } from "../lib/list-search";
+import { readParam } from "@/app/_lib/list-search";
 
 export const KINDS: readonly Registry.Kind[] = Registry.Kind.options;
 export const NEW_KIND_DEFAULT: Registry.Kind = "policy";

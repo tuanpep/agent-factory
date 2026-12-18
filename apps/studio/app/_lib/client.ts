@@ -1,6 +1,6 @@
 import { Client } from "@xone/contracts/client";
 
-import { isAuthEndpoint } from "../auth/lib";
+import { isAuthEndpoint } from "./auth";
 
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();

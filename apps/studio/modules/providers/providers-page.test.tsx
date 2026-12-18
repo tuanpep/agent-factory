@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { clearClientCache } from "../lib/use-request";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { ProvidersPage } from "./providers-page";
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     provider: {
       list: (...args: unknown[]) => mocks.list(...args),

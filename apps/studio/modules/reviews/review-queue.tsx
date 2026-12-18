@@ -17,15 +17,15 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { ConfirmModal } from "../components/confirm-modal";
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { EmptyState } from "../components/empty-state";
-import { PageContainer } from "../components/page-container";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { errorMessage, mapError, type MappedError } from "../lib/errors";
-import { withQuery } from "../lib/list-search";
-import { invalidate, useAction, useResource } from "../lib/use-request";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { EmptyState } from "@/app/_components/empty-state";
+import { PageContainer } from "@/app/_components/page-container";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
+import { withQuery } from "@/app/_lib/list-search";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   DEFAULT_REVIEW_FILTER,
   indexToolboxes,

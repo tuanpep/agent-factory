@@ -3,14 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { clearClientCache } from "../lib/use-request";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { ToolboxList } from "./toolbox-list";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     toolbox: {
       list: (...args: unknown[]) => mocks.list(...args),

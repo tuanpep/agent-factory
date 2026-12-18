@@ -8,9 +8,9 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { AuthProvider } from "../auth/auth-context";
-import { EmptyState } from "../components/empty-state";
-import { clearClientCache } from "../lib/use-request";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { EmptyState } from "@/app/_components/empty-state";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { OverviewPage } from "./overview-page";
 
 const mocks = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   queue: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     agent: { specs: (...args: unknown[]) => mocks.specs(...args) },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },

@@ -17,10 +17,10 @@ import type { Registry } from "@xone/contracts/registry";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { RulesEditor } from "../components/rules-editor";
-import { issueAt, type Issues } from "../lib/issues";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { RulesEditor } from "@/app/_components/rules-editor";
+import { issueAt, type Issues } from "@/app/_lib/issues";
 import type {
   CommonFields,
   PolicyDraft,

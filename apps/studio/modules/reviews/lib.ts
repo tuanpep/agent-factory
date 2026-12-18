@@ -1,8 +1,8 @@
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
 
-import { toIssues, type Issues } from "../lib/issues";
-import { readParam } from "../lib/list-search";
+import { toIssues, type Issues } from "@/app/_lib/issues";
+import { readParam } from "@/app/_lib/list-search";
 
 export const REVIEW_STATES = [
   "pending",

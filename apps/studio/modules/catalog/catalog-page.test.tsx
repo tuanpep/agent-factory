@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { clearClientCache } from "../lib/use-request";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { CatalogPage } from "./catalog-page";
 
 const navigation = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   categories: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     catalog: {
       tools: (...args: unknown[]) => mocks.tools(...args),

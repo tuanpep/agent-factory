@@ -21,11 +21,11 @@ import { IconChevronDown, IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
-import { CollectionCard } from "../components/collection-card";
-import { CollectionEditor } from "../components/collection-editor";
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import type { Issues } from "../lib/issues";
+import { CollectionCard } from "@/app/_components/collection-card";
+import { CollectionEditor } from "@/app/_components/collection-editor";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import type { Issues } from "@/app/_lib/issues";
 import {
   emptyCredential,
   newApiSource,

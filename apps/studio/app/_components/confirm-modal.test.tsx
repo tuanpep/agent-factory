@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { ConfirmModal } from "./confirm-modal";
 import { DeleteButton } from "./delete-button";
 

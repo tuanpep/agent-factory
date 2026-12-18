@@ -17,12 +17,12 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { JsonField } from "../components/json-field";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { mapError } from "../lib/errors";
-import { issueRows, type Issues } from "../lib/issues";
-import { useAction } from "../lib/use-request";
+import { JsonField } from "@/app/_components/json-field";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { mapError } from "@/app/_lib/errors";
+import { issueRows, type Issues } from "@/app/_lib/issues";
+import { useAction } from "@/app/_lib/use-request";
 import { conflictFromFailure } from "./toolbox-form";
 
 type ImportFailure = {

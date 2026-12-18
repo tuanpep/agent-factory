@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { ListToolbar } from "./list-toolbar";
 
 describe("ListToolbar", () => {

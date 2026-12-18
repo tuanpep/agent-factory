@@ -3,9 +3,9 @@
 import { SimpleGrid, Switch, Textarea, TextInput } from "@mantine/core";
 import { useTranslations } from "next-intl";
 
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import type { Issues } from "../lib/issues";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import type { Issues } from "@/app/_lib/issues";
 import type { ToolboxDraft } from "./toolbox-form";
 
 export function GeneralPanel({

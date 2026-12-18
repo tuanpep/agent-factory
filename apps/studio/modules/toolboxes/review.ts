@@ -1,7 +1,7 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
 
-import { type Issues, toIssues } from "../lib/issues";
+import { type Issues, toIssues } from "@/app/_lib/issues";
 
 export { conflictFromFailure } from "./toolbox-form";
 

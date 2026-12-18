@@ -15,7 +15,7 @@ import { Permission } from "@xone/contracts/permission";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import { ruleLabel, type RuleRow } from "../lib/rules";
+import { ruleLabel, type RuleRow } from "../_lib/rules";
 import { OrderedList } from "./ordered-list";
 
 /** Ordered permission rules editor shared by agents and registry policies. */

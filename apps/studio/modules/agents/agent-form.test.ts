@@ -1,7 +1,7 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { expect, it } from "vitest";
 
-import { fieldLabel } from "../lib/issues";
+import { fieldLabel } from "@/app/_lib/issues";
 import {
   agentPathLabels,
   DEFAULT_RULE_MESSAGES,

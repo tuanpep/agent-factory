@@ -5,8 +5,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { AuthProvider } from "../auth/auth-context";
-import { clearClientCache, useResource } from "../lib/use-request";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "./toolbox-editor";
 import { VersionsPanel } from "./versions-panel";
 
@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   reject: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     toolbox: {
       list: (...args: unknown[]) => mocks.list(...args),

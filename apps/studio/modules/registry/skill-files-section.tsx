@@ -16,11 +16,11 @@ import { IconUpload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { ConfirmModal } from "../components/confirm-modal";
-import { FormSection } from "../components/form-section";
-import { client } from "../lib/client";
-import { errorMessage, mapError } from "../lib/errors";
-import { invalidate, useAction } from "../lib/use-request";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { FormSection } from "@/app/_components/form-section";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError } from "@/app/_lib/errors";
+import { invalidate, useAction } from "@/app/_lib/use-request";
 import {
   downloadSkillFile,
   formatFileSize,

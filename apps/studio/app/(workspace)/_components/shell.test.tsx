@@ -3,8 +3,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { cssVariablesResolver, theme } from "@xone/ui/theme/theme";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { render } from "../test/render";
-import { AuthProvider } from "./auth/auth-context";
+import { render } from "@/test/render";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { Shell } from "./shell";
 
 const mocks = vi.hoisted(() => ({

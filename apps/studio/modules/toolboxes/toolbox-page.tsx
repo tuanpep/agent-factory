@@ -3,12 +3,12 @@
 import { useTranslations } from "next-intl";
 import { useCallback } from "react";
 
-import { EmptyState } from "../components/empty-state";
-import { LoadState } from "../components/load-state";
-import { PageContainer } from "../components/page-container";
-import { client } from "../lib/client";
-import { errorMessage, isNotFound } from "../lib/errors";
-import { useResource } from "../lib/use-request";
+import { EmptyState } from "@/app/_components/empty-state";
+import { LoadState } from "@/app/_components/load-state";
+import { PageContainer } from "@/app/_components/page-container";
+import { client } from "@/app/_lib/client";
+import { errorMessage, isNotFound } from "@/app/_lib/errors";
+import { useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "./toolbox-editor";
 
 function EditToolbox({ id }: { id: string }) {

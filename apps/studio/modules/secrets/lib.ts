@@ -1,6 +1,6 @@
 import { Secret } from "@xone/contracts/secret";
 
-import { toIssues, type Issues } from "../lib/issues";
+import { toIssues, type Issues } from "@/app/_lib/issues";
 
 export type SecretForm = {
   name: string;

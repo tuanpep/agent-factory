@@ -4,15 +4,15 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
-import { AdminOnly } from "../auth/admin-only";
-import { useAuth } from "../auth/auth-context";
-import { EmptyState } from "../components/empty-state";
-import { LoadState } from "../components/load-state";
-import { PageContainer } from "../components/page-container";
-import { client } from "../lib/client";
-import { errorMessage, isNotFound } from "../lib/errors";
-import { isAdmin } from "../lib/roles";
-import { useResource } from "../lib/use-request";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { useAuth } from "@/app/_components/auth/auth-context";
+import { EmptyState } from "@/app/_components/empty-state";
+import { LoadState } from "@/app/_components/load-state";
+import { PageContainer } from "@/app/_components/page-container";
+import { client } from "@/app/_lib/client";
+import { errorMessage, isNotFound } from "@/app/_lib/errors";
+import { isAdmin } from "@/app/_lib/roles";
+import { useResource } from "@/app/_lib/use-request";
 import { parseRegistryNewKind } from "./list-query";
 import { RegistryEditor } from "./registry-editor";
 

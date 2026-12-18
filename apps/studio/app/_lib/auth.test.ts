@@ -6,7 +6,7 @@ import {
   loginPath,
   safeNext,
   validateLogin,
-} from "./lib";
+} from "./auth";
 
 it("accepts only relative same-site next paths", () => {
   expect(safeNext("/toolboxes/tbx_1?tab=versions")).toBe(

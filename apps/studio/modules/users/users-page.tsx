@@ -19,20 +19,20 @@ import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import { useRef, useState, type FormEvent } from "react";
 
-import { ConfirmModal } from "../components/confirm-modal";
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { EmptyState } from "../components/empty-state";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { EmptyState } from "@/app/_components/empty-state";
 import {
   FieldIssueSummary,
   fieldAnchorId,
   focusFirstInvalid,
-} from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { PageContainer } from "../components/page-container";
-import { client } from "../lib/client";
-import { errorMessage, mapError } from "../lib/errors";
-import type { Issues } from "../lib/issues";
-import { invalidate, useAction, useResource } from "../lib/use-request";
+} from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { PageContainer } from "@/app/_components/page-container";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError } from "@/app/_lib/errors";
+import type { Issues } from "@/app/_lib/issues";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   updateUserChanged,
   validateCreateUser,

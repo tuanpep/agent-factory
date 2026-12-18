@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
-import { LoginPage } from "@/modules/auth/login-page";
+import { LoginPage } from "./_components/login-page";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("Auth");

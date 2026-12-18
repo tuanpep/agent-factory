@@ -8,14 +8,14 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { ListPage } from "../components/list-page";
-import { ListToolbar } from "../components/list-toolbar";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { errorMessage } from "../lib/errors";
-import { withQuery } from "../lib/list-search";
-import { useResource } from "../lib/use-request";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { ListPage } from "@/app/_components/list-page";
+import { ListToolbar } from "@/app/_components/list-toolbar";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { errorMessage } from "@/app/_lib/errors";
+import { withQuery } from "@/app/_lib/list-search";
+import { useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   EMPTY_TOOLBOX_LIST_QUERY,

@@ -3,8 +3,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "../../test/render";
-import { AdminOnly } from "../auth/admin-only";
-import { AuthProvider } from "../auth/auth-context";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { AuditPage } from "./audit-page";
 
 const navigation = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   toolboxCalls: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     audit: {
       toolboxCalls: (...args: unknown[]) => mocks.toolboxCalls(...args),

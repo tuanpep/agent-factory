@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { EditorGrid, EditorPage } from "./editor-page";
 import { FormSection } from "./form-section";
 import { PageContainer, PAGE_WIDTHS } from "./page-container";

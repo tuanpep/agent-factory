@@ -19,15 +19,15 @@ import { IconPlus, IconUpload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { StatusBadge } from "../components/status-badge";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { StatusBadge } from "@/app/_components/status-badge";
 import {
   issueRows,
   toIssues,
   type Issues,
   type PathLabelOptions,
-} from "../lib/issues";
+} from "@/app/_lib/issues";
 import { OperationEditor } from "./operation-editor";
 import { OpenApiImportModal } from "./openapi-import";
 import classes from "./operations-panel.module.css";

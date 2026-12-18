@@ -15,9 +15,9 @@ import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { client } from "../lib/client";
-import type { Issues } from "../lib/issues";
-import { safeNext, validateLogin } from "./lib";
+import { client } from "@/app/_lib/client";
+import type { Issues } from "@/app/_lib/issues";
+import { safeNext, validateLogin } from "@/app/_lib/auth";
 
 export function LoginPage() {
   const t = useTranslations("Auth");

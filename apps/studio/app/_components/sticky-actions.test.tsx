@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { SaveStatus } from "./save-status";
 import { StickyActionBar, StickyActions } from "./sticky-actions";
 

@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
-import { AdminOnly } from "@/modules/auth/admin-only";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
 import { AuditPage } from "@/modules/audit/audit-page";
-import { LoadState } from "@/modules/components/load-state";
-import { PageContainer } from "@/modules/components/page-container";
+import { LoadState } from "@/app/_components/load-state";
+import { PageContainer } from "@/app/_components/page-container";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("Audit");

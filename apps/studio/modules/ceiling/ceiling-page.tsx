@@ -6,20 +6,20 @@ import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import { useState, type FormEvent } from "react";
 
-import { useAuth } from "../auth/auth-context";
+import { useAuth } from "@/app/_components/auth/auth-context";
 import {
   FieldIssueSummary,
   fieldAnchorId,
-} from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { LoadState } from "../components/load-state";
-import { PageContainer } from "../components/page-container";
-import { SaveStatus } from "../components/save-status";
-import { client } from "../lib/client";
-import { errorMessage, mapError, type MappedError } from "../lib/errors";
-import { issueAt, type Issues } from "../lib/issues";
-import { isAdmin } from "../lib/roles";
-import { invalidate, useAction, useResource } from "../lib/use-request";
+} from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { LoadState } from "@/app/_components/load-state";
+import { PageContainer } from "@/app/_components/page-container";
+import { SaveStatus } from "@/app/_components/save-status";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
+import { issueAt, type Issues } from "@/app/_lib/issues";
+import { isAdmin } from "@/app/_lib/roles";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   ceilingChanged,
   ceilingValue,

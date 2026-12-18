@@ -1,7 +1,7 @@
 import { Auth } from "@xone/contracts/auth";
 
-import { isUnauthorized } from "../lib/errors";
-import { toIssues, type Issues } from "../lib/issues";
+import { isUnauthorized } from "./errors";
+import { toIssues, type Issues } from "./issues";
 
 export { isUnauthorized };
 

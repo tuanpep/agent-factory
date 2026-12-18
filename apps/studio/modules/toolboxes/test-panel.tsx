@@ -18,14 +18,14 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { JsonField } from "../components/json-field";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { mapError } from "../lib/errors";
-import { issueRows, type Issues } from "../lib/issues";
-import { useAction } from "../lib/use-request";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { JsonField } from "@/app/_components/json-field";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { mapError } from "@/app/_lib/errors";
+import { issueRows, type Issues } from "@/app/_lib/issues";
+import { useAction } from "@/app/_lib/use-request";
 import {
   apiOperationEntries,
   argumentsFromForm,

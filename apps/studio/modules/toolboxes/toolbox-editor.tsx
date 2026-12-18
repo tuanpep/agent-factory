@@ -24,26 +24,26 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { useAuth } from "../auth/auth-context";
-import { ConfirmModal } from "../components/confirm-modal";
-import { EditorPage } from "../components/editor-page";
-import { FieldIssueSummary } from "../components/field-issue-summary";
-import { SaveStatus, type SaveState } from "../components/save-status";
-import { SectionTabs } from "../components/section-tabs";
-import { StickyActionBar } from "../components/sticky-actions";
-import { StatusBadge } from "../components/status-badge";
-import { useDirtyGuard } from "../components/dirty-guard";
-import { client } from "../lib/client";
-import { errorMessage, mapError } from "../lib/errors";
+import { useAuth } from "@/app/_components/auth/auth-context";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { EditorPage } from "@/app/_components/editor-page";
+import { FieldIssueSummary } from "@/app/_components/field-issue-summary";
+import { SaveStatus, type SaveState } from "@/app/_components/save-status";
+import { SectionTabs } from "@/app/_components/section-tabs";
+import { StickyActionBar } from "@/app/_components/sticky-actions";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { useDirtyGuard } from "@/app/_components/dirty-guard";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError } from "@/app/_lib/errors";
 import {
   issueRows,
   toIssues,
   type Issues,
   type PathLabelOptions,
-} from "../lib/issues";
-import { withQuery, writeParam } from "../lib/list-search";
-import { canManageToolbox } from "../lib/roles";
-import { invalidate, useAction, useResource } from "../lib/use-request";
+} from "@/app/_lib/issues";
+import { withQuery, writeParam } from "@/app/_lib/list-search";
+import { canManageToolbox } from "@/app/_lib/roles";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import { GeneralPanel } from "./general-panel";
 import { OperationsPanel } from "./operations-panel";
 import { SourcesPanel } from "./sources-panel";

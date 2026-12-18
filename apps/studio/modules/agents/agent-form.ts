@@ -1,14 +1,14 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Registry } from "@xone/contracts/registry";
 
-import { type Issues, toIssues, type PathLabelOptions } from "../lib/issues";
+import { type Issues, toIssues, type PathLabelOptions } from "@/app/_lib/issues";
 import {
   ruleLabel,
   toRows,
   toRuleset,
   type RuleError,
   type RuleRow,
-} from "../lib/rules";
+} from "@/app/_lib/rules";
 
 /** An MCP server or published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {

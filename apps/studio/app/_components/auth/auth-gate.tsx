@@ -12,10 +12,10 @@ import {
   type ReactNode,
 } from "react";
 
-import { client, onUnauthorized } from "../lib/client";
-import { clearClientCache } from "../lib/use-request";
+import { client, onUnauthorized } from "../../_lib/client";
+import { clearClientCache } from "../../_lib/use-request";
 import { AuthProvider } from "./auth-context";
-import { isUnauthorized, loginPath } from "./lib";
+import { isUnauthorized, loginPath } from "../../_lib/auth";
 
 type State =
   | { status: "loading" }

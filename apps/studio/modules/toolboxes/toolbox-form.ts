@@ -1,7 +1,7 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 
-import { conflictOf } from "../lib/errors";
-import { type Issues, toIssues } from "../lib/issues";
+import { conflictOf } from "@/app/_lib/errors";
+import { type Issues, toIssues } from "@/app/_lib/issues";
 
 export type CredentialDraft = {
   secret: string;

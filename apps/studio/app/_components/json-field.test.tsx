@@ -2,7 +2,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { JsonField } from "./json-field";
 
 function Harness({ onValue }: { onValue?: (value: string) => void }) {

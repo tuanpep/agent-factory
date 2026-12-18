@@ -4,7 +4,7 @@ import { Alert, Anchor, Stack, Text } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import { issueRows, type Issues, type PathLabelOptions } from "../lib/issues";
+import { issueRows, type Issues, type PathLabelOptions } from "../_lib/issues";
 
 /** Stable element id for the wrapper around a field path. */
 export function fieldAnchorId(path: string): string {

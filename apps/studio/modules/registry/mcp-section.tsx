@@ -19,15 +19,15 @@ import type { Registry } from "@xone/contracts/registry";
 import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 
-import { ConfirmModal } from "../components/confirm-modal";
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { FormSection } from "../components/form-section";
-import { PairsEditor } from "../components/pairs-editor";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { errorMessage, mapError } from "../lib/errors";
-import { issueAt, type Issues } from "../lib/issues";
-import { invalidate, useAction, useResource } from "../lib/use-request";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
+import { PairsEditor } from "@/app/_components/pairs-editor";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError } from "@/app/_lib/errors";
+import { issueAt, type Issues } from "@/app/_lib/issues";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   disallowedEnvReferences,
   headersFromRows,

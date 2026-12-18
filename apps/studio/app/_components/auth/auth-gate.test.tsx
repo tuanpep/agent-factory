@@ -1,8 +1,8 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { render } from "../../test/render";
-import { clearClientCache, resourceCache } from "../lib/use-request";
+import { render } from "@/test/render";
+import { clearClientCache, resourceCache } from "../../_lib/use-request";
 import { useAuth } from "./auth-context";
 import { AuthGate } from "./auth-gate";
 
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("../../_lib/client", () => ({
   client: {
     auth: {
       me: (...args: unknown[]) => mocks.me(...args),

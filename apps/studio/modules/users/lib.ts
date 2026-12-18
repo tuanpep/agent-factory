@@ -1,6 +1,6 @@
 import { Auth } from "@xone/contracts/auth";
 
-import { toIssues, type Issues } from "../lib/issues";
+import { toIssues, type Issues } from "@/app/_lib/issues";
 
 export type CreateUserForm = {
   email: string;

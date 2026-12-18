@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   test: vi.fn(),
 }));
 
-vi.mock("../lib/client", () => ({
+vi.mock("@/app/_lib/client", () => ({
   client: {
     toolbox: {
       test: (...args: unknown[]) => mocks.test(...args),

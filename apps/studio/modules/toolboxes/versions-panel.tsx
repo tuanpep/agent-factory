@@ -19,14 +19,14 @@ import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useCallback, useState } from "react";
 
-import { ConfirmModal } from "../components/confirm-modal";
-import { DataTable, type DataTableColumn } from "../components/data-table";
-import { FormSection } from "../components/form-section";
-import { LoadState } from "../components/load-state";
-import { StatusBadge } from "../components/status-badge";
-import { client } from "../lib/client";
-import { errorMessage, mapError } from "../lib/errors";
-import type { Issues } from "../lib/issues";
+import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { FormSection } from "@/app/_components/form-section";
+import { LoadState } from "@/app/_components/load-state";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { client } from "@/app/_lib/client";
+import { errorMessage, mapError } from "@/app/_lib/errors";
+import type { Issues } from "@/app/_lib/issues";
 import {
   canApprove,
   canDirectPublish,
@@ -34,8 +34,8 @@ import {
   canSubmit,
   isAdmin,
   ownsToolbox,
-} from "../lib/roles";
-import { useAction, useResource } from "../lib/use-request";
+} from "@/app/_lib/roles";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   conflictFromFailure,
   decideReviewInput,

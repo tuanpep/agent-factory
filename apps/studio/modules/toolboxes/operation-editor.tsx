@@ -19,12 +19,12 @@ import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useMemo, useState, type ReactNode } from "react";
 
-import { fieldAnchorId } from "../components/field-issue-summary";
-import { JsonField } from "../components/json-field";
-import { PairsEditor, type PairRow } from "../components/pairs-editor";
-import { SchemaParamsEditor } from "../components/schema-params-editor";
-import { StatusBadge } from "../components/status-badge";
-import type { Issues } from "../lib/issues";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { JsonField } from "@/app/_components/json-field";
+import { PairsEditor, type PairRow } from "@/app/_components/pairs-editor";
+import { SchemaParamsEditor } from "@/app/_components/schema-params-editor";
+import { StatusBadge } from "@/app/_components/status-badge";
+import type { Issues } from "@/app/_lib/issues";
 import {
   fixedQueryPairs,
   fixedQueryText,

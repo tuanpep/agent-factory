@@ -2,7 +2,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import { render } from "../../test/render";
+import { render } from "@/test/render";
 import { PairsEditor, type PairRow } from "./pairs-editor";
 
 function Harness({ initial = [] }: { initial?: PairRow[] }) {

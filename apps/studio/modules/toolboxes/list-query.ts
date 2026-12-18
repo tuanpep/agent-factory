@@ -1,7 +1,7 @@
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 
-import { readParam } from "../lib/list-search";
+import { readParam } from "@/app/_lib/list-search";
 
 export const NONE_OWNER = "__none__";
 
