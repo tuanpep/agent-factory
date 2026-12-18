@@ -4,7 +4,7 @@ import type { McpReview } from "@xone/contracts/mcp-review";
 import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -41,6 +41,7 @@ const DRAFT_ID = "tbx_01900000-0000-7000-8000-000000000006";
 const BOB_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000012";
 const ADMIN_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000013";
 const REVIEW_ID = "tbr_01900000-0000-7000-8000-000000000007";
+const REVIEW_ID_2 = "tbr_01900000-0000-7000-8000-000000000009";
 const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const STAMP = "2026-01-01T00:00:00.000Z";
 
@@ -242,9 +243,38 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   );
   expect(screen.queryByRole("link", { name: "New agent" })).toBeNull();
   expect(mocks.queue).not.toHaveBeenCalled();
+
+  const agentsSection = screen.getByRole("region", { name: "Broken agents" });
+  expect(
+    within(agentsSection).getByRole("link", { name: "All agents" }),
+  ).toHaveAttribute("href", "/agents?status=broken");
+  const draftsSection = screen.getByRole("region", {
+    name: "Unpublished toolbox drafts",
+  });
+  expect(
+    within(draftsSection).getByRole("link", { name: "All toolboxes" }),
+  ).toHaveAttribute("href", "/toolboxes?published=unpublished");
+  const reviewsSection = screen.getByRole("region", {
+    name: "Pending reviews",
+  });
+  expect(
+    within(reviewsSection).getByRole("link", { name: "All toolboxes" }),
+  ).toHaveAttribute("href", `/toolboxes?review=pending&owner=${ALICE_ID}`);
+  expect(within(reviewsSection).getByText("1 total")).toBeInTheDocument();
 });
 
 it("calls the review queue for admins and shows the New agent action", async () => {
+  mocks.queue.mockResolvedValue([
+    review,
+    {
+      ...review,
+      id: REVIEW_ID_2,
+      toolboxID: BOB_TOOLBOX_ID,
+      submitterID: BOB_ID,
+      submitterName: "Bob",
+      version: 2,
+    },
+  ]);
   renderOverview(admin);
 
   expect(
@@ -257,6 +287,50 @@ it("calls the review queue for admins and shows the New agent action", async () 
   expect(screen.getByText("Alice")).toBeInTheDocument();
   expect(screen.getByText("Version 3")).toBeInTheDocument();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
+
+  const reviewsSection = screen.getByRole("region", {
+    name: "Pending reviews",
+  });
+  expect(
+    await within(reviewsSection).findByText("2 total"),
+  ).toBeInTheDocument();
+  expect(
+    within(reviewsSection).getByRole("link", { name: "Review queue" }),
+  ).toHaveAttribute("href", "/reviews");
+  expect(
+    await within(reviewsSection).findByRole("link", { name: "bob-pending" }),
+  ).toBeInTheDocument();
+});
+
+it("shows empty copy for each module when lists are empty", async () => {
+  mocks.specs.mockResolvedValue([]);
+  mocks.toolboxes.mockResolvedValue([]);
+  mocks.registry.mockResolvedValue([]);
+  mocks.catalog.mockResolvedValue([]);
+  renderOverview(contributor);
+
+  expect(await screen.findByText("No broken agents.")).toBeInTheDocument();
+  expect(await screen.findByText("No unpublished drafts.")).toBeInTheDocument();
+  expect(
+    await screen.findByText("No pending reviews for your toolboxes."),
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByText("No MCP definitions need review."),
+  ).toBeInTheDocument();
+  expect(mocks.queue).not.toHaveBeenCalled();
+});
+
+it("shows loading skeletons while resources are pending", () => {
+  const pending = new Promise<never>(() => {});
+  mocks.specs.mockReturnValue(pending);
+  mocks.toolboxes.mockReturnValue(pending);
+  mocks.registry.mockReturnValue(pending);
+  mocks.catalog.mockReturnValue(pending);
+  renderOverview(contributor);
+
+  expect(
+    screen.getAllByRole("status", { name: "Loading" }).length,
+  ).toBeGreaterThan(0);
 });
 
 it("keeps other modules working when one resource fails and retries it", async () => {
