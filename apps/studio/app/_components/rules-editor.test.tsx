@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import type { RuleRow } from "../_lib/rules";
-import { RulesEditor } from "./rules-editor";
+import { PermissionRulesEditor, RulesEditor } from "./rules-editor";
 
 function Harness({
   initial,
@@ -19,7 +19,7 @@ function Harness({
 }) {
   const [rows, setRows] = useState(initial);
   return (
-    <RulesEditor
+    <PermissionRulesEditor
       id="field-permission"
       label="Own rules"
       rows={rows}
@@ -99,5 +99,9 @@ describe("RulesEditor", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Every rule needs a tool.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+  });
+
+  it("keeps the earlier RulesEditor export for existing screens", () => {
+    expect(RulesEditor).toBe(PermissionRulesEditor);
   });
 });

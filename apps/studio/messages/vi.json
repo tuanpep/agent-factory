@@ -138,6 +138,10 @@
         "ask": "Hỏi",
         "deny": "Từ chối"
       },
+      "enabled": {
+        "enabled": "Đang bật",
+        "disabled": "Đang tắt"
+      },
       "projection": {
         "published": "Đã xuất bản",
         "unpublished": "Chưa xuất bản",

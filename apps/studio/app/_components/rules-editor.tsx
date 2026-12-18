@@ -18,8 +18,8 @@ import { useTranslations } from "next-intl";
 import { ruleLabel, type RuleRow } from "../_lib/rules";
 import { OrderedList } from "./ordered-list";
 
-/** Ordered permission rules editor shared by agents and registry policies. */
-export function RulesEditor({
+/** Ordered permission rules editor shared by agents, registry policies and platform settings. */
+export function PermissionRulesEditor({
   label,
   rows,
   onChange,
@@ -151,3 +151,6 @@ export function RulesEditor({
     </Box>
   );
 }
+
+/** Earlier name kept for existing feature imports. */
+export const RulesEditor = PermissionRulesEditor;

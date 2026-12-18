@@ -138,6 +138,10 @@
         "ask": "Ask",
         "deny": "Deny"
       },
+      "enabled": {
+        "enabled": "Enabled",
+        "disabled": "Disabled"
+      },
       "projection": {
         "published": "Published",
         "unpublished": "Unpublished",

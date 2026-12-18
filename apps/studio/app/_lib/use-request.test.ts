@@ -6,6 +6,8 @@ import {
   createResourceCache,
   invalidate,
   matchesKeyPrefix,
+  useAction,
+  useLoad,
   useResource,
 } from "./use-request";
 
@@ -231,4 +233,95 @@ it("reloads a resource explicitly and does not refetch for a plain rerender", as
   });
   await waitFor(() => expect(result.current.data).toBe(2));
   expect(calls).toBe(2);
+});
+
+it("useLoad exposes pending, error and a stable reload callback", async () => {
+  const first = deferred<string>();
+  const second = deferred<string>();
+  let calls = 0;
+  const load = () => {
+    calls += 1;
+    return calls === 1 ? first.promise : second.promise;
+  };
+  const { result, rerender } = renderHook(() => useLoad(load));
+  expect(result.current.loading).toBe(true);
+  const reload = result.current.reload;
+
+  rerender();
+  expect(result.current.reload).toBe(reload);
+
+  first.reject(new Error("offline"));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.error).toBe("offline");
+  expect(result.current.data).toBeUndefined();
+
+  act(() => {
+    result.current.reload();
+  });
+  expect(result.current.loading).toBe(true);
+  expect(result.current.error).toBeUndefined();
+  expect(result.current.data).toBeUndefined();
+
+  second.resolve("ready");
+  await waitFor(() => expect(result.current.data).toBe("ready"));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.error).toBeUndefined();
+});
+
+it("useLoad keeps the last data when a reload fails", async () => {
+  let step = 0;
+  const load = () => {
+    step += 1;
+    return step === 1
+      ? Promise.resolve("first")
+      : Promise.reject(new Error("refresh failed"));
+  };
+  const { result } = renderHook(() => useLoad(load));
+  await waitFor(() => expect(result.current.data).toBe("first"));
+  expect(result.current.loading).toBe(false);
+
+  act(() => {
+    result.current.reload();
+  });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.data).toBe("first");
+  expect(result.current.error).toBe("refresh failed");
+});
+
+it("useAction tracks pending, maps errors and keeps callbacks stable", async () => {
+  const gate = deferred<number>();
+  const { result, rerender } = renderHook(() => useAction());
+  const run = result.current.run;
+  const runDetailed = result.current.runDetailed;
+  expect(result.current.pending).toBe(false);
+
+  rerender();
+  expect(result.current.run).toBe(run);
+  expect(result.current.runDetailed).toBe(runDetailed);
+
+  let pending!: ReturnType<typeof result.current.runDetailed>;
+  act(() => {
+    pending = result.current.runDetailed(() => gate.promise);
+  });
+  expect(result.current.pending).toBe(true);
+  await act(async () => {
+    gate.resolve(7);
+    await pending;
+  });
+  expect(await pending).toEqual({ value: 7 });
+  expect(result.current.pending).toBe(false);
+  expect(result.current.error).toBeUndefined();
+
+  const failed = await act(async () =>
+    result.current.runDetailed(() => Promise.reject(new Error("nope"))),
+  );
+  expect(failed).toEqual({ failure: expect.any(Error) });
+  expect(result.current.error).toBe("nope");
+  expect(result.current.pending).toBe(false);
+
+  const skipped = await act(async () =>
+    result.current.run(() => Promise.reject(new Error("bad"))),
+  );
+  expect(skipped).toBeUndefined();
+  expect(result.current.error).toBe("bad");
 });

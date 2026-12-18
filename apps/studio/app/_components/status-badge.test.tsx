@@ -26,6 +26,8 @@ describe("StatusBadge", () => {
     [{ kind: "permission", value: "allow" }, "Allow", "green"],
     [{ kind: "permission", value: "ask" }, "Ask", "yellow"],
     [{ kind: "permission", value: "deny" }, "Deny", "red"],
+    [{ kind: "enabled", value: "enabled" }, "Enabled", "green"],
+    [{ kind: "enabled", value: "disabled" }, "Disabled", "gray"],
     [{ kind: "projection", value: "published" }, "Published", "green"],
     [{ kind: "projection", value: "unpublished" }, "Unpublished", "gray"],
     [{ kind: "projection", value: "matches" }, "Matches published", "green"],
