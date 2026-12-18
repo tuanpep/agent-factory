@@ -1,0 +1,6 @@
+@media (min-width: 75em) {
+  .sidebar {
+    position: sticky;
+    top: 1rem;
+  }
+}

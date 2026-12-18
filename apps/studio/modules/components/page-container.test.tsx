@@ -42,7 +42,7 @@ describe("EditorPage and EditorGrid", () => {
     render(
       <EditorPage
         title="Agent"
-        breadcrumbs={<a href="/agents">Agents</a>}
+        breadcrumbs={<a href="#agents">Agents</a>}
         meta={<span>Draft</span>}
         actions={<button type="button">Delete</button>}
         width="toolbox"

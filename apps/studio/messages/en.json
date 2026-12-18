@@ -194,5 +194,1149 @@
     "nav": {
       "sections": "Sections"
     }
+  },
+  "Users": {
+    "title": "Users",
+    "create": {
+      "title": "Create user",
+      "submit": "Create user",
+      "failed": "Could not create user"
+    },
+    "fields": {
+      "email": "Email",
+      "name": "Name",
+      "role": "Role",
+      "password": "Password",
+      "disabled": "Disabled"
+    },
+    "passwordHint": "At least 12 characters.",
+    "roles": {
+      "admin": "Admin",
+      "contributor": "Contributor"
+    },
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "table": {
+      "label": "Users",
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "actions": {
+      "edit": "Edit",
+      "editUser": "Edit {name}",
+      "resetPassword": "Reset password",
+      "resetPasswordFor": "Reset password for {name}",
+      "saveUser": "Save {name}",
+      "cancelEdit": "Cancel editing {name}"
+    },
+    "edit": {
+      "name": "Name for {name}",
+      "role": "Role for {name}",
+      "disabled": "Disabled for {name}",
+      "disableHint": "Disabling signs the user out everywhere and revokes active sessions.",
+      "failed": "Could not update user"
+    },
+    "reset": {
+      "title": "Reset password for {name}",
+      "message": "Set a new password for {name}. Their active sessions will be signed out.",
+      "confirm": "Reset password",
+      "failed": "Could not reset password"
+    },
+    "notices": {
+      "created": "Created user {name}.",
+      "updated": "Updated user {name}.",
+      "passwordReset": "Reset password for {name}."
+    },
+    "empty": {
+      "title": "No users",
+      "description": "No user accounts to show."
+    }
+  },
+  "Secrets": {
+    "title": "Secrets",
+    "form": {
+      "title": "Add or update a secret",
+      "submit": "Save secret",
+      "failed": "Could not save secret"
+    },
+    "fields": {
+      "name": "Name",
+      "value": "Value"
+    },
+    "namePlaceholder": "ORDERS_TOKEN",
+    "valueHint": "Stored encrypted and never shown again.",
+    "list": {
+      "title": "Stored secrets",
+      "description": "Toolbox credentials reference these names.",
+      "label": "Secrets",
+      "name": "Name",
+      "updated": "Updated",
+      "actions": "Actions",
+      "delete": "Delete {name}",
+      "emptyTitle": "No secrets stored."
+    },
+    "delete": {
+      "title": "Delete secret",
+      "message": "Delete {name}? Toolboxes that reference this name will no longer resolve it.",
+      "confirm": "Delete secret",
+      "failed": "Could not delete secret"
+    },
+    "notices": {
+      "saved": "Saved secret {name}.",
+      "deleted": "Deleted secret {name}."
+    }
+  },
+  "Audit": {
+    "title": "Audit export",
+    "hint": "Toolbox tool calls from the audit trail, without arguments or outputs.",
+    "filters": {
+      "title": "Filters",
+      "from": "From (ISO time)",
+      "to": "To (ISO time)",
+      "toolboxID": "Toolbox ID",
+      "runID": "Run ID",
+      "limit": "Limit (1–10000)",
+      "fromPlaceholder": "2026-01-01T00:00:00Z",
+      "toPlaceholder": "2026-01-02T00:00:00Z",
+      "toolboxIDPlaceholder": "tbx_...",
+      "runIDPlaceholder": "run_...",
+      "limitPlaceholder": "1000"
+    },
+    "generate": "Generate export",
+    "generating": "Generating…",
+    "failed": "Could not generate the audit export",
+    "download": "Download JSON",
+    "summary": {
+      "title": "Export ready",
+      "items": "{count, plural, one {# call} other {# calls}}",
+      "generated": "Generated {value}"
+    },
+    "truncated": "The export reached its limit; older calls are omitted.",
+    "empty": {
+      "title": "No toolbox calls recorded",
+      "description": "No toolbox calls match these filters, or no toolbox tools have run yet."
+    },
+    "table": {
+      "caption": "Redacted toolbox calls"
+    },
+    "columns": {
+      "tool": "Tool / run",
+      "toolbox": "Toolbox / version",
+      "definitionHash": "Definition hash",
+      "targets": "Targets",
+      "approval": "Approval",
+      "outcome": "Outcome",
+      "time": "Time",
+      "duration": "Duration"
+    },
+    "approval": {
+      "allowed": "Allowed",
+      "denied": "Denied",
+      "rejected": "Rejected",
+      "none": "Not required"
+    },
+    "outcome": {
+      "ok": "OK",
+      "error": "Error"
+    }
+  },
+  "Rules": {
+    "title": "Rules",
+    "tool": "Tool",
+    "toolPlaceholder": "* for every tool",
+    "pattern": "Pattern",
+    "patternPlaceholder": "Empty for every resource",
+    "action": "Action",
+    "allow": "Allow",
+    "ask": "Ask",
+    "deny": "Deny",
+    "add": "Add rule",
+    "remove": "Remove rule {name}",
+    "row": "Rule {count}",
+    "hint": "Last matching pattern wins; every rule is capped by the ceiling.",
+    "empty": "No rules yet. Add one below.",
+    "issues": {
+      "tool": "Every rule needs a tool.",
+      "duplicate": "Two rules cover the same tool and pattern."
+    }
+  },
+  "Agents": {
+    "title": "Agents",
+    "new": "New agent",
+    "editTitle": "Edit agent",
+    "backToList": "Back to agents",
+    "notFoundTitle": "Agent not found",
+    "notFoundDescription": "This agent may have been deleted.",
+    "deleteFailed": "Could not delete the agent",
+    "searchLabel": "Search agents",
+    "searchPlaceholder": "Search by name or description",
+    "status": "Status",
+    "statusFilter": {
+      "all": "All statuses",
+      "ready": "Ready",
+      "broken": "Broken"
+    },
+    "category": "Category",
+    "allCategories": "All categories",
+    "sort": "Sort by",
+    "sortOptions": {
+      "name": "Name",
+      "category": "Category",
+      "mode": "Mode",
+      "status": "Status"
+    },
+    "columns": {
+      "name": "Name",
+      "mode": "Mode",
+      "model": "Model",
+      "tools": "Tools",
+      "category": "Category",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "modes": {
+      "primary": "Takes tasks",
+      "subagent": "Subagent only",
+      "all": "Both"
+    },
+    "toolCount": "{count, plural, one {# tool} other {# tools}}",
+    "providerDefault": "Provider default",
+    "platformDefault": "Platform default",
+    "emptyTitle": "No agents yet",
+    "emptyDescription": "Agents created here appear in this list.",
+    "filteredEmptyTitle": "No matching agents",
+    "filteredEmptyDescription": "Try a different search or filter.",
+    "edit": "Edit",
+    "readOnlyTitle": "Read-only",
+    "readOnlyHint": "Only administrators can create, edit or delete agents.",
+    "conflictTitle": "Conflict",
+    "conflictHint": "This agent changed on the server. Reload the latest saved version before saving again. Your unsaved edits will be replaced.",
+    "reload": "Reload",
+    "reloadTitle": "Reload the latest saved agent?",
+    "reloadHint": "This replaces your unsaved edits with the latest version from the server.",
+    "cannotRun": "This agent cannot run",
+    "sections": {
+      "basics": "Basics",
+      "prompt": "Prompt",
+      "tools": "Tools",
+      "references": "References",
+      "permissions": "Permissions & limits",
+      "model": "Model"
+    },
+    "basicsHint": "Identity and how this agent is invoked.",
+    "name": "Name",
+    "nameHint": "Letters, digits, - and _.",
+    "description": "Description",
+    "categoryHint": "Lowercase letters, digits and -.",
+    "mode": "Mode",
+    "promptsHint": "Prompt blocks are placed before the agent prompt in this order.",
+    "prompts": "Prompt blocks",
+    "addPrompt": "Add prompt block",
+    "selectPrompt": "Select a prompt block",
+    "noPromptBlocks": "No prompt blocks yet. Add one from the registry.",
+    "removePrompt": "Remove prompt block {name}",
+    "prompt": "Agent prompt",
+    "toolsHint": "MCP servers and published toolboxes this agent can use.",
+    "addTool": "Add tool",
+    "toolsEmpty": "No tools yet — add an MCP server or published toolbox.",
+    "mcpServers": "MCP servers",
+    "toolboxes": "Toolboxes",
+    "toolType": {
+      "mcp": "MCP",
+      "toolbox": "Toolbox"
+    },
+    "allTools": "All tools",
+    "onlyTools": "Only these tools",
+    "toolCoverage": "{count} selected",
+    "removeTool": "Remove {name}",
+    "toolboxVersion": "Pinned version v{version} · latest published v{published}",
+    "useLatestPublished": "Use latest v{version}",
+    "discoverOnDemand": "Discover on demand",
+    "discoverHint": "Expose one tool_search tool and load matching tool definitions only when the model searches.",
+    "toolboxPinNote": "Existing runs keep their pinned version; rollback publishes a new version and does not change this pin.",
+    "referencesHint": "Skills, subagents and policies this agent can use.",
+    "skills": "Skills",
+    "skillsHint": "Skills from the registry the model may load on demand.",
+    "subagents": "Subagents",
+    "subagentsHint": "Agents this agent may delegate tasks to.",
+    "policies": "Policies",
+    "policiesHint": "Policies are merged in this order before this agent’s own rules.",
+    "addPolicy": "Add policy",
+    "selectPolicy": "Select a policy",
+    "noPolicies": "No policies selected.",
+    "removePolicy": "Remove policy {name}",
+    "permissionsHint": "Leave limits empty to use server defaults; unset values resolve from server settings.",
+    "rules": "Own rules",
+    "maxSteps": "Step limit",
+    "maxTokens": "Token budget",
+    "serverDefault": "Server default",
+    "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
+    "provider": "Model provider",
+    "providerHint": "Unset uses the platform default model.",
+    "providerPlaceholder": "Platform default",
+    "model": "Model",
+    "modelHint": "Unset uses the provider’s first model.",
+    "modelPlaceholder": "Provider default ({name})",
+    "effective": {
+      "title": "Effective configuration",
+      "savedOnly": "Resolved from the saved agent. Unsaved edits are not included.",
+      "unavailable": "No effective configuration while saved errors are present.",
+      "unsaved": "Save the agent to see its effective configuration.",
+      "model": "Model: {name}",
+      "steps": "Step limit: {value, number} ({source})",
+      "runTokens": "Run token budget: {value, number} ({source})",
+      "noRunBudget": "Run token budget: not set",
+      "completionTokens": "Completion token limit per model call: {value, number} ({source})",
+      "agent": "Saved agent",
+      "server": "Server settings",
+      "tools": "Resolved tools: {names}",
+      "promptComponents": "Prompt components, in order",
+      "promptPart": {
+        "agent": "Agent prompt",
+        "skills": "Available skills summary",
+        "tools": "Tool definitions"
+      },
+      "block": "Prompt block: {name}",
+      "policies": "Policy sources, in order: {names}",
+      "ownRules": "Agent’s own rules",
+      "ceiling": "Policy ceiling: {name}",
+      "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
+      "none": "None"
+    }
+  },
+  "Toolboxes": {
+    "title": "Toolboxes",
+    "newTitle": "New toolbox",
+    "editTitle": "Toolbox",
+    "new": "New toolbox",
+    "notFound": {
+      "title": "Toolbox not found",
+      "description": "The toolbox may have been deleted or is not available to view.",
+      "back": "Back to toolboxes"
+    },
+    "list": {
+      "caption": "Toolboxes",
+      "searchLabel": "Search toolboxes",
+      "searchPlaceholder": "Search name, prefix, category",
+      "filters": {
+        "owner": "Owner",
+        "published": "Publication",
+        "review": "Review state",
+        "enabled": "Status"
+      },
+      "publication": {
+        "published": "Published",
+        "unpublished": "Unpublished"
+      },
+      "review": {
+        "none": "No review",
+        "pending": "Pending review",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "status": {
+        "enabled": "Enabled",
+        "disabled": "Disabled"
+      },
+      "ownerNone": "No owner",
+      "columns": {
+        "name": "Name",
+        "prefix": "Prefix",
+        "description": "Description",
+        "category": "Category",
+        "published": "Published version",
+        "review": "Review state",
+        "enabled": "Enabled",
+        "owner": "Owner",
+        "updatedAt": "Updated"
+      },
+      "emptyTitle": "No toolboxes yet",
+      "emptyDescription": "Create a toolbox draft to group API operations or core tools.",
+      "filteredTitle": "No toolboxes match these filters",
+      "filteredDescription": "Adjust or clear the filters to see more toolboxes.",
+      "publishedVersion": "v{version}"
+    },
+    "editor": {
+      "newTitle": "New toolbox",
+      "untitled": "Untitled toolbox",
+      "breadcrumb": "Toolboxes",
+      "readOnlyTitle": "Read-only",
+      "ownerHint": "Only the toolbox owner or an admin can edit this toolbox. It is shown read-only.",
+      "prefixHint": "Tools are named prefix_operation. Use lowercase letters, digits and -.",
+      "prefixImmutable": "The prefix is immutable after creation; permission rules key on tool names.",
+      "validateNeedsSave": "Save the draft before validating.",
+      "conflict": {
+        "title": "This toolbox changed on the server",
+        "hint": "Latest server state: draft v{draft}, published {published}.",
+        "reload": "Reload latest",
+        "reloadTitle": "Reload latest version?",
+        "reloadBody": "Your unsaved changes will be replaced by the latest saved draft and published state.",
+        "reloadConfirm": "Reload"
+      },
+      "meta": {
+        "publishedVersion": "v{version}",
+        "published": "Published",
+        "unpublished": "Unpublished",
+        "noReview": "No review",
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "matches": "Matches published",
+        "different": "Differs from published"
+      }
+    },
+    "tabs": {
+      "label": "Toolbox sections",
+      "general": "General",
+      "sources": "Source & credentials",
+      "operations": "Operations",
+      "test": "Test",
+      "versions": "Versions & review"
+    },
+    "general": {
+      "title": "General",
+      "description": "Name, category and whether the toolbox is available to agents.",
+      "name": "Name",
+      "namePlaceholder": "orders",
+      "prefix": "Prefix",
+      "prefixPlaceholder": "orders",
+      "description": "Description",
+      "category": "Category",
+      "categoryPlaceholder": "common",
+      "enabled": "Enabled",
+      "enabledDescription": "Disabled toolboxes stay configured but are not offered to agents."
+    },
+    "sources": {
+      "title": "Sources",
+      "description": "Each source adds API operations or core tools to this toolbox.",
+      "addApi": "Add API source",
+      "addNative": "Add native source",
+      "emptyTitle": "No sources yet",
+      "emptyDescription": "Add an API source or a native core tools source.",
+      "untitled": "Source #{count}",
+      "remove": "Remove {name}",
+      "name": "Source name",
+      "id": "Source ID",
+      "idHint": "Lowercase letters, digits, - and _. Used in tool pins.",
+      "api": "API",
+      "native": "Native",
+      "baseUrl": "Base URL",
+      "baseUrlPlaceholder": "https://api.example.com",
+      "allowHosts": "Allowed hosts",
+      "apiAllowHostsHint": "Author restriction: when set, the destination host must match. Internal hosts still need operator approval.",
+      "nativeAllowHostsHint": "Restriction for http_fetch; internal destinations still need operator approval.",
+      "nativeTools": "Core tools",
+      "nativeToolsDescription": "Built-in tools this source offers to agents."
+    },
+    "nativeTools": {
+      "list_files": "List workspace files",
+      "read_file": "Read a workspace file",
+      "write_file": "Write a workspace file",
+      "save_note": "Save a note",
+      "read_notes": "Read saved notes",
+      "get_current_time": "Get current time",
+      "http_fetch": "Fetch an HTTP URL"
+    },
+    "limits": {
+      "title": "Limits & retries",
+      "timeoutMs": "Timeout (ms)",
+      "maxRequestBytes": "Max request bytes",
+      "maxResponseBytes": "Max response bytes",
+      "maxRedirects": "Max redirects",
+      "retries": "Retries",
+      "retriesHint": "Retries apply only to idempotent GET requests.",
+      "rateLimitPerMinute": "Rate limit per minute",
+      "rateLimitHint": "0 means no rate limit."
+    },
+    "credentials": {
+      "title": "Credentials",
+      "description": "Reference a secret by name for one approved host and scheme.",
+      "secretHint": "Values live in Secrets and are write-only. Enter the secret name only.",
+      "add": "Add credential",
+      "emptyTitle": "No credentials",
+      "emptyDescription": "Credentials reference secret names from Secrets; values are never shown here.",
+      "untitled": "Credential #{count}",
+      "unsetHost": "no host",
+      "remove": "Remove {name}",
+      "secret": "Secret name",
+      "secretPlaceholder": "ORDERS_TOKEN",
+      "header": "Header",
+      "headerPlaceholder": "Authorization",
+      "prefix": "Value prefix",
+      "prefixPlaceholder": "Bearer ",
+      "host": "Approved host",
+      "hostPlaceholder": "api.example.com",
+      "scheme": "Scheme"
+    },
+    "actions": {
+      "saveDraft": "Save draft",
+      "validate": "Validate",
+      "delete": "Delete"
+    },
+    "delete": {
+      "title": "Delete toolbox",
+      "body": "Delete {name}? This cannot be undone.",
+      "confirm": "Delete"
+    },
+    "validation": {
+      "ok": "Validation passed",
+      "failed": "Validation found issues",
+      "tools": "{count, plural, one {# tool} other {# tools}}",
+      "noTools": "No tools were compiled."
+    },
+    "operations": {
+      "title": "Operations",
+      "description": "HTTP operations from each API source.",
+      "placeholder": "Operation editing is not available yet. Source operations are preserved as saved.",
+      "empty": "No operations in this source.",
+      "sourceTitle": "{name} ({source})",
+      "untitled": "Operation #{count}",
+      "noApiSourcesTitle": "No API source",
+      "noApiSources": "Add an API source in Source & credentials before adding operations.",
+      "sourceSelect": "API source",
+      "add": "Add operation",
+      "hasErrors": "Has validation errors",
+      "issuesTitle": "Fix operation issues",
+      "remove": "Remove operation {name}",
+      "removeButton": "Remove operation",
+      "sections": {
+        "basics": "Basics",
+        "risk": "Risk & permission",
+        "parameters": "Parameters",
+        "fixedQuery": "Fixed query",
+        "response": "Response"
+      },
+      "fields": {
+        "name": "Name",
+        "description": "Description",
+        "method": "Method",
+        "path": "Path",
+        "pathPlaceholder": "/items/'{'id'}'",
+        "pathHint": "Use path placeholders for parameters such as the item id; declare each one in Parameters.",
+        "category": "Category",
+        "categoryPlaceholder": "orders",
+        "categoryHint": "Lowercase letters, digits and -."
+      },
+      "risk": {
+        "description": "How this operation is treated by permission checks.",
+        "read": "Read",
+        "write": "Write",
+        "destructive": "Destructive",
+        "effects": {
+          "read": "Read operations are allowed by default unless a rule blocks them.",
+          "write": "Write operations ask for permission by default and can be remembered.",
+          "destructive": "Destructive operations always ask for permission and are never remembered."
+        },
+        "permissionDefault": "Default permission:",
+        "neverRemembered": "Destructive operations are never remembered."
+      },
+      "parameters": {
+        "title": "Parameters",
+        "hint": "The model supplies only these arguments; never a URL, host or header.",
+        "jsonLabel": "Parameters (Advanced JSON)",
+        "advanced": "Advanced JSON",
+        "rows": "Use structured rows"
+      },
+      "fixedQuery": {
+        "title": "Fixed query",
+        "description": "Query parameters added to every call of this operation.",
+        "jsonLabel": "Fixed query (JSON)",
+        "editJson": "Edit query as JSON",
+        "useRows": "Use query rows"
+      },
+      "response": {
+        "select": "Selected response fields",
+        "selectHint": "Top-level response fields the model sees. Leave empty to return the text body.",
+        "maxBytes": "Max response bytes",
+        "maxBytesHint": "Leave empty to use the source response limit. Unset fields return the text body.",
+        "maxBytesPlaceholder": "20000"
+      },
+      "import": {
+        "open": "Import OpenAPI",
+        "title": "Import OpenAPI",
+        "pasteHint": "Paste an OpenAPI 3.x JSON document. Inspect lists compatible operations without changing the draft.",
+        "pasteLabel": "OpenAPI JSON",
+        "pasteDescription": "The document is inspected first; nothing is saved until you add selected operations.",
+        "empty": "Paste an OpenAPI JSON document first.",
+        "invalidJson": "Enter a valid OpenAPI JSON document.",
+        "inspect": "Inspect",
+        "cancel": "Cancel",
+        "back": "Back",
+        "done": "Done",
+        "infoTitle": "Title",
+        "infoVersion": "Version",
+        "infoBaseUrl": "Suggested base URL",
+        "infoNone": "None",
+        "documentWarnings": "Document warnings",
+        "target": "Imported operations are saved to {name}. Publishing stays separate.",
+        "operations": "Compatible operations",
+        "operationsEmpty": "No operations were found in this document.",
+        "incompatible": "Incompatible",
+        "selectedCount": "{count} selected",
+        "addSelected": "Add selected",
+        "saved": "Import complete",
+        "imported": "{count, plural, one {Imported # operation.} other {Imported # operations.}}",
+        "selectAtLeastOne": "Select at least one compatible operation to import.",
+        "saveFirst": "Save the draft before importing operations.",
+        "needApiFirst": "OpenAPI import needs the first source to be an API source.",
+        "previewFailed": "Could not inspect the OpenAPI document",
+        "failed": "Could not import the OpenAPI document",
+        "conflictTitle": "Toolbox changed on the server",
+        "conflict": "The toolbox changed on the server. Reload the latest version before importing again."
+      }
+    },
+    "test": {
+      "title": "Test",
+      "placeholder": "Testing operations is not available yet.",
+      "description": "Send a test call against the saved draft. Write and destructive tests ask for confirmation first.",
+      "operation": "Operation",
+      "noOperations": "No API operations to test yet. Add one in the Operations tab.",
+      "noParameters": "This operation takes no arguments.",
+      "arguments": "Arguments",
+      "argumentsHint": "Values match the operation parameters.",
+      "argumentsJson": "Arguments (JSON)",
+      "argumentsJsonHint": "Enter a JSON object with the operation arguments.",
+      "saveFirst": "Save the draft before testing.",
+      "run": "Test",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "previewTitle": "Request preview",
+      "previewStale": "The draft or arguments changed. Run Test again to preview the request.",
+      "preview": {
+        "hint": "Secret values are redacted. Review the request before sending."
+      },
+      "request": {
+        "method": "Method",
+        "headers": "Headers",
+        "noHeaders": "No headers",
+        "body": "Body"
+      },
+      "argumentIssuesTitle": "Check test arguments",
+      "argumentErrors": {
+        "required": "Required",
+        "number": "Enter a number.",
+        "integer": "Enter a whole number.",
+        "boolean": "Enter true or false.",
+        "json": "Enter valid JSON.",
+        "object": "Enter a JSON object."
+      },
+      "errorTitle": "Could not run the test",
+      "result": {
+        "title": "Test result",
+        "passed": "Passed",
+        "failed": "Failed",
+        "output": "Output",
+        "error": "Error"
+      },
+      "lastTest": {
+        "title": "Last saved test",
+        "none": "No tests recorded for the saved draft yet.",
+        "version": "v{version}"
+      }
+    },
+    "versions": {
+      "title": "Versions & review",
+      "placeholder": "Version history and review actions are not available yet.",
+      "description": "Published status, version history and the review workflow for this toolbox.",
+      "saveFirst": "Save the toolbox first. Versions and reviews appear after the first save.",
+      "status": {
+        "title": "Published status",
+        "description": "Compare the saved draft with the current published version.",
+        "version": "Published version v{version}",
+        "notPublished": "Not published",
+        "draftVersion": "Draft v{version}",
+        "publishedAt": "Published {value}",
+        "draftHash": "Draft hash",
+        "publishedHash": "Published hash"
+      },
+      "history": {
+        "title": "Version history",
+        "description": "Published versions and saved drafts in version order.",
+        "caption": "Toolbox versions",
+        "empty": "No saved versions yet.",
+        "versionLabel": "v{version}",
+        "note": "Note: {value}",
+        "revertedFrom": "Rolled back from v{version}",
+        "createdAt": "Created {value}",
+        "publishedAt": "Published {value}",
+        "view": "View",
+        "viewVersion": "View version {version}",
+        "rollback": "Roll back",
+        "rollbackVersion": "Roll back to version {version}",
+        "columns": {
+          "version": "Version",
+          "status": "Status",
+          "hash": "Hash",
+          "details": "Details",
+          "actions": "Actions"
+        },
+        "status": {
+          "draft": "Draft",
+          "published": "Published"
+        }
+      },
+      "detail": {
+        "title": "Version v{version}",
+        "close": "Close version details",
+        "hash": "Hash",
+        "note": "Note: {value}",
+        "revertedFrom": "Rolled back from v{version}",
+        "createdAt": "Created {value}",
+        "publishedAt": "Published {value}",
+        "specTitle": "Specification",
+        "changesTitle": "Changes from v{version}",
+        "firstVersion": "First version; there is no previous version to compare.",
+        "noChanges": "No changes.",
+        "toolsTitle": "Tool definition snapshots",
+        "noTools": "No tool snapshots recorded for this version.",
+        "testsTitle": "Test results for this content",
+        "noTests": "No tests recorded for this version.",
+        "passed": "Passed",
+        "failed": "Failed",
+        "referencesTitle": "Referenced agents",
+        "referenceCurrent": "pinned to the current published v{version} (keeps running it)",
+        "referenceTarget": "already on v{version}",
+        "referenceOther": "pinned to another version"
+      },
+      "rollback": {
+        "title": "Roll back to v{version}?",
+        "note": "Rollback publishes a new version from v{target}. Existing agents and runs keep their pinned versions until the agent is updated.",
+        "impactTitle": "Rollback impact",
+        "currentPublished": "Pinned to the current published v{version} (keeps running it)",
+        "alreadyTarget": "Already on v{version}",
+        "other": "Pinned to another version",
+        "noReferences": "No agents reference this toolbox.",
+        "confirm": "Roll back"
+      },
+      "review": {
+        "title": "Review",
+        "description": "Review state, submission and decision history.",
+        "none": "No review",
+        "noReview": "No review requests yet.",
+        "version": "Draft v{version}",
+        "submittedBy": "Submitted by {name}",
+        "submittedAt": "Submitted {value}",
+        "reviewedBy": "Reviewed by {name}",
+        "decidedAt": "Decided {value}",
+        "recordNote": "Note: {value}",
+        "recordDecisionNote": "Decision note: {value}",
+        "publishedVersion": "Published version v{version}",
+        "historyTitle": "Review history",
+        "historyEmpty": "No review requests yet.",
+        "failed": "Could not complete the review action.",
+        "submitTitle": "Submit for review",
+        "submitHint": "An admin reviews this draft before it is published.",
+        "submitNote": "Note for reviewers (optional)",
+        "submit": "Submit for review",
+        "decisionTitle": "Pending decision",
+        "decisionHint": "Approving publishes this draft version. Rejecting returns it to the owner without publishing.",
+        "decisionNote": "Decision note (optional)",
+        "approve": "Approve",
+        "reject": "Reject",
+        "publishTitle": "Direct publish",
+        "publishHint": "Publishing creates a new published version from the saved draft.",
+        "publishNote": "Release note (optional)",
+        "publish": "Publish",
+        "adminReviewHint": "This toolbox belongs to a contributor. Approve or reject the pending review to publish it.",
+        "adminNoReviewHint": "This toolbox belongs to a contributor. Ask the owner to submit the draft for review.",
+        "ownerOnlyHint": "Only the toolbox owner can submit this draft for review.",
+        "reason": {
+          "dirtyPublish": "Save the draft before publishing.",
+          "dirtySubmit": "Save the draft before submitting for review.",
+          "reviewPending": "A review is already pending."
+        }
+      }
+    }
+  },
+  "Catalog": {
+    "title": "Catalog",
+    "filters": {
+      "searchLabel": "Search tools",
+      "searchPlaceholder": "Search by name, description or source",
+      "category": "Category",
+      "allCategories": "All categories",
+      "allCategoriesCount": "All categories ({count})",
+      "categoryOption": "{name} ({count})"
+    },
+    "table": {
+      "caption": "Compiled tools",
+      "columns": {
+        "name": "Name",
+        "description": "Description",
+        "source": "Source",
+        "risk": "Risk",
+        "category": "Category",
+        "review": "Review",
+        "permission": "Permission"
+      },
+      "openTool": "View details for {name}",
+      "noPatterns": "No matching patterns",
+      "patternsCount": "{count, plural, one {# matching pattern} other {# matching patterns}}"
+    },
+    "empty": {
+      "title": "No compiled tools yet",
+      "description": "Published toolbox operations and approved MCP tools appear here.",
+      "filteredTitle": "No tools match these filters",
+      "filteredDescription": "Try a different search or category."
+    },
+    "detail": {
+      "sections": {
+        "overview": "Overview",
+        "source": "Source provenance",
+        "pin": "Pin & definition",
+        "review": "Review state",
+        "permissions": "Permission patterns"
+      },
+      "description": "Description",
+      "noDescription": "No description.",
+      "category": "Category",
+      "risk": "Risk",
+      "strict": "Strict",
+      "yes": "Yes",
+      "no": "No",
+      "sourceType": "Source type",
+      "sourceTypes": {
+        "toolbox": "Toolbox",
+        "mcp": "MCP server"
+      },
+      "toolboxName": "Toolbox",
+      "mcpServer": "MCP server",
+      "version": "Version",
+      "sourceID": "Source ID",
+      "toolboxID": "Toolbox ID",
+      "prefix": "Prefix",
+      "remoteName": "Remote name",
+      "mcpID": "MCP item ID",
+      "pinSourceID": "Pin source ID",
+      "pinToolName": "Pinned tool name",
+      "pinToolboxID": "Pinned toolbox ID",
+      "pinToolboxVersion": "Pinned toolbox version",
+      "definitionHash": "Definition hash",
+      "reviewState": "State",
+      "reviewedAt": "Reviewed at",
+      "baselineHash": "Baseline hash",
+      "currentHash": "Current hash",
+      "permissionDefault": "Default action",
+      "patterns": {
+        "caption": "Matching permission patterns",
+        "tool": "Tool",
+        "pattern": "Pattern",
+        "action": "Action",
+        "empty": "No permission patterns match this tool."
+      },
+      "parameters": "Parameters schema",
+      "notFoundTitle": "Tool not found",
+      "notFoundDescription": "No tool named {name} is available with the current filters."
+    }
+  },
+  "Providers": {
+    "title": "Providers",
+    "createTitle": "Add model provider",
+    "editTitle": "Edit model provider",
+    "fields": {
+      "name": "Name",
+      "models": "Models",
+      "baseUrl": "Base URL",
+      "apiKey": "API key"
+    },
+    "modelsHint": "Add at least one model. The first model is the default.",
+    "modelsPlaceholder": "Type a model name and press Enter",
+    "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
+    "baseUrlPlaceholder": "https://api.openai.com/v1",
+    "apiKeyHintCreate": "Stored encrypted and never shown again.",
+    "apiKeyHintEdit": "Leave blank to keep the stored key.",
+    "apiKeyPlaceholderEdit": "Leave blank to keep stored key",
+    "save": "Save provider",
+    "failed": "Could not save the provider",
+    "reload": "Reload providers",
+    "delete": {
+      "title": "Delete provider",
+      "message": "Delete {name}? This cannot be undone.",
+      "confirm": "Delete provider",
+      "failed": "Could not delete the provider"
+    },
+    "notices": {
+      "created": "Added provider {name}.",
+      "updated": "Updated provider {name}.",
+      "deleted": "Deleted provider {name}."
+    },
+    "list": {
+      "title": "Model providers",
+      "description": "Providers available to agents. API keys are never shown.",
+      "label": "Model providers",
+      "name": "Name",
+      "models": "Models",
+      "defaultBadge": "Default",
+      "baseUrl": "Base URL",
+      "defaultBaseUrl": "Default endpoint",
+      "created": "Created",
+      "updated": "Updated",
+      "actions": "Actions",
+      "edit": "Edit {name}",
+      "editLabel": "Edit",
+      "delete": "Delete {name}",
+      "emptyTitle": "No model providers",
+      "emptyDescription": "Add a model provider to choose its models in agents."
+    }
+  },
+  "Ceiling": {
+    "title": "Ceiling",
+    "cardTitle": "Policy ceiling",
+    "policy": "Policy",
+    "fromSettings": "Platform settings default",
+    "hint": "The policy that caps the permission rules of every agent. Changing it recompiles every agent; runs already in progress keep their rules.",
+    "viewOnly": "Only administrators can change the policy ceiling.",
+    "save": "Save ceiling",
+    "failed": "Could not update the ceiling",
+    "reload": "Reload ceiling"
+  },
+  "Registry": {
+    "title": "Registry",
+    "newTitle": "New registry item",
+    "editTitle": "Registry item",
+    "new": "New item",
+    "backToList": "Back to registry",
+    "notFoundTitle": "Registry item not found",
+    "notFoundDescription": "This item may have been deleted.",
+    "listHint": "Items used by agents or chosen as the ceiling cannot be deleted.",
+    "kindTabsLabel": "Registry kinds",
+    "kinds": {
+      "all": "All kinds",
+      "policy": "Policies",
+      "skill": "Skills",
+      "mcp": "MCP servers",
+      "prompt": "Prompt blocks"
+    },
+    "kindSingular": {
+      "policy": "Policy",
+      "skill": "Skill",
+      "mcp": "MCP server",
+      "prompt": "Prompt block"
+    },
+    "searchLabel": "Search registry",
+    "searchPlaceholder": "Search by name or description",
+    "category": "Category",
+    "allCategories": "All categories",
+    "allCategoriesCount": "All categories ({count})",
+    "categoryOption": "{name} ({count})",
+    "columns": {
+      "name": "Name",
+      "kind": "Kind",
+      "description": "Description",
+      "category": "Category",
+      "updatedAt": "Updated"
+    },
+    "emptyTitle": "No registry items yet",
+    "emptyDescription": "Create a policy, skill, MCP server or prompt block to reuse across agents.",
+    "filteredEmptyTitle": "No matching items",
+    "filteredEmptyDescription": "Try a different search or filter.",
+    "readOnlyTitle": "Read-only",
+    "readOnlyHint": "Only administrators can create, edit or delete registry items.",
+    "conflictTitle": "Conflict",
+    "conflictHint": "This item changed on the server. Reload the latest saved version before saving again. Your unsaved edits will be replaced.",
+    "reload": "Reload",
+    "reloadTitle": "Reload the latest saved item?",
+    "reloadHint": "This replaces your unsaved edits with the latest version from the server.",
+    "usage": {
+      "title": "Usage",
+      "description": "Items used by agents or chosen as the ceiling cannot be deleted.",
+      "loading": "Checking usage...",
+      "loadFailed": "Could not load usage",
+      "notSaved": "Usage is checked after the item is saved.",
+      "unused": "No agent uses this item and it is not the ceiling.",
+      "blockedTitle": "Delete unavailable",
+      "ceilingHint": "This policy is the permission ceiling. Choose another ceiling before deleting it.",
+      "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use."
+    },
+    "delete": {
+      "title": "Delete item",
+      "body": "Delete {name}? This cannot be undone.",
+      "failed": "Could not delete the item"
+    },
+    "sections": {
+      "basics": "Basics",
+      "policy": "Rules",
+      "instructions": "Instructions",
+      "files": "Files",
+      "prompt": "Prompt text",
+      "mcp": "MCP server"
+    },
+    "basicsHint": "Identity and how this item is found in the registry.",
+    "name": "Name",
+    "nameHint": "Letters, digits, - and _.",
+    "description": "Description",
+    "descriptionHint": "Optional summary shown in lists and pickers.",
+    "skillDescriptionHint": "The model reads this to decide when to use the skill.",
+    "categoryHint": "Lowercase letters, digits and -.",
+    "policy": {
+      "rules": "Rules",
+      "rulesHint": "Last matching pattern wins; every rule is capped by the ceiling.",
+      "noRemember": "Never remembered tools",
+      "noRememberHint": "A tool named here never saves an always approval, such as one that spends money.",
+      "noRememberPlaceholder": "Tool name, then Enter"
+    },
+    "skill": {
+      "instructions": "Instructions",
+      "instructionsHint": "Text the model loads on demand when it uses this skill.",
+      "filesHint": "Files keep the original and their extracted text. The model reads the extracted text.",
+      "filesMax": "Accepted formats: Word, Excel, PowerPoint, OpenDocument, PDF, RTF, HTML, EPUB and plain text. Maximum file size: {count} MB.",
+      "upload": "Upload file",
+      "uploadNewHint": "Save the skill first to add files.",
+      "empty": "No files attached yet.",
+      "chars": "{count, plural, one {# character extracted} other {# characters extracted}}",
+      "viewText": "View extracted text",
+      "hideText": "Hide extracted text",
+      "viewTextLabel": "View extracted text from {name}",
+      "download": "Download original",
+      "downloadLabel": "Download original file {name}",
+      "removeLabel": "Remove file {name}",
+      "removeTitle": "Remove file?",
+      "removeBody": "Remove {name} from this skill? The model will no longer read it.",
+      "uploadFailed": "Could not upload the file",
+      "removeFailed": "Could not remove the file",
+      "failedTitle": "File action failed",
+      "errors": {
+        "empty": "The file is empty.",
+        "tooLarge": "The file is larger than {count} MB.",
+        "unsupported": "This file type is not supported for text extraction.",
+        "duplicate": "This skill already has a file named {name}."
+      }
+    },
+    "prompt": {
+      "body": "Prompt text",
+      "bodyHint": "Markdown placed before the agent prompt, in the order the agent lists prompt blocks."
+    },
+    "mcp": {
+      "transport": "Transport",
+      "prefix": "Prefix",
+      "prefixHint": "Tools are named prefix_tool. Lowercase letters, digits and -.",
+      "prefixImmutable": "The prefix cannot change after creation: policies name this server's tools by it.",
+      "url": "URL",
+      "urlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
+      "headers": "Headers",
+      "headersHint": "Header values may reference server environment variables allowed in platform settings registry.allowEnv:",
+      "allowEnv": "Allowed environment names: {names}",
+      "allowEnvNone": "No environment names are allowed yet (registry.allowEnv is empty).",
+      "allowEnvLoading": "Loading allowed environment names...",
+      "allowEnvFailed": "Could not load allowed environment names.",
+      "disallowed": "These environment names are not allowed by registry.allowEnv: {names}. Saving will be refused until they are enabled in platform settings.",
+      "headerIssues": {
+        "emptyKey": "Every header needs a name.",
+        "duplicate": "Two headers have the same name."
+      },
+      "test": "Test connection",
+      "testNewHint": "Save the server before testing the connection.",
+      "testFailed": "Connection failed",
+      "testSucceeded": "Connection succeeded",
+      "toolCount": "{count, plural, one {# tool} other {# tools}}",
+      "noTools": "The server returned no tools.",
+      "reviews": "Tool definition reviews",
+      "reviewsHint": "Definitions differ from the approved baseline until an operator accepts them.",
+      "reviewsLoading": "Loading tool definition reviews...",
+      "reviewsFailed": "Could not load tool definition reviews",
+      "reviewsEmpty": "No tool definitions have been discovered for this server yet.",
+      "remoteName": "Remote name: {name}",
+      "baselineHash": "Baseline hash",
+      "currentHash": "Current hash",
+      "baselineDefinition": "Baseline definition",
+      "currentDefinition": "Current definition",
+      "note": "Review note",
+      "accept": "Accept current definition",
+      "acceptTitle": "Accept current definition?",
+      "acceptConfirm": "Accept definition",
+      "acceptBody": "Accept the current definition of {tool} as the new baseline for new tool selections. Existing pins keep using the baseline until they are updated.",
+      "acceptNote": "Note (optional)",
+      "acceptNoteHint": "Up to 500 characters; stored with the review record.",
+      "acceptFailed": "Could not accept the definition",
+      "accepted": "Accepted the current definition of {tool}.",
+      "legacyTitle": "Unsupported stdio server",
+      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead."
+    }
+  },
+  "Reviews": {
+    "title": "Review queue",
+    "filter": {
+      "label": "Review state filter",
+      "states": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "all": "All states"
+    },
+    "table": {
+      "label": "Toolbox review queue",
+      "columns": {
+        "toolbox": "Toolbox",
+        "draft": "Draft",
+        "submitter": "Submitter",
+        "submitted": "Submitted",
+        "state": "State",
+        "note": "Note",
+        "decision": "Decision",
+        "actions": "Actions"
+      },
+      "owner": "Owner",
+      "noOwner": "No owner"
+    },
+    "draftVersion": "v{version}",
+    "pendingDecision": "Pending decision",
+    "reviewedBy": "Reviewed by {name}",
+    "decidedAt": "Decided {value}",
+    "decisionNoteValue": "Decision note: {value}",
+    "publishedVersion": "Published v{version}",
+    "openToolbox": "Open toolbox",
+    "approve": "Approve",
+    "reject": "Reject",
+    "approveLabel": "Approve {name}",
+    "rejectLabel": "Reject {name}",
+    "decision": {
+      "approveTitle": "Approve {name} v{version}?",
+      "rejectTitle": "Reject {name} v{version}?",
+      "approveBody": "Approving publishes {name} draft v{version}. The decision note is saved in the review history.",
+      "rejectBody": "Rejecting returns {name} draft v{version} to its owner without publishing it. The decision note is saved in the review history.",
+      "note": "Decision note (optional)",
+      "noteHint": "Up to 500 characters; stored with the review record.",
+      "confirmApprove": "Approve review",
+      "confirmReject": "Reject review",
+      "failed": "Could not complete the review decision",
+      "conflictTitle": "Review changed on the server"
+    },
+    "notices": {
+      "approved": "Approved {name} v{version}.",
+      "rejected": "Rejected {name} v{version}."
+    },
+    "reload": "Reload reviews",
+    "empty": {
+      "pending": {
+        "title": "No pending reviews",
+        "description": "Submitted toolbox drafts waiting for an admin decision appear here."
+      },
+      "approved": {
+        "title": "No approved reviews",
+        "description": "Approved reviews appear here after an admin publishes a contributor draft."
+      },
+      "rejected": {
+        "title": "No rejected reviews",
+        "description": "Rejected reviews appear here after an admin declines a contributor draft."
+      },
+      "superseded": {
+        "title": "No superseded reviews",
+        "description": "Reviews replaced by a newer submission appear here."
+      },
+      "all": {
+        "title": "No reviews yet",
+        "description": "Contributor toolbox submissions appear here for admin review."
+      }
+    },
+    "toolboxLoadFailed": "Could not load toolbox summaries",
+    "toolboxLoadHint": "Showing toolbox IDs instead of names.",
+    "toolboxRetry": "Reload toolboxes"
   }
 }

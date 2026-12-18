@@ -1,0 +1,52 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { useCallback } from "react";
+
+import { EmptyState } from "../components/empty-state";
+import { LoadState } from "../components/load-state";
+import { PageContainer } from "../components/page-container";
+import { client } from "../lib/client";
+import { errorMessage, isNotFound } from "../lib/errors";
+import { useResource } from "../lib/use-request";
+import { ToolboxEditor } from "./toolbox-editor";
+
+function EditToolbox({ id }: { id: string }) {
+  const t = useTranslations("Toolboxes");
+  const load = useCallback(() => client.toolbox.get(id), [id]);
+  const resource = useResource(`toolbox:${id}`, load);
+
+  if (resource.data !== undefined) {
+    return <ToolboxEditor key={id} detail={resource.data} />;
+  }
+  if (resource.error !== undefined && isNotFound(resource.error)) {
+    return (
+      <PageContainer variant="toolbox">
+        <EmptyState
+          tone="notFound"
+          title={t("notFound.title")}
+          description={t("notFound.description")}
+          action={{ label: t("notFound.back"), href: "/toolboxes" }}
+        />
+      </PageContainer>
+    );
+  }
+  return (
+    <PageContainer variant="toolbox">
+      <LoadState
+        error={
+          resource.error === undefined
+            ? undefined
+            : errorMessage(resource.error)
+        }
+        onRetry={resource.reload}
+      />
+    </PageContainer>
+  );
+}
+
+/** Loads an existing toolbox or renders the blank editor for a new draft. */
+export function ToolboxPage({ id }: { id?: string }) {
+  if (id !== undefined) return <EditToolbox key={id} id={id} />;
+  return <ToolboxEditor />;
+}

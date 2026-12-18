@@ -1,0 +1,206 @@
+import { AgentSpec } from "@xone/contracts/agent-spec";
+import { Registry } from "@xone/contracts/registry";
+
+import { type Issues, toIssues, type PathLabelOptions } from "../lib/issues";
+import {
+  ruleLabel,
+  toRows,
+  toRuleset,
+  type RuleError,
+  type RuleRow,
+} from "../lib/rules";
+
+/** An MCP server or published toolbox version the agent takes. No tools listed means all of them. */
+export type ToolDraft = {
+  source: "mcp" | "toolbox";
+  ref: string;
+  /** Set for a toolbox ref: the immutable published version. */
+  version?: number;
+  /** Set for a toolbox ref: activate tools through `tool_search` instead of loading every definition. */
+  discover?: boolean;
+  tools: string[];
+};
+
+export type AgentDraft = Omit<
+  AgentSpec.Input,
+  "tools" | "permission" | "limits"
+> & {
+  tools: ToolDraft[];
+  rules: RuleRow[];
+  maxSteps: number | string;
+  maxTokens: number | string;
+};
+
+export type RuleMessages = Record<RuleError, string>;
+
+export const DEFAULT_RULE_MESSAGES: RuleMessages = {
+  tool: "Every rule needs a tool.",
+  duplicate: "Two rules cover the same tool and pattern.",
+};
+
+export const emptyDraft = (): AgentDraft => ({
+  name: "",
+  description: "",
+  category: Registry.DEFAULT_CATEGORY,
+  mode: "primary",
+  provider: undefined,
+  model: undefined,
+  prompts: [],
+  prompt: "",
+  tools: [],
+  skills: [],
+  subagents: [],
+  policies: [],
+  rules: [],
+  maxSteps: "",
+  maxTokens: "",
+});
+
+const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
+  "toolbox" in tool
+    ? {
+        source: "toolbox",
+        ref: tool.toolbox,
+        version: tool.version,
+        ...(tool.discover ? { discover: true } : {}),
+        tools: tool.tools ?? [],
+      }
+    : {
+        source: "mcp",
+        ref: tool.mcp,
+        tools: tool.tools ?? [],
+      };
+
+/** Converts a stored agent into the editable draft, keeping reference and rule order. */
+export function toDraft(spec: AgentSpec.Info): AgentDraft {
+  const { id: _, tools, permission, limits, ...rest } = spec;
+  return {
+    ...rest,
+    tools: tools.map(toToolDraft),
+    rules: toRows(permission),
+    maxSteps: limits.maxSteps ?? "",
+    maxTokens: limits.budget?.maxTokens ?? "",
+  };
+}
+
+const optionalNumber = (
+  value: number | string | undefined,
+): number | undefined =>
+  value === "" || value === undefined ? undefined : Number(value);
+
+/** The API body, or what is wrong with the form. */
+export function toInput(
+  draft: AgentDraft,
+  ruleMessages: RuleMessages = DEFAULT_RULE_MESSAGES,
+): { input: AgentSpec.Input } | { issues: Issues } {
+  const {
+    tools,
+    rules,
+    maxSteps,
+    maxTokens,
+    category,
+    provider,
+    model,
+    ...rest
+  } = draft;
+  const ruleset = toRuleset(rules);
+  const local: Issues =
+    "error" in ruleset ? { permission: ruleMessages[ruleset.error] } : {};
+
+  const maxStepsValue = optionalNumber(maxSteps);
+  const maxTokensValue = optionalNumber(maxTokens);
+
+  const parsed = AgentSpec.Input.safeParse({
+    ...rest,
+    ...(provider ? { provider } : {}),
+    ...(model ? { model } : {}),
+    category: category || Registry.DEFAULT_CATEGORY,
+    tools: tools.map((tool) => {
+      const picked = tool.tools.length > 0 ? { tools: tool.tools } : {};
+      if (tool.source === "toolbox") {
+        return {
+          toolbox: tool.ref,
+          version: tool.version ?? 0,
+          ...picked,
+          ...(tool.discover ? { discover: true } : {}),
+        };
+      }
+      return { mcp: tool.ref, ...picked };
+    }),
+    permission: "rules" in ruleset ? ruleset.rules : {},
+    limits: {
+      ...(maxStepsValue === undefined ? {} : { maxSteps: maxStepsValue }),
+      ...(maxTokensValue === undefined
+        ? {}
+        : { budget: { maxTokens: maxTokensValue } }),
+    },
+  });
+  if (parsed.success && Object.keys(local).length === 0) {
+    return { input: parsed.data };
+  }
+  return {
+    issues: {
+      ...(parsed.success ? {} : toIssues(parsed.error.issues)),
+      ...local,
+    },
+  };
+}
+
+/** Moves one ordered item, returning a new array (or an unchanged copy when out of range). */
+export function moveItem<T>(
+  items: readonly T[],
+  from: number,
+  to: number,
+): T[] {
+  if (to < 0 || to >= items.length || from === to) return [...items];
+  const next = [...items];
+  const [moved] = next.splice(from, 1);
+  if (moved !== undefined) next.splice(to, 0, moved);
+  return next;
+}
+
+export type NamedItem = { id: string; name: string };
+
+export type AgentLabelSources = {
+  prompts?: readonly NamedItem[];
+  policies?: readonly NamedItem[];
+  skills?: readonly NamedItem[];
+  subagents?: readonly NamedItem[];
+  toolboxes?: readonly NamedItem[];
+  servers?: readonly NamedItem[];
+};
+
+const sourceName = (
+  items: readonly NamedItem[] | undefined,
+  id: string,
+): string => items?.find((item) => item.id === id)?.name ?? id;
+
+/** Human labels for indexed agent paths, used by the issue summary and compile errors. */
+export function agentPathLabels(
+  draft: AgentDraft,
+  sources: AgentLabelSources = {},
+): PathLabelOptions {
+  const items: Record<string, string> = {};
+  draft.tools.forEach((tool, index) => {
+    items[`tools.${index}`] =
+      tool.source === "toolbox"
+        ? `${sourceName(sources.toolboxes, tool.ref)} v${tool.version ?? "?"}`
+        : sourceName(sources.servers, tool.ref);
+  });
+  draft.prompts.forEach((id, index) => {
+    items[`prompts.${index}`] = sourceName(sources.prompts, id);
+  });
+  draft.skills.forEach((id, index) => {
+    items[`skills.${index}`] = sourceName(sources.skills, id);
+  });
+  draft.subagents.forEach((id, index) => {
+    items[`subagents.${index}`] = sourceName(sources.subagents, id);
+  });
+  draft.policies.forEach((id, index) => {
+    items[`policies.${index}`] = sourceName(sources.policies, id);
+  });
+  draft.rules.forEach((row, index) => {
+    items[`rules.${index}`] = ruleLabel(row, `Rule ${index + 1}`);
+  });
+  return { items };
+}
