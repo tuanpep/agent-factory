@@ -227,7 +227,14 @@ export function UsageSection({
             title={t("usage.blockedTitle")}
           >
             <Stack gap="xs">
-              {usage.ceiling && <Text size="sm">{t("usage.ceilingHint")}</Text>}
+              {usage.ceiling && (
+                <Stack gap={4}>
+                  <Text size="sm">{t("usage.ceilingHint")}</Text>
+                  <Anchor component={Link} href="/ceiling" size="sm">
+                    {t("usage.ceilingLink")}
+                  </Anchor>
+                </Stack>
+              )}
               {usage.agents.length > 0 && (
                 <Stack gap={4}>
                   <Text size="sm">
