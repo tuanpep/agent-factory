@@ -32,7 +32,10 @@ import { client } from "@/app/_lib/client";
 import { mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
-import { createProviderInput, updateProviderInput } from "../_lib/provider-form";
+import {
+  createProviderInput,
+  updateProviderInput,
+} from "../_lib/provider-form";
 
 const loadProviders = () => client.provider.list();
 

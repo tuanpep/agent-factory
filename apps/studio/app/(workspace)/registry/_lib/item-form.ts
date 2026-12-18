@@ -1,7 +1,12 @@
 import { Registry } from "@xone/contracts/registry";
 
 import { toIssues, type Issues } from "@/app/_lib/issues";
-import { toRows, toRuleset, type RuleError, type RuleRow } from "@/app/_lib/rules";
+import {
+  toRows,
+  toRuleset,
+  type RuleError,
+  type RuleRow,
+} from "@/app/_lib/rules";
 
 export type HeaderRow = { key: string; value: string };
 

@@ -1,12 +1,15 @@
 <!-- Studio: the site for building agents. -->
 
 - Read `../chat/AGENTS.md`: the Next.js notes and Clean UI principles apply here too.
-- Foundation only for now: auth, shell, API client, i18n, shared components. Feature screens are not present;
-  add them under `modules/<feature>/` with thin `app/` routes when rebuilding.
-- Validate forms with the contracts schemas in `modules/*/lib`, not in components.
+- Features are colocated with their routes: `app/(workspace)/<feature>/` holds `page.tsx` routes plus `_components/`
+  (screens, panels, React hooks) and `_lib/` (pure logic, form drafts, URL parsers). Pages stay thin. Shared code lives in
+  `app/_components/` and `app/_lib/`; workspace chrome (shell, nav) in `app/(workspace)/_components/`. A feature never
+  imports another feature's `_components` or `_lib` (ESLint enforces it); move code to `app/_*` when a second feature
+  needs it.
+- Validate forms with the contracts schemas in the feature's `_lib/`, not in components.
 - The agent server requires a signed-in session. `/login` posts to `/api/auth/login`; the server sets the HttpOnly
   `xone_session` cookie, which the `/api` rewrite forwards. `AuthGate` wraps the workspace, calls `auth.me()` and
-  redirects to `/login` on 401; `modules/lib/client.ts` notifies listeners when other calls answer 401 (login/me
+  redirects to `/login` on 401; `app/_lib/client.ts` notifies listeners when other calls answer 401 (login/me
   excluded). Never store or expose secret values: `/secrets` is write-only metadata (`client.secret.*`).
 - Roles are enforced by the server. `AdminOnly` and hidden nav are UX only, not the security boundary.
 - Component tests render in jsdom through `test/render.tsx` (merged `@xone/ui` + Studio messages, `BaseProviders`).

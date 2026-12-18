@@ -15,7 +15,7 @@ The server requires a signed-in session; the first admin is created at startup f
 forwarded to `XONE_SERVER_URL`, else `http://localhost:${XONE_PORT}`, and the server enforces route policy, ownership,
 cookie Origin checks and the `Host` allowlist.
 
-## Shared UI conventions (`modules/components/`)
+## Shared UI conventions (`app/_components/`)
 
 All shared primitives take plain props, use Mantine 9.8.x defaults and the shared `@xone/ui` light/dark theme, and keep
 validation in feature libs. Use `@xone/ui` `PageHeader` for page titles and `BaseProviders`/`RootDocument` for chrome.

@@ -1,7 +1,11 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Registry } from "@xone/contracts/registry";
 
-import { type Issues, toIssues, type PathLabelOptions } from "@/app/_lib/issues";
+import {
+  type Issues,
+  toIssues,
+  type PathLabelOptions,
+} from "@/app/_lib/issues";
 import {
   ruleLabel,
   toRows,
