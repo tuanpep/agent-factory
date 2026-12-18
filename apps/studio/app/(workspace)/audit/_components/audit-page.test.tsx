@@ -1,10 +1,12 @@
 import { Audit } from "@xone/contracts/audit";
+import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { AdminOnly } from "@/app/_components/auth/admin-only";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { AuditPage } from "./audit-page";
 
 const navigation = vi.hoisted(() => ({
@@ -19,12 +21,16 @@ vi.mock("next/navigation", () => ({
 
 const mocks = vi.hoisted(() => ({
   toolboxCalls: vi.fn(),
+  toolboxes: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
     audit: {
       toolboxCalls: (...args: unknown[]) => mocks.toolboxCalls(...args),
+    },
+    toolbox: {
+      list: (...args: unknown[]) => mocks.toolboxes(...args),
     },
   },
 }));
@@ -54,6 +60,22 @@ const contributor = {
   createdAt: STAMP,
   updatedAt: STAMP,
 } as const;
+
+const ordersToolbox = Toolbox.Summary.parse({
+  id: TOOLBOX_ID,
+  name: "orders",
+  description: "Read orders.",
+  category: "sales",
+  prefix: "orders",
+  enabled: true,
+  draftVersion: 2,
+  publishedVersion: 2,
+  publishedOperations: [],
+  ownerID: null,
+  ownerName: null,
+  reviewState: null,
+  updatedAt: STAMP,
+});
 
 function call(overrides: Partial<Audit.Call> = {}): Audit.Call {
   return Audit.Call.parse({
@@ -102,6 +124,7 @@ function renderPage(
 }
 
 beforeEach(() => {
+  clearClientCache();
   navigation.search = "";
   navigation.replace.mockReset().mockImplementation((url: string) => {
     navigation.search = url.includes("?")
@@ -109,9 +132,11 @@ beforeEach(() => {
       : "";
   });
   mocks.toolboxCalls.mockReset();
+  mocks.toolboxes.mockReset().mockResolvedValue([ordersToolbox]);
 });
 
 afterEach(() => {
+  clearClientCache();
   vi.restoreAllMocks();
   Object.defineProperty(URL, "createObjectURL", {
     configurable: true,
@@ -137,7 +162,11 @@ describe("AuditPage", () => {
     renderPage(admin);
 
     expect(screen.getByLabelText("From (ISO time)")).toHaveValue(STAMP);
-    expect(screen.getByLabelText("Toolbox ID")).toHaveValue(TOOLBOX_ID);
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Toolbox ID" })).toHaveValue(
+        "orders",
+      ),
+    );
     expect(screen.getByLabelText("Run ID")).toHaveValue("run_1");
     expect(screen.getByLabelText("Limit (1–10000)")).toHaveValue("50");
 
@@ -162,12 +191,35 @@ describe("AuditPage", () => {
     );
   });
 
+  it("loads toolboxes and queries the selected one", async () => {
+    mocks.toolboxCalls.mockResolvedValue(auditExport());
+    renderPage(admin);
+
+    const select = await screen.findByRole("combobox", {
+      name: "Toolbox ID",
+    });
+    await waitFor(() => expect(mocks.toolboxes).toHaveBeenCalledTimes(1));
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByText("orders"));
+
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(
+        `/audit?toolboxID=${encodeURIComponent(TOOLBOX_ID)}`,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate export" }));
+
+    await waitFor(() =>
+      expect(mocks.toolboxCalls).toHaveBeenCalledWith({
+        toolboxID: TOOLBOX_ID,
+      }),
+    );
+  });
+
   it("blocks invalid filters and shows the issue summary", async () => {
     renderPage(admin);
 
-    fireEvent.change(screen.getByLabelText("Toolbox ID"), {
-      target: { value: "bad" },
-    });
     fireEvent.change(screen.getByLabelText("Limit (1–10000)"), {
       target: { value: "0" },
     });
@@ -176,12 +228,8 @@ describe("AuditPage", () => {
     expect(
       await screen.findByRole("link", { name: "Limit" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Toolbox" })).toBeInTheDocument();
     expect(mocks.toolboxCalls).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText("Toolbox ID"), {
-      target: { value: "" },
-    });
     fireEvent.change(screen.getByLabelText("Limit (1–10000)"), {
       target: { value: "20" },
     });
@@ -193,6 +241,22 @@ describe("AuditPage", () => {
     await waitFor(() =>
       expect(mocks.toolboxCalls).toHaveBeenCalledWith({ limit: 20 }),
     );
+  });
+
+  it("shows a toolbox load error and retries the list", async () => {
+    mocks.toolboxes
+      .mockRejectedValueOnce(new Error("Toolboxes offline"))
+      .mockResolvedValueOnce([ordersToolbox]);
+    renderPage(admin);
+
+    expect(await screen.findByText("Toolboxes offline")).toBeInTheDocument();
+    expect(screen.getByText("Could not load toolboxes")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(mocks.toolboxes).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("combobox", { name: "Toolbox ID" }));
+    expect(await screen.findByText("orders")).toBeInTheDocument();
   });
 
   it("shows pending and error states when generation fails", async () => {
@@ -214,6 +278,25 @@ describe("AuditPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Audit offline")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Download JSON" })).toBeNull();
+  });
+
+  it("retries a failed generation with the last valid query", async () => {
+    mocks.toolboxCalls
+      .mockRejectedValueOnce(new Error("Audit offline"))
+      .mockResolvedValueOnce(auditExport());
+    renderPage(admin);
+
+    fireEvent.change(screen.getByLabelText("Limit (1–10000)"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate export" }));
+
+    expect(await screen.findByText("Audit offline")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("orders_get")).toBeInTheDocument();
+    expect(mocks.toolboxCalls).toHaveBeenCalledTimes(2);
+    expect(mocks.toolboxCalls).toHaveBeenLastCalledWith({ limit: 10 });
   });
 
   it("renders summary, truncated warning, redacted table and downloads JSON", async () => {
@@ -322,6 +405,7 @@ describe("AuditPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Audit export" })).toBeNull();
     expect(mocks.toolboxCalls).not.toHaveBeenCalled();
+    expect(mocks.toolboxes).not.toHaveBeenCalled();
   });
 
   it("renders Vietnamese copy in the vi locale", () => {
