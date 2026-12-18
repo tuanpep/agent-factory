@@ -1160,6 +1160,7 @@
       "unused": "No agent uses this item and it is not the ceiling.",
       "blockedTitle": "Delete unavailable",
       "ceilingHint": "This policy is the permission ceiling. Choose another ceiling before deleting it.",
+      "ceilingLink": "Open ceiling settings",
       "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use."
     },
     "delete": {
