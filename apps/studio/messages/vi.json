@@ -18,9 +18,24 @@
   },
   "Shell": {
     "nav": {
-      "home": "Trang chủ"
+      "overview": "Tổng quan",
+      "agents": "Trợ lý",
+      "toolboxes": "Bộ công cụ",
+      "registry": "Kho thành phần",
+      "catalog": "Danh mục",
+      "ceiling": "Giới hạn quyền",
+      "providers": "Nhà cung cấp",
+      "reviews": "Duyệt",
+      "users": "Người dùng",
+      "audit": "Kiểm toán",
+      "secrets": "Bí mật"
     },
-    "groups": {},
+    "groups": {
+      "overview": "Tổng quan",
+      "build": "Xây dựng",
+      "govern": "Quản trị",
+      "account": "Tài khoản"
+    },
     "accountMenu": "Menu tài khoản",
     "logout": "Đăng xuất",
     "roles": {
@@ -41,10 +56,143 @@
     "emptyAction": "Tạo mới",
     "clearFilters": "Xóa bộ lọc",
     "filteredEmpty": "Không có kết quả khớp bộ lọc hiện tại.",
-    "unsavedConfirm": "Bạn có thay đổi chưa lưu. Rời trang này?"
+    "unsavedConfirm": "Bạn có thay đổi chưa lưu. Rời trang này?",
+    "confirm": "Xác nhận"
   },
-  "Home": {
-    "title": "Studio",
-    "body": "Chỉ phần nền. Màn hình tính năng sẽ được dựng lại sau."
+  "Overview": {
+    "title": "Tổng quan",
+    "actions": {
+      "newAgent": "Trợ lý mới",
+      "newToolbox": "Bộ công cụ mới"
+    },
+    "cards": {
+      "agents": "Trợ lý",
+      "toolboxes": "Bộ công cụ",
+      "registry": "Kho thành phần",
+      "catalog": "Danh mục",
+      "open": "Mở {name}"
+    },
+    "total": "Tổng {count}",
+    "more": "và {count} mục khác",
+    "agents": {
+      "title": "Trợ lý bị lỗi",
+      "description": "Các trợ lý có lỗi khiến chúng không chạy được.",
+      "empty": "Không có trợ lý nào bị lỗi.",
+      "shortcut": "Tất cả trợ lý",
+      "issues": "{count} lỗi"
+    },
+    "drafts": {
+      "title": "Bản nháp bộ công cụ chưa xuất bản",
+      "description": "Các bộ công cụ chưa có phiên bản xuất bản.",
+      "empty": "Không có bản nháp chưa xuất bản.",
+      "shortcut": "Tất cả bộ công cụ"
+    },
+    "reviews": {
+      "title": "Yêu cầu duyệt đang chờ",
+      "description": "Các yêu cầu duyệt bộ công cụ đang chờ quyết định.",
+      "emptyAdmin": "Không có yêu cầu duyệt nào đang chờ.",
+      "emptyContributor": "Không có yêu cầu duyệt nào cho bộ công cụ của bạn.",
+      "shortcutAdmin": "Hàng chờ duyệt",
+      "shortcutContributor": "Tất cả bộ công cụ",
+      "version": "Phiên bản {version}"
+    },
+    "mcp": {
+      "title": "Định nghĩa MCP cần duyệt",
+      "description": "Các công cụ MCP có định nghĩa mới hoặc thay đổi.",
+      "empty": "Không có định nghĩa MCP nào cần duyệt.",
+      "shortcut": "Mở danh mục",
+      "server": "Máy chủ: {name}"
+    }
+  },
+  "Components": {
+    "close": "Đóng",
+    "sections": "Các mục",
+    "status": {
+      "readiness": {
+        "ready": "Sẵn sàng",
+        "broken": "Lỗi"
+      },
+      "toolboxReview": {
+        "pending": "Chờ duyệt",
+        "approved": "Đã duyệt",
+        "rejected": "Từ chối",
+        "superseded": "Đã thay thế"
+      },
+      "mcpReview": {
+        "approved": "Đã duyệt",
+        "changed": "Đã thay đổi",
+        "pending": "Chờ duyệt"
+      },
+      "risk": {
+        "read": "Đọc",
+        "write": "Ghi",
+        "destructive": "Phá hủy"
+      },
+      "permission": {
+        "allow": "Cho phép",
+        "ask": "Hỏi",
+        "deny": "Từ chối"
+      },
+      "projection": {
+        "published": "Đã xuất bản",
+        "unpublished": "Chưa xuất bản",
+        "matches": "Khớp bản xuất bản",
+        "different": "Khác bản xuất bản"
+      }
+    },
+    "save": {
+      "unsaved": "Có thay đổi chưa lưu",
+      "saving": "Đang lưu…",
+      "saved": "Đã lưu"
+    },
+    "issues": {
+      "title": "Sửa các lỗi sau"
+    },
+    "json": {
+      "format": "Định dạng JSON",
+      "invalid": "Nhập JSON hợp lệ."
+    },
+    "pairs": {
+      "add": "Thêm dòng",
+      "key": "Khóa {count}",
+      "value": "Giá trị {count}",
+      "remove": "Xóa dòng {count}"
+    },
+    "schema": {
+      "add": "Thêm tham số",
+      "name": "Tên {count}",
+      "type": "Kiểu {count}",
+      "required": "Bắt buộc {count}",
+      "description": "Mô tả {count}",
+      "remove": "Xóa {name}",
+      "empty": "Chưa có tham số.",
+      "editJson": "Sửa dạng JSON",
+      "editRows": "Dùng bảng có cấu trúc",
+      "label": "Tham số"
+    },
+    "collection": {
+      "empty": "Chưa có mục nào.",
+      "remove": "Xóa {name}",
+      "toggle": "Bật/tắt {name}"
+    },
+    "order": {
+      "moveUp": "Di chuyển {name} lên",
+      "moveDown": "Di chuyển {name} xuống"
+    },
+    "table": {
+      "scrollRegion": "Bảng {name} có thể cuộn",
+      "emptyTitle": "Không có mục nào",
+      "emptyDescription": "Chưa có gì để hiển thị.",
+      "loading": "Đang tải bảng",
+      "pagination": "Phân trang"
+    },
+    "toolbar": {
+      "search": "Tìm kiếm",
+      "activeCount": "Đang bật {count}",
+      "clear": "Xóa bộ lọc"
+    },
+    "nav": {
+      "sections": "Các mục"
+    }
   }
 }

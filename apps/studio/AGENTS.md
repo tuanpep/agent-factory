@@ -9,6 +9,8 @@
   redirects to `/login` on 401; `modules/lib/client.ts` notifies listeners when other calls answer 401 (login/me
   excluded). Never store or expose secret values: `/secrets` is write-only metadata (`client.secret.*`).
 - Roles are enforced by the server. `AdminOnly` and hidden nav are UX only, not the security boundary.
+- Component tests render in jsdom through `test/render.tsx` (merged `@xone/ui` + Studio messages, `BaseProviders`).
+  `node` must be on PATH for jsdom; it does not start under Bun (see `packages/ui/AGENTS.md`).
 - `proxy.ts` refuses `/api/*` calls whose `Host` is not in `XONE_ALLOWED_HOSTS` and cross-site writes (`Hosts.refusal`).
   Studio forwards the whole API; server middleware enforces the route policy, session and cookie Origin/CSRF checks, so
   keep this proxy as defense in depth and never treat it as the auth boundary.

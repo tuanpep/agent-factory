@@ -1,8 +1,8 @@
 # Design: Studio layout and UI/UX redesign (configuration admin console)
 
-Status: proposed (2026-12-17, checked against `9d58a41`). This is the source of truth for the Studio redesign epic and
-its phase child issues. Implementation phases are tracked as Beads child issues with acceptance criteria and blocking
-dependencies. Form UX companion design: [studio-forms-ux.md](studio-forms-ux.md).
+Status: superseded for the rebuild by [studio-console.md](studio-console.md) (2026-12-18, after commit `5ad2308`
+stripped Studio to a shell). Kept as design input and historical record; the earlier redesign issues are closed.
+Form UX companion design: [studio-forms-ux.md](studio-forms-ux.md) remains the detailed field/interaction reference.
 
 ## Decision needed
 

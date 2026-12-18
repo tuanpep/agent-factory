@@ -1,23 +1,89 @@
 import type { Auth } from "@xone/contracts/auth";
-import { IconHome, type Icon } from "@tabler/icons-react";
+import {
+  IconApps,
+  IconClipboardCheck,
+  IconFileSearch,
+  IconGauge,
+  IconKey,
+  IconLayoutDashboard,
+  IconLibrary,
+  IconPlugConnected,
+  IconRobot,
+  IconTools,
+  IconUsers,
+  type Icon,
+} from "@tabler/icons-react";
 
 /** `label` is a key under `Shell.nav` in the app's messages. */
 export type NavigationItem = { href: string; label: string; icon: Icon };
 
-/** `labelKey` is a key under `Shell.groups`; the home group has no visible heading. */
+export type NavigationGroupKey = "overview" | "build" | "govern" | "account";
+
+/** `labelKey` is a key under `Shell.groups` in the app's messages. */
 export type NavigationGroup = {
-  key: "home";
-  labelKey?: string;
+  key: NavigationGroupKey;
+  labelKey: string;
   items: NavigationItem[];
 };
 
-/** Foundation nav only — feature modules are not wired yet. */
+type NavigationEntry = NavigationItem & { adminOnly?: boolean };
+
+const NAVIGATION: {
+  key: NavigationGroupKey;
+  labelKey: string;
+  items: NavigationEntry[];
+}[] = [
+  {
+    key: "overview",
+    labelKey: "overview",
+    items: [{ href: "/", label: "overview", icon: IconLayoutDashboard }],
+  },
+  {
+    key: "build",
+    labelKey: "build",
+    items: [
+      { href: "/agents", label: "agents", icon: IconRobot },
+      { href: "/toolboxes", label: "toolboxes", icon: IconTools },
+      { href: "/registry", label: "registry", icon: IconLibrary },
+      { href: "/catalog", label: "catalog", icon: IconApps },
+    ],
+  },
+  {
+    key: "govern",
+    labelKey: "govern",
+    items: [
+      { href: "/ceiling", label: "ceiling", icon: IconGauge },
+      {
+        href: "/providers",
+        label: "providers",
+        icon: IconPlugConnected,
+        adminOnly: true,
+      },
+      {
+        href: "/reviews",
+        label: "reviews",
+        icon: IconClipboardCheck,
+        adminOnly: true,
+      },
+      { href: "/users", label: "users", icon: IconUsers, adminOnly: true },
+      { href: "/audit", label: "audit", icon: IconFileSearch, adminOnly: true },
+    ],
+  },
+  {
+    key: "account",
+    labelKey: "account",
+    items: [{ href: "/secrets", label: "secrets", icon: IconKey }],
+  },
+];
+
+/** Grouped navigation for the signed-in shell; admin-only items are omitted for contributors. */
 export function navigationGroups(role: Auth.User["role"]): NavigationGroup[] {
-  void role;
-  return [
-    {
-      key: "home",
-      items: [{ href: "/", label: "home", icon: IconHome }],
-    },
-  ];
+  const admin = role === "admin";
+  return NAVIGATION.map((group) => ({
+    key: group.key,
+    labelKey: group.labelKey,
+    items: group.items
+      .filter((item) => admin || !item.adminOnly)
+      .map(({ href, label, icon }) => ({ href, label, icon })),
+  }));
 }

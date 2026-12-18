@@ -1,8 +1,10 @@
 "use client";
 
-import { Button, Group, Modal, Text } from "@mantine/core";
+import { Button, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { useTranslations } from "next-intl";
+
+import { ConfirmModal } from "./confirm-modal";
 
 export function DeleteButton({
   name,
@@ -19,35 +21,21 @@ export function DeleteButton({
   const t = useTranslations("Common");
   const [opened, { open, close }] = useDisclosure(false);
 
-  async function confirm() {
-    const result = await onConfirm();
-    if (result === false) return;
-    close();
-  }
-
   return (
     <>
       <Button variant="subtle" color="red" onClick={open} disabled={disabled}>
         {t("delete")}
       </Button>
-      <Modal
+      <ConfirmModal
         opened={opened}
         onClose={close}
+        onConfirm={onConfirm}
         title={t("delete")}
-        centered
-        closeOnClickOutside={!pending}
-        closeOnEscape={!pending}
+        confirmLabel={t("delete")}
+        pending={pending}
       >
         <Text size="sm">{t("confirmDelete", { name })}</Text>
-        <Group justify="flex-end" mt="md">
-          <Button variant="default" onClick={close} disabled={pending}>
-            {t("cancel")}
-          </Button>
-          <Button color="red" loading={pending} onClick={() => void confirm()}>
-            {t("delete")}
-          </Button>
-        </Group>
-      </Modal>
+      </ConfirmModal>
     </>
   );
 }

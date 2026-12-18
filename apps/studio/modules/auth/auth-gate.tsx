@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import { client, onUnauthorized } from "../lib/client";
+import { clearClientCache } from "../lib/use-request";
 import { AuthProvider } from "./auth-context";
 import { isUnauthorized, loginPath } from "./lib";
 
@@ -44,6 +45,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       (cause: unknown) => {
         if (!live) return;
         if (isUnauthorized(cause)) {
+          clearClientCache();
           router.replace(loginPath(currentPath()));
           return;
         }
@@ -61,6 +63,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onUnauthorized(() => {
+        clearClientCache();
         const target = currentPath();
         setState({ status: "loading" });
         router.replace(loginPath(target));
@@ -69,6 +72,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    clearClientCache();
     await client.auth.logout().catch(() => undefined);
     setState({ status: "loading" });
     router.replace("/login");

@@ -18,9 +18,24 @@
   },
   "Shell": {
     "nav": {
-      "home": "Home"
+      "overview": "Overview",
+      "agents": "Agents",
+      "toolboxes": "Toolboxes",
+      "registry": "Registry",
+      "catalog": "Catalog",
+      "ceiling": "Ceiling",
+      "providers": "Providers",
+      "reviews": "Reviews",
+      "users": "Users",
+      "audit": "Audit",
+      "secrets": "Secrets"
     },
-    "groups": {},
+    "groups": {
+      "overview": "Overview",
+      "build": "Build",
+      "govern": "Govern",
+      "account": "Account"
+    },
     "accountMenu": "Account menu",
     "logout": "Log out",
     "roles": {
@@ -41,10 +56,143 @@
     "emptyAction": "Create one",
     "clearFilters": "Clear filters",
     "filteredEmpty": "No results match the current filters.",
-    "unsavedConfirm": "You have unsaved changes. Leave this page?"
+    "unsavedConfirm": "You have unsaved changes. Leave this page?",
+    "confirm": "Confirm"
   },
-  "Home": {
-    "title": "Studio",
-    "body": "Foundation only. Feature screens will land here when rebuilt."
+  "Overview": {
+    "title": "Overview",
+    "actions": {
+      "newAgent": "New agent",
+      "newToolbox": "New toolbox"
+    },
+    "cards": {
+      "agents": "Agents",
+      "toolboxes": "Toolboxes",
+      "registry": "Registry",
+      "catalog": "Catalog",
+      "open": "Open {name}"
+    },
+    "total": "{count} total",
+    "more": "and {count} more",
+    "agents": {
+      "title": "Broken agents",
+      "description": "Agents with errors that stop them from running.",
+      "empty": "No broken agents.",
+      "shortcut": "All agents",
+      "issues": "{count, plural, one {# issue} other {# issues}}"
+    },
+    "drafts": {
+      "title": "Unpublished toolbox drafts",
+      "description": "Toolboxes without a published version yet.",
+      "empty": "No unpublished drafts.",
+      "shortcut": "All toolboxes"
+    },
+    "reviews": {
+      "title": "Pending reviews",
+      "description": "Toolbox reviews waiting for a decision.",
+      "emptyAdmin": "No pending reviews.",
+      "emptyContributor": "No pending reviews for your toolboxes.",
+      "shortcutAdmin": "Review queue",
+      "shortcutContributor": "All toolboxes",
+      "version": "Version {version}"
+    },
+    "mcp": {
+      "title": "MCP definitions needing review",
+      "description": "MCP tools whose definitions are new or changed.",
+      "empty": "No MCP definitions need review.",
+      "shortcut": "Open catalog",
+      "server": "Server: {name}"
+    }
+  },
+  "Components": {
+    "close": "Close",
+    "sections": "Sections",
+    "status": {
+      "readiness": {
+        "ready": "Ready",
+        "broken": "Broken"
+      },
+      "toolboxReview": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "mcpReview": {
+        "approved": "Approved",
+        "changed": "Changed",
+        "pending": "Pending review"
+      },
+      "risk": {
+        "read": "Read",
+        "write": "Write",
+        "destructive": "Destructive"
+      },
+      "permission": {
+        "allow": "Allow",
+        "ask": "Ask",
+        "deny": "Deny"
+      },
+      "projection": {
+        "published": "Published",
+        "unpublished": "Unpublished",
+        "matches": "Matches published",
+        "different": "Differs from published"
+      }
+    },
+    "save": {
+      "unsaved": "Unsaved changes",
+      "saving": "Saving…",
+      "saved": "Saved"
+    },
+    "issues": {
+      "title": "Fix these issues"
+    },
+    "json": {
+      "format": "Format JSON",
+      "invalid": "Enter valid JSON."
+    },
+    "pairs": {
+      "add": "Add row",
+      "key": "Key {count}",
+      "value": "Value {count}",
+      "remove": "Remove row {count}"
+    },
+    "schema": {
+      "add": "Add parameter",
+      "name": "Name {count}",
+      "type": "Type {count}",
+      "required": "Required {count}",
+      "description": "Description {count}",
+      "remove": "Remove {name}",
+      "empty": "No parameters yet.",
+      "editJson": "Edit as JSON",
+      "editRows": "Use structured rows",
+      "label": "Parameters"
+    },
+    "collection": {
+      "empty": "No items yet.",
+      "remove": "Remove {name}",
+      "toggle": "Toggle {name}"
+    },
+    "order": {
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down"
+    },
+    "table": {
+      "scrollRegion": "Scrollable {name} table",
+      "emptyTitle": "No items",
+      "emptyDescription": "Nothing to show yet.",
+      "loading": "Loading table",
+      "pagination": "Pagination"
+    },
+    "toolbar": {
+      "search": "Search",
+      "activeCount": "{count} active",
+      "clear": "Clear filters"
+    },
+    "nav": {
+      "sections": "Sections"
+    }
   }
 }

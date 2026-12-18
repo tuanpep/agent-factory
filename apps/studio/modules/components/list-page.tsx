@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { EmptyState, type EmptyTone } from "./empty-state";
 import { LoadState } from "./load-state";
+import { PageContainer } from "./page-container";
 
 /** Shared list chrome: header, load/empty states, bordered result region. */
 export function ListPage({
@@ -34,24 +35,26 @@ export function ListPage({
   children: ReactNode;
 }) {
   return (
-    <Stack gap="md">
-      <PageHeader title={title} actions={actions} />
-      {toolbar}
-      {loading ? (
-        <LoadState error={error} onRetry={onRetry} />
-      ) : empty ? (
-        <EmptyState
-          title={empty.title}
-          description={empty.description}
-          tone={empty.tone}
-          action={empty.action}
-          onClearFilters={empty.onClearFilters}
-        />
-      ) : (
-        <Card withBorder padding={0} radius="sm">
-          {children}
-        </Card>
-      )}
-    </Stack>
+    <PageContainer variant="full">
+      <Stack gap="md">
+        <PageHeader title={title} actions={actions} />
+        {toolbar}
+        {loading ? (
+          <LoadState error={error} onRetry={onRetry} />
+        ) : empty ? (
+          <EmptyState
+            title={empty.title}
+            description={empty.description}
+            tone={empty.tone}
+            action={empty.action}
+            onClearFilters={empty.onClearFilters}
+          />
+        ) : (
+          <Card withBorder padding={0} radius="sm">
+            {children}
+          </Card>
+        )}
+      </Stack>
+    </PageContainer>
   );
 }

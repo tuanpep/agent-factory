@@ -1,0 +1,202 @@
+import { MantineProvider } from "@mantine/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cssVariablesResolver, theme } from "@xone/ui/theme/theme";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import { render } from "../test/render";
+import { AuthProvider } from "./auth/auth-context";
+import { Shell } from "./shell";
+
+const mocks = vi.hoisted(() => ({
+  pathname: "/",
+  logout: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.pathname,
+}));
+
+const STAMP = "2026-01-01T00:00:00.000Z";
+
+const contributor = {
+  id: "usr_01900000-0000-7000-8000-000000000002",
+  email: "alice@example.test",
+  name: "Alice",
+  role: "contributor",
+  disabled: false,
+  createdAt: STAMP,
+  updatedAt: STAMP,
+} as const;
+
+const admin = {
+  id: "usr_01900000-0000-7000-8000-000000000001",
+  email: "admin@example.test",
+  name: "Admin",
+  role: "admin",
+  disabled: false,
+  createdAt: STAMP,
+  updatedAt: STAMP,
+} as const;
+
+function shellTree(user: typeof contributor | typeof admin) {
+  return (
+    <MantineProvider
+      theme={theme}
+      cssVariablesResolver={cssVariablesResolver}
+      defaultColorScheme="light"
+      env="test"
+    >
+      <AuthProvider value={{ user, logout: mocks.logout }}>
+        <Shell>
+          <div>Workspace content</div>
+        </Shell>
+      </AuthProvider>
+    </MantineProvider>
+  );
+}
+
+beforeEach(() => {
+  mocks.pathname = "/";
+  mocks.logout.mockReset().mockResolvedValue(undefined);
+  localStorage.clear();
+  document.title = "";
+});
+
+it("renders grouped role-aware navigation for contributors", () => {
+  render(shellTree(contributor));
+
+  for (const group of ["Overview", "Build", "Govern", "Account"]) {
+    expect(screen.getByRole("group", { name: group })).toBeInTheDocument();
+  }
+  expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute(
+    "href",
+    "/",
+  );
+  const build = screen.getByRole("group", { name: "Build" });
+  for (const [name, href] of [
+    ["Agents", "/agents"],
+    ["Toolboxes", "/toolboxes"],
+    ["Registry", "/registry"],
+    ["Catalog", "/catalog"],
+  ] as const) {
+    expect(within(build).getByRole("link", { name })).toHaveAttribute(
+      "href",
+      href,
+    );
+  }
+  expect(
+    within(screen.getByRole("group", { name: "Account" })).getByRole("link", {
+      name: "Secrets",
+    }),
+  ).toHaveAttribute("href", "/secrets");
+  expect(screen.getByRole("link", { name: "Ceiling" })).toHaveAttribute(
+    "href",
+    "/ceiling",
+  );
+  for (const hidden of ["Providers", "Reviews", "Users", "Audit"]) {
+    expect(screen.queryByRole("link", { name: hidden })).toBeNull();
+  }
+});
+
+it("shows admin-only govern links to admins", () => {
+  render(shellTree(admin));
+
+  const govern = screen.getByRole("group", { name: "Govern" });
+  for (const [name, href] of [
+    ["Ceiling", "/ceiling"],
+    ["Providers", "/providers"],
+    ["Reviews", "/reviews"],
+    ["Users", "/users"],
+    ["Audit", "/audit"],
+  ] as const) {
+    expect(within(govern).getByRole("link", { name })).toHaveAttribute(
+      "href",
+      href,
+    );
+  }
+  expect(screen.getByRole("link", { name: "Secrets" })).toBeInTheDocument();
+});
+
+it("marks the active route with aria-current", () => {
+  mocks.pathname = "/agents";
+  render(shellTree(contributor));
+
+  expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute(
+    "aria-current",
+  );
+});
+
+it("collapses the rail, persists the choice and shows tooltips", async () => {
+  const view = render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Collapse navigation" }));
+  expect(localStorage.getItem("console-nav-collapsed")).toBe("true");
+  expect(
+    screen.getByRole("button", { name: "Expand navigation" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Build")).toBeNull();
+  const agentsLink = screen.getByRole("link", { name: "Agents" });
+  expect(agentsLink).toHaveAttribute("aria-label", "Agents");
+
+  fireEvent.mouseEnter(agentsLink);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent("Agents");
+
+  view.unmount();
+  render(shellTree(contributor));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Expand navigation" }),
+    ).toBeInTheDocument(),
+  );
+  expect(localStorage.getItem("console-nav-collapsed")).toBe("true");
+});
+
+it("shows account details, settings and logout in the account popover", async () => {
+  render(shellTree(contributor));
+
+  const trigger = screen.getByRole("button", { name: "Account menu" });
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const popover = await screen.findByRole("dialog");
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(popover).toBeVisible();
+  expect(within(popover).getByText("Contributor")).toBeInTheDocument();
+  expect(within(popover).getByText("alice@example.test")).toBeInTheDocument();
+  fireEvent.click(within(popover).getByRole("button", { name: "Settings" }));
+  const dialog = await screen.findByRole("dialog", { name: "Settings" });
+  expect(dialog).toBeInTheDocument();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Close settings" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const reopened = await screen.findByRole("dialog");
+  fireEvent.click(within(reopened).getByRole("button", { name: "Log out" }));
+  expect(mocks.logout).toHaveBeenCalledTimes(1);
+});
+
+it("focuses main content and announces the page title after a route change", async () => {
+  document.title = "Studio";
+  const view = render(shellTree(contributor));
+  const main = document.getElementById("main-content");
+  expect(main).not.toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("");
+  expect(document.activeElement).not.toBe(main);
+
+  mocks.pathname = "/agents";
+  document.title = "Agents";
+  view.rerender(shellTree(contributor));
+
+  await waitFor(() => expect(document.activeElement).toBe(main));
+  expect(screen.getByRole("status")).toHaveTextContent("Agents");
+  expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});

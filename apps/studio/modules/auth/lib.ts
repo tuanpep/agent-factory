@@ -1,6 +1,9 @@
 import { Auth } from "@xone/contracts/auth";
 
+import { isUnauthorized } from "../lib/errors";
 import { toIssues, type Issues } from "../lib/issues";
+
+export { isUnauthorized };
 
 export const DEFAULT_AFTER_LOGIN = "/";
 
@@ -49,15 +52,6 @@ export function isAuthEndpoint(url: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function isUnauthorized(cause: unknown): boolean {
-  return Boolean(
-    cause &&
-    typeof cause === "object" &&
-    "status" in cause &&
-    cause.status === 401,
-  );
 }
 
 export function validateLogin(form: {

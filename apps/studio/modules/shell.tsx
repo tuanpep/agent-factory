@@ -34,7 +34,14 @@ import type { Auth } from "@xone/contracts/auth";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import { useAuth } from "./auth/auth-context";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
@@ -42,10 +49,49 @@ import { navigationGroups, type NavigationGroup } from "./shell-nav";
 const NAV_WIDTH = 220;
 const RAIL_WIDTH = 52;
 
+const VISUALLY_HIDDEN: CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clip: "rect(0, 0, 0, 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};
+
 function isActive(pathname: string, href: string) {
   return href === "/"
     ? pathname === "/"
     : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** Moves focus to the content on client-side route changes and announces the new page title. */
+function RouteAnnouncer() {
+  const pathname = usePathname();
+  const initial = useRef(true);
+  const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    if (initial.current) {
+      initial.current = false;
+      return;
+    }
+    setAnnouncement(document.title);
+    document.getElementById("main-content")?.focus();
+  }, [pathname]);
+
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      style={VISUALLY_HIDDEN}
+    >
+      {announcement}
+    </span>
+  );
 }
 
 function Navigation({
@@ -302,6 +348,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main id="main-content" tabIndex={-1}>
+        <RouteAnnouncer />
         {children}
       </AppShell.Main>
       <Drawer

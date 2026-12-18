@@ -1,8 +1,10 @@
 # Design: Studio form UX (easy to use, less error-prone)
 
-Status: proposed (2026-12-17). Companion to `docs/proposals/studio-ui-redesign.md`; feeds Phase 2 (shared primitives)
-and Phase 4 (editor refactor), plus Phase 3 for the small forms. No server, contract, permission or review-rule
-changes.
+Status: proposed (2026-12-17). Field/interaction reference for the Studio console rebuild in
+[studio-console.md](studio-console.md) (2026-12-18, after commit `5ad2308`); companion to
+`docs/proposals/studio-ui-redesign.md` (superseded for the rebuild). The implementation mapping below refers to the
+closed earlier phases; use the `studio-console.md` issue map for current work. No server, contract, permission or
+review-rule changes.
 
 ## Problem
 
