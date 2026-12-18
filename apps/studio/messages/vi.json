@@ -340,10 +340,10 @@
       "value": "Giá trị"
     },
     "namePlaceholder": "ORDERS_TOKEN",
-    "valueHint": "Được mã hóa khi lưu và không bao giờ hiển thị lại.",
+    "valueHint": "Chỉ ghi một chiều: được mã hóa khi lưu và không bao giờ hiển thị lại.",
     "list": {
       "title": "Bí mật đã lưu",
-      "description": "Thông tin xác thực của bộ công cụ tham chiếu đến các tên này.",
+      "description": "Thông tin xác thực của bộ công cụ và mục allowEnv của MCP tham chiếu đến bí mật theo tên.",
       "label": "Bí mật",
       "name": "Tên",
       "updated": "Cập nhật",

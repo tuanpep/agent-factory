@@ -51,6 +51,31 @@ it("lists secret metadata only", async () => {
   expect(times[0]).toHaveAttribute("datetime", STAMP);
 });
 
+it("explains that secrets are referenced by name and shows the empty state", async () => {
+  mocks.list.mockResolvedValue([]);
+  render(<SecretsPage />);
+
+  expect(await screen.findByText("No secrets stored.")).toBeInTheDocument();
+  expect(
+    screen.getByText(/MCP allowEnv entries reference secrets by name/),
+  ).toBeInTheDocument();
+});
+
+it("shows a load failure and retries the metadata list", async () => {
+  mocks.list
+    .mockRejectedValueOnce(new Error("Server unavailable"))
+    .mockResolvedValueOnce([{ name: "ORDERS_TOKEN", updatedAt: STAMP }]);
+  render(<SecretsPage />);
+
+  expect(await screen.findByText("Server unavailable")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+  expect(
+    await screen.findByRole("cell", { name: "ORDERS_TOKEN" }),
+  ).toBeInTheDocument();
+  expect(mocks.list).toHaveBeenCalledTimes(2);
+});
+
 it("saves a secret, clears the value and reloads metadata", async () => {
   const updated = "2026-02-02T00:00:00.000Z";
   mocks.list
@@ -82,6 +107,7 @@ it("saves a secret, clears the value and reloads metadata", async () => {
   expect((screen.getByLabelText(/^Value/) as HTMLInputElement).value).toBe("");
   expect(screen.queryByDisplayValue("secret-value-123")).toBeNull();
   expect(screen.queryByText("secret-value-123")).toBeNull();
+  expect(document.body.innerHTML).not.toContain("secret-value-123");
   expect(JSON.stringify(resourceCache.snapshot("secret.list"))).not.toContain(
     "secret-value-123",
   );
@@ -89,6 +115,37 @@ it("saves a secret, clears the value and reloads metadata", async () => {
   await waitFor(() =>
     expect(document.querySelector("time")).toHaveAttribute("datetime", updated),
   );
+});
+
+it("reports a save failure and keeps the form usable for retry", async () => {
+  mocks.list.mockResolvedValue([]);
+  mocks.put
+    .mockRejectedValueOnce(new Error("Could not store secret"))
+    .mockResolvedValueOnce({ name: "ORDERS_TOKEN", updatedAt: STAMP });
+  render(<SecretsPage />);
+  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "ORDERS_TOKEN" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Value/), {
+    target: { value: "secret-value-123" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not store secret");
+  expect(screen.getByLabelText(/^Value/)).toHaveValue("secret-value-123");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
+  await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Saved secret ORDERS_TOKEN.",
+    ),
+  );
+  expect(screen.getByLabelText(/^Value/)).toHaveValue("");
+  expect(document.body.innerHTML).not.toContain("secret-value-123");
 });
 
 it("validates the secret form before calling the server", async () => {
