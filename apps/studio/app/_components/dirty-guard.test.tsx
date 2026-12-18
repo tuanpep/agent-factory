@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -19,14 +19,14 @@ function Harness({
   draft,
   saved,
   options,
-  onGuard,
+  onGuarded,
   onConfirmLeave,
   onNavigate,
 }: {
   draft: unknown;
   saved: unknown;
   options?: DirtyGuardOptions;
-  onGuard?: (result: string | undefined) => void;
+  onGuarded?: () => void;
   onConfirmLeave?: (allowed: boolean) => void;
   onNavigate?: (prevented: boolean) => void;
 }) {
@@ -34,12 +34,21 @@ function Harness({
   return (
     <div>
       <span data-testid="dirty">{String(guard.dirty)}</span>
-      <button type="button" onClick={() => onGuard?.(guard.guard(() => "ran"))}>
+      <button
+        type="button"
+        onClick={() => {
+          guard.guard(() => onGuarded?.());
+        }}
+      >
         Guarded action
       </button>
       <button
         type="button"
-        onClick={() => onConfirmLeave?.(guard.confirmLeave())}
+        onClick={() => {
+          void guard
+            .confirmLeave()
+            .then((allowed) => onConfirmLeave?.(allowed));
+        }}
       >
         Leave
       </button>
@@ -58,6 +67,31 @@ function Harness({
         Navigate
       </button>
     </div>
+  );
+}
+
+function LinkHarness({
+  onNavigate,
+}: {
+  onNavigate: (prevented: boolean) => void;
+}) {
+  const guard = useDirtyGuard("changed", "saved");
+  return (
+    <a
+      href="#next"
+      onClick={(event) => {
+        let prevented = false;
+        guard.onNavigate({
+          preventDefault: () => {
+            prevented = true;
+          },
+        });
+        if (prevented) event.preventDefault();
+        onNavigate(prevented);
+      }}
+    >
+      Navigate link
+    </a>
   );
 }
 
@@ -86,41 +120,91 @@ describe("useDirtyGuard", () => {
     expect(beforeUnload().defaultPrevented).toBe(true);
   });
 
-  it("confirms before guarded actions and Studio-owned navigation", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    const onGuard = vi.fn();
-    const onConfirmLeave = vi.fn();
+  it("uses ConfirmModal for in-app navigation and returns focus to the trigger on cancel", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
     const onNavigate = vi.fn();
-    render(
-      <Harness
-        draft="changed"
-        saved="saved"
-        onGuard={onGuard}
-        onConfirmLeave={onConfirmLeave}
-        onNavigate={onNavigate}
-      />,
-    );
-    expect(screen.getByTestId("dirty")).toHaveTextContent("true");
+    render(<Harness draft="changed" saved="saved" onNavigate={onNavigate} />);
+    const trigger = screen.getByRole("button", { name: "Navigate" });
+    trigger.focus();
 
-    fireEvent.click(screen.getByRole("button", { name: "Guarded action" }));
-    expect(confirm).toHaveBeenCalledWith(
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Unsaved changes",
+    });
+    expect(dialog).toHaveTextContent(
       "You have unsaved changes. Leave this page?",
     );
-    expect(onGuard).toHaveBeenCalledWith(undefined);
-
-    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
-    expect(onConfirmLeave).toHaveBeenCalledWith(false);
-
-    fireEvent.click(screen.getByRole("button", { name: "Navigate" }));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(onNavigate).toHaveBeenCalledWith(true);
 
-    confirm.mockReturnValue(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("resumes the blocked link only after confirmation", async () => {
+    const onNavigate = vi.fn();
+    render(<LinkHarness onNavigate={onNavigate} />);
+    const link = screen.getByRole("link", { name: "Navigate link" });
+    link.focus();
+
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledWith(true);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Unsaved changes",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onNavigate).toHaveBeenLastCalledWith(false));
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirms guarded actions with ConfirmModal", async () => {
+    const onGuarded = vi.fn();
+    const { rerender } = render(
+      <Harness draft="saved" saved="saved" onGuarded={onGuarded} />,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Guarded action" }));
-    expect(onGuard).toHaveBeenLastCalledWith("ran");
+    expect(onGuarded).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    onGuarded.mockReset();
+    rerender(<Harness draft="changed" saved="saved" onGuarded={onGuarded} />);
+    const trigger = screen.getByRole("button", { name: "Guarded action" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Unsaved changes",
+    });
+    expect(onGuarded).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onGuarded).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("resolves confirmLeave from the ConfirmModal result", async () => {
+    const onConfirmLeave = vi.fn();
+    render(
+      <Harness draft="changed" saved="saved" onConfirmLeave={onConfirmLeave} />,
+    );
+
     fireEvent.click(screen.getByRole("button", { name: "Leave" }));
-    expect(onConfirmLeave).toHaveBeenLastCalledWith(true);
-    fireEvent.click(screen.getByRole("button", { name: "Navigate" }));
-    expect(onNavigate).toHaveBeenLastCalledWith(false);
+    const first = await screen.findByRole("dialog", {
+      name: "Unsaved changes",
+    });
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(onConfirmLeave).toHaveBeenCalledWith(false));
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    const second = await screen.findByRole("dialog", {
+      name: "Unsaved changes",
+    });
+    fireEvent.click(within(second).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onConfirmLeave).toHaveBeenLastCalledWith(true));
   });
 
   it("skips the guard when disabled", () => {
