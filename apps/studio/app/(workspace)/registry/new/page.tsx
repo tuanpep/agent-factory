@@ -4,7 +4,7 @@ import { Suspense } from "react";
 
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { RegistryNewPage } from "@/modules/registry/registry-editor-page";
+import { RegistryNewPage } from "../_components/registry-editor-page";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("Registry");
