@@ -100,7 +100,7 @@ it("loads the default, disables Save until changed and saves a policy", async ()
   renderCeiling(admin);
 
   const select = await screen.findByRole("combobox", { name: "Policy" });
-  expect(select).toHaveValue("Platform settings default");
+  expect(select).toHaveValue("Use platform settings");
   expect(mocks.list).toHaveBeenCalledWith({ kind: "policy" });
   const save = screen.getByRole("button", { name: "Save ceiling" });
   expect(save).toBeDisabled();
@@ -115,7 +115,25 @@ it("loads the default, disables Save until changed and saves a policy", async ()
   await waitFor(() =>
     expect(screen.getByRole("status")).toHaveTextContent("Saved"),
   );
+  await waitFor(() => expect(mocks.ceiling).toHaveBeenCalledTimes(2));
   expect(save).toBeDisabled();
+});
+
+it("shows a load failure and recovers after retry", async () => {
+  mocks.ceiling
+    .mockRejectedValueOnce(new Error("Server unavailable"))
+    .mockResolvedValue({ policyID: POLICY_A });
+  renderCeiling(admin);
+
+  expect(await screen.findByText("Server unavailable")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Policy" })).toHaveValue(
+      "Baseline",
+    ),
+  );
+  expect(mocks.ceiling).toHaveBeenCalledTimes(2);
 });
 
 it("lets a contributor view the ceiling without saving", async () => {
@@ -131,6 +149,9 @@ it("lets a contributor view the ceiling without saving", async () => {
   expect(
     screen.getByText("Only administrators can change the policy ceiling."),
   ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Manage policies in registry" }),
+  ).toHaveAttribute("href", "/registry?kind=policy");
   expect(mocks.setCeiling).not.toHaveBeenCalled();
 });
 
@@ -146,7 +167,7 @@ it("clears the ceiling to the platform settings default", async () => {
   const save = screen.getByRole("button", { name: "Save ceiling" });
   expect(save).toBeDisabled();
 
-  await pickOption("Platform settings default");
+  await pickOption("Use platform settings");
   expect(save).toBeEnabled();
   fireEvent.click(save);
 
@@ -179,7 +200,7 @@ it("shows a conflict error and recovers by reloading", async () => {
   renderCeiling(admin);
 
   const select = await screen.findByRole("combobox", { name: "Policy" });
-  expect(select).toHaveValue("Platform settings default");
+  expect(select).toHaveValue("Use platform settings");
   await pickOption("Baseline");
   fireEvent.click(screen.getByRole("button", { name: "Save ceiling" }));
 

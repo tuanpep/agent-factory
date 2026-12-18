@@ -1,9 +1,19 @@
 "use client";
 
-import { Alert, Button, Card, Group, Select, Stack, Text } from "@mantine/core";
+import {
+  Alert,
+  Anchor,
+  Button,
+  Card,
+  Group,
+  Select,
+  Stack,
+  Text,
+} from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
@@ -176,6 +186,14 @@ export function CeilingPage() {
                     {t("viewOnly")}
                   </Text>
                 )}
+                <Anchor
+                  component={Link}
+                  href="/registry?kind=policy"
+                  size="sm"
+                  w="fit-content"
+                >
+                  {t("registryLink")}
+                </Anchor>
               </FormSection>
             </form>
           )}
