@@ -10,15 +10,15 @@ import {
   Text,
 } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { StatusBadge } from "@/app/_components/status-badge";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import {
-  formatDateTime,
   formatHash,
   formatParameters,
   formatVersion,
@@ -57,7 +57,8 @@ function DetailField({
   );
 }
 
-function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
+function ToolDetail({ tool }: { tool: Catalog.Tool }) {
+  const format = useFormatter();
   const t = useTranslations("Catalog");
   const source = tool.source;
   const patterns = tool.permission.patterns;
@@ -212,7 +213,7 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
           </DetailField>
           <DetailField label={t("detail.reviewedAt")}>
             <Text size="sm">
-              {formatDateTime(tool.review.reviewedAt, locale)}
+              {formatDateTimeValue(tool.review.reviewedAt, format.dateTime)}
             </Text>
           </DetailField>
         </SimpleGrid>
@@ -282,7 +283,6 @@ export function CatalogDetailDrawer({
 }) {
   const t = useTranslations("Catalog");
   const tComponents = useTranslations("Components");
-  const locale = useLocale();
   const title = tool ? (
     <Text
       component="span"
@@ -306,7 +306,7 @@ export function CatalogDetailDrawer({
       closeButtonProps={{ "aria-label": tComponents("close") }}
     >
       {tool ? (
-        <ToolDetail tool={tool} locale={locale} />
+        <ToolDetail tool={tool} />
       ) : (
         <Text size="sm">
           {t("detail.notFoundDescription", { name: requestedName ?? "" })}

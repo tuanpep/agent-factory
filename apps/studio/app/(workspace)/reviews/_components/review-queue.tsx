@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -24,6 +24,7 @@ import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
@@ -49,19 +50,10 @@ type Decision = {
   review: ToolboxReview.Record;
 };
 
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 /** Admin P1 queue: filter reviews by state, join toolbox summaries and decide pending ones. */
 export function ReviewQueue() {
   const t = useTranslations("Reviews");
-  const locale = useLocale();
+  const format = useFormatter();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -248,7 +240,7 @@ export function ReviewQueue() {
       header: t("table.columns.submitted"),
       render: ({ review }) => (
         <Text size="sm" component="time" dateTime={review.createdAt}>
-          {formatDate(review.createdAt, locale)}
+          {formatDateTimeValue(review.createdAt, format.dateTime)}
         </Text>
       ),
     },
@@ -290,7 +282,10 @@ export function ReviewQueue() {
               <Text size="xs" c="dimmed">
                 <time dateTime={review.decidedAt}>
                   {t("decidedAt", {
-                    value: formatDate(review.decidedAt, locale),
+                    value: formatDateTimeValue(
+                      review.decidedAt,
+                      format.dateTime,
+                    ),
                   })}
                 </time>
               </Text>
