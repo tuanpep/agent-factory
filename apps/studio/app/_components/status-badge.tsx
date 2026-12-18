@@ -9,6 +9,7 @@ export type ToolboxReviewStatus =
 export type McpReviewStatus = "approved" | "changed" | "pending";
 export type RiskStatus = "read" | "write" | "destructive";
 export type PermissionStatus = "allow" | "ask" | "deny";
+export type EnabledStatus = "enabled" | "disabled";
 export type ProjectionStatus =
   "published" | "unpublished" | "matches" | "different";
 
@@ -18,6 +19,7 @@ export type StatusBadgeProps =
   | { kind: "mcpReview"; value: McpReviewStatus }
   | { kind: "risk"; value: RiskStatus }
   | { kind: "permission"; value: PermissionStatus }
+  | { kind: "enabled"; value: EnabledStatus }
   | { kind: "projection"; value: ProjectionStatus };
 
 const COLORS: Record<StatusBadgeProps["kind"], Record<string, MantineColor>> = {
@@ -31,6 +33,7 @@ const COLORS: Record<StatusBadgeProps["kind"], Record<string, MantineColor>> = {
   mcpReview: { approved: "green", changed: "yellow", pending: "orange" },
   risk: { read: "blue", write: "orange", destructive: "red" },
   permission: { allow: "green", ask: "yellow", deny: "red" },
+  enabled: { enabled: "green", disabled: "gray" },
   projection: {
     published: "green",
     unpublished: "gray",

@@ -8,10 +8,24 @@ import {
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import { IconChevronDown, IconTrash } from "@tabler/icons-react";
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconChevronDown,
+  IconTrash,
+} from "@tabler/icons-react";
+import { useTranslations } from "next-intl";
 import { useId, useState, type ReactNode } from "react";
 
-/** Collapsible item card with a header summary and a labelled remove action. */
+export type CollectionOrder = {
+  name: string;
+  index: number;
+  count: number;
+  onMove: (from: number, to: number) => void;
+  disabled?: boolean;
+};
+
+/** Collapsible item card with a header summary, optional reorder controls and a labelled remove action. */
 export function CollectionCard({
   title,
   meta,
@@ -19,6 +33,7 @@ export function CollectionCard({
   onRemove,
   removeDisabled,
   defaultOpen = false,
+  order,
   children,
 }: {
   title: ReactNode;
@@ -27,8 +42,10 @@ export function CollectionCard({
   onRemove: () => void;
   removeDisabled?: boolean;
   defaultOpen?: boolean;
+  order?: CollectionOrder;
   children: ReactNode;
 }) {
+  const t = useTranslations("Components");
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = useId();
 
@@ -56,6 +73,28 @@ export function CollectionCard({
             {meta}
           </Group>
         </UnstyledButton>
+        {order && (
+          <Group gap={4} wrap="nowrap">
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              aria-label={t("order.moveUp", { name: order.name })}
+              onClick={() => order.onMove(order.index, order.index - 1)}
+              disabled={order.disabled || order.index <= 0}
+            >
+              <IconArrowUp size={16} aria-hidden />
+            </ActionIcon>
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              aria-label={t("order.moveDown", { name: order.name })}
+              onClick={() => order.onMove(order.index, order.index + 1)}
+              disabled={order.disabled || order.index >= order.count - 1}
+            >
+              <IconArrowDown size={16} aria-hidden />
+            </ActionIcon>
+          </Group>
+        )}
         <ActionIcon
           variant="subtle"
           color="red"
