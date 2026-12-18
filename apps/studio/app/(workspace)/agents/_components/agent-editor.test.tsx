@@ -346,3 +346,58 @@ it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async ()
   );
   expect(mocks.update).toHaveBeenCalledTimes(1);
 });
+
+it("offers models from the selected provider and clears the model when the provider changes", async () => {
+  const anthropicID = "prv_01900000-0000-7000-8000-000000000016";
+  const anthropic = Provider.Info.parse({
+    id: anthropicID,
+    name: "Anthropic",
+    models: ["claude-sonnet"],
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+  mocks.update.mockResolvedValue(spec());
+  renderEditor({
+    detail: detail(),
+    providers: [...providers, anthropic],
+  });
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+  expect(await screen.findByText("gpt-4.1-mini")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("gpt-4.1-mini"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+    provider: PROVIDER_ID,
+    model: "gpt-4.1-mini",
+  });
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Model provider" }));
+  fireEvent.click(await screen.findByText("Anthropic"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+  expect(mocks.update.mock.calls[1]![1]).toMatchObject({
+    provider: anthropicID,
+  });
+  expect(mocks.update.mock.calls[1]![1]).not.toHaveProperty("model");
+});
+
+it("maps server field issues to the form and deletes the saved agent", async () => {
+  mocks.update.mockRejectedValueOnce(
+    new Client.Error(400, "Name is taken", [
+      { path: ["name"], message: "Name is taken" },
+    ]),
+  );
+  renderEditor({ detail: detail() });
+
+  fireEvent.change(nameField(), { target: { value: "duplicate" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Fix these issues")).toBeInTheDocument();
+  expect(screen.getAllByText(/Name is taken/).length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(AGENT_ID));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/agents"));
+});
