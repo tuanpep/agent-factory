@@ -25,6 +25,7 @@
       "catalog": "Catalog",
       "ceiling": "Ceiling",
       "providers": "Providers",
+      "settings": "Platform settings",
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
@@ -58,6 +59,10 @@
     "filteredEmpty": "No results match the current filters.",
     "unsavedConfirm": "You have unsaved changes. Leave this page?",
     "confirm": "Confirm"
+  },
+  "Settings": {
+    "title": "Platform settings",
+    "placeholder": "Platform settings will appear here."
   },
   "Overview": {
     "title": "Overview",

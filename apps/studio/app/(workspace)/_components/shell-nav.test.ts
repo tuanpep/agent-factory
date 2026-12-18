@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import en from "@/messages/en.json";
+import vi from "@/messages/vi.json";
 import { navigationGroups } from "./shell-nav";
 
 function hrefs(role: "admin" | "contributor") {
@@ -49,11 +51,24 @@ it("shows admin-only govern links to admins", () => {
     "/catalog",
     "/ceiling",
     "/providers",
+    "/settings",
     "/reviews",
     "/users",
     "/audit",
     "/secrets",
   ]);
+});
+
+it("labels every navigation item and group in both catalogs", () => {
+  const groups = navigationGroups("admin");
+  for (const catalog of [en, vi]) {
+    for (const group of groups) {
+      expect(catalog.Shell.groups).toHaveProperty(group.labelKey);
+      for (const item of group.items) {
+        expect(catalog.Shell.nav).toHaveProperty(item.label);
+      }
+    }
+  }
 });
 
 it("gives every item a distinct icon, including catalog and registry", () => {
