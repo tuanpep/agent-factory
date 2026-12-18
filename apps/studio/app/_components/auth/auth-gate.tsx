@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import { client, onUnauthorized } from "../../_lib/client";
+import { errorMessage } from "../../_lib/errors";
 import { clearClientCache } from "../../_lib/use-request";
 import { AuthProvider } from "./auth-context";
 import { isUnauthorized, loginPath } from "../../_lib/auth";
@@ -51,7 +52,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         }
         setState({
           status: "error",
-          error: cause instanceof Error ? cause.message : String(cause),
+          error: errorMessage(cause),
         });
       },
     );
