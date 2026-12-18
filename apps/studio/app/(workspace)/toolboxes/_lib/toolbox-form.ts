@@ -677,3 +677,63 @@ function toStringRecord(value: Record<string, unknown> | undefined) {
     Object.entries(value).map(([key, item]) => [key, String(item)]),
   );
 }
+
+/** The credential card title: secret name or untitled, header and host. */
+export function credentialTitle(
+  credential: CredentialDraft,
+  index: number,
+  t: (key: string, values?: Record<string, string | number>) => string,
+): string {
+  const name =
+    credential.secret || t("credentials.untitled", { count: index + 1 });
+  return `${name} → ${credential.header || "?"} @ ${credential.host || t("credentials.unsetHost")}`;
+}
+
+/** Applies a patch to the API source at index, leaving other sources untouched. */
+export function updateApiSource(
+  sources: readonly SourceDraft[],
+  index: number,
+  patch: Partial<ApiSourceDraft>,
+): SourceDraft[] {
+  return sources.map((source, at) =>
+    at === index && source.type === "api" ? { ...source, ...patch } : source,
+  );
+}
+
+/** Applies a patch to the native source at index, leaving other sources untouched. */
+export function updateNativeSource(
+  sources: readonly SourceDraft[],
+  index: number,
+  patch: Partial<NativeSourceDraft>,
+): SourceDraft[] {
+  return sources.map((source, at) =>
+    at === index && source.type === "native" ? { ...source, ...patch } : source,
+  );
+}
+
+/** Removes the source at index from a draft list. */
+export function removeSource(
+  sources: readonly SourceDraft[],
+  index: number,
+): SourceDraft[] {
+  return sources.filter((_, at) => at !== index);
+}
+
+/** The translation key explaining why the test panel is disabled, or undefined when it can run. */
+export function testDisabledReasonKey({
+  toolboxID,
+  canManage,
+  dirty,
+  hasOperations,
+}: {
+  toolboxID?: string;
+  canManage: boolean;
+  dirty: boolean;
+  hasOperations: boolean;
+}): "test.saveFirst" | "editor.ownerHint" | "test.noOperations" | undefined {
+  if (!toolboxID) return "test.saveFirst";
+  if (!canManage) return "editor.ownerHint";
+  if (dirty) return "test.saveFirst";
+  if (!hasOperations) return "test.noOperations";
+  return undefined;
+}

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_REVIEW_FILTER,
+  formatDate,
   indexToolboxes,
   isReviewFilter,
   joinReviewQueue,
@@ -149,6 +150,13 @@ describe("queue decisions", () => {
     if ("issues" in invalidVersion) {
       expect(invalidVersion.issues).toHaveProperty("expectedDraftVersion");
     }
+  });
+});
+
+describe("date display", () => {
+  it("formats valid timestamps and keeps invalid values as-is", () => {
+    expect(formatDate("not-a-date", "en-US")).toBe("not-a-date");
+    expect(formatDate("2026-06-15T12:00:00.000Z", "en-US")).toContain("2026");
   });
 });
 

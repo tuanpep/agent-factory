@@ -6,7 +6,7 @@ import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { expect, it } from "vitest";
 
-import { summarizeOverview } from "./summary";
+import { overviewRows, summarizeOverview } from "./summary";
 
 const ADMIN_ID = "usr_01900000-0000-7000-8000-000000000001";
 const ALICE_ID = "usr_01900000-0000-7000-8000-000000000002";
@@ -271,6 +271,14 @@ it("gives contributors only their own pending toolboxes and ignores the queue", 
       version: 4,
     },
   ]);
+});
+
+it("truncates attention rows to five and reports the remaining count", () => {
+  expect(overviewRows([1, 2, 3])).toEqual({ shown: [1, 2, 3], more: 0 });
+  expect(overviewRows([1, 2, 3, 4, 5, 6, 7])).toEqual({
+    shown: [1, 2, 3, 4, 5],
+    more: 2,
+  });
 });
 
 it("lists non-approved MCP tools with their server and registry item", () => {
