@@ -25,6 +25,7 @@
       "catalog": "Danh mục",
       "ceiling": "Giới hạn quyền",
       "providers": "Nhà cung cấp",
+      "settings": "Cài đặt nền tảng",
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
@@ -58,6 +59,10 @@
     "filteredEmpty": "Không có kết quả khớp bộ lọc hiện tại.",
     "unsavedConfirm": "Bạn có thay đổi chưa lưu. Rời trang này?",
     "confirm": "Xác nhận"
+  },
+  "Settings": {
+    "title": "Cài đặt nền tảng",
+    "placeholder": "Cài đặt nền tảng sẽ xuất hiện tại đây."
   },
   "Overview": {
     "title": "Tổng quan",
