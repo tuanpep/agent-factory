@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
 import { AdminOnly } from "@/app/_components/auth/admin-only";
-import { AuditPage } from "@/modules/audit/audit-page";
+import { AuditPage } from "./_components/audit-page";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 
