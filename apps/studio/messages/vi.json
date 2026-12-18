@@ -374,13 +374,14 @@
       "limit": "Giới hạn (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
-      "toolboxIDPlaceholder": "tbx_...",
+      "toolboxPlaceholder": "Tất cả hộp công cụ",
       "runIDPlaceholder": "run_...",
       "limitPlaceholder": "1000"
     },
     "generate": "Tạo bản xuất",
     "generating": "Đang tạo…",
     "failed": "Không tạo được bản xuất kiểm toán",
+    "toolboxLoadFailed": "Không tải được hộp công cụ",
     "download": "Tải JSON",
     "summary": {
       "title": "Bản xuất đã sẵn sàng",

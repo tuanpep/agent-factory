@@ -374,13 +374,14 @@
       "limit": "Limit (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
-      "toolboxIDPlaceholder": "tbx_...",
+      "toolboxPlaceholder": "All toolboxes",
       "runIDPlaceholder": "run_...",
       "limitPlaceholder": "1000"
     },
     "generate": "Generate export",
     "generating": "Generating…",
     "failed": "Could not generate the audit export",
+    "toolboxLoadFailed": "Could not load toolboxes",
     "download": "Download JSON",
     "summary": {
       "title": "Export ready",
