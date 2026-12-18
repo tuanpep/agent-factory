@@ -1,6 +1,16 @@
 "use client";
 
-import { Anchor, Button, Card, Select, Stack, Text } from "@mantine/core";
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Button,
+  Card,
+  Select,
+  Stack,
+  Text,
+} from "@mantine/core";
+import { IconAlertTriangle } from "@tabler/icons-react";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -29,6 +39,7 @@ import {
   sourceName,
   toCatalogSearch,
   toolRowKey,
+  toolsNeedingReview,
   totalCategoryCount,
   type CatalogSearch,
 } from "../_lib/catalog-search";
@@ -89,6 +100,7 @@ export function CatalogPage() {
         });
 
   const rows = tools.data ?? [];
+  const attentionCount = toolsNeedingReview(rows).length;
   const error =
     tools.error === undefined ? undefined : errorMessage(tools.error);
   const loading = tools.data === undefined && tools.error === undefined;
@@ -158,7 +170,11 @@ export function CatalogPage() {
     {
       key: "category",
       header: t("table.columns.category"),
-      render: (tool) => <Text size="sm">{tool.category}</Text>,
+      render: (tool) => (
+        <Badge variant="light" color="gray" size="sm">
+          {tool.category}
+        </Badge>
+      ),
     },
     {
       key: "review",
@@ -200,6 +216,19 @@ export function CatalogPage() {
     <PageContainer variant="full">
       <Stack gap="md">
         <PageHeader title={t("title")} />
+        {attentionCount > 0 && (
+          <Alert
+            color="yellow"
+            title={t("reviewWarning.title")}
+            role="status"
+            aria-label={t("reviewWarning.title")}
+            icon={<IconAlertTriangle size={18} aria-hidden />}
+          >
+            <Text size="sm">
+              {t("reviewWarning.description", { count: attentionCount })}
+            </Text>
+          </Alert>
+        )}
         <ListToolbar
           searchLabel={t("filters.searchLabel")}
           searchPlaceholder={t("filters.searchPlaceholder")}

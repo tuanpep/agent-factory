@@ -20,6 +20,7 @@ import {
   sourceName,
   toCatalogSearch,
   toolRowKey,
+  toolsNeedingReview,
   totalCategoryCount,
 } from "./catalog-search";
 
@@ -189,6 +190,33 @@ it("keeps duplicate permission pattern rows uniquely keyed", () => {
   const pattern = { tool: "*", pattern: "*", action: "ask" as const };
   expect(patternRowKey(pattern, 0)).toBe("0:*:*:ask");
   expect(patternRowKey(pattern, 0)).not.toBe(patternRowKey(pattern, 1));
+});
+
+it("finds tools whose review is changed or pending", () => {
+  const approved = tool();
+  const changed = tool({
+    name: "orders_update",
+    review: {
+      state: "changed",
+      baselineHash: HASH,
+      currentHash: "b".repeat(64),
+      reviewedAt: null,
+    },
+  });
+  const pending = tool({
+    name: "orders_delete",
+    review: {
+      state: "pending",
+      baselineHash: null,
+      currentHash: HASH,
+      reviewedAt: null,
+    },
+  });
+  expect(toolsNeedingReview([])).toEqual([]);
+  expect(toolsNeedingReview([approved])).toEqual([]);
+  expect(
+    toolsNeedingReview([approved, changed, pending]).map((entry) => entry.name),
+  ).toEqual(["orders_update", "orders_delete"]);
 });
 
 it("formats nullable values, parameters, totals and tool lookup", () => {

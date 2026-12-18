@@ -210,9 +210,24 @@ describe("CatalogPage", () => {
     expect(within(dialog).getByText(CURRENT_HASH)).toBeInTheDocument();
     expect(within(dialog).getByText("Approved")).toBeInTheDocument();
     expect(within(dialog).getAllByText("Ask").length).toBeGreaterThan(0);
+    const parametersToggle = within(dialog).getByRole("button", {
+      name: "Parameters schema",
+    });
+    expect(parametersToggle).toHaveAttribute("aria-expanded", "false");
     expect(
-      within(dialog).getByRole("region", { name: "Parameters schema" }),
+      within(dialog).queryByRole("region", { name: "Parameters schema" }),
+    ).toBeNull();
+    fireEvent.click(parametersToggle);
+    expect(parametersToggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await within(dialog).findByRole("region", { name: "Parameters schema" }),
     ).toHaveTextContent('"status"');
+    fireEvent.click(parametersToggle);
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByRole("region", { name: "Parameters schema" }),
+      ).toBeNull(),
+    );
     const patterns = within(dialog).getByRole("table", {
       name: "Matching permission patterns",
     });
@@ -240,6 +255,29 @@ describe("CatalogPage", () => {
     expect(
       within(dialog).getByText("No permission patterns match this tool."),
     ).toBeInTheDocument();
+  });
+
+  it("warns when loaded tools have changed or pending reviews", async () => {
+    render(<CatalogPage />);
+
+    const warning = await screen.findByRole("status", {
+      name: "Reviews need attention",
+    });
+    expect(warning).toHaveTextContent(
+      "1 tool in this view has a changed or pending review.",
+    );
+  });
+
+  it("omits the review warning when every loaded tool review is approved", async () => {
+    mocks.tools.mockResolvedValue([toolboxTool]);
+    render(<CatalogPage />);
+
+    await screen.findByRole("button", {
+      name: "View details for orders_list",
+    });
+    expect(
+      screen.queryByRole("status", { name: "Reviews need attention" }),
+    ).toBeNull();
   });
 
   it("shows a not-found message for a missing deep-linked tool", async () => {
@@ -380,5 +418,8 @@ describe("CatalogPage", () => {
       "placeholder",
       "Tất cả danh mục (5)",
     );
+    expect(
+      await screen.findByRole("status", { name: "Bản duyệt cần xem xét" }),
+    ).toBeInTheDocument();
   });
 });

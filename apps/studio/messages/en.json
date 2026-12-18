@@ -964,6 +964,10 @@
   },
   "Catalog": {
     "title": "Catalog",
+    "reviewWarning": {
+      "title": "Reviews need attention",
+      "description": "{count, plural, one {# tool in this view has a changed or pending review.} other {# tools in this view have changed or pending reviews.}}"
+    },
     "filters": {
       "searchLabel": "Search tools",
       "searchPlaceholder": "Search by name, description or source",

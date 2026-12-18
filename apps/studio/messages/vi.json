@@ -964,6 +964,10 @@
   },
   "Catalog": {
     "title": "Danh mục",
+    "reviewWarning": {
+      "title": "Bản duyệt cần xem xét",
+      "description": "{count} công cụ trong danh sách này có bản duyệt đã thay đổi hoặc đang chờ xử lý."
+    },
     "filters": {
       "searchLabel": "Tìm công cụ",
       "searchPlaceholder": "Tìm theo tên, mô tả hoặc nguồn",
