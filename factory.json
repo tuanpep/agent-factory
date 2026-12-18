@@ -1,0 +1,5 @@
+{
+  "runner": "opencode",
+  "integrate": ["bun", "run", "check"],
+  "autoConcurrency": 3
+}
