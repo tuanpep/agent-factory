@@ -2,6 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { UsersPage } from "./users-page";
 
@@ -45,7 +47,7 @@ const alice = {
   disabled: false,
   createdAt: STAMP,
   updatedAt: STAMP,
-};
+} as const;
 
 beforeEach(() => {
   clearClientCache();
@@ -56,6 +58,23 @@ beforeEach(() => {
 });
 
 afterEach(() => clearClientCache());
+
+it("shows the AdminOnly refusal to contributors and loads nothing", () => {
+  render(
+    <AuthProvider value={{ user: alice, logout: vi.fn() }}>
+      <AdminOnly>
+        <UsersPage />
+      </AdminOnly>
+    </AuthProvider>,
+  );
+
+  expect(screen.getByText("Admin role required")).toBeInTheDocument();
+  expect(
+    screen.getByText("This page is limited to administrators."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
+  expect(mocks.list).not.toHaveBeenCalled();
+});
 
 it("creates a user, clears the form and reloads the list", async () => {
   const bob = {
@@ -131,6 +150,73 @@ it("validates create fields before calling the server", async () => {
   expect(mocks.create).not.toHaveBeenCalled();
 });
 
+it("maps server field issues to the create form without clearing it", async () => {
+  mocks.list.mockResolvedValue([]);
+  mocks.create.mockRejectedValueOnce(
+    Object.assign(new Error("Email is already registered"), {
+      status: 400,
+      fields: [{ path: ["email"], message: "Email is already registered" }],
+    }),
+  );
+  render(<UsersPage />);
+  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+
+  fireEvent.change(screen.getByLabelText(/^Email/), {
+    target: { value: "bob@example.test" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "Bob" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Password/), {
+    target: { value: "correct-horse-12" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create user" }));
+
+  expect(await screen.findByText("Fix these issues")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.getByLabelText(/^Email/)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    ),
+  );
+  expect(screen.getAllByText("Email is already registered")).not.toHaveLength(
+    0,
+  );
+  expect(screen.getByText("Could not create user")).toBeInTheDocument();
+  expect((screen.getByLabelText(/^Email/) as HTMLInputElement).value).toBe(
+    "bob@example.test",
+  );
+  expect(mocks.list).toHaveBeenCalledTimes(1);
+});
+
+it("shows a duplicate-email conflict message and no success status", async () => {
+  mocks.list.mockResolvedValue([]);
+  mocks.create.mockRejectedValueOnce(
+    Object.assign(new Error("An account with that email already exists"), {
+      status: 409,
+    }),
+  );
+  render(<UsersPage />);
+  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+
+  fireEvent.change(screen.getByLabelText(/^Email/), {
+    target: { value: "admin@example.test" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "Admin" },
+  });
+  fireEvent.change(screen.getByLabelText(/^Password/), {
+    target: { value: "correct-horse-12" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create user" }));
+
+  expect(
+    await screen.findByText("An account with that email already exists"),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(mocks.list).toHaveBeenCalledTimes(1);
+});
+
 it("edits name, role and disabled in place and enables Save when changed", async () => {
   mocks.list
     .mockResolvedValueOnce([alice])
@@ -174,6 +260,39 @@ it("edits name, role and disabled in place and enables Save when changed", async
   expect(
     await screen.findByRole("cell", { name: "Alice B" }),
   ).toBeInTheDocument();
+});
+
+it("keeps the reset modal open when the server rejects the new password", async () => {
+  mocks.list.mockResolvedValue([admin, alice]);
+  mocks.resetPassword.mockRejectedValueOnce(
+    Object.assign(new Error("Password policy rejected"), { status: 400 }),
+  );
+  render(<UsersPage />);
+  await screen.findByRole("cell", { name: "Alice" });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reset password for Alice" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Reset password for Alice",
+  });
+  fireEvent.change(within(dialog).getByLabelText(/^Password/), {
+    target: { value: "new-password-123" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Reset password" }),
+  );
+
+  expect(
+    await within(dialog).findByText("Password policy rejected"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("dialog", { name: "Reset password for Alice" }),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Could not reset password",
+  );
+  expect(mocks.list).toHaveBeenCalledTimes(1);
 });
 
 it("maps a server refusal while editing without closing the edit row", async () => {
@@ -256,4 +375,5 @@ it("resets a password in the modal, clears state on cancel and never shows the v
   );
   expect(screen.queryByDisplayValue("new-password-123")).toBeNull();
   expect(screen.queryByText("new-password-123")).toBeNull();
+  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
 });
