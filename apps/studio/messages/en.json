@@ -340,10 +340,10 @@
       "value": "Value"
     },
     "namePlaceholder": "ORDERS_TOKEN",
-    "valueHint": "Stored encrypted and never shown again.",
+    "valueHint": "Write-only: stored encrypted and never shown again.",
     "list": {
       "title": "Stored secrets",
-      "description": "Toolbox credentials reference these names.",
+      "description": "Toolbox credentials and MCP allowEnv entries reference secrets by name.",
       "label": "Secrets",
       "name": "Name",
       "updated": "Updated",
