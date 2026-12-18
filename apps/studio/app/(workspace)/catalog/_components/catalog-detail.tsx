@@ -2,17 +2,21 @@
 
 import {
   Anchor,
+  Badge,
   Box,
+  Button,
+  Collapse,
   Drawer,
   Paper,
   SimpleGrid,
   Stack,
   Text,
 } from "@mantine/core";
+import { IconChevronDown } from "@tabler/icons-react";
 import type { Catalog } from "@xone/contracts/catalog";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
@@ -105,7 +109,9 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
         </Stack>
         <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
           <DetailField label={t("detail.category")}>
-            <Text size="sm">{tool.category}</Text>
+            <Badge variant="light" color="gray" size="sm">
+              {tool.category}
+            </Badge>
           </DetailField>
           <DetailField label={t("detail.risk")}>
             <StatusBadge kind="risk" value={tool.risk} />
@@ -242,10 +248,46 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
         />
       </FormSection>
 
-      <Stack gap={4}>
-        <Text size="xs" c="dimmed" fw={500}>
-          {t("detail.parameters")}
-        </Text>
+      <ParametersSection tool={tool} />
+    </Stack>
+  );
+}
+
+function ParametersSection({ tool }: { tool: Catalog.Tool }) {
+  const t = useTranslations("Catalog");
+  const [open, setOpen] = useState(false);
+  const regionID = "catalog-tool-parameters";
+
+  return (
+    <Stack gap="xs">
+      <Button
+        type="button"
+        variant="subtle"
+        size="compact-sm"
+        justify="flex-start"
+        w="fit-content"
+        px={4}
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={regionID}
+        leftSection={
+          <IconChevronDown
+            size={16}
+            aria-hidden
+            style={{
+              transform: open ? "rotate(0deg)" : "rotate(-90deg)",
+            }}
+          />
+        }
+      >
+        {t("detail.parameters")}
+      </Button>
+      <Collapse
+        expanded={open}
+        id={regionID}
+        transitionDuration={0}
+        keepMounted={false}
+      >
         <Paper withBorder p="sm" radius="sm">
           <Box
             component="pre"
@@ -263,7 +305,7 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
             {formatParameters(tool.parameters)}
           </Box>
         </Paper>
-      </Stack>
+      </Collapse>
     </Stack>
   );
 }
