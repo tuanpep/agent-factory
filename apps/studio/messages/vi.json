@@ -62,7 +62,69 @@
   },
   "Settings": {
     "title": "Cài đặt nền tảng",
-    "placeholder": "Cài đặt nền tảng sẽ xuất hiện tại đây."
+    "sections": {
+      "runtime": "Giới hạn khi chạy",
+      "retries": "Thử lại",
+      "workspace": "Thư mục làm việc và tệp tạo ra",
+      "permissions": "Phân quyền",
+      "environment": "Biến môi trường và mạng nội bộ",
+      "recovery": "Khôi phục"
+    },
+    "fields": {
+      "maxSteps": "Số bước tối đa",
+      "defaultAgent": "Trợ lý mặc định",
+      "maxTokens": "Token tối đa",
+      "compaction": "Nén ngữ cảnh",
+      "triggerTokens": "Ngưỡng token",
+      "keepRecent": "Số tin nhắn gần đây giữ lại",
+      "toolOutputMaxChars": "Số ký tự tối đa của kết quả công cụ",
+      "repeatLimit": "Giới hạn lặp lại",
+      "retry": "Thử lại",
+      "attempts": "Số lần thử",
+      "baseMs": "Thời gian chờ cơ sở (ms)",
+      "maxMs": "Thời gian chờ tối đa (ms)",
+      "workspace": "Thư mục làm việc",
+      "artifactWrites": "Cho phép ghi tệp tạo ra",
+      "permission": "Quy tắc phân quyền",
+      "registry": "Kho thành phần",
+      "allowEnv": "Tên biến môi trường được phép",
+      "egress": "Kết nối ra ngoài",
+      "approvedInternalHosts": "Máy chủ nội bộ đã duyệt",
+      "recovery": "Khôi phục",
+      "resume": "Tiếp tục các lượt chạy bị bỏ dở",
+      "maxResumes": "Số lần tiếp tục tối đa",
+      "leaseSeconds": "Thời hạn thuê (giây)",
+      "permissionTimeoutSeconds": "Thời gian chờ phân quyền (giây)"
+    },
+    "hints": {
+      "defaultAgent": "Để trống sẽ dùng trợ lý chính đầu tiên.",
+      "compaction": "Tóm tắt các bước cũ khi kích thước lời nhắc ước tính vượt ngưỡng, giữ lại các tin nhắn gần đây nhất.",
+      "toolOutputMaxChars": "Kết quả dài hơn sẽ bị cắt ở giữa trước khi mô hình nhìn thấy.",
+      "repeatLimit": "Số bước gọi cùng một công cụ liên tiếp trước khi nhắc; gấp đôi thì lượt chạy kết thúc là looped.",
+      "retry": "Thử lại lỗi giới hạn tốc độ, mạng và nhà cung cấp với thời gian chờ tăng dần có nhiễu.",
+      "workspace": "Thư mục duy nhất công cụ tệp được chạm, tương đối so với thư mục làm việc của máy chủ.",
+      "artifactWrites": "Lưu tệp tạo ra vào kho đối tượng riêng tư. Tắt vẫn cho phép đọc tệp tạo ra đã có.",
+      "allowEnv": "Tên biến môi trường máy chủ MCP được phép điền vào header. Chỉ tên, không bao giờ là giá trị.",
+      "approvedInternalHosts": "Đích nội bộ ra ngoài do quản trị viên duyệt, tách biệt với danh sách cho phép của trợ lý.",
+      "resume": "Tiếp tục các lượt chạy bị bỏ dở từ điểm kiểm tra cuối. Tắt sẽ đóng chúng là bị ngắt.",
+      "maxResumes": "Lượt chạy sẽ bị đóng là bị ngắt sau khi được tiếp tục số lần này.",
+      "leaseSeconds": "Tiến trình im lặng lâu hơn thời gian này bị coi là đã chết và các lượt chạy của nó thành mồ côi.",
+      "permissionTimeoutSeconds": "Thời gian một lượt chạy chờ người trước khi yêu cầu ask bị coi là từ chối."
+    },
+    "defaultAgentPlaceholder": "Trợ lý chính đầu tiên",
+    "allowEnvPlaceholder": "TÊN, rồi Enter",
+    "approvedHostsPlaceholder": "host hoặc host:port, rồi Enter",
+    "actions": {
+      "save": "Lưu cài đặt",
+      "discard": "Bỏ thay đổi",
+      "reload": "Tải lại cài đặt"
+    },
+    "failed": "Không thể lưu cài đặt nền tảng",
+    "conflict": {
+      "title": "Cài đặt nền tảng đã thay đổi ở nơi khác",
+      "hint": "Tải lại để xem cài đặt mới nhất trước khi lưu lại. Tải lại sẽ bỏ các thay đổi chưa lưu của bạn.",
+      "diff": "Bản nháp của bạn khác bản trên máy chủ ở:"
+    }
   },
   "Overview": {
     "title": "Tổng quan",

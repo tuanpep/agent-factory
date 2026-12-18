@@ -62,7 +62,69 @@
   },
   "Settings": {
     "title": "Platform settings",
-    "placeholder": "Platform settings will appear here."
+    "sections": {
+      "runtime": "Runtime limits",
+      "retries": "Retries",
+      "workspace": "Workspace and artifacts",
+      "permissions": "Permissions",
+      "environment": "Environment and egress",
+      "recovery": "Recovery"
+    },
+    "fields": {
+      "maxSteps": "Max steps",
+      "defaultAgent": "Default agent",
+      "maxTokens": "Max tokens",
+      "compaction": "Compaction",
+      "triggerTokens": "Trigger tokens",
+      "keepRecent": "Recent messages to keep",
+      "toolOutputMaxChars": "Tool output max characters",
+      "repeatLimit": "Repeat limit",
+      "retry": "Retries",
+      "attempts": "Attempts",
+      "baseMs": "Base delay (ms)",
+      "maxMs": "Max delay (ms)",
+      "workspace": "Workspace folder",
+      "artifactWrites": "Allow artifact writes",
+      "permission": "Permission rules",
+      "registry": "Registry",
+      "allowEnv": "Allowed environment names",
+      "egress": "Egress",
+      "approvedInternalHosts": "Approved internal hosts",
+      "recovery": "Recovery",
+      "resume": "Resume orphaned runs",
+      "maxResumes": "Max resumes",
+      "leaseSeconds": "Lease seconds",
+      "permissionTimeoutSeconds": "Permission timeout (seconds)"
+    },
+    "hints": {
+      "defaultAgent": "Unset uses the first primary agent.",
+      "compaction": "Summarizes older steps once the estimated prompt size passes the trigger, keeping the most recent messages.",
+      "toolOutputMaxChars": "Longer output is cut in the middle before the model sees it.",
+      "repeatLimit": "Identical tool-call steps in a row before a nudge; twice this ends the run as looped.",
+      "retry": "Retries rate-limit, network and provider errors with jittered exponential backoff.",
+      "workspace": "The only folder file tools may touch, relative to the server working directory.",
+      "artifactWrites": "Save generated files to private object storage. Off still allows reading existing artifacts.",
+      "allowEnv": "Environment variable names MCP servers may fill into headers. Names only, never values.",
+      "approvedInternalHosts": "Outbound internal destinations approved by operators, separate from agent allowlists.",
+      "resume": "Continue orphaned runs from their last checkpoint. Off closes them as interrupted.",
+      "maxResumes": "A run closes as interrupted once it has been resumed this many times.",
+      "leaseSeconds": "A process silent for longer than this is treated as dead and its runs become orphans.",
+      "permissionTimeoutSeconds": "How long a run waits for a person before an ask counts as rejected."
+    },
+    "defaultAgentPlaceholder": "First primary agent",
+    "allowEnvPlaceholder": "NAME, then Enter",
+    "approvedHostsPlaceholder": "host or host:port, then Enter",
+    "actions": {
+      "save": "Save settings",
+      "discard": "Discard changes",
+      "reload": "Reload settings"
+    },
+    "failed": "Could not save platform settings",
+    "conflict": {
+      "title": "Platform settings changed elsewhere",
+      "hint": "Reload to see the latest settings before saving again. Reloading discards your unsaved changes.",
+      "diff": "Your draft differs from the server copy in:"
+    }
   },
   "Overview": {
     "title": "Overview",
