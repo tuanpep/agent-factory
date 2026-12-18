@@ -1101,12 +1101,13 @@
     "title": "Giới hạn quyền",
     "cardTitle": "Giới hạn chính sách",
     "policy": "Chính sách",
-    "fromSettings": "Mặc định từ cài đặt nền tảng",
+    "fromSettings": "Dùng cài đặt nền tảng",
     "hint": "Chính sách giới hạn các quy tắc quyền của mọi trợ lý. Khi thay đổi, mọi trợ lý sẽ được biên dịch lại; các lượt chạy đang diễn ra vẫn giữ quy tắc hiện tại.",
     "viewOnly": "Chỉ quản trị viên mới có thể thay đổi giới hạn chính sách.",
     "save": "Lưu giới hạn",
     "failed": "Không thể cập nhật giới hạn",
-    "reload": "Tải lại giới hạn"
+    "reload": "Tải lại giới hạn",
+    "registryLink": "Quản lý chính sách trong kho đăng ký"
   },
   "Registry": {
     "title": "Kho đăng ký",

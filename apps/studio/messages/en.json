@@ -1101,12 +1101,13 @@
     "title": "Ceiling",
     "cardTitle": "Policy ceiling",
     "policy": "Policy",
-    "fromSettings": "Platform settings default",
+    "fromSettings": "Use platform settings",
     "hint": "The policy that caps the permission rules of every agent. Changing it recompiles every agent; runs already in progress keep their rules.",
     "viewOnly": "Only administrators can change the policy ceiling.",
     "save": "Save ceiling",
     "failed": "Could not update the ceiling",
-    "reload": "Reload ceiling"
+    "reload": "Reload ceiling",
+    "registryLink": "Manage policies in registry"
   },
   "Registry": {
     "title": "Registry",
