@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Alert,
   Anchor,
   Badge,
   Box,
@@ -27,6 +26,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { EmptyState } from "@/app/_components/empty-state";
+import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
@@ -74,26 +75,6 @@ function RowsSkeleton() {
   );
 }
 
-function ModuleError({
-  error,
-  onRetry,
-}: {
-  error: unknown;
-  onRetry: () => void;
-}) {
-  const t = useTranslations("Common");
-  return (
-    <Alert color="red" title={t("loadFailed")}>
-      <Stack gap="sm">
-        <Text size="sm">{errorMessage(error)}</Text>
-        <Button variant="default" size="xs" w="fit-content" onClick={onRetry}>
-          {t("retry")}
-        </Button>
-      </Stack>
-    </Alert>
-  );
-}
-
 function Loaded({
   resource,
   children,
@@ -105,7 +86,10 @@ function Loaded({
     return resource.error === undefined ? (
       <RowsSkeleton />
     ) : (
-      <ModuleError error={resource.error} onRetry={resource.reload} />
+      <LoadState
+        error={errorMessage(resource.error)}
+        onRetry={resource.reload}
+      />
     );
   }
   return <>{children}</>;
@@ -197,22 +181,10 @@ function CountCard({
           {title}
         </Text>
         {failed ? (
-          <Stack gap="xs">
-            <Text size="xs" fw={500}>
-              {tCommon("loadFailed")}
-            </Text>
-            <Text size="xs" c="red">
-              {errorMessage(resource.error)}
-            </Text>
-            <Button
-              variant="default"
-              size="xs"
-              w="fit-content"
-              onClick={resource.reload}
-            >
-              {tCommon("retry")}
-            </Button>
-          </Stack>
+          <LoadState
+            error={errorMessage(resource.error)}
+            onRetry={resource.reload}
+          />
         ) : loading ? (
           <Box role="status" aria-label={tCommon("loading")}>
             <Skeleton height={32} width={72} aria-hidden />
@@ -269,14 +241,12 @@ function BrokenAgentsCard({
       title={t("agents.title")}
       description={t("agents.description")}
       count={resource.data === undefined ? undefined : items.length}
-      href="/agents"
+      href="/agents?status=broken"
       shortcut={t("agents.shortcut")}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("agents.empty")}
-          </Text>
+          <EmptyState title={t("agents.empty")} />
         ) : (
           <AttentionList>
             {shown.map((agent) => (
@@ -324,14 +294,12 @@ function DraftToolboxesCard({
       title={t("drafts.title")}
       description={t("drafts.description")}
       count={resource.data === undefined ? undefined : items.length}
-      href="/toolboxes"
+      href="/toolboxes?published=unpublished"
       shortcut={t("drafts.shortcut")}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("drafts.empty")}
-          </Text>
+          <EmptyState title={t("drafts.empty")} />
         ) : (
           <AttentionList>
             {shown.map((toolbox) => (
@@ -367,28 +335,33 @@ function PendingReviewsCard({
   admin,
   resource,
   items,
+  userID,
 }: {
   admin: boolean;
   resource: Loadable;
   items: OverviewSummary["pendingReviews"];
+  userID: string;
 }) {
   const t = useTranslations("Overview");
   const shown = items.slice(0, MAX_ROWS);
+  const href = admin
+    ? "/reviews"
+    : `/toolboxes?review=pending&owner=${encodeURIComponent(userID)}`;
   return (
     <ModuleCard
       title={t("reviews.title")}
       description={t("reviews.description")}
       count={resource.data === undefined ? undefined : items.length}
-      href={admin ? "/reviews" : "/toolboxes"}
+      href={href}
       shortcut={t(
         admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",
       )}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t(admin ? "reviews.emptyAdmin" : "reviews.emptyContributor")}
-          </Text>
+          <EmptyState
+            title={t(admin ? "reviews.emptyAdmin" : "reviews.emptyContributor")}
+          />
         ) : (
           <AttentionList>
             {shown.map((review) => (
@@ -454,9 +427,7 @@ function McpReviewsCard({
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("mcp.empty")}
-          </Text>
+          <EmptyState title={t("mcp.empty")} />
         ) : (
           <AttentionList>
             {shown.map((review) => (
@@ -562,6 +533,7 @@ function OverviewWorkbench({
           admin={admin}
           resource={pendingResource}
           items={summary.pendingReviews}
+          userID={user.id}
         />
         <McpReviewsCard resource={resources.tools} items={summary.mcpReviews} />
       </Stack>
