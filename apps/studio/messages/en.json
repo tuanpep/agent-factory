@@ -10,11 +10,21 @@
     "password": "Password",
     "submit": "Sign in",
     "invalid": "Invalid email or password.",
+    "passwordChanged": "Password changed. Sign in with your new password.",
     "sessionFailed": "Could not check your session.",
     "retry": "Try again",
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
-    "backHome": "Go home"
+    "backHome": "Go home",
+    "changePassword": {
+      "title": "Change password",
+      "hint": "Changing your password signs you out of every session.",
+      "currentPassword": "Current password",
+      "newPassword": "New password",
+      "newPasswordHint": "At least 12 characters.",
+      "submit": "Change password",
+      "failed": "Could not change password"
+    }
   },
   "Shell": {
     "nav": {
@@ -38,6 +48,7 @@
       "account": "Account"
     },
     "accountMenu": "Account menu",
+    "changePassword": "Change password",
     "logout": "Log out",
     "roles": {
       "admin": "Admin",

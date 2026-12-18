@@ -10,11 +10,21 @@
     "password": "Mật khẩu",
     "submit": "Đăng nhập",
     "invalid": "Email hoặc mật khẩu không đúng.",
+    "passwordChanged": "Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.",
     "sessionFailed": "Không kiểm tra được phiên.",
     "retry": "Thử lại",
     "adminOnly": "Cần quyền quản trị",
     "adminOnlyHint": "Trang này chỉ dành cho quản trị viên.",
-    "backHome": "Về trang chủ"
+    "backHome": "Về trang chủ",
+    "changePassword": {
+      "title": "Đổi mật khẩu",
+      "hint": "Đổi mật khẩu sẽ đăng xuất bạn khỏi mọi phiên.",
+      "currentPassword": "Mật khẩu hiện tại",
+      "newPassword": "Mật khẩu mới",
+      "newPasswordHint": "Ít nhất 12 ký tự.",
+      "submit": "Đổi mật khẩu",
+      "failed": "Không đổi được mật khẩu"
+    }
   },
   "Shell": {
     "nav": {
@@ -38,6 +48,7 @@
       "account": "Tài khoản"
     },
     "accountMenu": "Menu tài khoản",
+    "changePassword": "Đổi mật khẩu",
     "logout": "Đăng xuất",
     "roles": {
       "admin": "Quản trị",

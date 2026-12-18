@@ -6,6 +6,7 @@ import {
   loginPath,
   safeNext,
   validateLogin,
+  validatePasswordChange,
 } from "./auth";
 
 it("accepts only relative same-site next paths", () => {
@@ -33,6 +34,7 @@ it("builds login paths with an encoded safe next target", () => {
 it("recognizes auth endpoints and 401 failures", () => {
   expect(isAuthEndpoint("/api/auth/login")).toBe(true);
   expect(isAuthEndpoint("/api/auth/me?next=1")).toBe(true);
+  expect(isAuthEndpoint("/api/auth/password")).toBe(true);
   expect(isAuthEndpoint("http://localhost:3002/api/auth/me")).toBe(true);
   expect(isAuthEndpoint("/api/toolboxes")).toBe(false);
   expect(isUnauthorized({ status: 401 })).toBe(true);
@@ -51,5 +53,27 @@ it("validates login fields with the contracts schema", () => {
   if ("issues" in invalid) {
     expect(invalid.issues).toHaveProperty("email");
     expect(invalid.issues).toHaveProperty("password");
+  }
+});
+
+it("validates password change fields with the contracts schema", () => {
+  const valid = validatePasswordChange({
+    currentPassword: "old-password",
+    newPassword: "new-password-123",
+  });
+  expect(valid).toEqual({
+    input: {
+      currentPassword: "old-password",
+      newPassword: "new-password-123",
+    },
+  });
+  const invalid = validatePasswordChange({
+    currentPassword: "",
+    newPassword: "too-short",
+  });
+  expect(invalid).toHaveProperty("issues");
+  if ("issues" in invalid) {
+    expect(invalid.issues).toHaveProperty("currentPassword");
+    expect(invalid.issues).toHaveProperty("newPassword");
   }
 });

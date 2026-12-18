@@ -21,6 +21,7 @@ import {
 } from "@mantine/core";
 import { useDisclosure, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import {
+  IconKey,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
@@ -44,6 +45,7 @@ import {
 } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { ChangePasswordDialog } from "@/app/_components/auth/change-password-dialog";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
 const NAV_WIDTH = 220;
@@ -159,12 +161,14 @@ function Account({
   user,
   loggingOut,
   onSettings,
+  onChangePassword,
   onLogout,
 }: {
   collapsed?: boolean;
   user: Auth.User;
   loggingOut: boolean;
   onSettings: () => void;
+  onChangePassword: () => void;
   onLogout: () => void;
 }) {
   const t = useTranslations("Shell");
@@ -242,6 +246,17 @@ function Account({
             py={0}
             component="button"
             type="button"
+            label={t("changePassword")}
+            leftSection={<IconKey size={16} aria-hidden />}
+            onClick={() => {
+              setOpened(false);
+              onChangePassword();
+            }}
+          />
+          <NavLink
+            py={0}
+            component="button"
+            type="button"
             label={t("logout")}
             leftSection={<IconLogout size={16} aria-hidden />}
             disabled={loggingOut}
@@ -269,6 +284,7 @@ export function Shell({ children }: { children: ReactNode }) {
     getInitialValueInEffect: true,
   });
   const [settingsOpened, settingsDialog] = useDisclosure(false);
+  const [passwordOpened, passwordDialog] = useDisclosure(false);
   const toggleLabel = collapsed
     ? t("expandNavigation")
     : t("collapseNavigation");
@@ -325,6 +341,7 @@ export function Shell({ children }: { children: ReactNode }) {
             user={user}
             loggingOut={loggingOut}
             onSettings={settingsDialog.open}
+            onChangePassword={passwordDialog.open}
             onLogout={signOut}
           />
           <Group justify={collapsed ? "center" : "flex-end"} pt="xs">
@@ -370,6 +387,10 @@ export function Shell({ children }: { children: ReactNode }) {
               close();
               settingsDialog.open();
             }}
+            onChangePassword={() => {
+              close();
+              passwordDialog.open();
+            }}
             onLogout={() => {
               close();
               signOut();
@@ -378,6 +399,10 @@ export function Shell({ children }: { children: ReactNode }) {
         </Box>
       </Drawer>
       <SettingsDialog opened={settingsOpened} onClose={settingsDialog.close} />
+      <ChangePasswordDialog
+        opened={passwordOpened}
+        onClose={passwordDialog.close}
+      />
     </AppShell>
   );
 }
