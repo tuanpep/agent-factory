@@ -563,7 +563,8 @@
         "review": "Trạng thái duyệt",
         "enabled": "Bật",
         "owner": "Chủ sở hữu",
-        "updatedAt": "Cập nhật"
+        "updatedAt": "Cập nhật",
+        "actions": "Thao tác"
       },
       "emptyTitle": "Chưa có bộ công cụ",
       "emptyDescription": "Tạo bản nháp bộ công cụ để nhóm các thao tác API hoặc công cụ lõi.",
@@ -690,7 +691,8 @@
     "delete": {
       "title": "Xóa bộ công cụ",
       "body": "Xóa {name}? Không thể hoàn tác.",
-      "confirm": "Xóa"
+      "confirm": "Xóa",
+      "failed": "Không xóa được bộ công cụ"
     },
     "validation": {
       "ok": "Kiểm tra thành công",

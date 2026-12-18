@@ -3,13 +3,53 @@ import { Toolbox } from "@xone/contracts/toolbox";
 import { expect, it } from "vitest";
 
 import {
+  canApprove,
+  canDirectPublish,
+  canManageToolbox,
+  canRollback,
+  canSubmit,
   conflictFromFailure,
   decideReviewInput,
+  isAdmin,
+  ownsToolbox,
   publishInput,
   queueDecisionInput,
+  reviewStateColor,
   rollbackInput,
   submitReviewInput,
 } from "./review";
+
+it("mirrors the server role rules for toolbox actions", () => {
+  const admin = { id: "usr_admin", role: "admin" as const };
+  const alice = { id: "usr_alice", role: "contributor" as const };
+  const bob = { id: "usr_bob", role: "contributor" as const };
+
+  expect(isAdmin(admin)).toBe(true);
+  expect(isAdmin(alice)).toBe(false);
+  expect(ownsToolbox(alice, alice.id)).toBe(true);
+  expect(ownsToolbox(alice, bob.id)).toBe(false);
+  expect(canManageToolbox(admin, bob.id)).toBe(true);
+  expect(canManageToolbox(alice, alice.id)).toBe(true);
+  expect(canManageToolbox(alice, bob.id)).toBe(false);
+  expect(canDirectPublish(admin, { ownerID: null })).toBe(true);
+  expect(canDirectPublish(admin, { ownerID: alice.id })).toBe(false);
+  expect(canRollback(alice, { ownerID: alice.id })).toBe(false);
+  expect(canSubmit(alice, { ownerID: alice.id, reviewState: null })).toBe(true);
+  expect(canSubmit(alice, { ownerID: alice.id, reviewState: "pending" })).toBe(
+    false,
+  );
+  expect(canApprove(admin, { state: "pending" })).toBe(true);
+  expect(canApprove(alice, { state: "pending" })).toBe(false);
+});
+
+it("maps review states to badge colours", () => {
+  expect(reviewStateColor("approved")).toBe("green");
+  expect(reviewStateColor("rejected")).toBe("red");
+  expect(reviewStateColor("pending")).toBe("yellow");
+  expect(reviewStateColor("superseded")).toBe("gray");
+  expect(reviewStateColor(null)).toBe("gray");
+  expect(reviewStateColor(undefined)).toBe("gray");
+});
 
 it("builds validated submit and decision inputs", () => {
   expect(
