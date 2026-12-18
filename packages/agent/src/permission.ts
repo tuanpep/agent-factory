@@ -57,6 +57,7 @@ export function create(options: Options): Gate {
     noRemember: string[] = [],
     signal?: AbortSignal,
     timeoutMs?: number,
+    userID?: string,
   ): Promise<Decision> {
     // A locked tool still follows direct allow/deny/ask rules, but saved approvals never cover it.
     const locked = noRemember.includes(input.tool)
@@ -68,6 +69,7 @@ export function create(options: Options): Gate {
           agentID,
           input.tool,
           input.resources,
+          userID,
         )
     if (action === "deny") return { allowed: false, reason: "denied" }
     if (action === "allow" || (!locked && granted(input))) return { allowed: true }
@@ -113,7 +115,7 @@ export function create(options: Options): Gate {
       ...result,
       ...(remember ? { remembered: true } : {}),
     })
-    if (remember) await save(input, agentID)
+    if (remember) await save(input, agentID, userID)
     if (result.reply === "always" && !locked) {
       const tools = always.get(input.runID) ?? new Map<string, Set<string>>()
       const approved = tools.get(input.tool) ?? new Set<string>()
@@ -125,18 +127,25 @@ export function create(options: Options): Gate {
       : { allowed: true }
   }
 
-  /** One rule per resource the call touched, or one for the whole tool when it touched none. */
-  async function save(input: AskInput, agentID: string | null) {
+  /** One rule per resource the call touched, or one for the whole tool when it touched none. It covers `userID` only. */
+  async function save(input: AskInput, agentID: string | null, userID: string | undefined) {
     const existing = (await options.saved?.list()) ?? []
     const patterns = input.resources.length ? [...new Set(input.resources)] : ["*"]
     const missing = patterns.filter(
       (pattern) =>
-        !existing.some((rule) => rule.agentID === agentID && rule.tool === input.tool && rule.pattern === pattern),
+        !existing.some(
+          (rule) =>
+            rule.agentID === agentID &&
+            rule.userID === userID &&
+            rule.tool === input.tool &&
+            rule.pattern === pattern,
+        ),
     )
     for (const pattern of missing) {
       await options.saved?.add({
         id: Id.create("rule"),
         agentID,
+        ...(userID ? { userID } : {}),
         tool: input.tool,
         pattern,
         action: "allow",
@@ -149,9 +158,9 @@ export function create(options: Options): Gate {
     ask: (input, signal) => ask(input, options.ruleset, null, [], signal),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
-    scoped: (ruleset, agentID, noRemember, timeoutMs) => ({
+    scoped: (ruleset, agentID, noRemember, timeoutMs, userID) => ({
       ...gate,
-      ask: (input, signal) => ask(input, ruleset, agentID ?? null, noRemember, signal, timeoutMs),
+      ask: (input, signal) => ask(input, ruleset, agentID ?? null, noRemember, signal, timeoutMs, userID),
     }),
 
     /** Returns false when no request with that ID is waiting. */
@@ -182,9 +191,16 @@ export interface Gate {
   /**
    * A gate that shares this one's pending requests and `always` grants but decides by `ruleset`. An `always` reply
    * covers the rest of the run only for the resources the request named: a later call is covered when every resource
-   * it touches was approved. An `always` reply for a tool in `noRemember` counts as `once`.
+   * it touches was approved. An `always` reply for a tool in `noRemember` counts as `once`. With `userID`, saved
+   * approvals of other users never cover a call, and a remembered `always` covers only that user's runs.
    */
-  scoped(ruleset: PermissionContract.Ruleset, agentID?: string, noRemember?: string[], timeoutMs?: number): Gate
+  scoped(
+    ruleset: PermissionContract.Ruleset,
+    agentID?: string,
+    noRemember?: string[],
+    timeoutMs?: number,
+    userID?: string,
+  ): Gate
   /**
    * Returns false when no request with that ID is waiting. `remember` with `always` saves the grant for the run's
    * agent beyond this run.

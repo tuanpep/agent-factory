@@ -42,6 +42,11 @@ export const Info = z.object({
   /** Set when another run delegated this one (a subagent run). */
   parentRunID: z.string().nullable(),
   sessionID: z.string().nullable(),
+  /**
+   * The signed-in user who started it; a subagent run carries its parent's. Only that user or an admin may answer its
+   * approvals or cancel it. Absent on runs stored before this was recorded, which only admins may act on.
+   */
+  userID: z.string().optional(),
   /** Tool definitions the run resolved, kept so recovery can recompile them. */
   pins: z.array(Toolbox.ToolPin).optional(),
   status: z.union([z.literal("running"), Status]),

@@ -754,15 +754,36 @@ describe("skill files", () => {
 const url = process.env.XONE_TEST_DATABASE_URL
 if (!url) console.log("Skipping the PostgreSQL store tests: XONE_TEST_DATABASE_URL is not set")
 
-const adapters: [string, boolean, () => Promise<AgentStore.Store>][] = [
-  ["memory", false, async () => AgentStore.memory()],
-  ["postgres", !url, () => PostgresAgentStore.open(url!)],
+const adapters: [string, boolean, () => Promise<AgentStore.Store & AsyncDisposable>][] = [
+  [
+    "memory",
+    false,
+    async () => {
+      const store = AgentStore.memory()
+      return { ...store, [Symbol.asyncDispose]: () => store.close() }
+    },
+  ],
+  [
+    "postgres",
+    !url,
+    async () => {
+      const database = await tmpDatabase()
+      const store = await PostgresAgentStore.open(database.url)
+      return {
+        ...store,
+        [Symbol.asyncDispose]: async () => {
+          await store.close()
+          await database[Symbol.asyncDispose]()
+        },
+      }
+    },
+  ],
 ]
 
 adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`agent store: ${name}`, () => {
     test("keeps specs across create, update and remove", async () => {
-      const store = await open()
+      await using store = await open()
       const id = Id.create("agent")
       const info = AgentSpec.Info.parse({ id, name: id, prompt: "p", starters: ["hi"] })
       const created = await store.create(info)
@@ -777,20 +798,40 @@ adapters.forEach(([name, skip, open]) => {
       })
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
-      await store.close()
     })
   })
 })
 
-const registryAdapters: [string, boolean, () => Promise<RegistryStore.Store>][] = [
-  ["memory", false, async () => RegistryStore.memory()],
-  ["postgres", !url, () => PostgresRegistryStore.open(url!)],
+const registryAdapters: [string, boolean, () => Promise<RegistryStore.Store & AsyncDisposable>][] = [
+  [
+    "memory",
+    false,
+    async () => {
+      const store = RegistryStore.memory()
+      return { ...store, [Symbol.asyncDispose]: () => store.close() }
+    },
+  ],
+  [
+    "postgres",
+    !url,
+    async () => {
+      const database = await tmpDatabase()
+      const store = await PostgresRegistryStore.open(database.url)
+      return {
+        ...store,
+        [Symbol.asyncDispose]: async () => {
+          await store.close()
+          await database[Symbol.asyncDispose]()
+        },
+      }
+    },
+  ],
 ]
 
 registryAdapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`registry store: ${name}`, () => {
     test("keeps items across create, update and remove, and keeps the ceiling", async () => {
-      const store = await open()
+      await using store = await open()
       const id = Id.create("policy")
       const now = new Date().toISOString()
       const info = Registry.Item.parse({
@@ -843,7 +884,6 @@ registryAdapters.forEach(([name, skip, open]) => {
       })
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
-      await store.close()
     })
   })
 })
@@ -922,6 +962,7 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
 })
 
 test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match order intact", async () => {
+  await using database = await tmpDatabase()
   const agentID = Id.create("agent")
   const policyID = Id.create("policy")
   const broadLast: Permission.Ruleset = { write_file: { "report*.md": "deny", "*": "allow" } }
@@ -938,8 +979,8 @@ test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match o
   })
   if (policy.kind !== "policy") throw new Error("Expected a policy")
   const withStores = async (use: (agents: AgentStore.Store, registry: RegistryStore.Store) => Promise<void>) => {
-    const agents = await PostgresAgentStore.open(url!)
-    const registry = await PostgresRegistryStore.open(url!)
+    const agents = await PostgresAgentStore.open(database.url)
+    const registry = await PostgresRegistryStore.open(database.url)
     try {
       await use(agents, registry)
     } finally {

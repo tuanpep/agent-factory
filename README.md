@@ -147,8 +147,8 @@ fresh install has none.
 > The API requires a signed-in session. Studio and Chat sign in through `/login` (Chat redirects API 401s to its login page);
 > non-browser clients use `POST /api/auth/token` and send `Authorization: Bearer <token>`. Creating agents, registry items and publishing toolboxes requires an `admin`
 > account; contributors can edit and test their own toolbox drafts and submit them for review. Chat forwards only the
-> calls it makes (`apps/chat/lib/api-access.ts`), but runs, sessions and approvals are shared among authenticated users in
-> this version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
+> calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run, or an admin, may answer or cancel it;
+> run and session history is still visible to every signed-in user in this version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
 TOKEN=$(curl -s localhost:3001/api/auth/token -H 'content-type: application/json' \
@@ -305,7 +305,7 @@ field is the agent's name at the time, for display.
 | `GET /api/runs/:runID/artifacts`                           | Ready artifact metadata for one run.                                                                                                                                |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`      | Private file download as an attachment.                                                                                                                             |
 | `GET /api/runs/:runID/events`                              | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                              |
-| `POST /api/runs/:runID/cancel`                             | Cancel a running run.                                                                                                                                               |
+| `POST /api/runs/:runID/cancel`                             | Cancel a running run. Its user or an admin only.                                                                                                                    |
 | `GET /api/sessions`                                        | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`. |
 | `GET /api/search`                                          | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                |
 | `POST /api/sessions`                                       | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                        |
@@ -330,9 +330,9 @@ field is the agent's name at the time, for display.
 | `PUT /api/settings/ceiling`                                | Set or clear the ceiling. Recompiles every agent.                                                                                                                   |
 | `GET /api/settings/preferences`                            | Chat preferences stored on the server: `{ pinnedAgentIDs }`.                                                                                                        |
 | `PATCH /api/settings/preferences`                          | Update Chat preferences. Omitted fields keep their value.                                                                                                           |
-| `GET /api/permissions`                                     | Pending approval requests.                                                                                                                                          |
+| `GET /api/permissions`                                     | Pending approval requests for the caller's runs (all runs for an admin).                                                                                            |
 | `POST /api/permissions/:requestID/reply`                   | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.                                                          |
-| `GET /api/permissions/rules`                               | Saved approvals.                                                                                                                                                    |
+| `GET /api/permissions/rules`                               | The caller's saved approvals (all for an admin).                                                                                                                    |
 | `DELETE /api/permissions/rules/:ruleID`                    | Forget a saved approval.                                                                                                                                            |
 
 ## Authentication, roles and secrets
@@ -348,8 +348,12 @@ are throttled per normalized email in the server process.
 Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
 approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them
 for review, but cannot publish, roll back or approve. A contributor-owned toolbox is published only when an admin approves
-its pending review, bound to the draft version and hash; any later draft save supersedes the pending review. Runs,
-sessions, approvals and artifacts are shared among authenticated users in this version, not per-user isolated. The full
+its pending review, bound to the draft version and hash; any later draft save supersedes the pending review. Each run
+records the user who started it (`Run.Info.userID`; a subagent run carries its parent's). Only that user or an admin may
+list, answer or cancel its approvals, and a remembered approval (`SavedRule.userID`) covers only its user's later runs
+and is listed and forgotten only by them or an admin; anyone else gets `404`. Runs and approvals stored before this
+have no user: only admins may act on them, and their saved approvals still cover everyone. Run and session history,
+events and artifacts are still readable by every signed-in user in this version, not per-user isolated. The full
 model and threat notes are in [docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
 
 The first admin is created at startup only when no accounts exist, from `XONE_BOOTSTRAP_ADMIN_EMAIL`,

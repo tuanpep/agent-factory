@@ -69,7 +69,9 @@ export function ChatFooter({
     navigate,
   });
 
-  noteNavigationRef.current = noteNavigation;
+  useEffect(() => {
+    noteNavigationRef.current = noteNavigation;
+  }, [noteNavigation, noteNavigationRef]);
 
   useEffect(() => {
     onSendingKeyChange(sendingKey);

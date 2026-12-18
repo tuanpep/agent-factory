@@ -80,6 +80,8 @@ export interface StartInput {
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
   sessionID?: string
   parentRunID?: string
+  /** The signed-in user starting it. Ignored for a subagent run, which carries its parent's. */
+  userID?: string
 }
 
 /** What a child inherits from the run that started it. */
@@ -301,6 +303,8 @@ export function create(options: Options) {
             rules: rulesets.get(input.parentRunID),
             depth: depths.get(input.parentRunID) ?? 0,
           }
+    const userID =
+      input.parentRunID === undefined ? input.userID : (await options.store.get(input.parentRunID))?.userID
     const session = input.sessionID === undefined ? undefined : await options.store.getSession(input.sessionID)
     if (input.sessionID !== undefined && !session) throw new UnknownError(`Unknown session '${input.sessionID}'`)
     if (session && input.agentID !== undefined && input.agentID !== session.agentID) {
@@ -328,6 +332,7 @@ export function create(options: Options) {
       parentRunID: input.parentRunID,
       model: settings.model.id,
       owner,
+      ...(userID ? { userID } : {}),
       ...(pins.length ? { pins } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
@@ -404,7 +409,7 @@ export function create(options: Options) {
       agent: agent.name,
       model: settings.model,
       tools,
-      permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs),
+      permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),
       maxSteps: agent.maxSteps,
       compaction: settings.compaction,
       toolOutputMaxChars: settings.toolOutputMaxChars,

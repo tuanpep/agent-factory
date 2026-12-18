@@ -29,7 +29,7 @@ import { SQL } from "bun"
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
-import { adminSession } from "./lib/client"
+import { adminSession, userSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -300,6 +300,44 @@ test("always with remember saves a rule that can be listed and forgotten", async
   await ctx.client.permission.forget(rules[0]!.id)
   expect(await ctx.client.permission.rules()).toEqual([])
   await expect(ctx.client.permission.forget(rules[0]!.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("only the run's user or an admin may see, answer or cancel its approvals and saved rules", async () => {
+  const ctx = await setup([...writeScript(), ...writeScript()])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test" })
+
+  const run = await alice.client.run.create({ task: "write" })
+  expect(run.userID).toBe(alice.account.id)
+  const asked = (await follow(alice.client, run.id, 0, (event) => event.type === "permission.asked")).at(
+    -1,
+  ) as Event.Of<"permission.asked">
+  expect(await bob.client.permission.list()).toEqual([])
+  expect(await alice.client.permission.list()).toHaveLength(1)
+  expect(await ctx.client.permission.list()).toHaveLength(1)
+  await expect(bob.client.permission.reply(asked.request.id, "once")).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.cancel(run.id)).rejects.toMatchObject({ status: 404 })
+
+  await alice.client.permission.reply(asked.request.id, "always", undefined, true)
+  await follow(alice.client, run.id, asked.seq, (event) => event.type === "run.finished")
+  const [rule] = await alice.client.permission.rules()
+  expect(rule).toMatchObject({ userID: alice.account.id, tool: "write_file", pattern: "r.md" })
+  expect(await bob.client.permission.rules()).toEqual([])
+  expect(await ctx.client.permission.rules()).toHaveLength(1)
+  await expect(bob.client.permission.forget(rule!.id)).rejects.toMatchObject({ status: 404 })
+
+  // Alice's remembered approval does not cover Bob's run of the same agent; an admin may answer it.
+  const other = await bob.client.run.create({ task: "write" })
+  const bobAsked = (await follow(bob.client, other.id, 0, (event) => event.type === "permission.asked")).at(
+    -1,
+  ) as Event.Of<"permission.asked">
+  expect((await alice.client.permission.list()).map((request) => request.runID)).not.toContain(other.id)
+  await ctx.client.permission.reply(bobAsked.request.id, "once")
+  const finished = await follow(bob.client, other.id, bobAsked.seq, (event) => event.type === "run.finished")
+  expect(finished.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
+
+  await alice.client.permission.forget(rule!.id)
+  expect(await ctx.client.permission.rules()).toEqual([])
 })
 
 test("a rejection with a message reaches the permission.replied event", async () => {

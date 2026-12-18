@@ -51,6 +51,14 @@ describe("PermissionPolicy.evaluateSaved", () => {
     expect(PermissionPolicy.evaluateSaved(asks, saved, "a", "read_file", ["x.md"])).toBe("ask")
   })
 
+  test("a saved allow with a user covers only that user's runs; one without a user covers everyone", () => {
+    const saved = [rule({ userID: "usr_a" })]
+    expect(PermissionPolicy.evaluateSaved(asks, saved, "a", "write_file", ["x.md"], "usr_a")).toBe("allow")
+    expect(PermissionPolicy.evaluateSaved(asks, saved, "a", "write_file", ["x.md"], "usr_b")).toBe("ask")
+    expect(PermissionPolicy.evaluateSaved(asks, saved, "a", "write_file", ["x.md"])).toBe("ask")
+    expect(PermissionPolicy.evaluateSaved(asks, [rule({})], "a", "write_file", ["x.md"], "usr_b")).toBe("allow")
+  })
+
   test("it never overrides deny", () => {
     const denied = { write_file: { "*": "ask", "*.md": "deny" } } as const
     const saved = [rule({}), rule({ id: "rul_2", pattern: "x.md" })]
@@ -279,6 +287,21 @@ describe("Permission gate", () => {
       expect(await ctx.gate.ask({ ...input, runID: "run_2", resources: ["a.md"] })).toEqual({ allowed: true })
       const other = ctx.base.scoped({ write_file: "ask" }, "b")
       void other.ask({ ...input, runID: "run_3", resources: ["a.md"] })
+      await Bun.sleep(0)
+      expect(ctx.base.list("run_3")).toHaveLength(1)
+    })
+
+    test("a remembered approval records its user and does not cover another user's run", async () => {
+      const ctx = withSaved()
+      const alice = ctx.base.scoped({ write_file: "ask" }, "a", [], undefined, "usr_alice")
+      const decision = alice.ask(input)
+      await Bun.sleep(0)
+      ctx.base.reply(ctx.base.list()[0]!.id, "always", undefined, true)
+      await decision
+      expect(ctx.rules.map((rule) => rule.userID)).toEqual(["usr_alice"])
+      expect(await alice.ask({ ...input, runID: "run_2" })).toEqual({ allowed: true })
+      const bob = ctx.base.scoped({ write_file: "ask" }, "a", [], undefined, "usr_bob")
+      void bob.ask({ ...input, runID: "run_3" })
       await Bun.sleep(0)
       expect(ctx.base.list("run_3")).toHaveLength(1)
     })

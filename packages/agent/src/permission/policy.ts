@@ -25,8 +25,8 @@ export function evaluateAll(ruleset: Permission.Ruleset, tool: string, resources
 }
 
 /**
- * `evaluateAll` with saved approvals applied: a saved allow for this agent (or for any agent) lifts a resource
- * from `ask` to `allow`. It never touches `deny` or `allow`, so a saved rule cannot loosen what the ruleset forbids.
+ * `evaluateAll` with saved approvals applied: a saved allow for this agent (or for any agent) and this user (or one
+ * saved before users were recorded) lifts a resource from `ask` to `allow`. It never touches `deny` or `allow`, so a saved rule cannot loosen what the ruleset forbids.
  * A rule's pattern is `*` (the whole tool) or a resource name, compared exactly.
  */
 export function evaluateSaved(
@@ -35,6 +35,7 @@ export function evaluateSaved(
   agentID: string | null,
   tool: string,
   resources: string[],
+  userID?: string,
 ): Permission.Action {
   const covered = (resource?: string) =>
     saved.some(
@@ -42,6 +43,7 @@ export function evaluateSaved(
         rule.action === "allow" &&
         rule.tool === tool &&
         (rule.agentID === null || rule.agentID === agentID) &&
+        (rule.userID === undefined || rule.userID === userID) &&
         (rule.pattern === "*" || rule.pattern === resource),
     )
   const decide = (resource?: string) => {

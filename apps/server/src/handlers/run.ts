@@ -1,9 +1,11 @@
 import { Api } from "@xone/contracts/api"
 import { Engine } from "@xone/agent/engine"
+import { Access } from "@xone/builder/access"
 import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
 
+import { Middleware } from "../auth/middleware"
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 
@@ -20,7 +22,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           return Http.error("not_found", "No session with that ID")
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.
         try {
-          return Http.json(await engine.start(input.data), 201)
+          return Http.json(await engine.start({ ...input.data, userID: Middleware.actorOf(c).id }), 201)
         } catch (cause) {
           if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError) {
             return Http.error("bad_request", cause.message)
@@ -69,9 +71,13 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")
         return EventFeed.response(c.req.raw, (send, disconnected) => follow(runID, after, send, disconnected))
       })
-      .post(Api.routes.run.cancel.path, (c) =>
-        engine.cancel(c.req.param("runID")) ? Http.empty() : Http.error("not_found", "No running run with that ID"),
-      )
+      /** Only the user who started the run, or an admin, may cancel it. Others are told it does not exist. */
+      .post(Api.routes.run.cancel.path, async (c) => {
+        const run = await engine.store.get(c.req.param("runID"))
+        if (!run || !Access.canManage(run.userID ?? null, Middleware.actorOf(c)) || !engine.cancel(run.id))
+          return Http.error("not_found", "No running run with that ID")
+        return Http.empty()
+      })
   )
 
   async function follow(

@@ -32,6 +32,8 @@ export interface CreateInput {
   sessionID?: string
   /** The process running it (`Engine` owner ID), so its lease tells a live run from an orphaned one. */
   owner: string
+  /** The signed-in user who started it, when there is one. */
+  userID?: string
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
 }
@@ -273,6 +275,7 @@ export function initial(input: CreateInput): Run.Info {
     model: input.model,
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
+    ...(input.userID ? { userID: input.userID } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     status: "running",
     createdAt: new Date().toISOString(),

@@ -545,21 +545,29 @@ describe("HttpOperation", () => {
       expect(failedRedirect.output).not.toContain(token)
 
       const secretHost = `${token}.localhost`
-      const failure = compile(
-        `http://${secretHost}:1`,
-        [operation({ path: "/", parameters: { type: "object", additionalProperties: false, properties: {} } })],
-        {
-          credentials: [
-            { secret: "ORDERS_TOKEN", header: "Authorization", prefix: "Bearer ", host: secretHost, scheme: "http" },
-          ],
-        },
-        "failure",
-        { approvedInternalHosts: [secretHost], knownSecrets },
-      )
-      const failedRequest = await call(failure, "failure_get_order", {})
-      expect(failedRequest.isError).toBe(true)
-      expect(failedRequest.output).toContain("***")
-      expect(failedRequest.output).not.toContain(token)
+      const drop = createServer((request) => request.socket.destroy())
+      await new Promise<void>((resolve) => drop.listen(0, "127.0.0.1", resolve))
+      try {
+        const address = drop.address()
+        if (!address || typeof address === "string") throw new Error("expected a port")
+        const failure = compile(
+          `http://${secretHost}:${address.port}`,
+          [operation({ path: "/", parameters: { type: "object", additionalProperties: false, properties: {} } })],
+          {
+            credentials: [
+              { secret: "ORDERS_TOKEN", header: "Authorization", prefix: "Bearer ", host: secretHost, scheme: "http" },
+            ],
+          },
+          "failure",
+          { approvedInternalHosts: [secretHost], knownSecrets },
+        )
+        const failedRequest = await call(failure, "failure_get_order", {})
+        expect(failedRequest.isError).toBe(true)
+        expect(failedRequest.output).toContain("***")
+        expect(failedRequest.output).not.toContain(token)
+      } finally {
+        await new Promise<void>((resolve) => drop.close(() => resolve()))
+      }
 
       const write = operation({
         name: "write",

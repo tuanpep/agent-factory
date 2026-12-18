@@ -47,6 +47,11 @@ export type ReplyInput = z.infer<typeof ReplyInput>
 export const SavedRule = z.object({
   id: z.string(),
   agentID: z.string().nullable(),
+  /**
+   * The user who saved it: it covers only that user's runs, and only they or an admin may see or forget it. Absent on
+   * approvals saved before this was recorded, which cover every user and only admins may manage.
+   */
+  userID: z.string().optional(),
   tool: z.string(),
   pattern: z.string(),
   action: z.literal("allow"),

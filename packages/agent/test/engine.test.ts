@@ -315,6 +315,14 @@ describe("Engine", () => {
       expect(await ctx.engine.store.get(child.runID)).toMatchObject({ agent: "assistant", parentRunID: parent.runID })
     })
 
+    test("records the user who started a run, and a child run carries its parent's user", async () => {
+      const ctx = setup([finish, finish])
+      const parent = await ctx.engine.run({ task: "a", userID: "usr_alice" })
+      const child = await ctx.engine.run({ task: "b", parentRunID: parent.runID, userID: "usr_bob" })
+      expect(await ctx.engine.store.get(parent.runID)).toMatchObject({ userID: "usr_alice" })
+      expect(await ctx.engine.store.get(child.runID)).toMatchObject({ userID: "usr_alice" })
+    })
+
     test("run.started names the agent that ran", async () => {
       const ctx = setup([finish], { agents: [assistant, reader] })
       await ctx.engine.run({ task: "x", agentID: "reader" })
