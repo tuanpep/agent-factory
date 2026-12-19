@@ -207,7 +207,8 @@
     "create": {
       "title": "Tạo người dùng",
       "submit": "Tạo người dùng",
-      "failed": "Không tạo được người dùng"
+      "failed": "Không tạo được người dùng",
+      "linkReady": "Liên kết mời cho {name} đã sẵn sàng. Hãy chia sẻ; liên kết hết hạn sau 48 giờ."
     },
     "fields": {
       "email": "Email",
@@ -257,7 +258,8 @@
     "notices": {
       "created": "Đã tạo người dùng {name}.",
       "updated": "Đã cập nhật người dùng {name}.",
-      "passwordReset": "Đã đặt lại mật khẩu cho {name}."
+      "passwordReset": "Đã đặt lại mật khẩu cho {name}.",
+      "resetLink": "Liên kết đặt lại mật khẩu cho {name}. Hãy chia sẻ; liên kết hết hạn sau 48 giờ."
     },
     "empty": {
       "title": "Không có người dùng",
@@ -610,12 +612,11 @@
     },
     "general": {
       "title": "Tổng quát",
-      "description": "Tên, danh mục và trạng thái bật của bộ công cụ cho trợ lý.",
+      "description": "Mô tả",
       "name": "Tên",
       "namePlaceholder": "orders",
       "prefix": "Tiền tố",
       "prefixPlaceholder": "orders",
-      "description": "Mô tả",
       "category": "Danh mục",
       "categoryPlaceholder": "common",
       "enabled": "Bật",

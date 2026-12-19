@@ -1,20 +1,75 @@
+import type { Mailer } from "@xone/builder/mailer"
 import { AuditStore } from "@xone/builder/audit-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
+import { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import { Hono } from "hono"
 
 import { Account } from "../auth/account"
 import { Middleware } from "../auth/middleware"
-import { Password } from "../auth/password"
+import { Session } from "../auth/session"
 import { Http } from "../http"
 
-export function userHandlers(identity: IdentityStore.Store, options: { audit?: AuditStore.Store } = {}) {
+/** Base URL for copyable links and emails: explicit configuration first, else the request's origin. */
+export function baseUrlFor(request: Request, configured?: string) {
+  const base = configured?.trim()
+  return base ? base.replace(/\/+$/, "") : new URL(request.url).origin
+}
+
+function rawLinkToken(kind: IdentityStore.TokenKind) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return `xone_${kind}_${Buffer.from(bytes).toString("base64url")}`
+}
+
+/**
+ * Stores a single-use, hashed invite/reset token and returns its copyable link. The raw token appears only in the
+ * link; replacing an earlier link of the same kind also invalidates that earlier token.
+ */
+export async function issueLink(
+  identity: IdentityStore.Store,
+  input: { userID: string; kind: IdentityStore.TokenKind; baseUrl: string; now?: Date },
+): Promise<{ link: string; expiresAt: string }> {
+  const now = input.now ?? new Date()
+  const raw = rawLinkToken(input.kind)
+  const record: IdentityStore.AuthToken = {
+    id: Id.create("authToken"),
+    userID: input.userID,
+    kind: input.kind,
+    tokenHash: Session.hashToken(raw),
+    expiresAt: new Date(now.getTime() + Auth.LINK_TTL_MS).toISOString(),
+    createdAt: now.toISOString(),
+  }
+  await identity.deleteAuthTokensForUser(input.userID, input.kind)
+  await identity.createAuthToken(record)
+  const link = input.kind === "invite" ? Auth.inviteLink(input.baseUrl, raw) : Auth.resetLink(input.baseUrl, raw)
+  return { link, expiresAt: record.expiresAt }
+}
+
+/** Sends a link email only when a mailer is configured; failures never expose or log the link. */
+export async function mailLink(
+  mailer: Mailer.Port | undefined,
+  input: { to: string; kind: IdentityStore.TokenKind; link: string },
+) {
+  if (!mailer) return
+  const subject = input.kind === "invite" ? "You have been invited to Xone" : "Reset your Xone password"
+  const action = input.kind === "invite" ? "Accept your invitation" : "Reset your password"
+  await mailer
+    .send({ to: input.to, subject, text: `${action}: ${input.link}` })
+    .catch((cause: unknown) =>
+      console.error("Could not send mail:", cause instanceof Error ? cause.message : "unknown error"),
+    )
+}
+
+export function userHandlers(
+  identity: IdentityStore.Store,
+  options: { audit?: AuditStore.Store; mailer?: Mailer.Port; publicUrl?: string } = {},
+) {
   const audit = options.audit ?? AuditStore.memory()
   return new Hono()
     .get(Api.routes.user.list.path, async () => Http.json((await identity.listUsers()).map(Account.publicUser)))
-    .post(Api.routes.user.create.path, async (c) => {
-      const input = await Http.body(c.req.raw, Api.routes.user.create.body)
+    .post(Api.routes.user.invite.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.user.invite.body)
       if ("response" in input) return input.response
       const email = Account.normalizeEmail(input.data.email)
       if (await identity.userByEmail(email)) return Http.error("conflict", "An account with that email already exists")
@@ -24,13 +79,33 @@ export function userHandlers(identity: IdentityStore.Store, options: { audit?: A
         email,
         name: input.data.name,
         role: input.data.role,
-        passwordHash: await Password.hash(input.data.password),
+        passwordHash: null,
         disabled: false,
         createdAt: now,
         updatedAt: now,
       }
       await identity.createUser(account)
-      return Http.json(Account.publicUser(account), 201)
+      const issued = await issueLink(identity, {
+        userID: account.id,
+        kind: "invite",
+        baseUrl: baseUrlFor(c.req.raw, options.publicUrl),
+      })
+      await mailLink(options.mailer, { to: account.email, kind: "invite", link: issued.link })
+      const actor = Middleware.actorOf(c)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.invite_created",
+        actor: actor.id,
+        subject: account.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: "invite",
+      })
+      return Http.json(
+        { user: Account.publicUser(account), link: issued.link, expiresAt: issued.expiresAt } satisfies Auth.IssuedLink,
+        201,
+      )
     })
     .patch(Api.routes.user.update.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.user.update.body)
@@ -81,29 +156,31 @@ export function userHandlers(identity: IdentityStore.Store, options: { audit?: A
         })
       return Http.json(Account.publicUser(next))
     })
-    .post(Api.routes.user.resetPassword.path, async (c) => {
-      const input = await Http.body(c.req.raw, Api.routes.user.resetPassword.body)
-      if ("response" in input) return input.response
+    .post(Api.routes.user.resetLink.path, async (c) => {
       const account = await identity.user(c.req.param("userID"))
       if (!account) return missing()
-      const updated: IdentityStore.Account = {
-        ...account,
-        passwordHash: await Password.hash(input.data.password),
-        updatedAt: new Date().toISOString(),
-      }
-      await identity.updateUserAndRevokeSessions(updated)
+      const issued = await issueLink(identity, {
+        userID: account.id,
+        kind: "reset",
+        baseUrl: baseUrlFor(c.req.raw, options.publicUrl),
+      })
+      await mailLink(options.mailer, { to: account.email, kind: "reset", link: issued.link })
       const actor = Middleware.actorOf(c)
       const meta = AuditStore.requestMeta(c.req.raw, c.env)
       await audit.append({
-        type: "auth.password_changed",
+        type: "auth.password_reset_requested",
         actor: actor.id,
         subject: account.id,
         ip: meta.ip,
         userAgent: meta.userAgent,
         outcome: "ok",
-        reason: "password_reset",
+        reason: "admin",
       })
-      return Http.json(Account.publicUser(updated))
+      return Http.json({
+        user: Account.publicUser(account),
+        link: issued.link,
+        expiresAt: issued.expiresAt,
+      } satisfies Auth.IssuedLink)
     })
 }
 

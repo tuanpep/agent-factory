@@ -8,6 +8,7 @@ import type { Artifacts } from "@xone/builder/artifacts"
 import { AuditStore } from "@xone/builder/audit-store"
 import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
+import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
@@ -57,12 +58,16 @@ type Application = {
   identity: IdentityStore.Store
   audit: AuditStore.Store
   rateLimit: RateLimit.Store
+  mailer?: Mailer.Port
+  publicUrl?: string
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
   artifacts: Artifacts.Service
   identity?: IdentityStore.Store
   rateLimit?: RateLimit.Store
+  mailer?: Mailer.Port
+  publicUrl?: string
 }
 
 type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
@@ -77,6 +82,8 @@ export async function compose(
     secretKeyring,
     audit = AuditStore.memory(),
     rateLimit = RateLimit.memory(),
+    mailer,
+    publicUrl,
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
@@ -108,6 +115,11 @@ export async function compose(
       remember(account)
     },
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
+    createAuthToken: (token) => identity.createAuthToken(token),
+    authToken: (tokenHash) => identity.authToken(tokenHash),
+    deleteAuthToken: (tokenHash) => identity.deleteAuthToken(tokenHash),
+    deleteAuthTokensForUser: (userID, kind) => identity.deleteAuthTokensForUser(userID, kind),
+    consumeAuthToken: (input) => identity.consumeAuthToken(input),
     createSession: (session) => identity.createSession(session),
     session: (tokenHash) => identity.session(tokenHash),
     listSessionsForUser: (userID) => identity.listSessionsForUser(userID),
@@ -139,7 +151,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity, audit, rateLimit }
+  return { builder, artifacts, identity: liveIdentity, audit, rateLimit, mailer, publicUrl }
 }
 
 /**
@@ -147,7 +159,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, audit, rateLimit }: Application,
+  { builder: app, artifacts, identity, audit, rateLimit, mailer, publicUrl }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -186,10 +198,12 @@ export function create(
           audit,
           rateLimit,
           limits: () => app.settings.current().rateLimit,
+          mailer,
+          publicUrl,
         }),
       )
       .route("/", tokenHandlers(identity, { audit }))
-      .route("/", userHandlers(identity, { audit }))
+      .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", providerHandlers(app))

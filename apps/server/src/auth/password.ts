@@ -8,8 +8,8 @@ export function hash(value: string, options?: { memoryCost?: number; timeCost?: 
 let dummy: Promise<string> | undefined
 
 /** Verifies a password. A missing hash still runs a dummy verify, so unknown emails do not leak through timing. */
-export async function verify(value: string, hashed: string | undefined): Promise<boolean> {
-  if (hashed === undefined) {
+export async function verify(value: string, hashed: string | null | undefined): Promise<boolean> {
+  if (hashed == null) {
     dummy ??= hash(crypto.randomUUID())
     await Bun.password.verify(value, await dummy).catch(() => false)
     return false

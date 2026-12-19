@@ -30,6 +30,12 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
+function tokenFromLink(link: string) {
+  const token = new URL(link).searchParams.get("token")
+  if (!token) throw new Error("The link has no token")
+  return token
+}
+
 const KEY = Buffer.alloc(32, 7).toString("base64")
 const KEYRING = { active: "k1", keys: { k1: KEY } }
 
@@ -203,7 +209,7 @@ test("every API route has an explicit access policy", () => {
       .filter(([, policy]) => policy === "public")
       .map(([key]) => key)
       .toSorted(),
-  ).toEqual(["auth.login", "health.get"])
+  ).toEqual(["auth.acceptInvite", "auth.acceptReset", "auth.forgotPassword", "auth.login", "health.get"])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()
   expect(Policy.match("HEAD", "/api/toolboxes")).toEqual({ key: "toolbox.list", policy: "authenticated" })
   expect(Policy.match("head", "/api/audit/toolbox-calls")).toEqual({ key: "audit.toolboxCalls", policy: "admin" })
@@ -549,7 +555,10 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
     200,
   )
 
-  const reset = await ctx.admin.client.user.resetPassword(contributor.account.id, {
+  const issued = await ctx.admin.client.user.resetLink(contributor.account.id)
+  expect(issued.link).toContain(ctx.url)
+  const reset = await Client.create({ baseUrl: ctx.url }).auth.acceptReset({
+    token: tokenFromLink(issued.link),
     password: "reset-password-456",
   })
   expect(reset.email).toBe("dev@example.test")
@@ -588,28 +597,27 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
   const list = await ctx.admin.client.user.list()
   expect(list).toHaveLength(1)
   expect(JSON.stringify(list)).not.toContain("passwordHash")
-  const created = await ctx.admin.client.user.create({
+  const invited = await ctx.admin.client.user.invite({
     email: "New.User@Example.test",
     name: "New User",
     role: "contributor",
-    password: "contributor-password-123",
   })
+  const created = invited.user
   expect(created).toMatchObject({ email: "new.user@example.test", role: "contributor", disabled: false })
-  expect(JSON.stringify(created)).not.toContain("passwordHash")
+  expect(JSON.stringify(invited)).not.toContain("passwordHash")
+  expect(invited.link).toContain(ctx.url)
   await expect(
-    ctx.admin.client.user.create({
+    ctx.admin.client.user.invite({
       email: "new.user@example.test",
       name: "Duplicate",
       role: "contributor",
-      password: "contributor-password-123",
     }),
   ).rejects.toMatchObject({ status: 409 })
   await expect(
-    ctx.admin.client.user.create({
+    ctx.admin.client.user.invite({
       email: "short@example.test",
-      name: "Short",
+      name: "",
       role: "contributor",
-      password: "short",
     }),
   ).rejects.toMatchObject({ status: 400 })
   const renamed = await ctx.admin.client.user.update(created.id, { name: "Renamed", role: "admin" })
@@ -623,11 +631,10 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
   const dev = await userSession(ctx.url, ctx.identity, { email: "dev@example.test" })
   await expect(dev.client.user.list()).rejects.toMatchObject({ status: 403 })
   await expect(
-    dev.client.user.create({
+    dev.client.user.invite({
       email: "x@example.test",
       name: "X",
       role: "contributor",
-      password: "valid-password-123",
     }),
   ).rejects.toMatchObject({ status: 403 })
   await expect(
@@ -638,10 +645,14 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
 test("demoting an admin disables environment secret fallback for toolboxes they own", async () => {
   const api = capture()
   const ctx = await setup({ keyring: KEYRING, env: { ENV_DEMOTION_TOKEN: "env-demotion-secret" } })
-  const promoted = await ctx.admin.client.user.create({
+  const invitation = await ctx.admin.client.user.invite({
     email: "second.admin@example.test",
     name: "Second Admin",
     role: "admin",
+  })
+  const promoted = invitation.user
+  await Client.create({ baseUrl: ctx.url }).auth.acceptInvite({
+    token: tokenFromLink(invitation.link),
     password: "second-admin-password-123",
   })
   const token = await tokenFor(ctx.url, "second.admin@example.test", "second-admin-password-123")

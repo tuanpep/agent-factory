@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
 import { SQL } from "bun"
 
-import type { Account, PersonalAccessToken, Session } from "../identity-store"
+import type { Account, AuthToken, PersonalAccessToken, Session, TokenKind } from "../identity-store"
 import type { Store } from "../identity-store"
 import { normalizeSession } from "../identity-store"
 
@@ -48,6 +48,17 @@ const STEPS = [
       last_used_at TIMESTAMPTZ
     );
     CREATE INDEX personal_access_token_user ON personal_access_token (user_id);`,
+  `ALTER TABLE account ALTER COLUMN password_hash DROP NOT NULL;
+    CREATE TABLE auth_token (
+      id         TEXT COLLATE "C" PRIMARY KEY,
+      user_id    TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      kind       TEXT NOT NULL CHECK (kind IN ('invite', 'reset')),
+      token_hash TEXT COLLATE "C" NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    CREATE INDEX auth_token_user ON auth_token (user_id);
+    CREATE INDEX auth_token_expires ON auth_token (expires_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -66,7 +77,7 @@ interface AccountRow {
   email: string
   name: string
   role: string
-  password_hash: string
+  password_hash: string | null
   disabled: boolean
   created_at: Date | string
   updated_at: Date | string
@@ -81,6 +92,15 @@ interface SessionRow {
   idle_expires_at: Date | string
   ip: string | null
   user_agent: string | null
+}
+
+interface AuthTokenRow {
+  id: string
+  user_id: string
+  kind: string
+  token_hash: string
+  expires_at: Date | string
+  created_at: Date | string
 }
 
 interface PersonalAccessTokenRow {
@@ -122,6 +142,17 @@ function readSession(row: SessionRow): Session {
     ip: row.ip,
     userAgent: row.user_agent,
   })
+}
+
+function readAuthToken(row: AuthTokenRow): AuthToken {
+  return {
+    id: row.id,
+    userID: row.user_id,
+    kind: row.kind as TokenKind,
+    tokenHash: row.token_hash,
+    expiresAt: iso(row.expires_at),
+    createdAt: iso(row.created_at),
+  }
 }
 
 function readPersonalAccessToken(row: PersonalAccessTokenRow): PersonalAccessToken {
@@ -173,10 +204,44 @@ export function connect(sql: SQL): Store {
           WHERE id = ${account.id}`
         await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`
         await tx`DELETE FROM personal_access_token WHERE user_id = ${account.id}`
+        await tx`DELETE FROM auth_token WHERE user_id = ${account.id}`
       })
     },
     async deleteSessionsForUser(userID) {
       await sql`DELETE FROM auth_session WHERE user_id = ${userID}`
+    },
+    async createAuthToken(token) {
+      await sql`INSERT INTO auth_token (id, user_id, kind, token_hash, expires_at, created_at)
+        VALUES (${token.id}, ${token.userID}, ${token.kind}, ${token.tokenHash},
+          ${token.expiresAt}::timestamptz, ${token.createdAt}::timestamptz)`
+    },
+    async authToken(tokenHash) {
+      const rows = await sql<AuthTokenRow[]>`SELECT * FROM auth_token WHERE token_hash = ${tokenHash}`
+      return rows[0] ? readAuthToken(rows[0]) : undefined
+    },
+    async deleteAuthToken(tokenHash) {
+      const rows: unknown[] = await sql`DELETE FROM auth_token WHERE token_hash = ${tokenHash} RETURNING id`
+      return rows.length > 0
+    },
+    async deleteAuthTokensForUser(userID, kind) {
+      if (kind === undefined) await sql`DELETE FROM auth_token WHERE user_id = ${userID}`
+      else await sql`DELETE FROM auth_token WHERE user_id = ${userID} AND kind = ${kind}`
+    },
+    async consumeAuthToken({ tokenHash, kind, account, now }) {
+      return Database.transaction(sql, async (tx) => {
+        const rows: { id: string }[] = await tx`DELETE FROM auth_token
+          WHERE token_hash = ${tokenHash} AND kind = ${kind} AND expires_at > ${now}::timestamptz RETURNING id`
+        if (rows.length === 0) return false
+        await tx`UPDATE account SET
+          email = ${account.email}, name = ${account.name}, role = ${account.role},
+          password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+          updated_at = ${account.updatedAt}::timestamptz
+          WHERE id = ${account.id}`
+        await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`
+        await tx`DELETE FROM personal_access_token WHERE user_id = ${account.id}`
+        await tx`DELETE FROM auth_token WHERE user_id = ${account.id}`
+        return true
+      })
     },
     async createSession(input) {
       const session = normalizeSession(input)

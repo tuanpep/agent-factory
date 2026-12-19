@@ -103,6 +103,12 @@ export function create(options: Options = {}) {
       revokeOtherSessions: async () => void (await send(Api.routes.auth.revokeOtherSessions)),
       password: async (input: z.input<typeof Api.routes.auth.password.body>) =>
         read(await send(Api.routes.auth.password, { body: input }), Api.routes.auth.password.response),
+      forgotPassword: async (input: z.input<typeof Api.routes.auth.forgotPassword.body>) =>
+        read(await send(Api.routes.auth.forgotPassword, { body: input }), Api.routes.auth.forgotPassword.response),
+      acceptInvite: async (input: z.input<typeof Api.routes.auth.acceptInvite.body>) =>
+        read(await send(Api.routes.auth.acceptInvite, { body: input }), Api.routes.auth.acceptInvite.response),
+      acceptReset: async (input: z.input<typeof Api.routes.auth.acceptReset.body>) =>
+        read(await send(Api.routes.auth.acceptReset, { body: input }), Api.routes.auth.acceptReset.response),
     },
 
     token: {
@@ -114,15 +120,12 @@ export function create(options: Options = {}) {
 
     user: {
       list: async () => read(await send(Api.routes.user.list), Api.routes.user.list.response),
-      create: async (input: z.input<typeof Api.routes.user.create.body>) =>
-        read(await send(Api.routes.user.create, { body: input }), Api.routes.user.create.response),
+      invite: async (input: z.input<typeof Api.routes.user.invite.body>) =>
+        read(await send(Api.routes.user.invite, { body: input }), Api.routes.user.invite.response),
       update: async (userID: string, input: z.input<typeof Api.routes.user.update.body>) =>
         read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
-      resetPassword: async (userID: string, input: z.input<typeof Api.routes.user.resetPassword.body>) =>
-        read(
-          await send(Api.routes.user.resetPassword, { params: { userID }, body: input }),
-          Api.routes.user.resetPassword.response,
-        ),
+      resetLink: async (userID: string) =>
+        read(await send(Api.routes.user.resetLink, { params: { userID } }), Api.routes.user.resetLink.response),
     },
 
     secret: {

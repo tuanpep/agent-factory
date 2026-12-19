@@ -207,7 +207,8 @@
     "create": {
       "title": "Create user",
       "submit": "Create user",
-      "failed": "Could not create user"
+      "failed": "Could not create user",
+      "linkReady": "Invite link ready for {name}. Share it; it expires in 48 hours."
     },
     "fields": {
       "email": "Email",
@@ -257,7 +258,8 @@
     "notices": {
       "created": "Created user {name}.",
       "updated": "Updated user {name}.",
-      "passwordReset": "Reset password for {name}."
+      "passwordReset": "Reset password for {name}.",
+      "resetLink": "Reset link for {name}. Share it; it expires in 48 hours."
     },
     "empty": {
       "title": "No users",
@@ -610,12 +612,11 @@
     },
     "general": {
       "title": "General",
-      "description": "Name, category and whether the toolbox is available to agents.",
+      "description": "Description",
       "name": "Name",
       "namePlaceholder": "orders",
       "prefix": "Prefix",
       "prefixPlaceholder": "orders",
-      "description": "Description",
       "category": "Category",
       "categoryPlaceholder": "common",
       "enabled": "Enabled",

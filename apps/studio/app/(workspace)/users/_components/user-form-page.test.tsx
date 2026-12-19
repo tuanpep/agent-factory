@@ -7,7 +7,7 @@ import { UserCreatePage, UserEditPage } from "./user-form-page";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  create: vi.fn(),
+  invite: vi.fn(),
   update: vi.fn(),
   push: vi.fn(),
 }));
@@ -20,7 +20,7 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     user: {
       list: (...args: unknown[]) => mocks.list(...args),
-      create: (...args: unknown[]) => mocks.create(...args),
+      invite: (...args: unknown[]) => mocks.invite(...args),
       update: (...args: unknown[]) => mocks.update(...args),
     },
   },
@@ -42,43 +42,49 @@ const alice = {
 beforeEach(() => {
   clearClientCache();
   mocks.list.mockReset();
-  mocks.create.mockReset();
+  mocks.invite.mockReset();
   mocks.update.mockReset();
   mocks.push.mockReset();
 });
 
 afterEach(() => clearClientCache());
 
-it("creates a user, clears the password and returns to the list", async () => {
-  mocks.create.mockResolvedValue({
-    ...alice,
-    id: "usr_01900000-0000-7000-8000-000000000003",
-    email: "bob@example.test",
-    name: "Bob",
+it("invites a user without a password and shows the copyable link", async () => {
+  mocks.invite.mockResolvedValue({
+    user: {
+      ...alice,
+      id: "usr_01900000-0000-7000-8000-000000000003",
+      email: "bob@example.test",
+      name: "Bob",
+    },
+    link: "http://localhost/accept-invite?token=raw-token",
+    expiresAt: STAMP,
   });
   render(<UserCreatePage />);
 
+  expect(screen.queryByLabelText(/^Password/)).toBeNull();
   fireEvent.change(screen.getByLabelText(/^Email/), {
     target: { value: " bob@example.test " },
   });
   fireEvent.change(screen.getByLabelText(/^Name/), {
     target: { value: " Bob " },
   });
-  fireEvent.change(screen.getByLabelText(/^Password/), {
-    target: { value: "correct-horse-12" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "Create user" }));
 
   await waitFor(() =>
-    expect(mocks.create).toHaveBeenCalledWith({
+    expect(mocks.invite).toHaveBeenCalledWith({
       email: "bob@example.test",
       name: "Bob",
       role: "contributor",
-      password: "correct-horse-12",
     }),
   );
-  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/users"));
-  expect(screen.queryByDisplayValue("correct-horse-12")).toBeNull();
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Invite link ready for Bob.",
+  );
+  expect(
+    screen.getByText("http://localhost/accept-invite?token=raw-token"),
+  ).toBeInTheDocument();
+  expect(mocks.push).not.toHaveBeenCalled();
 });
 
 it("validates create fields before calling the server", async () => {
@@ -87,22 +93,13 @@ it("validates create fields before calling the server", async () => {
   fireEvent.change(screen.getByLabelText(/^Email/), {
     target: { value: "bob@example.test" },
   });
-  fireEvent.change(screen.getByLabelText(/^Name/), {
-    target: { value: "Bob" },
-  });
-  fireEvent.change(screen.getByLabelText(/^Password/), {
-    target: { value: "short" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "Create user" }));
 
   await waitFor(() =>
-    expect(screen.getByLabelText(/^Password/)).toHaveAttribute(
-      "data-invalid",
-      "true",
-    ),
+    expect(screen.getByRole("alert")).toHaveTextContent("Fix these issues"),
   );
-  expect(screen.getByRole("alert")).toHaveTextContent("Fix these issues");
-  expect(mocks.create).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Name");
+  expect(mocks.invite).not.toHaveBeenCalled();
 });
 
 it("edits a user loaded from the list and saves changed fields", async () => {

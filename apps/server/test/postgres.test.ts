@@ -254,17 +254,15 @@ test.skipIf(!url)(
     try {
       expectRace(
         await raceUnderTableLock(probe, "account", () => [
-          ctx.client.user.create({
+          ctx.client.user.invite({
             email: "race-user@example.test",
             name: "Race",
             role: "contributor",
-            password: "race-password-123",
           }),
-          ctx.secondClient.user.create({
+          ctx.secondClient.user.invite({
             email: "race-user@example.test",
             name: "Race",
             role: "contributor",
-            password: "race-password-123",
           }),
         ]),
         "email",
@@ -301,4 +299,83 @@ test.skipIf(!url)(
     }
   },
   30000,
+)
+
+test.skipIf(!url)(
+  "PostgreSQL: invite/reset tokens are single-use and accepting revokes sessions, personal access tokens and tokens",
+  async () => {
+    await using database = await tmpDatabase()
+    const store = await PostgresIdentityStore.open(database.url)
+    try {
+      const createdAt = "2026-01-01T00:00:00.000Z"
+      const account = {
+        id: Id.create("user"),
+        email: "links@example.test",
+        name: "Links",
+        role: "contributor" as const,
+        passwordHash: null,
+        disabled: false,
+        createdAt,
+        updatedAt: createdAt,
+      }
+      await store.createUser(account)
+      expect((await store.user(account.id))?.passwordHash).toBeNull()
+      const invite = {
+        id: Id.create("authToken"),
+        userID: account.id,
+        kind: "invite" as const,
+        tokenHash: "hash-link-invite",
+        expiresAt: "2026-03-01T00:00:00.000Z",
+        createdAt,
+      }
+      const reset = {
+        ...invite,
+        id: Id.create("authToken"),
+        kind: "reset" as const,
+        tokenHash: "hash-link-reset",
+      }
+      await store.createAuthToken(invite)
+      await store.createAuthToken(reset)
+      expect(await store.authToken("hash-link-invite")).toEqual(invite)
+      await store.createSession({
+        tokenHash: "session-links",
+        userID: account.id,
+        expiresAt: "2026-03-01T00:00:00.000Z",
+        createdAt,
+      })
+      await store.createPersonalAccessToken({
+        id: Id.create("pat"),
+        userID: account.id,
+        name: "links",
+        tokenHash: "pat-links",
+        scopes: ["read"],
+        expiresAt: "2026-03-01T00:00:00.000Z",
+        createdAt,
+        lastUsedAt: null,
+      })
+      const now = "2026-01-02T00:00:00.000Z"
+      const updated = { ...account, passwordHash: "new-password-hash", updatedAt: now }
+      const results = await Promise.all([
+        store.consumeAuthToken({ tokenHash: "hash-link-invite", kind: "invite", account: updated, now }),
+        store.consumeAuthToken({ tokenHash: "hash-link-invite", kind: "invite", account: updated, now }),
+      ])
+      expect(results.toSorted()).toEqual([false, true])
+      expect(await store.authToken("hash-link-invite")).toBeUndefined()
+      expect(await store.authToken("hash-link-reset")).toBeUndefined()
+      expect(await store.session("session-links")).toBeUndefined()
+      expect(await store.listPersonalAccessTokensForUser(account.id)).toEqual([])
+      expect(await store.user(account.id)).toMatchObject({ passwordHash: "new-password-hash", updatedAt: now })
+
+      await store.createAuthToken({ ...invite, id: Id.create("authToken"), tokenHash: "hash-link-temp" })
+      await store.deleteAuthTokensForUser(account.id, "reset")
+      expect(await store.authToken("hash-link-temp")).toBeDefined()
+      await store.deleteAuthToken("hash-link-temp")
+      expect(await store.authToken("hash-link-temp")).toBeUndefined()
+      await store.createAuthToken({ ...invite, id: Id.create("authToken"), tokenHash: "hash-link-revoke" })
+      await store.updateUserAndRevokeSessions(updated)
+      expect(await store.authToken("hash-link-revoke")).toBeUndefined()
+    } finally {
+      await store.close()
+    }
+  },
 )

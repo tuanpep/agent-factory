@@ -265,13 +265,16 @@ field is the agent's name at the time, for display.
 | `POST /api/auth/login`                                     | Browser sign-in (allowed `Origin` required); sets the HttpOnly session cookie (`__Host-xone_session` when Secure).                                                  |
 | `POST /api/auth/logout`                                    | Revoke the current session and clear the cookie.                                                                                                                    |
 | `POST /api/auth/password`                                  | Change own password (`Auth.PasswordInput`); revokes all sessions and personal access tokens.                                                                        |
+| `POST /api/auth/forgot-password`                           | Request a reset link (`Auth.ForgotPasswordInput`); always answers `200`; mails only when configured.                                                                |
+| `POST /api/auth/invite/accept`                             | Accept an invite link (`Auth.AcceptInviteInput`); sets a 12–256 char password and revokes sessions/tokens.                                                          |
+| `POST /api/auth/reset/accept`                              | Accept a reset link (`Auth.AcceptResetInput`); same password rule and revocation.                                                                                   |
 | `GET /api/tokens`                                          | Own personal access token metadata (`Auth.Token`, never raw tokens or digests).                                                                                     |
 | `POST /api/tokens`                                         | Create a personal access token (`Auth.CreateTokenInput`); returns the raw `token` (`xone_pat_…`) once. Answers `201`.                                               |
 | `DELETE /api/tokens/:tokenID`                              | Revoke an own personal access token.                                                                                                                                |
 | `GET /api/users`                                           | Admin: list users (`Auth.User`, never password hashes).                                                                                                             |
-| `POST /api/users`                                          | Admin: create an account (`Auth.CreateUserInput`, password at least 12 characters).                                                                                 |
-| `PATCH /api/users/:userID`                                 | Admin: update name, role or disabled; disabling revokes sessions and personal access tokens.                                                                        |
-| `POST /api/users/:userID/password`                         | Admin: reset a user's password; revokes sessions and personal access tokens.                                                                                        |
+| `POST /api/users/invite`                                   | Admin: create a passwordless account and return a one-time 48h invite link (`Auth.IssuedLink`). Answers `201`.                                                      |
+| `PATCH /api/users/:userID`                                 | Admin: update name, role or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                           |
+| `POST /api/users/:userID/reset-link`                       | Admin: issue a one-time 48h password-reset link (`Auth.IssuedLink`).                                                                                                |
 | `GET /api/secrets`                                         | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                   |
 | `PUT /api/secrets/:name`                                   | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                            |
 | `DELETE /api/secrets/:name`                                | Remove an own secret.                                                                                                                                               |
@@ -355,9 +358,18 @@ clients create a personal access token at `POST /api/tokens` (the raw `xone_pat_
 as a SHA-256 digest) and send `Authorization: Bearer xone_pat_…`. Tokens have a name, scopes (`read`, `write`, `admin`;
 `admin` only admins may grant), an optional expiry in days (default 90, max 365) and track `lastUsedAt`. Requests with a
 token enforce scopes per route: `GET`/`HEAD` need `read`, unsafe methods need `write`, and admin-policy routes need
-`admin`. Disabling a user or resetting their password revokes their tokens. The server enforces an allowed `Origin` on cookie-authenticated unsafe
-methods and on login, in addition to the `Host` check described under [Network access](#network-access). Login failures
-are throttled per normalized email in the server process.
+`admin`. Admins no longer choose user passwords: `POST /api/users/invite` creates an account without one and returns a
+copyable, single-use 48-hour invite link, while `POST /api/users/:userID/reset-link` issues the same for an existing
+account. Both links carry the raw token only in the link; identity storage keeps its SHA-256 digest and record ID, and
+accepting at `POST /api/auth/invite/accept` or `POST /api/auth/reset/accept` sets a 12–256 character password and revokes
+all sessions, personal access tokens and remaining link tokens. `POST /api/auth/forgot-password` always answers `200` and
+mails a reset link only for an existing active account when a mailer is configured (`XONE_MAILER=console|smtp`, with
+`XONE_SMTP_HOST`, `XONE_SMTP_PORT`, `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`, `XONE_SMTP_SECURE` and `XONE_MAIL_FROM`;
+the console adapter logs only that a mail was sent, never the link). Without a mailer the admin copies the link returned
+by the invite/reset-link route; `XONE_PUBLIC_URL` optionally sets the link origin. Disabling a user or changing their
+password revokes their sessions, personal access tokens and link tokens. The server enforces an allowed `Origin` on
+cookie-authenticated unsafe methods and on login, in addition to the `Host` check described under
+[Network access](#network-access). Login failures are throttled per normalized email in the server process.
 
 Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
 approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them

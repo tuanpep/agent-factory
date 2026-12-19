@@ -22,18 +22,22 @@ export async function admin(identity: IdentityStore.Store, env: Record<string, s
     throw new Error(
       "No accounts exist yet. Set XONE_BOOTSTRAP_ADMIN_EMAIL and XONE_BOOTSTRAP_ADMIN_PASSWORD (12+ characters) to create the first admin.",
     )
-  const parsed = Auth.CreateUserInput.safeParse({ email, name, role: "admin", password })
-  if (!parsed.success)
-    throw new Error(
-      `Invalid bootstrap admin configuration: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`,
-    )
+  const parsed = Auth.InviteUserInput.safeParse({ email, name, role: "admin" })
+  const passwordCheck = Auth.NewPassword.safeParse(password)
+  if (!parsed.success || !passwordCheck.success) {
+    const issues = [
+      ...(parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`)),
+      ...(passwordCheck.success ? [] : passwordCheck.error.issues.map((issue) => `password: ${issue.message}`)),
+    ]
+    throw new Error(`Invalid bootstrap admin configuration: ${issues.join("; ")}`)
+  }
   const now = new Date().toISOString()
   await identity.createUser({
     id: Id.create("user"),
     email: parsed.data.email,
     name: parsed.data.name,
     role: parsed.data.role,
-    passwordHash: await Password.hash(parsed.data.password),
+    passwordHash: await Password.hash(passwordCheck.data),
     disabled: false,
     createdAt: now,
     updatedAt: now,

@@ -1,11 +1,11 @@
 export * as RateLimit from "./rate-limit"
 
 /** The acceptance flows that share the rate-limit key layout. */
-export const ACTIONS = ["login", "reset", "invite"] as const
+export const ACTIONS = ["login", "reset", "invite", "forgot"] as const
 export type Action = (typeof ACTIONS)[number]
 export type Dimension = "email" | "ip"
 
-/** Keys are `<action>:<dimension>:<value>`: `login:email:<normalized>`, `login:ip:<addr>`, and the same for reset/invite. */
+/** Keys are `<action>:<dimension>:<value>`: `login:email:<normalized>`, `login:ip:<addr>`, and the same for reset/invite/forgot. */
 export function key(action: Action, dimension: Dimension, value: string) {
   return `${action}:${dimension}:${value}`
 }

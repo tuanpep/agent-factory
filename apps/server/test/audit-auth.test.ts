@@ -131,7 +131,12 @@ test("login, logout, password change and user update emit safe audit facts with 
 
   await ctx.admin.client.user.update(alice.account.id, { role: "admin", disabled: true })
   await ctx.admin.client.user.update(alice.account.id, { disabled: false, role: "contributor" })
-  await ctx.admin.client.user.resetPassword(alice.account.id, { password: "alice-reset-password-789" })
+  const resetLink = await ctx.admin.client.user.resetLink(alice.account.id)
+  const resetToken = new URL(resetLink.link).searchParams.get("token")!
+  await Client.create({ baseUrl: ctx.url }).auth.acceptReset({
+    token: resetToken,
+    password: "alice-reset-password-789",
+  })
 
   const exported = await ctx.admin.client.audit.auth()
   expect(exported.generatedAt).toEqual(expect.any(String))
@@ -141,6 +146,7 @@ test("login, logout, password change and user update emit safe audit facts with 
   expect(types).toContain("auth.sign_in_failed")
   expect(types).toContain("auth.signed_out")
   expect(types).toContain("auth.password_changed")
+  expect(types).toContain("auth.password_reset_requested")
   expect(types).toContain("user.role_changed")
   expect(types).toContain("user.disabled")
 
@@ -190,6 +196,7 @@ test("login, logout, password change and user update emit safe audit facts with 
     "alice-password-123",
     "alice-new-password-456",
     "alice-reset-password-789",
+    resetToken,
     ctx.admin.token,
     oldToken,
   ]) {
