@@ -1628,11 +1628,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source,
         category: safe.category,
       })
+    const apiSource: Toolbox.ApiSource = source.type === "openapi" ? { ...source, type: "api" } : source
     return HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
       prefix: safe.prefix,
-      source,
+      source: apiSource,
       category: safe.category,
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
       approvedInternalHosts: approvedInternalHosts(),

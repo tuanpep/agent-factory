@@ -4,6 +4,8 @@ import type { OpenApi } from "@xone/contracts/openapi"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { HttpOperation } from "@xone/tools/http-operation"
 
+import { FileStore } from "./file-store"
+
 const SUPPORTED_METHODS = new Set(["get", "post", "put", "patch", "delete"])
 const UNSUPPORTED_METHODS = ["head", "options", "trace"] as const
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"])
@@ -89,7 +91,18 @@ export function importDocument(
         continue
       }
       operations.push(
-        candidate(document, { path, pathParameters, method: METHOD, operation, name, description, risk: riskOf(METHOD), category: categoryResult.category, itemWarnings, warn }),
+        candidate(document, {
+          path,
+          pathParameters,
+          method: METHOD,
+          operation,
+          name,
+          description,
+          risk: riskOf(METHOD),
+          category: categoryResult.category,
+          itemWarnings,
+          warn,
+        }),
       )
     }
   }
@@ -406,11 +419,7 @@ function normalizeSchema(raw: unknown, path: Path, ctx: SchemaContext): Record<s
   let types: string[] | undefined
   if (raw.type !== undefined) {
     const list = typeof raw.type === "string" ? [raw.type] : Array.isArray(raw.type) ? raw.type : undefined
-    if (
-      !list ||
-      !list.length ||
-      list.some((value) => typeof value !== "string" || !SCHEMA_TYPES.has(value))
-    ) {
+    if (!list || !list.length || list.some((value) => typeof value !== "string" || !SCHEMA_TYPES.has(value))) {
       ctx.fail([...path, "type"], "type must be one of string, number, integer, boolean, null, array, object.")
       return undefined
     }
@@ -515,8 +524,7 @@ function normalizeSchema(raw: unknown, path: Path, ctx: SchemaContext): Record<s
     out.additionalProperties = false
   } else {
     for (const key of ["properties", "required", "additionalProperties"]) {
-      if (key in raw)
-        ctx.warn([...path, key], `Schema keyword '${key}' is only valid for type object and was removed.`)
+      if (key in raw) ctx.warn([...path, key], `Schema keyword '${key}' is only valid for type object and was removed.`)
     }
   }
   if (types.includes("array")) {
@@ -629,13 +637,7 @@ function resolveRef(root: unknown, ref: string): unknown {
   return current
 }
 
-function suggestedName(
-  operationId: unknown,
-  method: string,
-  path: string,
-  used: Set<string>,
-  warn: Warn,
-): string {
+function suggestedName(operationId: unknown, method: string, path: string, used: Set<string>, warn: Warn): string {
   let base = typeof operationId === "string" && operationId.trim() ? snakeCase(operationId) : ""
   if (!/^[a-z][a-z0-9_]*$/.test(base)) {
     const segments = path
@@ -710,4 +712,297 @@ function failed(path: Path, message: string): { errors: Toolbox.FieldError[] } {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+const CURATION_KEYS = new Set(["x-xone-include", "x-xone-name", "x-xone-risk", "x-xone-select"])
+
+interface Curation {
+  include?: boolean
+  name?: string
+  risk?: Toolbox.Risk
+  select?: string[]
+}
+
+export type CompileResult =
+  | {
+      source: Toolbox.ApiSource
+      operations: Toolbox.HttpOperation[]
+      info: OpenApi.DocumentInfo
+      warnings: Toolbox.FieldError[]
+    }
+  | { errors: Toolbox.FieldError[] }
+
+/** Loads the stored document, verifies its hash, applies the overlay and compiles the included operations. */
+export async function compileSource(files: FileStore.Store, source: Toolbox.OpenApiSource): Promise<CompileResult> {
+  const loaded = await FileStore.getOpenApiDocument(files, source.document)
+  if ("error" in loaded)
+    return {
+      errors: [
+        {
+          path: ["document"],
+          message:
+            loaded.error === "missing"
+              ? `OpenAPI document file '${source.document.fileID}' is missing from the file store.`
+              : loaded.error === "hash_mismatch"
+                ? `OpenAPI document hash does not match '${source.document.hash}'.`
+                : "The stored OpenAPI document is not valid JSON.",
+        },
+      ],
+    }
+  return compileDocument(source, loaded.document)
+}
+
+/**
+ * Applies the Overlay 1.0 curation to a parsed document and compiles compatible operations into HttpOperations.
+ * Operations are included unless the overlay sets `x-xone-include: false`.
+ */
+export function compileDocument(source: Toolbox.OpenApiSource, inputDocument: unknown): CompileResult {
+  const overlaid = applyOverlay(inputDocument, source.overlay)
+  if ("errors" in overlaid) return overlaid
+  const document = overlaid.document
+  const parsed = importDocument(document)
+  if ("errors" in parsed) return parsed
+  const warnings = [...parsed.warnings]
+  const errors: Toolbox.FieldError[] = []
+  const operations: Toolbox.HttpOperation[] = []
+  const paths = isObject(document) && isObject(document.paths) ? document.paths : {}
+  for (const candidate of parsed.operations) {
+    const pathItem = isObject(paths[candidate.path]) ? (paths[candidate.path] as Record<string, unknown>) : {}
+    const rawOperation = pathItem[candidate.method.toLowerCase()]
+    const operation = isObject(rawOperation) ? rawOperation : {}
+    const curated = curationOf(operation)
+    if ("errors" in curated) {
+      errors.push(
+        ...curated.errors.map((error) => ({
+          path: ["operations", candidate.key, ...error.path],
+          message: error.message,
+        })),
+      )
+      continue
+    }
+    const curation = curated.curation
+    if (curation.include === false) continue
+    if (!candidate.compatible || !candidate.operation) {
+      const reason =
+        candidate.warnings.map((warning) => warning.message).join("; ") || "not compatible with the toolbox executor"
+      if (curation.include === true)
+        errors.push({
+          path: ["operations", candidate.key],
+          message: `Operation '${candidate.key}' is incompatible: ${reason}`,
+        })
+      else
+        warnings.push({
+          path: ["operations", candidate.key],
+          message: `Operation '${candidate.key}' was skipped: ${reason}`,
+        })
+      continue
+    }
+    const applied = curatedOperation(candidate.operation, curation)
+    if ("errors" in applied) {
+      errors.push(
+        ...applied.errors.map((error) => ({
+          path: ["operations", candidate.key, ...error.path],
+          message: error.message,
+        })),
+      )
+      continue
+    }
+    operations.push(applied.operation)
+  }
+  if (errors.length) return { errors }
+  if (!operations.length)
+    return { errors: [{ path: ["operations"], message: "No compatible operations are included from the document." }] }
+  const api: Toolbox.ApiSource = {
+    type: "api",
+    id: source.id,
+    name: source.name,
+    baseUrl: source.baseUrl,
+    credentials: source.credentials,
+    allowHosts: source.allowHosts,
+    limits: source.limits,
+    operations,
+  }
+  const probe = Toolbox.Spec.parse({
+    name: "openapi",
+    prefix: "openapi",
+    sources: [api],
+  })
+  const sourceErrors = HttpOperation.validateSpec(probe).map((error) => ({
+    path:
+      error.path[0] === "sources" && error.path[1] === 0 ? error.path.slice(2) : error.path.map((part) => String(part)),
+    message: error.message,
+  }))
+  if (sourceErrors.length) return { errors: sourceErrors }
+  return { source: api, operations, info: parsed.info, warnings }
+}
+
+/** Applies OpenAPI Overlay 1.0 actions to a document copy. Supports `$`, dot keys, quoted keys, indexes and `*`. */
+export function applyOverlay(
+  inputDocument: unknown,
+  overlay: Toolbox.OpenApiOverlay,
+): { document: unknown } | { errors: Toolbox.FieldError[] } {
+  if (overlay.overlay !== undefined && !/^1\.0\.\d+$/.test(overlay.overlay))
+    return {
+      errors: [{ path: ["overlay", "overlay"], message: "Only OpenAPI Overlay 1.0 is supported." }],
+    }
+  const document = structuredClone(inputDocument)
+  const errors: Toolbox.FieldError[] = []
+  overlay.actions.forEach((action, index) => {
+    const at = ["overlay", "actions", index]
+    for (const key of Object.keys(action.update)) {
+      if (key.startsWith("x-xone-") && !CURATION_KEYS.has(key))
+        errors.push({
+          path: [...at, "update", key],
+          message: `Unknown overlay key '${key}'; use x-xone-include, x-xone-name, x-xone-risk or x-xone-select.`,
+        })
+    }
+    const nodes = resolveTargets(document, action.target)
+    if (!nodes) {
+      errors.push({
+        path: [...at, "target"],
+        message: `Use a JSONPath target such as $.paths['/orders'].get, not '${action.target}'.`,
+      })
+      return
+    }
+    if (!nodes.length) {
+      errors.push({
+        path: [...at, "target"],
+        message: `Overlay target '${action.target}' matches nothing in the document.`,
+      })
+      return
+    }
+    for (const node of nodes) {
+      if (!isObject(node)) {
+        errors.push({
+          path: [...at, "target"],
+          message: `Overlay target '${action.target}' is not an object.`,
+        })
+        continue
+      }
+      mergeObject(node, action.update as Record<string, unknown>)
+    }
+  })
+  return errors.length ? { errors } : { document }
+}
+
+function curationOf(operation: Record<string, unknown>): { curation: Curation } | { errors: Toolbox.FieldError[] } {
+  const errors: Toolbox.FieldError[] = []
+  const keys: Record<string, unknown> = {}
+  for (const key of Object.keys(operation)) {
+    if (!key.startsWith("x-xone-")) continue
+    if (!CURATION_KEYS.has(key)) {
+      errors.push({ path: [key], message: `Unknown overlay key '${key}'.` })
+      continue
+    }
+    keys[key] = operation[key]
+  }
+  if (errors.length) return { errors }
+  const parsed = Toolbox.OpenApiOverlayUpdate.safeParse(keys)
+  if (!parsed.success)
+    return {
+      errors: parsed.error.issues.map((issue) => ({
+        path: issue.path.map((part) => String(part)),
+        message: issue.message,
+      })),
+    }
+  const data = parsed.data
+  const curation: Curation = {
+    ...(data["x-xone-include"] === undefined ? {} : { include: data["x-xone-include"] }),
+    ...(data["x-xone-name"] === undefined ? {} : { name: data["x-xone-name"] }),
+    ...(data["x-xone-risk"] === undefined ? {} : { risk: data["x-xone-risk"] }),
+    ...(data["x-xone-select"] === undefined ? {} : { select: data["x-xone-select"] }),
+  }
+  return { curation }
+}
+
+function curatedOperation(
+  base: Toolbox.HttpOperation,
+  curation: Curation,
+): { operation: Toolbox.HttpOperation } | { errors: Toolbox.FieldError[] } {
+  const draft: Record<string, unknown> = { ...base }
+  if (curation.name !== undefined) draft.name = curation.name
+  if (curation.risk !== undefined) draft.risk = curation.risk
+  if (curation.select !== undefined) draft.response = { ...base.response, select: curation.select }
+  const parsed = Toolbox.HttpOperation.safeParse(draft)
+  if (!parsed.success)
+    return {
+      errors: parsed.error.issues.map((issue) => ({
+        path: ["operation", ...issue.path.map((part) => String(part))],
+        message: issue.message,
+      })),
+    }
+  return { operation: parsed.data }
+}
+
+function resolveTargets(root: unknown, target: string): unknown[] | undefined {
+  if (!target.startsWith("$")) return undefined
+  let nodes: unknown[] = [root]
+  let index = 1
+  while (index < target.length) {
+    const char = target[index]
+    if (char === ".") {
+      index += 1
+      if (target[index] === "*") {
+        index += 1
+        nodes = nodes.flatMap((node) =>
+          Array.isArray(node) ? node : isObject(node) ? Object.values(node) : ([] as unknown[]),
+        )
+        continue
+      }
+      const start = index
+      while (index < target.length && target[index] !== "." && target[index] !== "[") index += 1
+      const key = target.slice(start, index)
+      if (!key) return undefined
+      nodes = nodes.flatMap((node) => (isObject(node) && key in node ? [node[key]] : []))
+      continue
+    }
+    if (char === "[") {
+      index += 1
+      const quote = target[index]
+      if (quote === "'" || quote === '"') {
+        index += 1
+        let key = ""
+        while (index < target.length && target[index] !== quote) {
+          if (target[index] === "\\" && index + 1 < target.length) {
+            key += target[index + 1]
+            index += 2
+          } else {
+            key += target[index]
+            index += 1
+          }
+        }
+        if (target[index] !== quote) return undefined
+        index += 1
+        if (target[index] !== "]") return undefined
+        index += 1
+        nodes = nodes.flatMap((node) => (isObject(node) && key in node ? [node[key]] : []))
+        continue
+      }
+      const start = index
+      while (index < target.length && target[index] !== "]") index += 1
+      if (index >= target.length) return undefined
+      const raw = target.slice(start, index).trim()
+      index += 1
+      if (raw === "*")
+        nodes = nodes.flatMap((node) =>
+          Array.isArray(node) ? node : isObject(node) ? Object.values(node) : ([] as unknown[]),
+        )
+      else if (/^\d+$/.test(raw)) {
+        const position = Number(raw)
+        nodes = nodes.flatMap((node) => (Array.isArray(node) && position < node.length ? [node[position]] : []))
+      } else if (raw) nodes = nodes.flatMap((node) => (isObject(node) && raw in node ? [node[raw]] : []))
+      else return undefined
+      continue
+    }
+    return undefined
+  }
+  return nodes
+}
+
+function mergeObject(target: Record<string, unknown>, update: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(update)) {
+    const current = target[key]
+    if (isObject(value) && isObject(current)) mergeObject(current, value)
+    else target[key] = structuredClone(value)
+  }
 }
