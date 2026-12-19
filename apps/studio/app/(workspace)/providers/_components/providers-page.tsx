@@ -18,24 +18,17 @@ import { useState } from "react";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
-import { invalidateEvent, Keys } from "@/app/_lib/keys";
-import { useResource } from "@/app/_lib/use-request";
+import { useProviders } from "../_lib/queries";
 import { DeleteProviderModal } from "./delete-provider-modal";
 import { ProviderForm } from "./provider-form";
-
-const loadProviders = () => client.provider.list();
 
 /** Admin CRUD for multi-model providers with write-only API keys. */
 export function ProvidersPage() {
   const t = useTranslations("Providers");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
-  const resource = useResource<Provider.Info[]>(
-    Keys.provider.list,
-    loadProviders,
-  );
+  const resource = useProviders();
   const [notice, setNotice] = useState<string>();
   const [editing, setEditing] = useState<Provider.Info>();
   const [deleteTarget, setDeleteTarget] = useState<Provider.Info>();
@@ -52,7 +45,6 @@ export function ProvidersPage() {
       }),
     );
     if (!created) setEditing(undefined);
-    invalidateEvent("provider.saved");
   }
 
   function startDelete(provider: Provider.Info) {
@@ -65,7 +57,6 @@ export function ProvidersPage() {
     setEditing((current) =>
       current?.id === provider.id ? undefined : current,
     );
-    invalidateEvent("provider.deleted");
   }
 
   const columns: DataTableColumn<Provider.Info>[] = [

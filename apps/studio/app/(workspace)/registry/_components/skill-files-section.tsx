@@ -18,19 +18,20 @@ import { useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { FormSection } from "@/app/_components/form-section";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
-import { invalidateEvent } from "@/app/_lib/keys";
 import { useAction } from "@/app/_lib/use-request";
 import {
-  downloadSkillFile,
   formatFileSize,
   MAX_SKILL_FILE_BYTES,
   SKILL_FILE_ACCEPT,
-  uploadSkillFile,
-  viewSkillFileText,
   type SkillFileIssue,
 } from "../_lib/item-form";
+import {
+  downloadRegistrySkillFile,
+  removeRegistrySkillFile,
+  uploadRegistrySkillFile,
+  viewRegistrySkillFile,
+} from "../_lib/queries";
 
 /** Skill attachments: upload, extracted text view, original download and labelled remove. */
 export function SkillFilesSection({
@@ -85,8 +86,7 @@ export function SkillFilesSection({
     setUploadError(undefined);
     setFileError(undefined);
     const result = await uploadAction.runDetailed(() =>
-      uploadSkillFile(
-        client.registry,
+      uploadRegistrySkillFile(
         itemID,
         { name: file.name, size: file.size, blob: file },
         files.map((item) => item.name),
@@ -101,7 +101,6 @@ export function SkillFilesSection({
       return;
     }
     onFilesChange([...files, result.value.file]);
-    invalidateEvent("registry.filesChanged");
   }
 
   async function handleView(file: Registry.SkillFile) {
@@ -117,7 +116,7 @@ export function SkillFilesSection({
     setFileError(undefined);
     setViewingLoading(file.id);
     const result = await viewAction.runDetailed(() =>
-      viewSkillFileText(client.registry, itemID, file.id),
+      viewRegistrySkillFile(itemID, file.id),
     );
     setViewingLoading(undefined);
     if ("failure" in result) {
@@ -133,7 +132,7 @@ export function SkillFilesSection({
     setFileError(undefined);
     setDownloading(file.id);
     const result = await downloadAction.runDetailed(() =>
-      downloadSkillFile(client.registry, itemID, file),
+      downloadRegistrySkillFile(itemID, file),
     );
     setDownloading(undefined);
     if ("failure" in result) {
@@ -148,7 +147,7 @@ export function SkillFilesSection({
     if (!itemID || !removeTarget) return false;
     setRemoveError(undefined);
     const result = await removeAction.runDetailed(() =>
-      client.registry.removeFile(itemID, removeTarget.id),
+      removeRegistrySkillFile(itemID, removeTarget.id),
     );
     if ("failure" in result) {
       setRemoveError(errorMessage(result.failure));
@@ -163,7 +162,6 @@ export function SkillFilesSection({
     });
     if (viewing === removedID) setViewing(undefined);
     setRemoveTarget(undefined);
-    invalidateEvent("registry.filesChanged");
     return true;
   }
 

@@ -23,13 +23,10 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
-import { Keys } from "@/app/_lib/keys";
-import { useResource } from "@/app/_lib/use-request";
 import {
   activeRegistryFilterCount,
   categoryItemCount,
@@ -38,15 +35,12 @@ import {
   KINDS,
   kindCounts,
   parseRegistryListQuery,
-  registryListKey,
-  registryListQuery,
   toRegistryListSearch,
   totalItemCount,
   totalRegistryCount,
   type RegistryListQuery,
 } from "../_lib/list-query";
-
-const loadCategories = () => client.registry.categories();
+import { useRegistryCategories, useRegistryList } from "../_lib/queries";
 
 /** P1 registry list with URL-backed kind tabs, counts, category and search. */
 export function RegistryListPage() {
@@ -62,11 +56,8 @@ export function RegistryListPage() {
     () => parseRegistryListQuery(new URLSearchParams(searchString)),
     [searchString],
   );
-  const serverQuery = useMemo(() => registryListQuery(query), [query]);
-  const list = useResource(registryListKey(query), () =>
-    client.registry.list(serverQuery),
-  );
-  const categories = useResource(Keys.registry.categories, loadCategories);
+  const list = useRegistryList(query);
+  const categories = useRegistryCategories();
 
   const update = useCallback(
     (patch: Partial<RegistryListQuery>) => {

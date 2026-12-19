@@ -37,10 +37,8 @@ import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
-import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import { fieldLabel, type Issues } from "@/app/_lib/issues";
-import { invalidateEvent } from "@/app/_lib/keys";
 import { useAction } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
@@ -49,6 +47,12 @@ import {
   toInput,
   type AgentDraft,
 } from "../_lib/agent-form";
+import {
+  createAgent,
+  fetchAgent,
+  removeAgent,
+  updateAgent,
+} from "../_lib/queries";
 import {
   BasicsSection,
   ModelSection,
@@ -134,9 +138,7 @@ export function AgentEditor({
     setIssues({});
     setSaveError(undefined);
     const result = await runDetailed(() =>
-      id
-        ? client.agent.update(id, found.input)
-        : client.agent.create(found.input),
+      id ? updateAgent(id, found.input) : createAgent(found.input),
     );
     if ("failure" in result) {
       const foundConflict = conflictOf(result.failure);
@@ -164,10 +166,8 @@ export function AgentEditor({
       setSaved(true);
       setConflict(undefined);
       setSaveError(undefined);
-      invalidateEvent("agent.saved");
       return;
     }
-    invalidateEvent("agent.saved");
     router.push(`/agents/${savedInfo.id}`);
   }
 
@@ -185,12 +185,11 @@ export function AgentEditor({
 
   async function remove() {
     if (!id) return false;
-    const result = await runDetailed(() => client.agent.remove(id));
+    const result = await runDetailed(() => removeAgent(id));
     if ("failure" in result) {
       setSaveError(errorMessage(result.failure));
       return false;
     }
-    invalidateEvent("agent.deleted");
     router.push("/agents");
     return true;
   }
@@ -199,7 +198,7 @@ export function AgentEditor({
     let current = conflict?.current;
     if (!current && id) {
       try {
-        const fresh = await client.agent.get(id);
+        const fresh = await fetchAgent(id);
         current = fresh.spec;
       } catch (cause) {
         setSaveError(errorMessage(cause));

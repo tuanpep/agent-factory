@@ -33,7 +33,6 @@ import { SectionTabs } from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import {
   issueRows,
@@ -43,8 +42,15 @@ import {
 } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { canManageToolbox } from "@/app/_lib/roles";
-import { invalidateEvent, Keys } from "@/app/_lib/keys";
-import { useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import {
+  createToolbox,
+  refreshToolboxData,
+  removeToolbox,
+  updateToolbox,
+  useSecretList,
+  validateToolbox,
+} from "../../_lib/queries";
 import { GeneralPanel } from "./general-panel";
 import { OperationsPanel } from "./operations-panel";
 import { SourcesPanel } from "./sources-panel";
@@ -62,15 +68,9 @@ import {
   type SourceDraft,
   type ToolboxDraft,
 } from "../../_lib/toolbox-form";
-import {
-  VersionsPanel,
-  type DetailChangeEvent,
-  type ReviewChangeEvent,
-} from "../versions/versions-panel";
+import { VersionsPanel } from "../versions/versions-panel";
 
 const ISSUE_SUMMARY_ID = "field-issues";
-
-const loadSecrets = () => client.secret.list();
 
 function ValidationAlert({
   validation,
@@ -151,7 +151,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const [deleteError, setDeleteError] = useState<string>();
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
-  const secrets = useResource(Keys.secret.list, loadSecrets);
+  const secrets = useSecretList();
 
   const secretNames = useMemo(
     () => (secrets.data ?? []).map((item) => item.name).sort(),
@@ -228,7 +228,6 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setFailure(undefined);
     setSaved(true);
     setEditorRevision((value) => value + 1);
-    invalidateEvent("toolbox.saved");
   }
 
   function showConflict(parsed: Toolbox.Conflict) {
@@ -267,11 +266,11 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setBusyKind("save");
     const done = await runDetailed(() =>
       loaded
-        ? client.toolbox.update(loaded.id, {
+        ? updateToolbox(loaded.id, {
             ...found.input,
             expectedDraftVersion: expected.draftVersion,
           })
-        : client.toolbox.create(found.input),
+        : createToolbox(found.input),
     );
     setBusyKind(undefined);
     if ("failure" in done) {
@@ -282,7 +281,6 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setValidation(undefined);
     setSaved(true);
     setBaseline(draft);
-    invalidateEvent("toolbox.saved");
     if (loaded) {
       setLoaded(done.value);
       setExpected((current) => afterDraftSave(current, done.value));
@@ -307,7 +305,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       setValidation(undefined);
       setBusyKind("validate");
       const savedResult = await runDetailed(() =>
-        client.toolbox.update(loaded.id, {
+        updateToolbox(loaded.id, {
           ...found.input,
           expectedDraftVersion: expected.draftVersion,
         }),
@@ -323,14 +321,13 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       setBaseline(draft);
       setSaved(true);
       setConflict(undefined);
-      invalidateEvent("toolbox.saved");
     } else {
       setIssues({});
       setFailure(undefined);
       setValidation(undefined);
       setBusyKind("validate");
     }
-    const result = await runDetailed(() => client.toolbox.validate(target.id));
+    const result = await runDetailed(() => validateToolbox(target.id));
     setBusyKind(undefined);
     if ("failure" in result) {
       showFailure(result.failure);
@@ -340,7 +337,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setValidation(result.value);
   }
 
-  function applyReviewDetail(saved: Toolbox.Detail, event: DetailChangeEvent) {
+  function applyReviewDetail(saved: Toolbox.Detail) {
     const next = toDraft(saved.spec);
     setLoaded(saved);
     if (!guard.dirty) {
@@ -351,13 +348,9 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setConflict(undefined);
     setIssues({});
     setFailure(undefined);
-    invalidateEvent(event);
   }
 
-  function applyReviewRecord(
-    record: ToolboxReview.Record,
-    event: ReviewChangeEvent,
-  ) {
+  function applyReviewRecord(record: ToolboxReview.Record) {
     setLoaded((current) =>
       current
         ? { ...current, reviewState: record.state, review: record }
@@ -366,7 +359,6 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setConflict(undefined);
     setIssues({});
     setFailure(undefined);
-    invalidateEvent(event);
   }
 
   function reloadFromConflict(current: Toolbox.Detail) {
@@ -384,21 +376,18 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setSaved(false);
     setFailure(undefined);
     setEditorRevision((value) => value + 1);
-    invalidateEvent("toolbox.saved");
+    refreshToolboxData();
   }
 
   async function handleDelete() {
     if (!loaded || !canManage) return false;
     setDeleteError(undefined);
-    const done = await deleteAction.runDetailed(() =>
-      client.toolbox.remove(loaded.id),
-    );
+    const done = await deleteAction.runDetailed(() => removeToolbox(loaded.id));
     if ("failure" in done) {
       setDeleteError(errorMessage(done.failure));
       return false;
     }
     setBaseline(draft);
-    invalidateEvent("toolbox.deleted");
     router.push("/toolboxes");
     return true;
   }

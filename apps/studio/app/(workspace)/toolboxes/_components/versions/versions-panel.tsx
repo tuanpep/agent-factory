@@ -17,14 +17,13 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import { formatDateTimeValue } from "@/app/_lib/format";
 import type { Issues } from "@/app/_lib/issues";
@@ -36,8 +35,18 @@ import {
   isAdmin,
   ownsToolbox,
 } from "@/app/_lib/roles";
-import { Keys } from "@/app/_lib/keys";
-import { useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import {
+  approveToolboxReview,
+  fetchToolboxVersion,
+  publishToolbox,
+  rejectToolboxReview,
+  rollbackToolbox,
+  submitToolboxReview,
+  useToolboxReviews,
+  useToolboxVersion,
+  useToolboxVersions,
+} from "../../_lib/queries";
 import {
   conflictFromFailure,
   decideReviewInput,
@@ -56,23 +65,14 @@ import type { ExpectedVersions } from "../../_lib/toolbox-form";
 
 type NavigateHandler = (event: { preventDefault: () => void }) => void;
 
-export type DetailChangeEvent =
-  "toolbox.published" | "toolbox.rolledBack" | "toolbox.reviewDecided";
-
-export type ReviewChangeEvent =
-  "toolbox.reviewSubmitted" | "toolbox.reviewDecided";
-
 export type VersionsPanelProps = {
   detail?: Toolbox.Detail;
   user: Auth.User;
   expected: ExpectedVersions;
   dirty: boolean;
   busy?: boolean;
-  onDetailChange: (detail: Toolbox.Detail, event: DetailChangeEvent) => void;
-  onReviewChange: (
-    record: ToolboxReview.Record,
-    event: ReviewChangeEvent,
-  ) => void;
+  onDetailChange: (detail: Toolbox.Detail) => void;
+  onReviewChange: (record: ToolboxReview.Record) => void;
   onConflict: (conflict: Toolbox.Conflict) => void;
   onNavigate?: NavigateHandler;
 };
@@ -469,26 +469,11 @@ function SavedVersionsPanel(
   const t = useTranslations("Toolboxes.versions");
   const format = useFormatter();
   const id = detail.id;
-  const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
-  const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
-  const versions = useResource(Keys.toolbox.versions(id), loadVersions);
-  const reviews = useResource(Keys.toolbox.reviews(id), loadReviews);
+  const versions = useToolboxVersions(id);
+  const reviews = useToolboxReviews(id);
 
   const [selectedVersion, setSelectedVersion] = useState<number>();
-  const loadSelected = useCallback(async () => {
-    if (selectedVersion === undefined) return undefined;
-    const [version, previous] = await Promise.all([
-      client.toolbox.version(id, selectedVersion),
-      selectedVersion > 1
-        ? client.toolbox.version(id, selectedVersion - 1)
-        : Promise.resolve(undefined),
-    ]);
-    return { version, previous };
-  }, [id, selectedVersion]);
-  const versionResource = useResource(
-    Keys.toolbox.version(id, selectedVersion ?? "none"),
-    loadSelected,
-  );
+  const versionResource = useToolboxVersion(id, selectedVersion);
 
   const publishAction = useAction();
   const submitAction = useAction();
@@ -548,14 +533,14 @@ function SavedVersionsPanel(
     setReviewIssues({});
     setReviewError(undefined);
     const done = await publishAction.runDetailed(() =>
-      client.toolbox.publish(id, found.input),
+      publishToolbox(id, found.input),
     );
     if ("failure" in done) {
       handleActionFailure(done.failure);
       return;
     }
     setPublishNote("");
-    onDetailChange(done.value, "toolbox.published");
+    onDetailChange(done.value);
   }
 
   async function handleSubmit() {
@@ -567,14 +552,14 @@ function SavedVersionsPanel(
     setReviewIssues({});
     setReviewError(undefined);
     const done = await submitAction.runDetailed(() =>
-      client.toolbox.submit(id, found.input),
+      submitToolboxReview(id, found.input),
     );
     if ("failure" in done) {
       handleActionFailure(done.failure);
       return;
     }
     setSubmitNote("");
-    onReviewChange(done.value, "toolbox.reviewSubmitted");
+    onReviewChange(done.value);
   }
 
   async function handleDecision(kind: "approve" | "reject") {
@@ -589,25 +574,25 @@ function SavedVersionsPanel(
     setReviewError(undefined);
     if (kind === "approve") {
       const done = await approveAction.runDetailed(() =>
-        client.toolbox.approve(id, review.id, found.input),
+        approveToolboxReview(id, review.id, found.input),
       );
       if ("failure" in done) {
         handleActionFailure(done.failure);
         return;
       }
       setDecisionNote("");
-      onDetailChange(done.value, "toolbox.reviewDecided");
+      onDetailChange(done.value);
       return;
     }
     const done = await rejectAction.runDetailed(() =>
-      client.toolbox.reject(id, review.id, found.input),
+      rejectToolboxReview(id, review.id, found.input),
     );
     if ("failure" in done) {
       handleActionFailure(done.failure);
       return;
     }
     setDecisionNote("");
-    onReviewChange(done.value, "toolbox.reviewDecided");
+    onReviewChange(done.value);
   }
 
   async function openRollback(version: number) {
@@ -621,7 +606,7 @@ function SavedVersionsPanel(
     }
     setPreparingRollback(version);
     try {
-      setRollbackTarget(await client.toolbox.version(id, version));
+      setRollbackTarget(await fetchToolboxVersion(id, version));
     } catch (cause) {
       const conflict = conflictFromFailure(cause);
       if (conflict) onConflict(conflict);
@@ -639,7 +624,7 @@ function SavedVersionsPanel(
       return false;
     }
     const done = await rollbackAction.runDetailed(() =>
-      client.toolbox.rollback(id, found.input),
+      rollbackToolbox(id, found.input),
     );
     if ("failure" in done) {
       const conflict = conflictFromFailure(done.failure);
@@ -652,7 +637,7 @@ function SavedVersionsPanel(
       return false;
     }
     setRollbackError(undefined);
-    onDetailChange(done.value, "toolbox.rolledBack");
+    onDetailChange(done.value);
     return true;
   }
 
