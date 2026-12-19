@@ -16,11 +16,139 @@ import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import { useCallback } from "react";
 
 import { CollectionCard } from "@/app/_components/collection-card";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { client } from "@/app/_lib/client";
 import { issueAt, type Issues } from "@/app/_lib/issues";
-import type { ToolDraft } from "../_lib/agent-form";
+import { useResource } from "@/app/_lib/use-request";
+import type { AuthModeDraft, ToolDraft } from "../_lib/agent-form";
+
+function authModeDraft(value: string): AuthModeDraft {
+  if (value === "per-user") return "per-user";
+  if (value === "per-user-shared") return "per-user-shared";
+  return "shared";
+}
+
+function ToolboxAuthModes({
+  auth,
+  index,
+  toolboxID,
+  version,
+  issues,
+  disabled,
+  onChange,
+}: {
+  auth?: Record<string, AuthModeDraft>;
+  index: number;
+  toolboxID: string;
+  version?: number;
+  issues?: Issues;
+  disabled?: boolean;
+  onChange: (auth: Record<string, AuthModeDraft>) => void;
+}) {
+  const t = useTranslations("Agents");
+  const loadVersion = useCallback(
+    () =>
+      version === undefined
+        ? Promise.resolve(undefined)
+        : client.toolbox.version(toolboxID, version),
+    [toolboxID, version],
+  );
+  const detail = useResource(
+    `toolbox.version:${toolboxID}:${version ?? "unset"}`,
+    loadVersion,
+  );
+
+  if (version === undefined) return null;
+  if (detail.error)
+    return (
+      <Text size="xs" c="red">
+        {t("authMode.loadFailed")}
+      </Text>
+    );
+  if (!detail.data)
+    return (
+      <Text size="xs" c="dimmed">
+        {t("authMode.loading")}
+      </Text>
+    );
+
+  const schemes = detail.data.spec.auth ?? [];
+  const names = [
+    ...new Set([
+      ...schemes.map((scheme) => scheme.id),
+      ...Object.keys(auth ?? {}),
+    ]),
+  ];
+  if (names.length === 0)
+    return (
+      <Text size="xs" c="dimmed">
+        {t("authMode.noSchemes")}
+      </Text>
+    );
+
+  return (
+    <Stack gap="xs">
+      <Text size="sm" fw={500}>
+        {t("authMode.title")}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {t("authMode.hint")}
+      </Text>
+      {names.map((schemeID) => {
+        const scheme = schemes.find((item) => item.id === schemeID);
+        const clientCredentials =
+          scheme?.type === "oauth2" && scheme.flow === "clientCredentials";
+        const options = clientCredentials
+          ? [{ value: "shared", label: t("authMode.shared") }]
+          : [
+              { value: "shared", label: t("authMode.shared") },
+              { value: "per-user", label: t("authMode.perUser") },
+              {
+                value: "per-user-shared",
+                label: t("authMode.perUserShared"),
+              },
+            ];
+        const value = auth?.[schemeID] ?? "shared";
+        return (
+          <Select
+            key={schemeID}
+            id={fieldAnchorId(`tools.${index}.auth.${schemeID}`)}
+            label={schemeID}
+            description={
+              clientCredentials
+                ? t("authMode.clientCredentialsOnlyShared")
+                : scheme
+                  ? `${scheme.type}${scheme.type === "oauth2" ? ` · ${scheme.flow}` : ""}`
+                  : undefined
+            }
+            data={options}
+            value={value}
+            onChange={(next) => {
+              if (!next) return;
+              onChange({
+                ...(auth ?? {}),
+                [schemeID]: authModeDraft(next),
+              });
+            }}
+            error={issueAt(issues ?? {}, `tools.${index}.auth.${schemeID}`)}
+            allowDeselect={false}
+            disabled={disabled}
+            searchable={false}
+            style={{ flex: 1, minWidth: 180 }}
+          />
+        );
+      })}
+      {names.some((schemeID) => auth?.[schemeID] === "per-user-shared") && (
+        <Text size="xs" c="dimmed">
+          {t("authMode.sharedFallbackHint")}
+        </Text>
+      )}
+    </Stack>
+  );
+}
 
 /** The MCP servers and published toolbox versions an agent takes its tools from. */
 export function ToolFields({
@@ -211,6 +339,15 @@ export function ToolFields({
                             })
                           }
                           disabled={disabled}
+                        />
+                        <ToolboxAuthModes
+                          auth={tool.auth}
+                          index={index}
+                          toolboxID={tool.ref}
+                          version={tool.version}
+                          issues={issues}
+                          disabled={disabled}
+                          onChange={(auth) => patch(index, { auth })}
                         />
                         <Text size="xs" c="dimmed">
                           {t("toolboxPinNote")}

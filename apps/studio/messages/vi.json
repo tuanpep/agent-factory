@@ -28,7 +28,8 @@
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
-      "secrets": "Bí mật"
+      "secrets": "Bí mật",
+      "connections": "Kết nối"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -301,6 +302,99 @@
       "deleted": "Đã xóa bí mật {name}."
     }
   },
+  "Connections": {
+    "title": "Kết nối",
+    "new": "Kết nối mới",
+    "backToList": "Quay lại kết nối",
+    "create": {
+      "title": "Kết nối mới"
+    },
+    "edit": {
+      "title": "Sửa kết nối",
+      "saved": "Đã lưu kết nối.",
+      "notFoundTitle": "Không tìm thấy kết nối",
+      "notFoundDescription": "Kết nối này có thể đã bị xóa hoặc bạn không có quyền xem.",
+      "secretHint": "Để trống để giữ bí mật hiện có. Nhập tên bí mật mới đã lưu để thay thế.",
+      "clientIDHint": "Để trống để giữ client ID hiện tại.",
+      "clientSecretHint": "Để trống để giữ client secret đã lưu. Giá trị không bao giờ hiển thị lại.",
+      "personalOAuthHint": "Kết nối OAuth cá nhân dùng đăng ký client dùng chung do quản trị viên quản lý. Ủy quyền lại từ danh sách kết nối.",
+      "disabledHint": "Kết nối bị tắt sẽ khiến các lời gọi sau thất bại cho tới khi quản trị viên bật lại."
+    },
+    "form": {
+      "sectionTitle": "Chi tiết kết nối",
+      "save": "Lưu kết nối",
+      "failed": "Không lưu được kết nối"
+    },
+    "fields": {
+      "toolbox": "Bộ công cụ",
+      "toolboxPlaceholder": "Chọn một bộ công cụ",
+      "loadingToolboxes": "Đang tải bộ công cụ…",
+      "noSchemes": "Bộ công cụ này chưa có lược đồ xác thực. Hãy thêm chúng trong trình sửa bộ công cụ.",
+      "authScheme": "Lược đồ xác thực",
+      "authSchemePlaceholder": "Chọn một lược đồ xác thực",
+      "scope": "Phạm vi",
+      "scopeHint": "Kết nối cá nhân thuộc về bạn; kết nối dùng chung do quản trị viên quản lý.",
+      "secret": "Tên bí mật",
+      "secretHint": "Tham chiếu một bí mật trong Bí mật theo tên. Giá trị chỉ ghi một chiều và không bao giờ hiển thị ở đây.",
+      "secretPlaceholder": "ORDERS_TOKEN",
+      "addSecret": "Thêm bí mật",
+      "clientID": "OAuth client ID",
+      "clientIDHint": "ID đăng ký client OAuth cấp tổ chức. Nó không bao giờ nằm trong phiên bản bộ công cụ.",
+      "clientSecret": "OAuth client secret",
+      "clientSecretHint": "Được lưu mã hóa và không bao giờ hiển thị lại.",
+      "sharedOAuthHint": "Kết nối OAuth dùng chung do tổ chức quản lý. Kết nối luồng mã ủy quyền có thể được ủy quyền từ danh sách kết nối.",
+      "clientCredentialsPersonal": "Kết nối client credentials phải là kết nối dùng chung; hãy chọn phạm vi dùng chung với tư cách quản trị viên.",
+      "personalOAuthHint": "Quản trị viên phải cấu hình đăng ký client OAuth dùng chung trước. Tạo kết nối, rồi chọn Ủy quyền trong danh sách.",
+      "disabled": "Đã tắt"
+    },
+    "scopes": {
+      "personal": "Cá nhân",
+      "shared": "Dùng chung"
+    },
+    "list": {
+      "personalTitle": "Kết nối cá nhân",
+      "sharedTitle": "Kết nối dùng chung",
+      "personalLabel": "Kết nối cá nhân",
+      "sharedLabel": "Kết nối dùng chung",
+      "emptyPersonalTitle": "Chưa có kết nối cá nhân",
+      "emptyPersonalDescription": "Tạo kết nối để đáp ứng một lược đồ xác thực của bộ công cụ cho các lượt chạy của bạn.",
+      "emptySharedTitle": "Chưa có kết nối dùng chung",
+      "emptySharedDescription": "Kết nối dùng chung do tổ chức quản lý và chỉ quản trị viên mới tạo được.",
+      "org": "Tổ chức",
+      "you": "Bạn",
+      "noScopes": "Không có",
+      "viewOnly": "Chỉ xem",
+      "edit": "Sửa {name}",
+      "editLabel": "Sửa",
+      "delete": "Xóa {name}",
+      "authorize": "Ủy quyền {name}",
+      "authorizeLabel": "Ủy quyền"
+    },
+    "columns": {
+      "toolbox": "Bộ công cụ",
+      "scheme": "Lược đồ xác thực",
+      "type": "Loại",
+      "owner": "Chủ sở hữu",
+      "status": "Trạng thái",
+      "scopes": "Phạm vi quyền",
+      "updated": "Cập nhật",
+      "actions": "Thao tác"
+    },
+    "status": {
+      "disabled": "Đã tắt",
+      "authorized": "Đã ủy quyền",
+      "needsAuthorization": "Cần ủy quyền"
+    },
+    "notices": {
+      "deleted": "Đã xóa kết nối {name}."
+    },
+    "delete": {
+      "title": "Xóa kết nối",
+      "message": "Xóa {name}? Các lời gọi sau phân giải nó sẽ thất bại cho tới khi có kết nối khác được tạo.",
+      "confirm": "Xóa kết nối",
+      "failed": "Không xóa được kết nối"
+    }
+  },
   "Audit": {
     "title": "Xuất kiểm toán",
     "hint": "Các lần gọi công cụ hộp công cụ từ nhật ký kiểm toán, không gồm đối số hay đầu ra.",
@@ -469,6 +563,18 @@
     "discoverOnDemand": "Khám phá khi cần",
     "discoverHint": "Hiển thị một công cụ tool_search và chỉ tải định nghĩa công cụ khớp khi mô hình tìm kiếm.",
     "toolboxPinNote": "Các lượt chạy hiện có giữ phiên bản đã ghim; hoàn tác sẽ xuất bản một phiên bản mới và không đổi ghim này.",
+    "authMode": {
+      "title": "Chế độ xác thực",
+      "hint": "Dùng chung dùng kết nối của tổ chức; theo người dùng dùng kết nối riêng của người dùng mỗi lượt chạy.",
+      "shared": "Dùng chung",
+      "perUser": "Theo người dùng",
+      "perUserShared": "Theo người dùng (dự phòng dùng chung)",
+      "sharedFallbackHint": "Dự phòng dùng chung chỉ được dùng cho các lượt chạy không có người dùng đăng nhập.",
+      "clientCredentialsOnlyShared": "Lược đồ client credentials chỉ có thể dùng kết nối dùng chung.",
+      "noSchemes": "Phiên bản bộ công cụ này chưa khai báo lược đồ xác thực nào.",
+      "loading": "Đang tải các lược đồ xác thực…",
+      "loadFailed": "Không tải được các lược đồ xác thực cho phiên bản bộ công cụ này."
+    },
     "referencesHint": "Kỹ năng, trợ lý phụ và chính sách mà trợ lý này có thể dùng.",
     "skills": "Kỹ năng",
     "skillsHint": "Các kỹ năng từ kho thành phần mà mô hình có thể tải khi cần.",
@@ -603,6 +709,7 @@
     "tabs": {
       "label": "Các mục bộ công cụ",
       "general": "Tổng quát",
+      "auth": "Lược đồ xác thực",
       "sources": "Nguồn & thông tin xác thực",
       "operations": "Thao tác",
       "test": "Kiểm thử",
@@ -662,6 +769,48 @@
       "retriesHint": "Chỉ áp dụng cho yêu cầu GET không thay đổi trạng thái.",
       "rateLimitPerMinute": "Giới hạn mỗi phút",
       "rateLimitHint": "0 nghĩa là không giới hạn."
+    },
+    "authSchemes": {
+      "title": "Lược đồ xác thực",
+      "description": "Khai báo lược đồ xác thực một nguồn cần, nơi đặt thông tin xác thực và chính xác những máy chủ nào được nhận. Giá trị nằm trong Kết nối, không bao giờ nằm trong phiên bản bộ công cụ.",
+      "add": "Thêm lược đồ xác thực",
+      "emptyTitle": "Chưa có lược đồ xác thực",
+      "emptyDescription": "Thêm lược đồ xác thực để kết nối cung cấp giá trị cho lượt chạy dùng chung hoặc theo người dùng.",
+      "untitled": "Lược đồ xác thực #{count}",
+      "remove": "Xóa {name}",
+      "id": "ID lược đồ",
+      "idHint": "Duy nhất trong bộ công cụ; kết nối gắn với nó. Chữ thường, chữ số và _.",
+      "type": "Loại",
+      "types": {
+        "apiKey": "Khóa API",
+        "bearer": "Bearer",
+        "basic": "Basic",
+        "oauth2": "OAuth 2"
+      },
+      "hosts": "Máy chủ được phép",
+      "hostsHint": "Tên máy chủ chữ thường chính xác, có thể kèm cổng. Không dùng ký tự đại diện, khớp hậu tố, giao thức hay đường dẫn.",
+      "hostsPlaceholder": "api.orders.example.com",
+      "transport": "Giao thức truyền",
+      "transportHint": "HTTPS trừ khi nhà vận hành đã duyệt một đích HTTP nội bộ.",
+      "in": "Gửi thông tin xác thực trong",
+      "inHeader": "Header",
+      "inQuery": "Tham số truy vấn",
+      "name": "Tên tham số",
+      "nameHint": "Header hoặc tham số truy vấn mang thông tin xác thực.",
+      "namePlaceholder": "X-Api-Key",
+      "flow": "Luồng OAuth",
+      "flows": {
+        "authorizationCode": "Mã ủy quyền",
+        "clientCredentials": "Thông tin xác thực client"
+      },
+      "authorizationUrl": "URL ủy quyền",
+      "authorizationUrlPlaceholder": "https://auth.example.com/authorize",
+      "tokenUrl": "URL token",
+      "tokenUrlPlaceholder": "https://auth.example.com/token",
+      "urlHint": "URL https tuyệt đối có máy chủ và không có thông tin đăng nhập, truy vấn hay fragment.",
+      "scopes": "Phạm vi quyền",
+      "scopesHint": "Danh sách phạm vi yêu cầu đầy đủ; không có phạm vi động.",
+      "scopesPlaceholder": "orders.read"
     },
     "credentials": {
       "title": "Thông tin xác thực",

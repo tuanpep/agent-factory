@@ -7,6 +7,7 @@ import {
   IconKey,
   IconLayoutDashboard,
   IconLibrary,
+  IconLink,
   IconPlugConnected,
   IconRobot,
   IconTools,
@@ -72,7 +73,10 @@ const NAVIGATION: {
   {
     key: "account",
     labelKey: "account",
-    items: [{ href: "/secrets", label: "secrets", icon: IconKey }],
+    items: [
+      { href: "/secrets", label: "secrets", icon: IconKey },
+      { href: "/connections", label: "connections", icon: IconLink },
+    ],
   },
 ];
 

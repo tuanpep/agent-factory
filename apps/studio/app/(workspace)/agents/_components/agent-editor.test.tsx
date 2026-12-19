@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   get: vi.fn(),
+  toolboxVersion: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -32,6 +33,9 @@ vi.mock("@/app/_lib/client", () => ({
       update: (...args: unknown[]) => mocks.update(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
       get: (...args: unknown[]) => mocks.get(...args),
+    },
+    toolbox: {
+      version: (...args: unknown[]) => mocks.toolboxVersion(...args),
     },
   },
 }));
@@ -174,6 +178,62 @@ beforeEach(() => {
   mocks.update.mockReset();
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.get.mockReset();
+  mocks.toolboxVersion.mockReset().mockResolvedValue(
+    Toolbox.VersionDetail.parse({
+      id: TOOLBOX_ID,
+      version: 2,
+      status: "published",
+      hash: "a".repeat(64),
+      note: null,
+      revertedFrom: null,
+      createdAt: STAMP,
+      publishedAt: STAMP,
+      tools: [],
+      tests: [],
+      references: [],
+      spec: {
+        name: "orders",
+        prefix: "orders",
+        auth: [
+          {
+            id: "orders_key",
+            type: "apiKey",
+            in: "header",
+            name: "X-Api-Key",
+            hosts: ["api.orders.example.com"],
+            scheme: "https",
+          },
+        ],
+        sources: [{ type: "api", baseUrl: "https://orders.example/api" }],
+      },
+    }),
+  );
+});
+
+it("saves per-scheme auth modes chosen for a pinned toolbox", async () => {
+  const base = spec();
+  const withToolbox = AgentSpec.Info.parse({
+    ...base,
+    tools: [{ toolbox: TOOLBOX_ID, version: 2, tools: [] }],
+  });
+  mocks.update.mockResolvedValue(withToolbox);
+  renderEditor({
+    detail: detail({ spec: withToolbox }),
+    onReload: vi.fn(),
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
+  const mode = await screen.findByRole("combobox", { name: "orders_key" });
+  fireEvent.click(mode);
+  fireEvent.click(screen.getByText("Per user"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+    tools: [
+      { toolbox: TOOLBOX_ID, version: 2, auth: { orders_key: "per-user" } },
+    ],
+  });
 });
 
 it("validates first, focuses the first issue and redirects after create", async () => {

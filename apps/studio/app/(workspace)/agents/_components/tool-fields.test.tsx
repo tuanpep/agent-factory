@@ -2,17 +2,77 @@ import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { clearClientCache } from "@/app/_lib/use-request";
 import { render } from "@/test/render";
 import type { ToolDraft } from "../_lib/agent-form";
 import { ToolFields } from "./tool-fields";
 
 vi.setConfig({ testTimeout: 20000 });
 
+const mocks = vi.hoisted(() => ({
+  version: vi.fn(),
+}));
+
+vi.mock("@/app/_lib/client", () => ({
+  client: {
+    toolbox: {
+      version: (...args: unknown[]) => mocks.version(...args),
+    },
+  },
+}));
+
 const STAMP = "2026-01-01T00:00:00.000Z";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
 const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
+
+function versionDetail() {
+  return Toolbox.VersionDetail.parse({
+    id: TOOLBOX_ID,
+    version: 2,
+    status: "published",
+    hash: "a".repeat(64),
+    note: null,
+    revertedFrom: null,
+    createdAt: STAMP,
+    publishedAt: STAMP,
+    tools: [],
+    tests: [],
+    references: [],
+    spec: {
+      name: "orders",
+      prefix: "orders",
+      auth: [
+        {
+          id: "orders_key",
+          type: "apiKey",
+          in: "header",
+          name: "X-Api-Key",
+          hosts: ["api.orders.example.com"],
+          scheme: "https",
+        },
+        {
+          id: "orders_client",
+          type: "oauth2",
+          flow: "clientCredentials",
+          tokenUrl: "https://auth.orders.example.com/token",
+          scopes: ["orders.read"],
+          hosts: ["api.orders.example.com"],
+          scheme: "https",
+        },
+      ],
+      sources: [{ type: "api", baseUrl: "https://orders.example/api" }],
+    },
+  });
+}
+
+beforeEach(() => {
+  clearClientCache();
+  mocks.version.mockReset().mockResolvedValue(versionDetail());
+});
+
+afterEach(() => clearClientCache());
 
 const servers = [
   Registry.Summary.parse({
@@ -107,6 +167,41 @@ it("expands a toolbox card, updates its pin, toggles discover and removes it", (
   expect(
     screen.getByText("No tools yet — add an MCP server or published toolbox."),
   ).toBeInTheDocument();
+});
+
+it("shows a per-scheme auth mode picker for a pinned toolbox version", async () => {
+  const onChange = vi.fn();
+  render(
+    <Harness
+      onChange={onChange}
+      initial={[{ source: "toolbox", ref: TOOLBOX_ID, version: 2, tools: [] }]}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
+  const keyMode = await screen.findByRole("combobox", { name: "orders_key" });
+  expect(keyMode).toHaveValue("Shared");
+  fireEvent.click(keyMode);
+  fireEvent.click(screen.getByText("Per user (shared fallback)"));
+  expect(onChange).toHaveBeenLastCalledWith([
+    expect.objectContaining({
+      auth: { orders_key: "per-user-shared" },
+    }),
+  ]);
+  expect(
+    screen.getByText(
+      "Shared fallback is used only for runs without a signed-in user.",
+    ),
+  ).toBeInTheDocument();
+
+  const clientMode = screen.getByRole("combobox", { name: "orders_client" });
+  expect(clientMode).toHaveValue("Shared");
+  expect(
+    screen.getByText(
+      "Client-credentials schemes can only use a shared connection.",
+    ),
+  ).toBeInTheDocument();
+  expect(mocks.version).toHaveBeenCalledWith(TOOLBOX_ID, 2);
 });
 
 it("shows MCP cards with all-tools coverage and a free tool list", () => {
