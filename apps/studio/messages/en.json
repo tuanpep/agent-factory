@@ -517,6 +517,46 @@
       "ceiling": "Policy ceiling: {name}",
       "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
       "none": "None"
+    },
+    "tabs": {
+      "label": "Agent sections",
+      "editor": "Agent",
+      "triggers": "Triggers"
+    },
+    "triggers": {
+      "title": "Triggers",
+      "description": "Start runs on a cron schedule or from a secret-verified webhook.",
+      "empty": "No triggers yet.",
+      "create": "Create trigger",
+      "kind": "Trigger type",
+      "kinds": {
+        "cron": "Cron",
+        "webhook": "Webhook"
+      },
+      "schedule": "Cron schedule",
+      "scheduleHint": "Five fields in UTC: minute hour day month weekday.",
+      "taskTemplate": "Task template",
+      "templateHint": "For webhooks, insert JSON body fields with double curly braces around a dotted path.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "runAs": "Runs as",
+      "remove": "Delete",
+      "rotate": "Rotate secret",
+      "webhookPath": "Webhook endpoint",
+      "secretOnce": "Copy this secret now. It is shown only once.",
+      "secretHeader": "Send it in the X-Trigger-Secret header.",
+      "keys": {
+        "title": "Agent API keys",
+        "description": "Hashed, revocable keys that may only start runs of this agent.",
+        "empty": "No API keys yet.",
+        "name": "Key name",
+        "create": "Create key",
+        "once": "Copy this key now. It is shown only once.",
+        "hint": "Send it as Authorization: Bearer on POST /api/runs.",
+        "revoke": "Revoke",
+        "revoked": "Revoked",
+        "active": "Active"
+      }
     }
   },
   "Toolboxes": {

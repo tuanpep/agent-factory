@@ -24,6 +24,7 @@ import { Session } from "./session"
 import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
 import { ToolboxReview } from "./toolbox-review"
+import { Trigger } from "./trigger"
 
 /**
  * Every route the server answers, grouped by domain. Server handlers and the client both read these,
@@ -79,6 +80,43 @@ export const routes = {
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+  },
+  trigger: {
+    list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/triggers",
+      body: Trigger.CreateInput,
+      response: Trigger.Result,
+    },
+    update: {
+      method: "PUT",
+      path: "/api/agents/:agentID/triggers/:triggerID",
+      body: Trigger.UpdateInput,
+      response: Trigger.Result,
+    },
+    remove: { method: "DELETE", path: "/api/agents/:agentID/triggers/:triggerID" },
+    rotate: { method: "POST", path: "/api/agents/:agentID/triggers/:triggerID/rotate", response: Trigger.Result },
+    /**
+     * Public route: the trigger's secret in `Trigger.WEBHOOK_SECRET_HEADER` authenticates the call, and the JSON
+     * object body is rendered into the trigger's task template.
+     */
+    webhook: {
+      method: "POST",
+      path: "/api/triggers/webhook/:triggerID",
+      body: Trigger.WebhookBody,
+      response: Run.Info,
+    },
+  },
+  agentKey: {
+    list: { method: "GET", path: "/api/agents/:agentID/keys", response: z.array(Trigger.Key) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/keys",
+      body: Trigger.KeyCreateInput,
+      response: Trigger.KeyResult,
+    },
+    revoke: { method: "POST", path: "/api/agents/:agentID/keys/:keyID/revoke", response: Trigger.Key },
   },
   provider: {
     list: { method: "GET", path: "/api/providers", response: z.array(Provider.Info) },

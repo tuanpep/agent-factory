@@ -25,14 +25,24 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const input = await Http.body(c.req.raw, Api.routes.run.create.body)
         if ("response" in input) return input.response
         const actor = Middleware.actorOf(c)
+        const key = Middleware.agentKeyOf(c)
+        if (key) {
+          if (input.data.sessionID !== undefined)
+            return Http.error("forbidden", "Agent API keys may only start new runs")
+          if (input.data.agentID !== undefined && input.data.agentID !== key.agentID)
+            return Http.error("forbidden", "This API key may only start runs of its agent")
+        }
         if (input.data.sessionID !== undefined) {
           const session = await engine.getSession(input.data.sessionID)
           if (!session || !Access.canManage(session.userID ?? null, actor))
             return Http.error("not_found", "No session with that ID")
         }
+        const start = key
+          ? { ...input.data, agentID: key.agentID, userID: actor.id }
+          : { ...input.data, userID: actor.id }
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.
         try {
-          return Http.json(await engine.start({ ...input.data, userID: actor.id }), 201)
+          return Http.json(await engine.start(start), 201)
         } catch (cause) {
           if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError) {
             return Http.error("bad_request", cause.message)
