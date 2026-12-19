@@ -65,7 +65,8 @@ the change applies to later writes without restarting the server. In Chat, downl
 it. For a child run, open its activity details. Existing workspace files are not moved.
 
 Set `artifactWrites` to `false` through the settings API to stop new writes without removing access to saved artifacts. Keep the
-bucket private and the apps local or behind trusted access: the API checks run IDs, not caller ownership.
+bucket private and the apps local or behind trusted access: artifact lists, search and downloads are limited to the run's
+owner or an admin.
 Ready files in existing sessions are retained indefinitely by default; deleting a session cleans up its artifacts and
 uploaded session files (see [Database and API hardening notes](#database-and-api-hardening-notes)). Agree on retention
 and quotas before wider deployment; don't expire objects independently of the index. Server `artifact` logs report
@@ -165,8 +166,8 @@ fresh install has none.
 > The API requires a signed-in session. Studio and Chat sign in through `/login` (Chat redirects API 401s to its login page);
 > non-browser clients use `POST /api/auth/token` and send `Authorization: Bearer <token>`. Creating agents, registry items and publishing toolboxes requires an `admin`
 > account; contributors can edit and test their own toolbox drafts and submit them for review. Chat forwards only the
-> calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run, or an admin, may answer or cancel it;
-> run and session history is still visible to every signed-in user in this version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
+> calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run or session, or an admin, may see, list,
+> continue, answer, cancel or delete it, including its events, artifacts and search results. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
 TOKEN=$(curl -s localhost:3001/api/auth/token -H 'content-type: application/json' \
@@ -367,12 +368,13 @@ Roles and ownership are enforced in `@xone/builder`: admins manage users, agents
 approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them
 for review, but cannot publish, roll back or approve. A contributor-owned toolbox is published only when an admin approves
 its pending review, bound to the draft version and hash; any later draft save supersedes the pending review. Each run
-records the user who started it (`Run.Info.userID`; a subagent run carries its parent's). Only that user or an admin may
-list, answer or cancel its approvals, and a remembered approval (`SavedRule.userID`) covers only its user's later runs
-and is listed and forgotten only by them or an admin; anyone else gets `404`. Runs and approvals stored before this
-have no user: only admins may act on them, and their saved approvals still cover everyone. Run and session history,
-events and artifacts are still readable by every signed-in user in this version, not per-user isolated. The full
-model and threat notes are in [docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
+records the user who started it (`Run.Info.userID`; a subagent run carries its parent's), and each session records its
+creator (`Session.Info.userID`). Only that user or an admin may see, list, continue, answer, cancel, update or delete a
+run or session, its approvals, events and artifacts; search returns only the caller's own sessions and artifacts (admins
+see all). Anyone else gets `404`. A remembered approval (`SavedRule.userID`) covers only its user's later runs and is
+listed and forgotten only by them or an admin. Runs, sessions and approvals stored before this have no user: only
+admins may see or act on them, and their saved approvals still cover everyone. The full model and threat notes are in
+[docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
 
 The first admin is created at startup only when no accounts exist, from `XONE_BOOTSTRAP_ADMIN_EMAIL`,
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) and optional `XONE_BOOTSTRAP_ADMIN_NAME`. Without accounts and those
