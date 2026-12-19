@@ -154,7 +154,10 @@ export type NativeTool = z.infer<typeof NativeTool>
 /** A toolbox source backed by built-in core tools from @xone/tools. No agent-supplied code or URLs. */
 export const NativeSource = z.strictObject({
   type: z.literal("native"),
-  id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -").default("core"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("core"),
   name: z.string().min(1).max(80).default("Core tools"),
   tools: z.array(NativeTool).default([]),
   /** Author restriction for `http_fetch`; never approves internal destinations. */
@@ -310,7 +313,8 @@ export type Snapshot = z.infer<typeof Snapshot>
 export const Reference = z.object({
   agentID: Id.Agent,
   agentName: z.string(),
-  version: z.number().int().positive(),
+  /** The stored build number or version range the agent selects. */
+  version: z.union([z.number().int().positive(), VersionRange]),
   tools: z.array(z.string()).default([]),
 })
 export type Reference = z.infer<typeof Reference>

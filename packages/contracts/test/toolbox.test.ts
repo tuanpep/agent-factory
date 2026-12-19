@@ -85,12 +85,8 @@ describe("Toolbox contracts", () => {
       tools: ["read_file", "http_fetch"],
       allowHosts: ["api.example.com"],
     })
-    expect(
-      Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success,
-    ).toBe(false)
-    expect(
-      Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success,
-    ).toBe(false)
+    expect(Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success).toBe(false)
+    expect(Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success).toBe(false)
   })
 
   test("rejects bad secret references, header names, risk and prefixes", () => {
@@ -338,6 +334,13 @@ describe("Toolbox contracts", () => {
     }
     expect(Toolbox.VersionDetail.parse(detail)).toMatchObject({ semver: "1.1.0", build: 2, yankedAt: null })
     expect(Toolbox.VersionDetail.safeParse({ ...detail, semver: "~1.1" }).success).toBe(false)
+    expect(
+      Toolbox.Reference.parse({
+        agentID: "agt_00000000-0000-7000-8000-000000000001",
+        agentName: "reader",
+        version: "^1.1",
+      }).version,
+    ).toBe("^1.1")
 
     const summary = Toolbox.Summary.parse({
       id: "tbx_00000000-0000-7000-8000-000000000001",
