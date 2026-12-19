@@ -14,6 +14,23 @@ import {
   type RuleRow,
 } from "@/app/_lib/rules";
 
+export type AuthModeDraft = "shared" | "per-user" | "per-user-shared";
+
+export const authModeToDraft = (
+  mode: AgentSpec.AuthMode | undefined,
+): AuthModeDraft => {
+  if (mode === "per-user") return "per-user";
+  if (typeof mode === "object") return "per-user-shared";
+  return "shared";
+};
+
+export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
+  value === "per-user"
+    ? "per-user"
+    : value === "per-user-shared"
+      ? { mode: "per-user", allowShared: true }
+      : "shared";
+
 /** An MCP server or published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {
   source: "mcp" | "toolbox";
@@ -22,6 +39,8 @@ export type ToolDraft = {
   version?: AgentSpec.ToolboxRef["version"];
   /** Set for a toolbox ref: activate tools through `tool_search` instead of loading every definition. */
   discover?: boolean;
+  /** Set for a toolbox ref: per auth scheme, how runs resolve the connection. */
+  auth?: Record<string, AuthModeDraft>;
   tools: string[];
 };
 
@@ -70,6 +89,16 @@ const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
         ref: tool.toolbox,
         version: tool.version,
         ...(tool.discover ? { discover: true } : {}),
+        ...(tool.auth
+          ? {
+              auth: Object.fromEntries(
+                Object.entries(tool.auth).map(([id, mode]) => [
+                  id,
+                  authModeToDraft(mode),
+                ]),
+              ),
+            }
+          : {}),
         tools: tool.tools ?? [],
       }
     : {
@@ -134,11 +163,19 @@ export function toInput(
     tools: tools.map((tool) => {
       const picked = tool.tools.length > 0 ? { tools: tool.tools } : {};
       if (tool.source === "toolbox") {
+        const auth = Object.entries(tool.auth ?? {});
         return {
           toolbox: tool.ref,
           version: tool.version ?? 0,
           ...picked,
           ...(tool.discover ? { discover: true } : {}),
+          ...(auth.length
+            ? {
+                auth: Object.fromEntries(
+                  auth.map(([id, mode]) => [id, authModeFromDraft(mode)]),
+                ),
+              }
+            : {}),
         };
       }
       return { mcp: tool.ref, ...picked };

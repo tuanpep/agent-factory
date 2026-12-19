@@ -64,7 +64,8 @@
       "secrets": "Secrets",
       "sessions": "Sessions",
       "tokens": "Access tokens",
-      "security": "Security"
+      "security": "Security",
+      "connections": "Connections"
     },
     "groups": {
       "overview": "Overview",
@@ -828,7 +829,19 @@
     "versionResolvesTo": "Resolves to {value}",
     "versionUnresolved": "No published version matches this selector.",
     "versionLoading": "Loading published versions…",
-    "versionLoadFailed": "Could not load published versions."
+    "versionLoadFailed": "Could not load published versions.",
+    "authMode": {
+      "title": "Auth modes",
+      "hint": "Shared uses the org connection; per user uses each run user's own connection.",
+      "shared": "Shared",
+      "perUser": "Per user",
+      "perUserShared": "Per user (shared fallback)",
+      "sharedFallbackHint": "Shared fallback is used only for runs without a signed-in user.",
+      "clientCredentialsOnlyShared": "Client-credentials schemes can only use a shared connection.",
+      "noSchemes": "No auth schemes declared for this toolbox version.",
+      "loading": "Loading auth schemes…",
+      "loadFailed": "Could not load auth schemes for this toolbox version."
+    }
   },
   "Toolboxes": {
     "title": "Toolboxes",
@@ -935,7 +948,8 @@
       "test": "Tests",
       "versions": "Versions & review",
       "changes": "Changes",
-      "settings": "Settings"
+      "settings": "Settings",
+      "auth": "Auth schemes"
     },
     "general": {
       "title": "General",
@@ -980,7 +994,9 @@
       "memory_search": "Search saved memories",
       "memory_forget": "Delete a saved memory",
       "get_current_time": "Get current time",
-      "http_fetch": "Fetch an HTTP URL"
+      "http_fetch": "Fetch an HTTP URL",
+      "save_note": "Save a note",
+      "read_notes": "Read saved notes"
     },
     "limits": {
       "title": "Limits & retries",
@@ -1611,6 +1627,48 @@
       "save": "Save settings",
       "saved": "Settings saved.",
       "failed": "Could not save settings"
+    },
+    "authSchemes": {
+      "title": "Auth schemes",
+      "description": "Declare which auth schemes a source needs, where the credential goes and which exact hosts may receive it. Values live in Connections, never in the toolbox version.",
+      "add": "Add auth scheme",
+      "emptyTitle": "No auth schemes",
+      "emptyDescription": "Add an auth scheme so connections can supply its values for shared or per-user runs.",
+      "untitled": "Auth scheme #{count}",
+      "remove": "Remove {name}",
+      "id": "Scheme ID",
+      "idHint": "Unique within the toolbox; connections bind to it. Lowercase letters, digits and _.",
+      "type": "Type",
+      "types": {
+        "apiKey": "API key",
+        "bearer": "Bearer",
+        "basic": "Basic",
+        "oauth2": "OAuth 2"
+      },
+      "hosts": "Allowed hosts",
+      "hostsHint": "Exact lowercase hostnames with optional port. No wildcards, suffix matching, scheme or path.",
+      "hostsPlaceholder": "api.orders.example.com",
+      "transport": "Transport scheme",
+      "transportHint": "HTTPS unless the operator approved an internal HTTP target.",
+      "in": "Send credential in",
+      "inHeader": "Header",
+      "inQuery": "Query parameter",
+      "name": "Parameter name",
+      "nameHint": "The header or query parameter that carries the credential.",
+      "namePlaceholder": "X-Api-Key",
+      "flow": "OAuth flow",
+      "flows": {
+        "authorizationCode": "Authorization code",
+        "clientCredentials": "Client credentials"
+      },
+      "authorizationUrl": "Authorization URL",
+      "authorizationUrlPlaceholder": "https://auth.example.com/authorize",
+      "tokenUrl": "Token URL",
+      "tokenUrlPlaceholder": "https://auth.example.com/token",
+      "urlHint": "Absolute https URL with a host and no credentials, query or fragment.",
+      "scopes": "Scopes",
+      "scopesHint": "The complete requested scope list; no dynamic scopes.",
+      "scopesPlaceholder": "orders.read"
     }
   },
   "Catalog": {
@@ -2148,6 +2206,99 @@
       "lastUsed": "Last used {date}",
       "added": "Passkey added.",
       "failed": "Couldn’t update passkeys."
+    }
+  },
+  "Connections": {
+    "title": "Connections",
+    "new": "New connection",
+    "backToList": "Back to connections",
+    "create": {
+      "title": "New connection"
+    },
+    "edit": {
+      "title": "Edit connection",
+      "saved": "Saved connection.",
+      "notFoundTitle": "Connection not found",
+      "notFoundDescription": "This connection may have been deleted or is not available to view.",
+      "secretHint": "Leave blank to keep the existing secret. Enter a new stored secret name to replace it.",
+      "clientIDHint": "Leave blank to keep the current client ID.",
+      "clientSecretHint": "Leave blank to keep the stored client secret. The value is never shown again.",
+      "personalOAuthHint": "Personal OAuth connections use the admin-managed shared client registration. Authorize it again from the connections list.",
+      "disabledHint": "A disabled connection fails future calls closed until an admin re-enables it."
+    },
+    "form": {
+      "sectionTitle": "Connection details",
+      "save": "Save connection",
+      "failed": "Could not save the connection"
+    },
+    "fields": {
+      "toolbox": "Toolbox",
+      "toolboxPlaceholder": "Choose a toolbox",
+      "loadingToolboxes": "Loading toolboxes…",
+      "noSchemes": "This toolbox has no auth schemes yet. Add them in the toolbox editor.",
+      "authScheme": "Auth scheme",
+      "authSchemePlaceholder": "Choose an auth scheme",
+      "scope": "Scope",
+      "scopeHint": "Personal connections belong to you; shared connections are managed by administrators.",
+      "secret": "Secret name",
+      "secretHint": "Reference a secret from Secrets by name. Values are write-only and never shown here.",
+      "secretPlaceholder": "ORDERS_TOKEN",
+      "addSecret": "Add a secret",
+      "clientID": "OAuth client ID",
+      "clientIDHint": "The org-level OAuth client registration ID. It never lives in the toolbox version.",
+      "clientSecret": "OAuth client secret",
+      "clientSecretHint": "Stored encrypted and never shown again.",
+      "sharedOAuthHint": "Shared OAuth connections are org-managed. Authorization-code connections can be authorized from the connections list.",
+      "clientCredentialsPersonal": "Client-credentials connections must be shared; choose the shared scope as an administrator.",
+      "personalOAuthHint": "An administrator must configure the shared OAuth client registration first. Create the connection, then choose Authorize from the list.",
+      "disabled": "Disabled"
+    },
+    "scopes": {
+      "personal": "Personal",
+      "shared": "Shared"
+    },
+    "list": {
+      "personalTitle": "Personal connections",
+      "sharedTitle": "Shared connections",
+      "personalLabel": "Personal connections",
+      "sharedLabel": "Shared connections",
+      "emptyPersonalTitle": "No personal connections",
+      "emptyPersonalDescription": "Create a connection to satisfy a toolbox auth scheme for your runs.",
+      "emptySharedTitle": "No shared connections",
+      "emptySharedDescription": "Shared connections are org-managed and only administrators can create them.",
+      "org": "Organization",
+      "you": "You",
+      "noScopes": "None",
+      "viewOnly": "View only",
+      "edit": "Edit {name}",
+      "editLabel": "Edit",
+      "delete": "Delete {name}",
+      "authorize": "Authorize {name}",
+      "authorizeLabel": "Authorize"
+    },
+    "columns": {
+      "toolbox": "Toolbox",
+      "scheme": "Auth scheme",
+      "type": "Type",
+      "owner": "Owner",
+      "status": "Status",
+      "scopes": "Scopes",
+      "updated": "Updated",
+      "actions": "Actions"
+    },
+    "status": {
+      "disabled": "Disabled",
+      "authorized": "Authorized",
+      "needsAuthorization": "Needs authorization"
+    },
+    "notices": {
+      "deleted": "Deleted connection {name}."
+    },
+    "delete": {
+      "title": "Delete connection",
+      "message": "Delete {name}? Future calls that resolve it will fail closed until another connection is created.",
+      "confirm": "Delete connection",
+      "failed": "Could not delete the connection"
     }
   }
 }

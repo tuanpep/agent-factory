@@ -1,5 +1,6 @@
 export const TOOLBOX_TABS = [
   "general",
+  "auth",
   "sources",
   "operations",
   "test",
@@ -24,9 +25,11 @@ export function validationTabCounts(
   const counts: Partial<Record<ToolboxTab, number>> = {};
   for (const error of errors) {
     const tab: ToolboxTab =
-      error.path[0] === "tests"
-        ? "test"
-        : error.path[0] === "sources"
+      error.path[0] === "auth"
+        ? "auth"
+        : error.path[0] === "tests"
+          ? "test"
+          : error.path[0] === "sources"
           ? error.path.includes("operations")
             ? "operations"
             : "sources"

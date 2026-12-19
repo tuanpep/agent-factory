@@ -91,12 +91,28 @@ export type NativeSourceDraft = {
 export type SourceDraft =
   ApiSourceDraft | OpenApiSourceDraft | NativeSourceDraft;
 
+export type AuthSchemeDraft = {
+  id: string;
+  type: Toolbox.AuthType;
+  hosts: string[];
+  scheme: Toolbox.TransportScheme;
+  /** apiKey placement and parameter name; ignored for other auth types. */
+  in: "header" | "query";
+  name: string;
+  /** OAuth fields; ignored for non-OAuth auth types. */
+  flow: Toolbox.OAuthFlow;
+  authorizationUrl: string;
+  tokenUrl: string;
+  scopes: string[];
+};
+
 export type ToolboxDraft = {
   name: string;
   description: string;
   category: string;
   prefix: string;
   enabled: boolean;
+  auth: AuthSchemeDraft[];
   sources: SourceDraft[];
   /** Undefined keeps the field absent so untouched drafts round-trip unchanged. */
   tests?: Toolbox.TestCase[];
@@ -152,6 +168,93 @@ export const emptyCredential = (): CredentialDraft => ({
   host: "",
   scheme: "https",
 });
+
+function uniqueAuthID(existing: readonly string[], base: string): string {
+  if (!existing.includes(base)) return base;
+  let index = 2;
+  while (existing.includes(`${base}_${index}`)) index += 1;
+  return `${base}_${index}`;
+}
+
+export const emptyAuthScheme = (
+  existingIDs: readonly string[] = [],
+): AuthSchemeDraft => ({
+  id: uniqueAuthID(existingIDs, "api_key"),
+  type: "apiKey",
+  hosts: [],
+  scheme: "https",
+  in: "header",
+  name: "X-Api-Key",
+  flow: "authorizationCode",
+  authorizationUrl: "",
+  tokenUrl: "",
+  scopes: [],
+});
+
+function toAuthSchemeDraft(scheme: Toolbox.AuthScheme): AuthSchemeDraft {
+  const common = {
+    id: scheme.id,
+    type: scheme.type,
+    hosts: [...scheme.hosts],
+    scheme: scheme.scheme,
+  };
+  if (scheme.type === "apiKey")
+    return {
+      ...common,
+      in: scheme.in,
+      name: scheme.name,
+      flow: "authorizationCode",
+      authorizationUrl: "",
+      tokenUrl: "",
+      scopes: [],
+    };
+  if (scheme.type === "oauth2")
+    return {
+      ...common,
+      in: "header",
+      name: "",
+      flow: scheme.flow,
+      authorizationUrl: scheme.authorizationUrl ?? "",
+      tokenUrl: scheme.tokenUrl,
+      scopes: [...scheme.scopes],
+    };
+  return {
+    ...common,
+    in: "header",
+    name: "",
+    flow: "authorizationCode",
+    authorizationUrl: "",
+    tokenUrl: "",
+    scopes: [],
+  };
+}
+
+function authSchemeInput(scheme: AuthSchemeDraft) {
+  const common = {
+    id: scheme.id,
+    hosts: [...scheme.hosts],
+    scheme: scheme.scheme,
+  };
+  if (scheme.type === "apiKey")
+    return {
+      ...common,
+      type: "apiKey" as const,
+      in: scheme.in,
+      name: scheme.name,
+    };
+  if (scheme.type === "oauth2")
+    return {
+      ...common,
+      type: "oauth2" as const,
+      flow: scheme.flow,
+      ...(scheme.flow === "authorizationCode"
+        ? { authorizationUrl: scheme.authorizationUrl }
+        : {}),
+      tokenUrl: scheme.tokenUrl,
+      scopes: [...scheme.scopes],
+    };
+  return { ...common, type: scheme.type };
+}
 
 export type ApiSourceEntry = { index: number; source: ApiSourceDraft };
 
@@ -238,6 +341,7 @@ export const emptyDraft = (): ToolboxDraft => ({
   category: "common",
   prefix: "",
   enabled: true,
+  auth: [],
   sources: [newApiSource()],
 });
 
@@ -337,6 +441,7 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
     category: spec.category,
     prefix: spec.prefix,
     enabled: spec.enabled,
+    auth: (spec.auth ?? []).map(toAuthSchemeDraft),
     ...(spec.tests === undefined
       ? {}
       : { tests: spec.tests.map((test) => structuredClone(test)) }),
@@ -431,6 +536,7 @@ export function toInput(
     category: draft.category || "common",
     prefix: draft.prefix,
     enabled: draft.enabled,
+    ...(draft.auth.length ? { auth: draft.auth.map(authSchemeInput) } : {}),
     ...(draft.tests === undefined ? {} : { tests: draft.tests }),
     sources,
   });

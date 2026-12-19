@@ -668,6 +668,49 @@ describe("ToolboxChecks", () => {
     }
   })
 
+  test("previews and live checks resolve declared auth schemes and keep their values redacted", async () => {
+    const ctx = serve()
+    try {
+      const schemeSecret = "scheme-check-secret"
+      const scheme = Toolbox.AuthScheme.parse({
+        id: "orders_auth",
+        type: "bearer",
+        hosts: [new URL(ctx.url).host],
+        scheme: "http",
+      })
+      const base = apiSpec(
+        ctx.url,
+        [operation(), createOperation()],
+        [
+          { operation: "get_order", arguments: { id: "42" }, assertions: [{ status: "2xx" }] },
+          { operation: "create_order", arguments: { title: "new" }, assertions: [{ status: "2xx" }] },
+        ],
+      )
+      const source = base.sources[0]
+      if (!source || source.type === "native") throw new Error("Expected an API source")
+      const spec = Toolbox.Spec.parse({
+        ...base,
+        auth: [scheme],
+        sources: [{ ...source, credentials: [] }],
+      })
+      const checks = await run(spec, {
+        knownSecrets: [token, otherSecret, schemeSecret],
+        resolveAuth: () => schemeSecret,
+      })
+      const testCheck = checks.find((check) => check.kind === "test")!
+      const readCase = testCheck.tests.find((entry) => entry.operation === "get_order")!
+      const writeCase = testCheck.tests.find((entry) => entry.operation === "create_order")!
+      expect(readCase).toMatchObject({ passed: true, confirmationRequired: false })
+      expect(readCase.result?.request?.headers.Authorization).toBe("Bearer ${secret:orders_auth}")
+      expect(writeCase).toMatchObject({ passed: false, confirmationRequired: true })
+      expect(writeCase.result?.request?.headers.Authorization).toBe("Bearer ${secret:orders_auth}")
+      expect(ctx.seen.at(-1)?.auth).toBe(`Bearer ${schemeSecret}`)
+      expect(JSON.stringify(checks)).not.toContain(schemeSecret)
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
   test("validation catches unknown test operations and malformed assertions", async () => {
     const spec = apiSpec(
       "http://api.example.com",

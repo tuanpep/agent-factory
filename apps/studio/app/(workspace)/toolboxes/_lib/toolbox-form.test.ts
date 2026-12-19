@@ -146,6 +146,66 @@ it("round-trips every source, credential, limit and operation unchanged", () => 
   expect(result).toEqual({ input: multiSpec });
 });
 
+it("round-trips auth schemes and reports auth validation issues", () => {
+  const authed = Toolbox.Spec.parse({
+    ...multiSpec,
+    auth: [
+      {
+        id: "orders_key",
+        type: "apiKey",
+        in: "query",
+        name: "api_key",
+        hosts: ["api.orders.example.com"],
+        scheme: "https",
+      },
+      {
+        id: "orders_bearer",
+        type: "bearer",
+        hosts: ["api.orders.example.com:8443"],
+        scheme: "https",
+      },
+      {
+        id: "orders_oauth",
+        type: "oauth2",
+        flow: "authorizationCode",
+        authorizationUrl: "https://auth.orders.example.com/authorize",
+        tokenUrl: "https://auth.orders.example.com/token",
+        scopes: ["orders.read"],
+        hosts: ["api.orders.example.com"],
+        scheme: "https",
+      },
+      {
+        id: "orders_client",
+        type: "oauth2",
+        flow: "clientCredentials",
+        tokenUrl: "https://auth.orders.example.com/token",
+        scopes: [],
+        hosts: ["api.orders.example.com"],
+        scheme: "https",
+      },
+    ],
+  });
+  expect(toInput(toDraft(authed))).toEqual({ input: authed });
+
+  const draft = toDraft(authed);
+  const result = toInput({
+    ...draft,
+    auth: draft.auth.map((scheme, index) =>
+      index === 0
+        ? { ...scheme, id: "Bad ID", hosts: ["*.orders.example"], name: "" }
+        : index === 2
+          ? { ...scheme, tokenUrl: "http://auth.orders.example/token" }
+          : scheme,
+    ),
+  });
+  expect(result).toHaveProperty("issues");
+  if (!("issues" in result)) return;
+  expect(result.issues).toHaveProperty("auth.0.id");
+  expect(result.issues).toHaveProperty("auth.0.hosts.0");
+  expect(result.issues).toHaveProperty("auth.0.name");
+  expect(result.issues).toHaveProperty("auth.2.tokenUrl");
+});
+
 it("keeps saved test cases through a draft round trip and can clear them", () => {
   const withTests = Toolbox.Spec.parse({
     ...multiSpec,

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { Connection } from "@xone/contracts/connection";
 import type { Event } from "@xone/contracts/event";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +9,7 @@ import {
   currentPlan,
   fromInfo,
   pendingApprovals,
+  pendingConnections,
   toolState,
   type ToolItem,
 } from "./run-state";
@@ -320,6 +322,89 @@ describe("new events", () => {
         },
       },
     ]);
+  });
+
+  it("waits on a connect ask until it resolves and expires it when the run resumes or ends", () => {
+    const connectionRequest: Connection.Request = {
+      id: "con_req_1",
+      runID,
+      callID: "c1",
+      tool: "write_file",
+      toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
+      toolbox: "Orders",
+      authSchemeID: "orders_oauth",
+      arguments: "{}",
+    };
+    const called = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "tool.called",
+      step: 1,
+      callID: "c1",
+      tool: "write_file",
+      arguments: "{}",
+    });
+    const asked = applyEvent(called, {
+      ...base,
+      seq: 2,
+      type: "connection.required",
+      request: connectionRequest,
+    });
+    const pending = toolOf(asked);
+    if (!pending) throw new Error("The run has no tool call.");
+    expect(pending.connection).toEqual({
+      state: "pending",
+      request: connectionRequest,
+    });
+    expect(toolState(pending)).toBe("waiting");
+    expect(pendingConnections(asked)).toBe(1);
+    expect(currentActivity(asked)).toEqual({ kind: "waiting" });
+
+    const resolved = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "connection.resolved",
+      requestID: connectionRequest.id,
+      callID: "c1",
+      outcome: "connected",
+      connectionID: "con_00000000-0000-7000-8000-000000000001",
+    });
+    expect(pendingConnections(resolved)).toBe(0);
+    expect(toolOf(resolved)?.connection).toEqual({
+      state: "connected",
+      request: connectionRequest,
+      connectionID: "con_00000000-0000-7000-8000-000000000001",
+    });
+
+    const resumed = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "run.resumed",
+      fromStep: 1,
+      interruptedCalls: ["c1"],
+    });
+    expect(pendingConnections(resumed)).toBe(0);
+    expect(toolOf(resumed)?.connection).toEqual({
+      state: "unanswered",
+      request: connectionRequest,
+    });
+
+    const interrupted = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "run.finished",
+      status: "interrupted",
+      answer: "The run was interrupted.",
+      steps: 1,
+      toolCalls: 1,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    });
+    expect(pendingConnections(interrupted)).toBe(0);
+    expect(toolOf(interrupted)?.connection).toEqual({
+      state: "unanswered",
+      request: connectionRequest,
+    });
   });
 
   it("keeps a failed run's message in error instead of repeating it as the answer", () => {

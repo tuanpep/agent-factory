@@ -12,11 +12,12 @@ bun run dev                                                     # server :3001, 
 ```
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
-step limit, compaction, tool output cap, loop guard, retries, workspace source, permission rules, registry env allowlist and
-autoPromote, egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
-(`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user toolbox
-credentials and provider API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
-[Authentication, roles and secrets](#authentication-roles-and-secrets)).
+step limit, compaction, tool output cap, loop guard, retries, workspace source, permission rules, registry env allowlist
+and autoPromote, egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
+(`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user secrets,
+connection tokens and client secrets, and provider API keys are encrypted in PostgreSQL
+(`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see [Authentication, roles and secrets](#authentication-roles-and-secrets)
+and [Connections and OAuth](#connections-and-oauth)). OAuth setup also needs `XONE_PUBLIC_ORIGIN`.
 
 ## Docker
 
@@ -31,8 +32,10 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
 (`XONE_SERVER_URL` build argument).
 
 - Bootstrap settings come from `.env` through `env_file`; they never enter an image. Behavior settings are stored in
-  PostgreSQL and changed through the admin settings API, so no image rebuild is needed. Per-user toolbox secrets are
-  encrypted with the keyring from `.env` and stored only as ciphertext in PostgreSQL.
+  PostgreSQL and changed through the admin settings API, so no image rebuild is needed. Per-user secrets, connection
+  tokens and client secrets, and provider API keys are encrypted with the keyring from `.env` and stored only as
+  ciphertext in PostgreSQL. Set `XONE_PUBLIC_ORIGIN` to the public server origin to start OAuth connections; providers
+  redirect back to `${XONE_PUBLIC_ORIGIN}/api/connections/oauth/callback`.
 - `./workspace` is an optional, read-only source of local inputs (the default `settings.workspace`). File tools never
   write there; generated files and session uploads live in the artifact store.
 - Runs, agents and the registry live in the `xone-pg` volume, skill files in `xone-files`.
@@ -117,13 +120,13 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 
 ## Database and API hardening notes
 
-- Configuration writes (agents, registry items, settings, preferences, ceiling, model providers and per-user secrets)
-  store an optimistic revision. Each server's builder compares-and-swaps against the revision it loaded. A concurrent
-  change from another server makes the write fail with the typed `409 conflict` body (`fields` with path `["revision"]`
-  and the latest `current` state); the losing builder reloads that value into memory before returning, so a retry uses
-  the reloaded state. Deletes remain last-writer-wins. MCP server connections, MCP review definitions and in-process
-  write serialization are still per-process: a concurrent registry change from another server is picked up when a
-  conflict reloads that item, but live MCP connections are not hot-reloaded across processes, so restart or re-save
+- Configuration writes (agents, registry items, settings, preferences, ceiling, model providers, per-user secrets and
+  connections) store an optimistic revision. Each server's builder compares-and-swaps against the revision it loaded. A
+  concurrent change from another server makes the write fail with the typed `409 conflict` body (`fields` with path
+  `["revision"]` and the latest `current` state); the losing builder reloads that value into memory before returning, so
+  a retry uses the reloaded state. Deletes remain last-writer-wins. MCP server connections, MCP review definitions and
+  in-process write serialization are still per-process: a concurrent registry change from another server is picked up
+  when a conflict reloads that item, but live MCP connections are not hot-reloaded across processes, so restart or re-save
   after concurrent MCP registry changes. Model provider names are checked in the builder rather than by a database
   unique index, so simultaneous creates of the same name on two servers can still both succeed.
 - PostgreSQL unique-constraint races (SQLSTATE `23505`) on account email, agent name, registry item name and toolbox
@@ -367,6 +370,12 @@ A change applies to the next run, without a restart. The `permission` rules in p
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
 `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
 its first model) and `mode`. One provider and API key can serve many models.
+
+Each pinned toolbox entry may also map its auth scheme IDs to an auth mode in `auth`: `"shared"` (the default) uses
+the org connection, `"per-user"` uses the connection of the user who started the run, and
+`{ "mode": "per-user", "allowShared": true }` falls back to the org shared connection only for runs without an
+interactive signed-in user. Client-credentials schemes accept only `"shared"`. See
+[Connections and OAuth](#connections-and-oauth).
 
 ## Versions and history
 
@@ -666,18 +675,116 @@ The first admin is created at startup only when no accounts exist, from `XONE_BO
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) and optional `XONE_BOOTSTRAP_ADMIN_NAME`. Without accounts and those
 variables, startup fails with a clear message; existing accounts are never overwritten.
 
-Per-user toolbox credentials and model provider API keys are write-only secrets encrypted at rest with AES-256-GCM. The server reads a keyring from
-`XONE_SECRET_KEYS` (`id:base64key,...`, each key 32 bytes) and `XONE_SECRET_KEY_ACTIVE`; if either is set it is validated
-strictly at startup, and if neither is set secret writes are refused while environment-backed admin/legacy toolboxes keep
-working. Secret values must be 8-8192 characters, not whitespace-only and free of control characters. Each secret is stored
-with its owner and name bound as authenticated data; `GET /api/secrets` returns metadata only. A toolbox resolves
-credentials against its version owner's secrets first; only admin-created or legacy ownerless toolboxes whose owner still
-holds the admin role may fall back to environment names, so contributors can never read an operator environment secret by
-naming it. Redaction is scoped to the referenced credentials: toolbox reads/tests/versions use that owner/spec's resolved
-credentials, runs use the credentials of the toolbox versions pinned by that run, sessions use environment fallback values,
-and audit export uses each call's pinned version, without rewriting object keys. Encryption protects database files and
-backups without the keyring, not a compromised server process. Environment references remain for MCP `${env:NAME}` values
-allowed by `registry.allowEnv`.
+Per-user secrets, model provider API keys, OAuth client secrets and OAuth tokens are write-only and encrypted at rest
+with AES-256-GCM. The server reads a keyring from `XONE_SECRET_KEYS` (`id:base64key,...`, each key 32 bytes) and
+`XONE_SECRET_KEY_ACTIVE`; if either is set it is validated strictly at startup, and if neither is set writes of
+secrets, provider keys and connections are refused while environment-backed admin/legacy toolboxes keep working. Secret
+names look like `ORDERS_TOKEN` (`A-Z`, digits and `_`, starting with a letter); values must be 8-8192 characters, not
+whitespace-only and free of control characters. Each secret is stored with its owner and name bound as authenticated
+data; `GET /api/secrets` returns metadata only. Connection records use the same keyring: access tokens, refresh tokens
+and OAuth client secrets are sealed with per-record, per-field authenticated data, storing only key ID, algorithm, nonce
+and ciphertext; pending OAuth attempts likewise keep only the encrypted PKCE verifier in process memory. A missing
+active key fails existing OAuth connections closed, and there is no automatic re-wrap job. To rotate, add a new key and
+make it active, re-save connections and re-authorize OAuth connections so new writes use it, then remove the old key once
+no record references its key ID.
+
+A toolbox resolves credentials against its version owner's secrets first; only admin-created or legacy ownerless toolboxes
+whose owner still holds the admin role may fall back to environment names, so contributors can never read an operator
+environment secret by naming it. Connections never resolve environment names for new credentials; migrated legacy
+credentials keep their phase 4 behavior until re-saved. Redaction is scoped to the referenced credentials: toolbox
+reads/tests/versions use that owner/spec's resolved credentials, runs use the credentials and tokens of the toolbox
+versions pinned by that run (including resolved access tokens), sessions use environment fallback values, and audit
+export uses each call's pinned version, without rewriting object keys. Token values are added to the call's and run's
+redaction set before they can reach output, errors, events, previews, review notes or exports; connection and OAuth
+responses never return them. Encryption protects database files and backups without the keyring, not a compromised
+server process. Environment references remain for MCP `${env:NAME}` values allowed by `registry.allowEnv`.
+
+## Connections and OAuth
+
+Toolboxes declare auth requirements and connections hold the values. A published toolbox version's `auth` list names
+schemes with an `id`, a type (`apiKey` in a header or query parameter, `bearer`, `basic`, or `oauth2`), the exact bound
+`hosts` and transport `scheme` (`https`, or `http` for an explicitly approved internal development target), and for
+OAuth the `flow` (`authorizationCode` or `clientCredentials`), fixed `authorizationUrl`/`tokenUrl` and complete
+`scopes`. No secret name tied to a person, token or OAuth client secret lives in the version. At send time the credential
+is attached only when the request URL matches the scheme's exact host and transport scheme; previews show
+`${secret:<schemeID>}` placeholders.
+
+A **connection** satisfies one auth scheme of one toolbox and is either `personal` (owned by one user, who along with
+admins may see its metadata, create it, re-authorize it or delete it) or `shared` (org-owned; only admins may create,
+edit, re-authorize or delete it). A user has at most one personal connection per toolbox scheme and each toolbox scheme
+has at most one shared connection. Studio's Connections page lists personal connections for everyone and shared
+connections for admins; Chat's connect card creates personal ones. Status is `needs_authorization` or `authorized`;
+metadata carries the owner, scopes, token expiry, scheme fingerprint and `disabled`, never an access token, refresh
+token, client secret, authorization code or PKCE verifier. Disabling a connection (only an admin may re-enable it) or
+deleting it fails future calls closed. Each connection stores a fingerprint of its scheme (toolbox, scheme ID, type,
+hosts, transport scheme, OAuth flow/URLs/scopes and client registration); changing any of those in a new version or fork
+refuses reuse until the connection is authorized again. Refreshed tokens are written back with an optimistic
+revision/compare-and-swap.
+
+For `apiKey`, `bearer` and `basic` schemes, creating a connection references an existing stored secret name (`secret`):
+a personal connection uses the owner's own secret, and a shared connection uses the secret of the admin who saved it
+(`PUT /api/secrets/:name` first).
+
+### OAuth setup
+
+OAuth needs the keyring above and `XONE_PUBLIC_ORIGIN` set to the server's public origin (scheme, host and optional
+port), because the server builds the fixed redirect URI from it:
+`${XONE_PUBLIC_ORIGIN}/api/connections/oauth/callback`. Register that exact URL with the provider. The callback is the
+only public connection route; it is protected by single-use state and PKCE S256 and answers a fixed same-origin result
+page with no redirect or script. The server never trusts a redirect target from the request, never logs tokens, codes or
+callback query strings, and never returns OAuth values to the browser.
+
+OAuth client registrations are org-managed and admin-only. An admin creates the shared OAuth connection with `clientID`
+and write-only `clientSecret` (`POST /api/connections` with `scope: "shared"`). That connection is the client
+registration used by personal authorization-code connections for the scheme and must exist before users or admins can
+authorize. Changing its `clientID` clears the shared connection's stored tokens and updates its fingerprint, so
+authorization-code connections need re-authorization; rotating `clientSecret` takes effect on the next exchange or
+refresh.
+
+- **Authorization code (personal, or shared with admin consent):** create the personal connection without client values
+  (or the shared one with its client registration), then call `POST /api/connections/oauth/start` and send the browser
+  to the returned `authorizationUrl`. The server generates a fresh opaque `state` and PKCE `code_verifier`, stores only
+  the SHA-256 state hash with the initiating user, fingerprint, exact redirect URI, encrypted verifier and a ten-minute
+  expiry, and exchanges the code server-side at the scheme's fixed `tokenUrl` with the verifier and client secret. Tokens
+  are encrypted and stored server-side, the connection becomes `authorized`, and the browser only sees the fixed result
+  page. Unknown, expired, replayed or mismatched callbacks fail with a generic error and leave an existing connection
+  unchanged. Studio's Connections page has an Authorize action and Chat's connect card starts the same flow.
+  Client-credentials schemes cannot be personal.
+- **Client credentials (shared only):** no redirect, state, PKCE or user consent. Creating or updating the shared
+  connection with `clientID` and `clientSecret` exchanges them at `tokenUrl` immediately and stores the encrypted token;
+  refresh happens when the token expires. Personal connections and per-user agent auth on a client-credentials scheme
+  are rejected.
+
+Authorization and token URLs are absolute `https` URLs without credentials, query or fragment, and their hosts must pass
+the same egress policy as tool calls: public addresses only unless the operator lists the host (or a `*.` wildcard) in
+the `egress.approvedInternalHosts` platform setting (default empty). Token endpoint requests refuse redirects and use a
+bounded timeout, response size and address pinning; exchange and refresh go only to the exact `tokenUrl` host.
+
+Tokens refresh at the sending edge before a request when they are expired or within 60 seconds of expiry, with a
+single-flight refresh per connection and compare-and-swap persistence. A provider-rejected refresh (for example
+`invalid_grant`) marks the connection `needs_authorization` and clears stored token material; a transient network or
+timeout failure leaves the connection intact and fails that call closed. There is no fallback to another user's or the
+environment's credentials.
+
+### Per-user runs and connect asks
+
+Each agent pins toolbox versions and may set `auth` per scheme ID:
+
+- `shared` (default): every run resolves the org shared connection. A missing, disabled, mismatched or unauthorized
+  shared connection fails the call closed; it never falls back to a personal connection.
+- `per-user`: an interactive run uses the personal connection of the user who started the run. If it is missing,
+  disabled, mismatched or `needs_authorization`, the call pauses before sending with a `connection.required` event for
+  that toolbox and scheme (one pending ask per run per scheme, with the same timeout, cancel and resume rules as a
+  permission ask). Chat renders a "Connect <toolbox>" card that lets the user complete OAuth or store a credential;
+  only the run's user or an admin can answer it. Reject, timeout or cancel turns the call into an error and sends
+  nothing.
+- `{ "mode": "per-user", "allowShared": true }`: an interactive run still requires and asks for its own connection; the
+  shared connection is the fallback only for a non-interactive run (one without a signed-in interactive user, such as a
+  background or scheduled run). In a non-interactive run, `per-user` without `allowShared` fails the tool call with a
+  clear error before any outbound request, saying the agent must use `shared` or allow the shared connection.
+- Client-credentials schemes allow only `shared`.
+
+A subagent inherits its parent's user and interactivity.
 
 ## MCP servers and secrets
 

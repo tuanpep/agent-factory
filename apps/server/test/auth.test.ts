@@ -230,6 +230,7 @@ test("every API route has an explicit access policy", () => {
     "auth.ssoCallback",
     "auth.ssoProviders",
     "auth.ssoStart",
+    "connection.oauthCallback",
     "health.get",
     "trigger.webhook",
   ])
@@ -242,6 +243,9 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.sync"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
+  expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
+  expect(Policy.MATRIX["connection.oauthStart"]).toBe("authenticated")
+  expect(Policy.MATRIX["connection.oauthCallback"]).toBe("public")
   expect(Policy.MATRIX["toolbox.importManifest"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.export"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.diff"]).toBe("authenticated")

@@ -4,11 +4,13 @@ const {
   auth,
   agent,
   artifact,
+  connection,
   run,
   search,
   session,
   settings,
   permission,
+  secret,
   memory,
 } = Api.routes;
 
@@ -64,6 +66,11 @@ const allowed = [
   permission.reply,
   permission.rules,
   permission.forget,
+  connection.list,
+  connection.create,
+  connection.update,
+  connection.oauthStart,
+  secret.put,
   memory.list,
   memory.remove,
 ].map((route) => ({

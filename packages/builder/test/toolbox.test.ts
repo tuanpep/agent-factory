@@ -21,8 +21,12 @@ import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
+import { ConnectionStore } from "../src/connection-store"
+import { PostgresConnectionStore } from "../src/connection-store/postgres"
 import { FileStore } from "../src/file-store"
+import { Hash } from "../src/hash"
 import { RegistryStore } from "../src/registry-store"
+import { PostgresSecretStore } from "../src/secret-store/postgres"
 import { Secrets } from "../src/secrets"
 import { ToolboxStore } from "../src/toolbox-store"
 import { PostgresToolboxStore } from "../src/toolbox-store/postgres"
@@ -3319,4 +3323,267 @@ test.skipIf(!databaseURL)(
       await sql.close()
     }
   },
+)
+
+test.skipIf(!databaseURL)(
+  "PostgreSQL toolbox migration turns legacy credentials into normalized auth schemes and shared connections",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      await Migrations.applyAll(sql, [{ scope: "toolbox", steps: PostgresToolboxStore.migration.steps.slice(0, 3) }])
+      const ownerID = Id.create("user")
+      const ownedID = Id.create("toolbox")
+      const legacyID = Id.create("toolbox")
+      const ipv6ID = Id.create("toolbox")
+      const now = new Date().toISOString()
+      const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+      const source = input.sources[0]
+      if (!source || source.type !== "api") throw new Error("Expected an API source")
+      const legacySpec = Toolbox.Spec.parse({
+        ...input,
+        description: 'Read "orders".\nLine \\ and café.',
+        sources: [
+          {
+            ...source,
+            credentials: [
+              {
+                secret: "ORDERS_TOKEN",
+                header: "Authorization",
+                prefix: "Bearer ",
+                host: "API.Example.COM.",
+                scheme: "https",
+              },
+              {
+                secret: "OTHER_SECRET",
+                header: "X-Api-Key",
+                prefix: "",
+                host: "api.example.com",
+                scheme: "https",
+              },
+            ],
+          },
+        ],
+      })
+      const ipv6Input = toolboxInput("https://[::1]", [getOrderOperation()])
+      const ipv6Source = ipv6Input.sources[0]
+      if (!ipv6Source || ipv6Source.type !== "api") throw new Error("Expected an API source")
+      const ipv6Spec = Toolbox.Spec.parse({
+        ...ipv6Input,
+        sources: [
+          {
+            ...ipv6Source,
+            credentials: [
+              {
+                secret: "OTHER_SECRET",
+                header: "X-Api-Key",
+                prefix: "",
+                host: "::1",
+                scheme: "https",
+              },
+            ],
+          },
+        ],
+      })
+      await sql`INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
+        VALUES
+        (${ownedID}, 'owned', true, 1, 1, ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz),
+        (${legacyID}, 'legacy', true, 1, 1, null, true, ${now}::timestamptz, ${now}::timestamptz),
+        (${ipv6ID}, 'ipv6', true, 1, 1, null, true, ${now}::timestamptz, ${now}::timestamptz)`
+      for (const id of [ownedID, legacyID]) {
+        await sql`INSERT INTO toolbox_version
+          (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+          VALUES (${id}, 1, ${JSON.stringify(legacySpec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+            ${id === ownedID ? ownerID : null}, ${id === legacyID}, ${now}::timestamptz, ${now}::timestamptz)`
+      }
+      await sql`INSERT INTO toolbox_version
+        (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+        VALUES (${ipv6ID}, 1, ${JSON.stringify(ipv6Spec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+          null, true, ${now}::timestamptz, ${now}::timestamptz)`
+
+      await Migrations.applyAll(sql, [PostgresToolboxStore.migration])
+      const toolboxes = PostgresToolboxStore.connect(sql)
+      const connections = PostgresConnectionStore.connect(sql)
+      const loaded = await toolboxes.load()
+      for (const [id, owner, envFallback] of [
+        [ownedID, ownerID, false],
+        [legacyID, null, true],
+      ] as const) {
+        const version = loaded.versions.find((entry) => entry.id === id && entry.version === 1)
+        if (!version) throw new Error(`Expected migrated toolbox version ${id}`)
+        expect(version.hash).toBe(Hash.sha256(version.spec))
+        expect(version.hash).not.toBe("a".repeat(64))
+        const schemes = version.spec.auth ?? []
+        expect(schemes).toHaveLength(2)
+        expect(new Set(schemes.map((scheme) => scheme.id)).size).toBe(2)
+        const bearer = schemes.find((scheme) => scheme.type === "bearer")
+        expect(bearer).toMatchObject({ type: "bearer", hosts: ["api.example.com"], scheme: "https" })
+        const apiKey = schemes.find((scheme) => scheme.type === "apiKey")
+        expect(apiKey).toMatchObject({
+          type: "apiKey",
+          in: "header",
+          name: "X-Api-Key",
+          hosts: ["api.example.com"],
+          scheme: "https",
+        })
+        for (const scheme of schemes) {
+          expect(Toolbox.AuthSchemeID.safeParse(scheme.id).success).toBe(true)
+          expect(Toolbox.AuthScheme.parse(scheme)).toEqual(scheme)
+        }
+        const migratedSource = version.spec.sources[0]
+        if (!migratedSource || migratedSource.type !== "api") throw new Error("Expected an API source")
+        expect(migratedSource.credentials).toEqual([])
+
+        const records: ConnectionStore.Record[] = await connections.list({ toolboxID: id, scope: "shared" })
+        expect(records).toHaveLength(2)
+        for (const record of records) {
+          expect(Id.Connection.safeParse(record.id).success).toBe(true)
+          expect(record).toMatchObject({
+            toolboxID: id,
+            scope: "shared",
+            status: "authorized",
+            ownerID: null,
+            secretOwnerID: owner,
+            envFallback,
+          })
+          const scheme = schemes.find((entry) => entry.id === record.authSchemeID)
+          expect(scheme).toBeDefined()
+          expect(record.fingerprint).toEqual({
+            toolboxID: id,
+            authSchemeID: record.authSchemeID,
+            type: scheme!.type,
+            hosts: ["api.example.com"],
+            scheme: "https",
+            flow: null,
+            authorizationUrl: null,
+            tokenUrl: null,
+            scopes: [],
+            clientRegistrationID: null,
+          })
+        }
+        expect(records.find((record) => record.secret === "ORDERS_TOKEN")).toMatchObject({
+          fingerprint: { type: "bearer" },
+        })
+        expect(records.find((record) => record.secret === "OTHER_SECRET")).toMatchObject({
+          fingerprint: { type: "apiKey" },
+        })
+      }
+
+      const ipv6Version = loaded.versions.find((entry) => entry.id === ipv6ID && entry.version === 1)
+      if (!ipv6Version) throw new Error("Expected migrated IPv6 toolbox version")
+      expect(ipv6Version.hash).toBe(Hash.sha256(ipv6Version.spec))
+      expect(ipv6Version.spec.auth).toMatchObject([
+        { type: "apiKey", in: "header", name: "X-Api-Key", hosts: ["[::1]"], scheme: "https" },
+      ])
+      const ipv6Records = await connections.list({ toolboxID: ipv6ID, scope: "shared" })
+      expect(ipv6Records).toMatchObject([
+        { fingerprint: { type: "apiKey", hosts: ["[::1]"], scheme: "https" }, secret: "OTHER_SECRET" },
+      ])
+    } finally {
+      await sql.close()
+    }
+  },
+  15000,
+)
+
+test.skipIf(!databaseURL)(
+  "PostgreSQL toolbox migration keeps draft hashes valid through submit, pending review and approval",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      await Migrations.applyAll(sql, [
+        { scope: "toolbox", steps: PostgresToolboxStore.migration.steps.slice(0, 3) },
+        { scope: "secret", steps: PostgresSecretStore.migration.steps.slice(0, 2) },
+      ])
+      const ownerID = Id.create("user")
+      const draftID = Id.create("toolbox")
+      const pendingID = Id.create("toolbox")
+      const pendingReviewID = Id.create("toolboxReview")
+      const now = new Date().toISOString()
+      const legacySpecFor = (name: string) => {
+        const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+        const source = input.sources[0]
+        if (!source || source.type !== "api") throw new Error("Expected an API source")
+        return Toolbox.Spec.parse({
+          ...input,
+          name,
+          prefix: name,
+          sources: [
+            {
+              ...source,
+              credentials: [
+                {
+                  secret: "ORDERS_TOKEN",
+                  header: "Authorization",
+                  prefix: "Bearer ",
+                  host: "api.example.com",
+                  scheme: "https",
+                },
+              ],
+            },
+          ],
+        })
+      }
+      const draftSpec = legacySpecFor("draftreview")
+      const pendingSpec = legacySpecFor("pendingreview")
+      const draftLegacyHash = Hash.sha256(draftSpec)
+      const pendingLegacyHash = Hash.sha256(pendingSpec)
+      await sql`INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
+        VALUES
+        (${draftID}, 'draftreview', true, 1, null, ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz),
+        (${pendingID}, 'pendingreview', true, 1, null, ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz)`
+      await sql`INSERT INTO toolbox_version
+        (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+        VALUES (${draftID}, 1, ${JSON.stringify(draftSpec)}::text::json, ${draftLegacyHash}, 'draft', null, null,
+          ${ownerID}, false, ${now}::timestamptz, null)`
+      await sql`INSERT INTO toolbox_version
+        (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+        VALUES (${pendingID}, 1, ${JSON.stringify(pendingSpec)}::text::json, ${pendingLegacyHash}, 'draft', null, null,
+          ${ownerID}, false, ${now}::timestamptz, null)`
+      await sql`INSERT INTO toolbox_review
+        (id, toolbox_id, version, hash, submitter_id, submitter_name, state, created_at)
+        VALUES (${pendingReviewID}, ${pendingID}, 1, ${pendingLegacyHash}, ${ownerID}, 'Contributor', 'pending',
+          ${now}::timestamptz)`
+
+      await Migrations.applyAll(sql, [PostgresToolboxStore.migration, PostgresSecretStore.migration])
+      const toolboxes = PostgresToolboxStore.connect(sql)
+      const stored = await toolboxes.load()
+      for (const [id, legacyHash] of [
+        [draftID, draftLegacyHash],
+        [pendingID, pendingLegacyHash],
+      ] as const) {
+        const version = stored.versions.find((entry) => entry.id === id && entry.version === 1)
+        if (!version) throw new Error(`Expected migrated draft ${id}`)
+        expect(version.spec.sources).toMatchObject([{ credentials: [] }])
+        expect(version.spec.auth).toMatchObject([{ type: "bearer", hosts: ["api.example.com"] }])
+        expect(version.hash).toBe(Hash.sha256(version.spec))
+        expect(version.hash).not.toBe(legacyHash)
+      }
+      expect(stored.reviews.find((entry) => entry.id === pendingReviewID)?.hash).toBe(
+        stored.versions.find((entry) => entry.id === pendingID)!.hash,
+      )
+
+      await using ctx = await setup({ toolboxes })
+      const submitted = await ctx.builder.toolboxes.submit(draftID, { expectedDraftVersion: 1 })
+      if (!submitted || !("review" in submitted)) throw new Error("submit failed")
+      const approvedDraft = await ctx.builder.toolboxes.approve(draftID, submitted.review.id, {
+        expectedDraftVersion: 1,
+      })
+      if (!approvedDraft || !("detail" in approvedDraft)) throw new Error("approval failed")
+      expect(approvedDraft.detail.publishedVersion).toBe(2)
+      expect(approvedDraft.detail.publishedHash).toBe(approvedDraft.detail.draftHash)
+
+      const approvedPending = await ctx.builder.toolboxes.approve(pendingID, pendingReviewID, {
+        expectedDraftVersion: 1,
+      })
+      if (!approvedPending || !("detail" in approvedPending)) throw new Error("pending approval failed")
+      expect(approvedPending.detail.publishedVersion).toBe(2)
+    } finally {
+      await sql.close()
+    }
+  },
+  15000,
 )

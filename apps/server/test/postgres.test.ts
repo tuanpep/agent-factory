@@ -12,17 +12,20 @@ import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
+import { PostgresConnectionStore } from "@xone/builder/connection-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { SecretBox } from "@xone/builder/secret-box"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
+import { Toolbox } from "@xone/contracts/toolbox"
 import { SQL } from "bun"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
@@ -303,6 +306,102 @@ test.skipIf(!url)(
     }
   },
   30000,
+)
+
+test.skipIf(!url)(
+  "PostgreSQL: toolbox startup migration keeps each legacy credential and resolves the same secret value",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      await Migrations.applyAll(sql, [
+        { scope: "toolbox", steps: PostgresToolboxStore.migration.steps.slice(0, 3) },
+        { scope: "secret", steps: PostgresSecretStore.migration.steps.slice(0, 2) },
+      ])
+      const ownerID = Id.create("user")
+      const toolboxID = Id.create("toolbox")
+      const secretValue = "legacy-orders-token"
+      const keyring = { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } }
+      const box = await SecretBox.create(keyring)
+      const sealed = await box.seal(ownerID, "ORDERS_TOKEN", secretValue)
+      const spec = Toolbox.Spec.parse({
+        name: "orders",
+        prefix: "orders",
+        sources: [
+          {
+            type: "api",
+            baseUrl: "https://api.orders.example.com",
+            credentials: [
+              {
+                secret: "ORDERS_TOKEN",
+                header: "Authorization",
+                prefix: "Bearer ",
+                host: "api.orders.example.com",
+                scheme: "https",
+              },
+            ],
+            operations: [
+              {
+                name: "get_order",
+                description: "Look up one order.",
+                method: "GET",
+                path: "/orders/{id}",
+                risk: "read",
+              },
+            ],
+          },
+        ],
+      })
+      const now = new Date().toISOString()
+      await sql`INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
+        VALUES (${toolboxID}, 'orders', true, 1, 1, ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz)`
+      await sql`INSERT INTO toolbox_version
+        (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+        VALUES (${toolboxID}, 1, ${JSON.stringify(spec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+          ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz)`
+      await sql`INSERT INTO user_secret (owner_id, name, key_id, alg, nonce, ciphertext, created_at, updated_at)
+        VALUES (${ownerID}, 'ORDERS_TOKEN', ${sealed.keyID}, ${sealed.alg}, ${sealed.nonce}, ${sealed.ciphertext},
+          ${now}::timestamptz, ${now}::timestamptz)`
+
+      // Production plan order: the toolbox plan runs before the secret plan.
+      await Migrations.applyAll(sql, [PostgresToolboxStore.migration, PostgresSecretStore.migration])
+
+      const toolboxes = PostgresToolboxStore.connect(sql)
+      const connections = PostgresConnectionStore.connect(sql)
+      const secrets = PostgresSecretStore.connect(sql)
+      const version = (await toolboxes.load()).versions.find((entry) => entry.id === toolboxID && entry.version === 1)
+      if (!version) throw new Error("Expected the migrated toolbox version")
+      const schemes = version.spec.auth ?? []
+      expect(schemes).toHaveLength(1)
+      expect(schemes[0]).toMatchObject({ type: "bearer", hosts: ["api.orders.example.com"], scheme: "https" })
+      const source = version.spec.sources[0]
+      if (!source || source.type !== "api") throw new Error("Expected an API source")
+      expect(source.credentials).toEqual([])
+
+      const records = await connections.list({ toolboxID, scope: "shared" })
+      expect(records).toHaveLength(1)
+      const connection = records[0]!
+      expect(connection).toMatchObject({
+        authSchemeID: schemes[0]!.id,
+        scope: "shared",
+        status: "authorized",
+        ownerID: null,
+        secretOwnerID: ownerID,
+        envFallback: false,
+        secret: "ORDERS_TOKEN",
+      })
+      expect(Id.Connection.safeParse(connection.id).success).toBe(true)
+
+      const secret = await secrets.get(connection.secretOwnerID!, connection.secret!)
+      if (!secret) throw new Error("Expected the legacy secret row to stay in place")
+      expect(await box.open(connection.secretOwnerID!, connection.secret!, secret.sealed)).toBe(secretValue)
+      expect(await box.open(secret.ownerID, secret.name, secret.sealed)).toBe(secretValue)
+    } finally {
+      await sql.close()
+    }
+  },
+  15000,
 )
 
 test.skipIf(!url)(

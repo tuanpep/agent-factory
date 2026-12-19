@@ -7,6 +7,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { SQL } from "bun"
 
+import { ConnectionMigration } from "../connection-store/migration"
 import type {
   ChangeRequestRecord,
   Expected,
@@ -186,6 +187,8 @@ const STEPS = [
         ON CONFLICT (toolbox_id, user_id) DO NOTHING;
       END IF;
     END $$;`,
+  ConnectionMigration.schema,
+  ConnectionMigration.migrateLegacyCredentials,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }

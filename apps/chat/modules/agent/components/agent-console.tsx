@@ -30,7 +30,7 @@ import { ReauthDialog } from "@/modules/auth/reauth-dialog";
 import { SecurityDialog } from "@/modules/auth/security-dialog";
 
 import { errorMessage } from "../lib/format";
-import { pendingApprovals } from "../lib/run-state";
+import { pendingApprovals, pendingConnections } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { ChatFooter } from "./chat-footer";
 import { ConversationHistory } from "./conversation-history";
@@ -106,7 +106,11 @@ export function AgentConsole() {
   for (const run of state.runs) {
     if (
       run.sessionID &&
-      (pendingApprovals(run) || delegatedRuns(run, byID).some(pendingApprovals))
+      (pendingApprovals(run) ||
+        pendingConnections(run) ||
+        delegatedRuns(run, byID).some(
+          (child) => pendingApprovals(child) || pendingConnections(child),
+        ))
     ) {
       approvalSessions.add(run.sessionID);
     }

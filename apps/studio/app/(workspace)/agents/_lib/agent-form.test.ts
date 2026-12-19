@@ -55,6 +55,32 @@ it("saves an untouched stored agent unchanged, including ordered references and 
   expect(toInput(toDraft(spec))).toEqual({ input });
 });
 
+it("round-trips per-scheme auth modes including the shared fallback form", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "authed",
+    tools: [
+      {
+        toolbox: TOOLBOX_ID,
+        version: 2,
+        auth: {
+          orders_key: "shared",
+          orders_oauth: "per-user",
+          orders_client: { mode: "per-user", allowShared: true },
+        },
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  expect(draft.tools[0]?.auth).toEqual({
+    orders_key: "shared",
+    orders_oauth: "per-user",
+    orders_client: "per-user-shared",
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(draft)).toEqual({ input });
+});
+
 it("fills in the default category and leaves unset limits out", () => {
   const result = toInput({ ...emptyDraft(), name: "a", category: "" });
   expect(result).toMatchObject({

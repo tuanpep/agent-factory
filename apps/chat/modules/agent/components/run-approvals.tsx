@@ -7,6 +7,7 @@ import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { ApprovalPrompt, QuestionPrompt } from "./approval-prompt";
+import { ConnectPrompt } from "./connect-prompt";
 import { DecisionMark, useDecisionLabel } from "./tool-marks";
 
 /** The calls waiting for the user. */
@@ -22,16 +23,25 @@ export function RunApprovals({
   if (run.status !== "running") return null;
   return run.trace.flatMap((item) => {
     if (item.kind !== "tool") return [];
+    const key = `${item.step}:${item.callID}`;
     return [
       ...(item.permission?.state === "pending"
         ? [
             <ApprovalPrompt
-              key={`${item.step}:${item.callID}:permission`}
+              key={`permission:${key}`}
               tool={item.tool}
               agentName={run.agent}
               request={item.permission.request}
               arguments={item.arguments}
               onReply={onReply}
+            />,
+          ]
+        : []),
+      ...(item.connection?.state === "pending"
+        ? [
+            <ConnectPrompt
+              key={`connection:${key}`}
+              request={item.connection.request}
             />,
           ]
         : []),

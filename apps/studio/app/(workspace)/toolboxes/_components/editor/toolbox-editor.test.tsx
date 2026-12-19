@@ -261,6 +261,65 @@ it("uses ?tab= and writes tab changes to the URL", async () => {
   });
 });
 
+it("edits auth schemes on the Auth schemes tab and saves them with the draft", async () => {
+  const authed = Toolbox.Spec.parse({
+    ...spec(),
+    auth: [
+      {
+        id: "orders_key",
+        type: "apiKey",
+        in: "header",
+        name: "X-Api-Key",
+        hosts: ["api.orders.example"],
+        scheme: "https",
+      },
+      {
+        id: "orders_oauth",
+        type: "oauth2",
+        flow: "authorizationCode",
+        authorizationUrl: "https://auth.orders.example/authorize",
+        tokenUrl: "https://auth.orders.example/token",
+        scopes: ["orders.read"],
+        hosts: ["api.orders.example"],
+        scheme: "https",
+      },
+    ],
+  });
+  nav.search = "tab=auth";
+  renderEditor({ initial: detail({ spec: authed }) });
+
+  expect(screen.getByRole("tab", { name: /Auth schemes/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const ids = screen.getAllByLabelText(/^Scheme ID/);
+  expect(ids.map((input) => (input as HTMLInputElement).value)).toEqual([
+    "orders_key",
+    "orders_oauth",
+  ]);
+  expect(screen.getByLabelText(/^Parameter name/)).toHaveValue("X-Api-Key");
+  expect(screen.getByLabelText(/^Authorization URL/)).toHaveValue(
+    "https://auth.orders.example/authorize",
+  );
+  expect(screen.getByLabelText(/^Token URL/)).toHaveValue(
+    "https://auth.orders.example/token",
+  );
+
+  fireEvent.change(screen.getByLabelText(/^Parameter name/), {
+    target: { value: "X-Orders-Key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  const [, body] = mocks.update.mock.calls[0] as [
+    string,
+    { auth: Toolbox.AuthScheme[] },
+  ];
+  expect(body.auth).toEqual([
+    { ...authed.auth![0]!, name: "X-Orders-Key" },
+    authed.auth![1],
+  ]);
+});
+
 it("falls back to General for an unknown tab", async () => {
   nav.search = "tab=unknown";
   renderEditor();

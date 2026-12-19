@@ -46,7 +46,12 @@ function compile(
   operations: object[],
   overrides: object = {},
   prefix = "orders",
-  options: { approvedInternalHosts?: string[]; knownSecrets?: string[] } = {},
+  options: {
+    approvedInternalHosts?: string[]
+    knownSecrets?: string[]
+    auth?: Toolbox.AuthScheme[]
+    resolveAuth?: (scheme: Toolbox.AuthScheme) => string | Promise<string>
+  } = {},
 ) {
   const source = api(baseUrl, operations, overrides)
   return HttpOperation.tools({
@@ -58,6 +63,8 @@ function compile(
       if (name === "ORDERS_TOKEN") return token
       throw new Error(`Unknown secret ${name}`)
     },
+    ...(options.auth ? { auth: options.auth } : {}),
+    ...(options.resolveAuth ? { resolveAuth: options.resolveAuth } : {}),
     approvedInternalHosts: options.approvedInternalHosts ?? ["127.0.0.1"],
     ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
   })
@@ -390,6 +397,218 @@ describe("HttpOperation", () => {
       expect(ctx.seen).toEqual([])
     } finally {
       ctx.server.stop(true)
+    }
+  })
+
+  test("injects apiKey in query only on the exact bound host and scheme and redacts it from output and errors", async () => {
+    const queryKey = "orders key+val/="
+    const seen: { url: string; query: string | null }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        const url = new URL(request.url)
+        seen.push({ url: request.url, query: url.searchParams.get("api_key") })
+        if (url.pathname === "/away")
+          return Response.redirect(
+            new URL(`http://127.0.0.1:1/?api_key=${encodeURIComponent(queryKey)}`).toString(),
+            302,
+          )
+        if (url.pathname === "/echo") return new Response(`seen ${request.url}`)
+        return Response.json({ id: "1", status: "paid", items: [] })
+      },
+    })
+    try {
+      const host = `127.0.0.1:${server.port}`
+      const auth = Toolbox.AuthScheme.parse({
+        id: "orders_key",
+        type: "apiKey",
+        in: "query",
+        name: "api_key",
+        hosts: [host],
+        scheme: "http",
+      })
+      const operations = [
+        operation({}),
+        operation({
+          name: "echo",
+          path: "/echo",
+          parameters: { type: "object", additionalProperties: false, properties: {} },
+          fixed: { query: {} },
+          response: { maxBytes: 2000 },
+        }),
+        operation({
+          name: "away",
+          path: "/away",
+          parameters: { type: "object", additionalProperties: false, properties: {} },
+          fixed: { query: {} },
+          response: { maxBytes: 2000 },
+        }),
+      ]
+      const authTools = compile(`http://${host}`, operations, { credentials: [] }, "auth", {
+        auth: [auth],
+        resolveAuth: (scheme) => (scheme.id === "orders_key" ? queryKey : ""),
+      })
+      const outcome = await call(authTools, "auth_get_order", { id: "1" })
+      expect(outcome.isError).toBe(false)
+      expect(seen[0]?.query).toBe(queryKey)
+
+      const echo = await call(authTools, "auth_echo", {})
+      expect(echo.isError).toBe(false)
+      expect(echo.output).toContain("***")
+      expect(echo.output).not.toContain(queryKey)
+      expect(echo.output).not.toContain(encodeURIComponent(queryKey))
+
+      const away = await call(authTools, "auth_away", {})
+      expect(away.isError).toBe(true)
+      expect(away.output).toContain("***")
+      expect(away.output).not.toContain(queryKey)
+      expect(away.output).not.toContain(encodeURIComponent(queryKey))
+
+      const source = api(`http://${host}`, [operations[0]!], { credentials: [] })
+      const preview = HttpOperation.preview(
+        { prefix: "auth", source, operation: operations[0]!, auth: [auth], knownSecrets: [queryKey] },
+        { id: "1" },
+      )
+      expect(preview.url).toContain("api_key=${secret:orders_key}")
+      expect(preview.url).not.toContain(queryKey)
+      expect(preview.url).not.toContain(encodeURIComponent(queryKey))
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test("injects apiKey header, bearer and basic auth, guards host binding before resolving and shows placeholders in preview", async () => {
+    const seen: { authorization: string | null; apiKey: string | null }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        const authorization = request.headers.get("authorization")
+        const apiKey = request.headers.get("x-api-key")
+        seen.push({ authorization, apiKey })
+        return new Response(`auth=${authorization} key=${apiKey}`)
+      },
+    })
+    try {
+      const host = `127.0.0.1:${server.port}`
+      const echo = operation({
+        name: "echo",
+        path: "/echo",
+        parameters: { type: "object", additionalProperties: false, properties: {} },
+        fixed: { query: {} },
+        response: { maxBytes: 2000 },
+      })
+      const headerKey = Toolbox.AuthScheme.parse({
+        id: "orders_header",
+        type: "apiKey",
+        name: "X-Api-Key",
+        hosts: [host],
+        scheme: "http",
+      })
+      const headerTools = compile(`http://${host}`, [echo], { credentials: [] }, "header", {
+        auth: [headerKey],
+        resolveAuth: () => "header-key",
+      })
+      const headerOutcome = await call(headerTools, "header_echo", {})
+      expect(headerOutcome.isError).toBe(false)
+      expect(seen[0]?.apiKey).toBe("header-key")
+      expect(headerOutcome.output).toContain("***")
+      expect(headerOutcome.output).not.toContain("header-key")
+
+      const bearer = Toolbox.AuthScheme.parse({
+        id: "orders_bearer",
+        type: "bearer",
+        hosts: [host],
+        scheme: "http",
+      })
+      const bearerTools = compile(`http://${host}`, [echo], { credentials: [] }, "bearer", {
+        auth: [bearer],
+        resolveAuth: (scheme) => (scheme.id === "orders_bearer" ? "bearer-token" : ""),
+      })
+      const bearerOutcome = await call(bearerTools, "bearer_echo", {})
+      expect(bearerOutcome.isError).toBe(false)
+      expect(seen[1]?.authorization).toBe("Bearer bearer-token")
+      expect(bearerOutcome.output).toContain("***")
+      expect(bearerOutcome.output).not.toContain("bearer-token")
+
+      const basicSecret = "ada:correct horse"
+      const basic = Toolbox.AuthScheme.parse({
+        id: "orders_basic",
+        type: "basic",
+        hosts: [host],
+        scheme: "http",
+      })
+      const basicTools = compile(`http://${host}`, [echo], { credentials: [] }, "basic", {
+        auth: [basic],
+        resolveAuth: () => basicSecret,
+      })
+      const basicOutcome = await call(basicTools, "basic_echo", {})
+      const encoded = Buffer.from(basicSecret, "utf8").toString("base64")
+      expect(basicOutcome.isError).toBe(false)
+      expect(seen[2]?.authorization).toBe(`Basic ${encoded}`)
+      expect(basicOutcome.output).toContain("***")
+      expect(basicOutcome.output).not.toContain(encoded)
+      expect(basicOutcome.output).not.toContain(basicSecret)
+
+      const source = api(`http://${host}`, [echo], { credentials: [] })
+      const headerPreview = HttpOperation.preview({ prefix: "header", source, operation: echo, auth: [headerKey] }, {})
+      expect(headerPreview.headers["X-Api-Key"]).toBe("${secret:orders_header}")
+      const bearerPreview = HttpOperation.preview({ prefix: "bearer", source, operation: echo, auth: [bearer] }, {})
+      expect(bearerPreview.headers.Authorization).toBe("Bearer ${secret:orders_bearer}")
+      const basicPreview = HttpOperation.preview({ prefix: "basic", source, operation: echo, auth: [basic] }, {})
+      expect(basicPreview.headers.Authorization).toBe("Basic ${secret:orders_basic}")
+
+      let resolved = 0
+      const resolver = () => {
+        resolved++
+        return "never"
+      }
+      const wrongHost = Toolbox.AuthScheme.parse({
+        id: "wrong_host",
+        type: "apiKey",
+        name: "X-Api-Key",
+        hosts: ["other.example"],
+        scheme: "http",
+      })
+      const wrongHostTools = compile(`http://${host}`, [echo], { credentials: [] }, "wronghost", {
+        auth: [wrongHost],
+        resolveAuth: resolver,
+      })
+      const hostOutcome = await call(wrongHostTools, "wronghost_echo", {})
+      expect(hostOutcome.isError).toBe(true)
+      expect(hostOutcome.output).toContain("bound to another host")
+      const wrongScheme = Toolbox.AuthScheme.parse({
+        id: "wrong_scheme",
+        type: "bearer",
+        hosts: [host],
+        scheme: "https",
+      })
+      const wrongSchemeTools = compile(`http://${host}`, [echo], { credentials: [] }, "wrongscheme", {
+        auth: [wrongScheme],
+        resolveAuth: resolver,
+      })
+      const schemeOutcome = await call(wrongSchemeTools, "wrongscheme_echo", {})
+      expect(schemeOutcome.isError).toBe(true)
+      expect(schemeOutcome.output).toContain("bound to another scheme")
+      const wrongPort = Toolbox.AuthScheme.parse({
+        id: "wrong_port",
+        type: "apiKey",
+        name: "X-Api-Key",
+        hosts: ["127.0.0.1"],
+        scheme: "http",
+      })
+      const wrongPortTools = compile(`http://${host}`, [echo], { credentials: [] }, "wrongport", {
+        auth: [wrongPort],
+        resolveAuth: resolver,
+      })
+      const portOutcome = await call(wrongPortTools, "wrongport_echo", {})
+      expect(portOutcome.isError).toBe(true)
+      expect(portOutcome.output).toContain("bound to another host")
+      expect(resolved).toBe(0)
+      expect(seen).toHaveLength(3)
+    } finally {
+      server.stop(true)
     }
   })
 
@@ -1142,6 +1361,7 @@ describe("HttpOperation.validateSpec", () => {
     category: "common",
     prefix: "orders",
     enabled: true,
+    auth: [] as Toolbox.AuthScheme[] | undefined,
     sources: [
       api("https://api.example.com", [operation({})], {
         credentials: [
@@ -1267,6 +1487,51 @@ describe("HttpOperation.validateSpec", () => {
     const errors = HttpOperation.validateSpec(spec as never)
     expect(errors.map((error) => error.path.join("."))).toEqual(
       expect.arrayContaining(["sources.0.operations.0.risk", "sources.0.operations.1.name"]),
+    )
+  })
+
+  test("validates auth scheme bindings and auth query collisions", () => {
+    const spec = base()
+    spec.sources[0] = { ...spec.sources[0]!, credentials: [] }
+    spec.auth = [
+      Toolbox.AuthScheme.parse({
+        id: "bad_host",
+        type: "apiKey",
+        in: "query",
+        name: "note",
+        hosts: ["other.example"],
+        scheme: "http",
+      }),
+      Toolbox.AuthScheme.parse({
+        id: "fixed_query",
+        type: "apiKey",
+        in: "query",
+        name: "expand",
+        hosts: ["api.example.com"],
+        scheme: "https",
+      }),
+      Toolbox.AuthScheme.parse({ id: "bearer", type: "bearer", hosts: ["api.example.com"], scheme: "https" }),
+      Toolbox.AuthScheme.parse({ id: "basic", type: "basic", hosts: ["api.example.com"], scheme: "https" }),
+      Toolbox.AuthScheme.parse({
+        id: "reserved_header",
+        type: "apiKey",
+        in: "header",
+        name: "Host",
+        hosts: ["api.example.com"],
+        scheme: "https",
+      }),
+    ]
+    const errors = HttpOperation.validateSpec(spec as never)
+    const paths = errors.map((error) => error.path.join("."))
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "auth.0.hosts",
+        "auth.0.scheme",
+        "sources.0.operations.0.parameters.properties.note",
+        "sources.0.operations.0.fixed.query.expand",
+        "auth.3.type",
+        "auth.4.name",
+      ]),
     )
   })
 

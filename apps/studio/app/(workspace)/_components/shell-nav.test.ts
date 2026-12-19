@@ -38,6 +38,7 @@ it("shows shared and view-only links to contributors", () => {
     "/usage",
     "/security",
     "/secrets",
+    "/connections",
     "/sessions",
     "/tokens",
   ]);
@@ -60,6 +61,7 @@ it("shows admin-only govern links to admins", () => {
     "/usage",
     "/security",
     "/secrets",
+    "/connections",
     "/sessions",
     "/tokens",
   ]);

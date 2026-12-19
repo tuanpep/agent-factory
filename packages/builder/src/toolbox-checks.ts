@@ -49,6 +49,8 @@ export interface RunOptions {
   /** Secret values redacted from requests, outputs, errors and recorded fixtures. */
   knownSecrets?: readonly string[]
   resolveSecret?: (name: string) => string
+  /** Resolves one auth scheme declared by the checked spec to its credential value for the acting user. */
+  resolveAuth?: (scheme: Toolbox.AuthScheme) => string | Promise<string>
   /** When set, live calls must target this origin; `null` rejects every live call. Undefined leaves it unchecked. */
   approvedOrigin?: string | null
   approvedInternalHosts?: readonly string[]
@@ -394,7 +396,16 @@ function previewCase(
   const secrets = options.knownSecrets ?? []
   let request: Toolbox.TestRequest
   try {
-    request = HttpOperation.preview({ prefix: spec.prefix, source, operation, knownSecrets: secrets }, entry.arguments)
+    request = HttpOperation.preview(
+      {
+        prefix: spec.prefix,
+        source,
+        operation,
+        ...(spec.auth?.length ? { auth: spec.auth } : {}),
+        knownSecrets: secrets,
+      },
+      entry.arguments,
+    )
   } catch (cause) {
     const error = HttpOperation.redactText(message(cause), secrets)
     return failedCase(index, entry.operation, baseRequest(source, operation, secrets), error)
@@ -435,7 +446,16 @@ async function runCase(
     )
   let request: Toolbox.TestRequest
   try {
-    request = HttpOperation.preview({ prefix: spec.prefix, source, operation, knownSecrets: secrets }, entry.arguments)
+    request = HttpOperation.preview(
+      {
+        prefix: spec.prefix,
+        source,
+        operation,
+        ...(spec.auth?.length ? { auth: spec.auth } : {}),
+        knownSecrets: secrets,
+      },
+      entry.arguments,
+    )
   } catch (cause) {
     return failedCase(
       index,
@@ -449,6 +469,12 @@ async function runCase(
     source,
     operation,
     resolveSecret: options.resolveSecret,
+    ...(spec.auth?.length
+      ? {
+          auth: spec.auth,
+          ...(options.resolveAuth === undefined ? {} : { resolveAuth: options.resolveAuth }),
+        }
+      : {}),
     approvedInternalHosts: options.approvedInternalHosts,
     knownSecrets: secrets,
   }
@@ -500,7 +526,7 @@ async function runCase(
       passed,
       confirmationRequired: false,
       operation: entry.operation,
-      request: response.request ?? request,
+      request: spec.auth?.length ? request : (response.request ?? request),
       ...(includeOutput ? { output: response.output } : {}),
       ...(error === undefined ? {} : { error }),
     },

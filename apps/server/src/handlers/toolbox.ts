@@ -8,6 +8,7 @@ import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { connectionHandlers } from "./connection"
 
 export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store) {
   const toolboxes = app.toolboxes
@@ -36,6 +37,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
   }
 
   return new Hono()
+    .route("/", connectionHandlers(app, identity))
     .get(Api.routes.toolbox.list.path, async (c) => {
       const lookup = await names()
       return Http.json(toolboxes.list(Middleware.actorOf(c)).map((summary) => named(summary, lookup)))

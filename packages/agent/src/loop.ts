@@ -9,6 +9,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
+import type { Connection } from "./connection"
 import { Model } from "./model"
 import type { Permission } from "./permission"
 import { Prompts } from "./prompts"
@@ -33,6 +34,8 @@ export interface Options {
   model: Model.Info
   tools: Tool.Registry
   permission: Permission.Gate
+  /** Connect asks pause a tool call like a permission ask. Without it, tools cannot ask for connections. */
+  connection?: Connection.Gate
   /** Safety net: the model decides when it is done, this decides when it must stop. */
   maxSteps: number
   /** Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset. */
@@ -710,6 +713,21 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       ...(options.memory === undefined ? {} : { memory: options.memory }),
       publish: (event) => options.publish(event),
       signal: options.signal,
+      ...(options.connection
+        ? {
+            connection: (need, signal) =>
+              options.connection!.ask(
+                {
+                  runID: options.runID,
+                  callID: call.id,
+                  tool: prepared.tool.name,
+                  arguments: call.arguments,
+                  ...need,
+                },
+                signal ?? options.signal,
+              ),
+          }
+        : {}),
     })
   const effect = options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)
   return {

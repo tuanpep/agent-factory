@@ -1,4 +1,5 @@
 import type { Artifact } from "@xone/contracts/artifact";
+import type { Connection } from "@xone/contracts/connection";
 import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
 import type { Presentation } from "@xone/contracts/presentation";
@@ -28,6 +29,16 @@ export type TraceItem =
             message?: string;
             remembered?: true;
             edit?: { original: string; edited: string };
+          }
+        | null;
+      /** A connect ask pauses the call like a permission ask and can outlive its run. */
+      connection?:
+        | { state: "pending"; request: Connection.Request }
+        | { state: "unanswered"; request: Connection.Request }
+        | {
+            state: Connection.Outcome;
+            request: Connection.Request;
+            connectionID?: string;
           }
         | null;
       /** A built-in `ask_user` question asked through this call. */
@@ -160,9 +171,19 @@ export type ToolState =
   "running" | "waiting" | "interrupted" | "done" | "error" | "rejected";
 
 export function toolState(item: ToolItem): ToolState {
-  if (item.permission?.state === "pending" || item.input?.state === "pending")
+  if (
+    item.permission?.state === "pending" ||
+    item.connection?.state === "pending" ||
+    item.input?.state === "pending"
+  )
     return "waiting";
   if (item.permission?.state === "reject") return "rejected";
+  if (
+    item.connection?.state === "rejected" ||
+    item.connection?.state === "timed_out" ||
+    item.connection?.state === "cancelled"
+  )
+    return "rejected";
   if (item.output === undefined) {
     return item.interrupted ? "interrupted" : "running";
   }
@@ -179,7 +200,8 @@ export type Activity =
 /** What a run is doing now; null once it has ended. */
 export function currentActivity(run: RunView): Activity | null {
   if (run.status !== "running") return null;
-  if (pendingApprovals(run) > 0) return { kind: "waiting" };
+  if (pendingApprovals(run) > 0 || pendingConnections(run) > 0)
+    return { kind: "waiting" };
   if (run.typing) return { kind: "responding" };
   const calls = runningCalls(run.trace);
   if (calls.length > 0) return { kind: "running", calls };
@@ -212,6 +234,14 @@ export function pendingApprovals(run: RunView): number {
     (item) =>
       item.kind === "tool" &&
       (item.permission?.state === "pending" || item.input?.state === "pending"),
+  ).length;
+}
+
+/** How many tool calls in this run wait for a person to connect an account. */
+export function pendingConnections(run: RunView): number {
+  if (run.status !== "running") return 0;
+  return run.trace.filter(
+    (item) => item.kind === "tool" && item.connection?.state === "pending",
   ).length;
 }
 
@@ -262,15 +292,27 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
               item.permission?.state === "pending"
                 ? { state: "reject" as const, timedOut: true }
                 : item.permission;
+            const connection =
+              item.connection?.state === "pending"
+                ? {
+                    state: "unanswered" as const,
+                    request: item.connection.request,
+                  }
+                : item.connection;
             const input =
               item.input?.state === "pending"
                 ? { state: "unanswered" as const, request: item.input.request }
                 : item.input;
-            if (permission === item.permission && input === item.input)
+            if (
+              permission === item.permission &&
+              connection === item.connection &&
+              input === item.input
+            )
               return item;
             return {
               ...item,
               permission,
+              ...(connection === undefined ? {} : { connection }),
               ...(input === undefined ? {} : { input }),
             };
           }),
@@ -378,6 +420,43 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
               timedOut: event.timedOut,
             },
           }),
+        ),
+      };
+    case "connection.required": {
+      // The engine publishes a connect ask just after recording its call.
+      const call = next.trace.findLast(
+        (item) => item.kind === "tool" && item.callID === event.request.callID,
+      );
+      if (!call) return next;
+      return {
+        ...next,
+        trace: patchTool(
+          next.trace,
+          (item) => item === call,
+          () => ({
+            connection: { state: "pending", request: event.request },
+          }),
+        ),
+      };
+    }
+    case "connection.resolved":
+      return {
+        ...next,
+        trace: next.trace.map((item) =>
+          item.kind === "tool" &&
+          item.connection?.state === "pending" &&
+          item.connection.request.id === event.requestID
+            ? {
+                ...item,
+                connection: {
+                  state: event.outcome,
+                  request: item.connection.request,
+                  ...(event.connectionID
+                    ? { connectionID: event.connectionID }
+                    : {}),
+                },
+              }
+            : item,
         ),
       };
     case "tool.finished": {
@@ -498,10 +577,11 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         ...next,
         trace: next.trace.map((item) => {
           if (item.kind !== "tool") return item;
-          const { permission, input } = item;
+          const { permission, connection, input } = item;
           if (
             item.output !== undefined &&
             permission?.state !== "pending" &&
+            connection?.state !== "pending" &&
             input?.state !== "pending"
           )
             return item;
@@ -512,6 +592,14 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
               permission?.state === "pending"
                 ? { state: "unanswered", request: permission.request }
                 : permission,
+            ...(connection?.state === "pending"
+              ? {
+                  connection: {
+                    state: "unanswered",
+                    request: connection.request,
+                  },
+                }
+              : {}),
             input:
               input?.state === "pending"
                 ? { state: "unanswered", request: input.request }

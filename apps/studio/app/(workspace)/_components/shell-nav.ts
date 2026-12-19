@@ -9,6 +9,7 @@ import {
   IconKey,
   IconLayoutDashboard,
   IconLibrary,
+  IconLink,
   IconPlugConnected,
   IconRobot,
   IconSettings,
@@ -87,6 +88,7 @@ const NAVIGATION: {
     items: [
       { href: "/security", label: "security", icon: IconShieldCheck },
       { href: "/secrets", label: "secrets", icon: IconKey },
+      { href: "/connections", label: "connections", icon: IconLink },
       { href: "/sessions", label: "sessions", icon: IconDevices },
       { href: "/tokens", label: "tokens", icon: IconShieldLock },
     ],
