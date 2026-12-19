@@ -72,8 +72,17 @@ export interface Options {
   publish: (input: Event.Input) => unknown
   /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
   takeQueued?: () => string[]
+  /** Overrides a prepared tool's effect when the effect depends on the parsed input (such as `task`). */
+  effectOf?: (prepared: Tool.Prepared) => Tool.Effect
+  /** Continues an unanswered call from stored state on resume; undefined uses the default `INTERRUPTED` handling. */
+  resumeCall?: (call: Model.ToolCall, step: number) => Promise<Tool.Outcome | undefined>
+  /** The outcome of a tool call that handed the run off, ending the run after this reply's calls. */
+  handoff?: (callID: string) => Handoff | undefined
   signal?: AbortSignal
 }
+
+/** What a `handoff` call replaces its run with: the child run's final status and answer. */
+export type Handoff = { status: Run.Status; answer: string }
 
 /** An `unsafe` call whose execution began before its result reached a checkpoint. */
 export interface StartedCall {
@@ -131,8 +140,9 @@ const askUserDefinition = Tool.definition(
  * and announces `run.finished`.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
-  const state: State = options.resume
-    ? await resume(options, options.resume)
+  const resumed = options.resume ? await resume(options, options.resume) : undefined
+  const state: State = resumed
+    ? resumed.state
     : {
         messages: [
           { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
@@ -152,6 +162,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const { visual, ...record } = state
     return { status, answer, ...record, ...(presentation && { presentation }) }
   }
+  if (resumed?.handoff !== undefined) return end(resumed.handoff.status, resumed.handoff.answer)
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
@@ -168,6 +179,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       if (await appendQueued(options, state)) continue
       return end("completed", lastText(state.messages), outcome.presentation)
     }
+    if (outcome.kind === "handoff") return end(outcome.status, outcome.answer)
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
     if (outcome.kind === "looped") {
@@ -239,9 +251,10 @@ function unanswered(messages: Model.Message[]): Model.ToolCall[] {
  * The state to continue from after the process died. Checkpoints are taken after the model's reply and after each
  * tool result, so only the calls that were running or waiting for approval at the crash lack a result. Each one is
  * answered with `INTERRUPTED` and reported, so the trace does not show it running forever, except an `unsafe` call
- * with a started marker: its side effect may already have happened, so it asks permission again before running.
+ * with a started marker (its side effect may already have happened, so it asks permission again before running), a
+ * child run the engine can continue from its checkpoint, or a call whose output ended in a handoff.
  */
-async function resume(options: Options, checkpoint: Checkpoint): Promise<State> {
+async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state: State; handoff?: Handoff }> {
   const calls = unanswered(checkpoint.messages)
   await options.publish({
     type: "run.resumed",
@@ -249,13 +262,26 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
     interruptedCalls: calls.map((call) => call.id),
   })
   const state = structuredClone(checkpoint)
+  let handoff: Handoff | undefined
+  const mark = (callID: string) => {
+    const ended = options.handoff?.(callID)
+    if (ended !== undefined) handoff = ended
+  }
   for (const call of calls) {
     if (call.name === ASK_USER) {
       await finish(options, state, askUserRunning(options, checkpoint.steps, call))
       continue
     }
-    if (isStarted(state, checkpoint.steps, call.id) && (await retryUnsafe(options, state, checkpoint.steps, call)))
+    const continued = await options.resumeCall?.(call, checkpoint.steps)
+    if (continued) {
+      await finish(options, state, resumedRunning(options, call, continued))
+      mark(call.id)
       continue
+    }
+    if (isStarted(state, checkpoint.steps, call.id) && (await retryUnsafe(options, state, checkpoint.steps, call))) {
+      mark(call.id)
+      continue
+    }
     await options.publish({
       type: "tool.finished",
       step: checkpoint.steps,
@@ -271,7 +297,7 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
     state.messages.push({ role: "tool", callID: call.id, content: INTERRUPTED })
     clearStarted(state, checkpoint.steps, call.id)
   }
-  return state
+  return handoff === undefined ? { state } : { state, handoff }
 }
 
 /**
@@ -307,7 +333,7 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
     call,
     started: performance.now(),
     parallel: false,
-    effect: Tool.effectOf(invalid ? prepared.tool : edited.tool),
+    effect: invalid ? Tool.effectOf(prepared.tool) : (options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)),
     audit,
     outcome: decision.allowed
       ? invalid
@@ -368,6 +394,7 @@ type Memory = {
 }
 type StepOutcome =
   | { kind: "done"; presentation?: Presentation.Info }
+  | ({ kind: "handoff" } & Handoff)
   | { kind: "budget"; message: string }
   | { kind: "continue" }
   | { kind: "looped" }
@@ -389,7 +416,8 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   await options.checkpoint?.(snapshot(state))
   const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
   if (exceeded) return exceeded
-  await answerCalls(options, state, calls)
+  const handoff = await answerCalls(options, state, calls)
+  if (handoff !== undefined) return { kind: "handoff", ...handoff }
   return guard(options, state, memory, calls)
 }
 
@@ -555,10 +583,18 @@ async function generate(options: Options, state: State, memory: Memory) {
  * Permission is asked one call at a time, in the order the model asked. Consecutive approved read-only calls
  * run together; anything else waits for them first. Results always enter the history in call order.
  */
-async function answerCalls(options: Options, state: State, calls: Model.ToolCall[]) {
+async function answerCalls(options: Options, state: State, calls: Model.ToolCall[]): Promise<Handoff | undefined> {
   const batch: Running[] = []
+  let handoff: Handoff | undefined
+  const record = (running: Running) => {
+    const ended = options.handoff?.(running.call.id)
+    if (ended !== undefined) handoff = ended
+  }
   const flush = async () => {
-    for (const running of batch.splice(0)) await finish(options, state, running)
+    for (const running of batch.splice(0)) {
+      await finish(options, state, running)
+      record(running)
+    }
   }
 
   for (const call of calls) {
@@ -578,9 +614,12 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
       state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
       await options.checkpoint?.(snapshot(state))
     }
-    await finish(options, state, start(approved))
+    const running = start(approved)
+    await finish(options, state, running)
+    record(running)
   }
   await flush()
+  return handoff
 }
 
 type Approval = "allowed" | "denied" | "rejected" | "none"
@@ -672,7 +711,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       publish: (event) => options.publish(event),
       signal: options.signal,
     })
-  const effect = Tool.effectOf(edited.tool)
+  const effect = options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)
   return {
     call,
     run,
@@ -718,6 +757,17 @@ function askUserRunning(options: Options, step: number, call: Model.ToolCall): R
     outcome: askUserOutcome(options, call),
     parallel: false,
     audit: { resources: [], approval: "none" },
+  }
+}
+
+/** Finishes an unanswered call resumed from stored state, such as a child run continued from its checkpoint. */
+function resumedRunning(options: Options, call: Model.ToolCall, outcome: Tool.Outcome): Running {
+  return {
+    call,
+    started: performance.now(),
+    outcome: Promise.resolve(outcome),
+    parallel: false,
+    audit: lookedUpAudit(options, call, true),
   }
 }
 
