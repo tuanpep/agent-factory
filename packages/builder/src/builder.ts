@@ -1,5 +1,7 @@
 export * as Builder from "./builder"
 
+import { AsyncLocalStorage } from "node:async_hooks"
+
 import type { Agent } from "@xone/agent/agent"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
@@ -31,6 +33,7 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
 import { AuditReport } from "./audit"
+import { ConnectionStore } from "./connection-store"
 import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
 import { Hash } from "./hash"
@@ -66,6 +69,10 @@ export interface Options {
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
   secretStore?: SecretStore.Store
+  /** Shared org and per-user auth connections. Defaults to memory. */
+  connections?: ConnectionStore.Store
+  /** Alias for `connections`. */
+  connectionStore?: ConnectionStore.Store
   /** Keyring for per-user secrets. Without it, writes are refused; env-backed secrets keep working. */
   secretKeyring?: SecretBox.Keyring
   /** Display name lookup for a toolbox owner; `null` for legacy ownerless toolboxes. */
@@ -299,7 +306,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
   const isAdminOwner = options.isAdminOwner ?? (() => true)
   const effectiveEnvFallback = (ownerID: string | null, envFallback: boolean) =>
-    envFallback && (ownerID === null || isAdminOwner(ownerID))
+    Secrets.envFallbackAllowed(ownerID, envFallback, isAdminOwner)
+  const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
+  const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
+  const connectionRecords = new Map<string, ConnectionStore.Record>()
+  const connectionTokens = new Map<string, string>()
   const secretNames = () => [
     ...state.settings.registry.allowEnv,
     ...[...toolboxVersions.values()]
@@ -307,6 +318,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
       .filter((version) => effectiveEnvFallback(version.ownerID, version.envFallback))
       .flatMap((version) => version.spec.sources)
       .flatMap((source) => (source.type === "api" ? source.credentials.map((credential) => credential.secret) : [])),
+    ...[...connectionRecords.values()].flatMap((record) => {
+      if (!record.secret || !record.envFallback) return []
+      const head = toolboxHeads.get(record.toolboxID)
+      return head && effectiveEnvFallback(head.ownerID, head.envFallback) ? [record.secret] : []
+    }),
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
@@ -370,6 +386,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
   for (const entry of await secretStore.entries()) {
     await rememberSecret(entry, undefined)
   }
+  async function refreshConnections() {
+    const entries = await connectionStore.entries()
+    const records = new Map<string, ConnectionStore.Record>()
+    const tokens = new Map<string, string>()
+    for (const entry of entries) {
+      const record = entry.value
+      records.set(record.id, record)
+      if (!record.sealed.accessToken || !secretBox) continue
+      try {
+        tokens.set(record.id, await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken))
+      } catch {
+        // An undecryptable token cannot be resolved or redacted; resolution reports the error when it is used.
+      }
+    }
+    connectionRecords.clear()
+    connectionTokens.clear()
+    for (const [id, record] of records) connectionRecords.set(id, record)
+    for (const [id, token] of tokens) connectionTokens.set(id, token)
+  }
+  const unwatchConnections = watchConnectionWrites(connectionStore, refreshConnections)
+  await refreshConnections()
   const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
   const secrets = Secrets.scoped(envResolver, {
     get(ownerID, name) {
@@ -416,13 +453,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const runSecrets = new Map<string, string[]>()
   const runs: Store.Store = {
     ...options.runs,
-    create: (input) => {
-      const values = secretValuesForPins(input.pins)
+    create: async (input) => {
+      const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
       return options.runs.create(redactValue(input, values) as Store.CreateInput)
     },
-    continueSession: (input, previousRunID, title) => {
-      const values = secretValuesForPins(input.pins)
+    continueSession: async (input, previousRunID, title) => {
+      const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
       return options.runs.continueSession(
         redactValue(input, values) as Parameters<Store.Store["continueSession"]>[0],
@@ -923,7 +960,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               errors: [{ path: ["review"], message: "Submit this toolbox for admin review before publishing" }],
             }
-          return publishToolbox(head, input)
+          return publishToolbox(head, input, actor)
         }),
       versions: (id) => {
         const head = activeHead(id)
@@ -1035,18 +1072,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
         .map(([name, tools]) => ({ name, count: tools.length }))
         .toSorted((left, right) => left.name.localeCompare(right.name))
     },
-    auditToolboxCalls: (query = {}) =>
-      AuditReport.toolboxCalls(options.runs, query, (call) => {
+    auditToolboxCalls: async (query = {}) => {
+      await refreshConnections()
+      const runUsers = new Map<string, string | null>()
+      for (const run of await options.runs.list(10_000)) runUsers.set(run.id, run.userID ?? null)
+      return AuditReport.toolboxCalls(options.runs, query, (call) => {
         if (!call.toolboxID || call.toolboxVersion === undefined) return redactionValues()
         const version = versionsOf(call.toolboxID).find(
           (entry) => entry.version === call.toolboxVersion && entry.status === "published",
         )
-        return version ? knownSecrets(version.spec, version.ownerID, version.envFallback) : redactionValues()
-      }),
-    close: () => mcp.closeAll(),
+        return version
+          ? knownSecrets(version.spec, version.ownerID, version.envFallback, {
+              toolboxID: call.toolboxID,
+              users: [runUsers.get(call.runID)],
+            })
+          : redactionValues()
+      })
+    },
+    close: async () => {
+      unwatchConnections()
+      await mcp.closeAll()
+    },
   }
 
   async function save(spec: AgentSpecContract.Info, expectedRevision?: number): Promise<Saved> {
+    await refreshConnections()
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -1161,13 +1211,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function compile(spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) {
     const { source: ceilingSource, ...defaults } = ceiling()
+    const authModes = new Map<string, Record<string, AgentSpecContract.AuthMode>>()
+    for (const ref of spec.tools) {
+      if (!("toolbox" in ref) || !ref.auth) continue
+      const key = `${ref.toolbox}:${ref.version}`
+      authModes.set(key, { ...(authModes.get(key) ?? {}), ...ref.auth })
+    }
     const result = AgentSpec.compile(
       spec,
       {
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
         item: (id) => items.get(id),
         mcp: (id) => mcpForCompile(id),
-        toolbox: (id, version) => toolboxCatalog(id, version),
+        toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(`${id}:${version}`)),
         readFile: async (skillID, fileID) => {
           const blob = await options.files.get(keys(skillID, fileID)[1]!)
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
@@ -1376,7 +1432,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
     const draft = draftOf(head)
-    const safe = draft ? redactSpec(draft.spec, head.ownerID, head.envFallback) : undefined
+    const safe = draft
+      ? redactSpec(draft.spec, head.ownerID, head.envFallback, {
+          toolboxID: head.id,
+          users: [head.ownerID],
+        })
+      : undefined
     const published = publishedOf(head)
     const latest = latestReviewOf(head.id)
     return {
@@ -1405,11 +1466,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
         .filter((test) => test.toolboxID === head.id && test.version === head.draftVersion)
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
         .at(-1) ?? null
-    const lastTest = foundTest ? redactData(foundTest, draft.spec, head.ownerID, head.envFallback) : null
+    const scope = { toolboxID: head.id, users: [head.ownerID] }
+    const lastTest = foundTest ? redactData(foundTest, draft.spec, head.ownerID, head.envFallback, scope) : null
     const latest = latestReviewOf(head.id)
     return {
       id: head.id as Toolbox.Detail["id"],
-      spec: redactSpec(draft.spec, head.ownerID, head.envFallback),
+      spec: redactSpec(draft.spec, head.ownerID, head.envFallback, scope),
       draftVersion: draft.version,
       draftHash: draft.hash,
       publishedVersion: published?.version ?? null,
@@ -1431,7 +1493,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       version: record.version,
       status: record.status,
       hash: record.hash,
-      note: record.note === null ? null : redactData(record.note, record.spec, record.ownerID, record.envFallback),
+      note:
+        record.note === null
+          ? null
+          : redactData(record.note, record.spec, record.ownerID, record.envFallback, {
+              toolboxID: record.id,
+              users: [record.ownerID],
+            }),
       revertedFrom: record.revertedFrom,
       createdAt: record.createdAt,
       publishedAt: record.publishedAt,
@@ -1440,13 +1508,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function versionDetail(record: ToolboxStore.VersionRecord): Toolbox.VersionDetail {
     const snapshots = toolboxSnapshots.get(snapshotKey(record.id, record.version)) ?? []
-    const spec = redactSpec(record.spec, record.ownerID, record.envFallback)
+    const scope = { toolboxID: record.id, users: [record.ownerID] }
+    const spec = redactSpec(record.spec, record.ownerID, record.envFallback, scope)
     return {
       ...toVersionSummary(record),
       spec,
       tools: snapshots.map((snapshot) => ({
         toolName: snapshot.toolName,
-        definition: redactData(snapshot.definition, record.spec, record.ownerID, record.envFallback),
+        definition: redactData(snapshot.definition, record.spec, record.ownerID, record.envFallback, scope),
         hash: snapshot.hash,
       })),
       tests: toolboxTests
@@ -1455,7 +1524,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             test.toolboxID === record.id &&
             versionsOf(record.id).some((entry) => entry.version === test.version && entry.hash === record.hash),
         )
-        .map((test) => redactData(test, record.spec, record.ownerID, record.envFallback))
+        .map((test) => redactData(test, record.spec, record.ownerID, record.envFallback, scope))
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
       references: toolboxReferences(record.id),
     }
@@ -1484,11 +1553,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return { draftVersion: head.draftVersion, publishedVersion: head.publishedVersion, deletedAt: head.deletedAt }
   }
 
+  interface RedactionScope {
+    toolboxID?: string
+    /** Personal connection owners whose values are included; shared connections of the toolbox are always included. */
+    users?: (string | null | undefined)[]
+  }
+
+  function connectionValue(
+    record: ConnectionStore.Record,
+    ownerID: string | null,
+    envFallback: boolean,
+  ): string | undefined {
+    if (record.scope === "personal" && record.ownerID === null) return undefined
+    if (record.fingerprint.type === "oauth2") return connectionTokens.get(record.id)
+    if (!record.secret) return undefined
+    if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return undefined
+    const fallback = effectiveEnvFallback(ownerID, envFallback) && record.envFallback
+    if (!secrets.has(record.secretOwnerID, record.secret, fallback)) return undefined
+    try {
+      return secrets.resolve(record.secretOwnerID, record.secret, fallback)
+    } catch {
+      return undefined
+    }
+  }
+
   /**
-   * Environment plaintexts plus the credentials referenced by `spec` itself, resolved for that owner and effective
-   * environment fallback. Never includes unreferenced owner secrets or another user's secrets.
+   * Environment plaintexts plus the credentials referenced by `spec` itself and its auth connections, resolved for
+   * that toolbox owner and effective environment fallback. Legacy credentials stay owner-bound; connections resolve
+   * through their recorded secret owner, and personal connections only for the requested user unless a record/export
+   * explicitly redacts every personal value of the toolbox.
    */
-  function knownSecrets(spec?: Toolbox.Spec, ownerID: string | null = null, envFallback = true): string[] {
+  function knownSecrets(
+    spec?: Toolbox.Spec,
+    ownerID: string | null = null,
+    envFallback = true,
+    scope: RedactionScope = {},
+  ): string[] {
     const fallback = effectiveEnvFallback(ownerID, envFallback)
     const values = new Set(redactionValues())
     for (const source of spec?.sources ?? []) {
@@ -1502,10 +1602,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }
       }
     }
+    if (spec?.auth?.length && scope.toolboxID) {
+      const schemes = new Set(spec.auth.map((scheme) => scheme.id))
+      const personalOwners = new Set(
+        (scope.users ?? []).filter((id): id is string => typeof id === "string" && id.length > 0),
+      )
+      for (const record of connectionRecords.values()) {
+        if (record.toolboxID !== scope.toolboxID || !schemes.has(record.authSchemeID)) continue
+        if (record.scope === "personal" && (record.ownerID === null || !personalOwners.has(record.ownerID))) continue
+        const value = connectionValue(record, ownerID, envFallback)
+        if (value) values.add(value)
+      }
+    }
     return [...values].filter((value) => value.length > 0).toSorted((a, b) => b.length - a.length)
   }
 
-  function secretValuesForPins(pins?: Toolbox.ToolPin[]): string[] {
+  async function secretValuesForPins(pins: Toolbox.ToolPin[] | undefined, userID: string | null): Promise<string[]> {
+    await refreshConnections()
     const values = new Set(redactionValues())
     for (const pin of pins ?? []) {
       if (!pin.toolboxID || pin.toolboxVersion === undefined) continue
@@ -1513,7 +1626,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
       )
       if (!version) continue
-      for (const value of knownSecrets(version.spec, version.ownerID, version.envFallback)) values.add(value)
+      for (const value of knownSecrets(version.spec, version.ownerID, version.envFallback, {
+        toolboxID: pin.toolboxID,
+        users: [userID],
+      }))
+        values.add(value)
     }
     return [...values].filter((value) => value.length > 0).toSorted((a, b) => b.length - a.length)
   }
@@ -1522,18 +1639,29 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const cached = runSecrets.get(runID)
     if (cached) return cached
     const run = await options.runs.get(runID)
-    const values = secretValuesForPins(run?.pins)
+    const values = await secretValuesForPins(run?.pins, run?.userID ?? null)
     runSecrets.set(runID, values)
     return values
   }
 
-  function redactData<T>(value: T, spec?: Toolbox.Spec, ownerID: string | null = null, envFallback = true): T {
-    const values = knownSecrets(spec, ownerID, envFallback)
+  function redactData<T>(
+    value: T,
+    spec?: Toolbox.Spec,
+    ownerID: string | null = null,
+    envFallback = true,
+    scope: RedactionScope = {},
+  ): T {
+    const values = knownSecrets(spec, ownerID, envFallback, scope)
     return values.length ? (redactValue(value, values) as T) : value
   }
 
-  function redactSpec(spec: Toolbox.Spec, ownerID: string | null = null, envFallback = true): Toolbox.Spec {
-    return redactData(spec, spec, ownerID, envFallback)
+  function redactSpec(
+    spec: Toolbox.Spec,
+    ownerID: string | null = null,
+    envFallback = true,
+    scope: RedactionScope = {},
+  ): Toolbox.Spec {
+    return redactData(spec, spec, ownerID, envFallback, scope)
   }
 
   function redactedMcpTool(tool: Tool.Info, values: readonly string[] = redactionValues()): Tool.Info {
@@ -1607,17 +1735,161 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  function matchesFingerprint(record: ConnectionStore.Record, toolboxID: string, scheme: Toolbox.AuthScheme) {
+    const fingerprint = record.fingerprint
+    const expected = {
+      flow: scheme.type === "oauth2" ? scheme.flow : null,
+      authorizationUrl: scheme.type === "oauth2" ? (scheme.authorizationUrl ?? null) : null,
+      tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : null,
+      scopes: scheme.type === "oauth2" ? scheme.scopes : [],
+    }
+    const sameList = (left: readonly string[], right: readonly string[]) =>
+      left.length === right.length && left.every((value, index) => value === right[index])
+    return (
+      fingerprint.toolboxID === toolboxID &&
+      fingerprint.authSchemeID === scheme.id &&
+      fingerprint.type === scheme.type &&
+      fingerprint.scheme === scheme.scheme &&
+      sameList(fingerprint.hosts, scheme.hosts) &&
+      fingerprint.flow === expected.flow &&
+      fingerprint.authorizationUrl === expected.authorizationUrl &&
+      fingerprint.tokenUrl === expected.tokenUrl &&
+      sameList(fingerprint.scopes, expected.scopes)
+    )
+  }
+
+  async function resolveConnectionValue(
+    record: ConnectionStore.Record,
+    scheme: Toolbox.AuthScheme,
+    context: CompileContext,
+  ): Promise<string> {
+    if (record.scope === "personal") {
+      if (record.ownerID === null || (context.userID != null && context.userID !== record.ownerID))
+        throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
+    }
+    if (scheme.type === "oauth2") {
+      if (!record.sealed.accessToken)
+        throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no access token`)
+      if (!secretBox)
+        throw new Tool.Error(
+          `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be decrypted: no secret keyring is configured`,
+        )
+      try {
+        return await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken)
+      } catch (cause) {
+        throw new Tool.Error(
+          `Connection '${record.id}' for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
+        )
+      }
+    }
+    if (!record.secret)
+      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no secret reference`)
+    if (record.scope === "personal" && record.secretOwnerID !== record.ownerID)
+      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
+    const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
+    try {
+      return secrets.resolve(record.secretOwnerID, record.secret, fallback)
+    } catch (cause) {
+      throw new Tool.Error(message(cause))
+    }
+  }
+
+  function usableConnection(
+    record: ConnectionStore.Record | undefined,
+    scheme: Toolbox.AuthScheme,
+    toolboxID: string,
+    shared: boolean,
+  ): ConnectionStore.Record {
+    if (!record)
+      throw new Tool.Error(
+        shared
+          ? `No shared connection is configured for auth scheme '${scheme.id}'`
+          : `No connection is configured for auth scheme '${scheme.id}'`,
+      )
+    if (record.disabled) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' is disabled`)
+    if (!matchesFingerprint(record, toolboxID, scheme))
+      throw new Tool.Error(`Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`)
+    if (record.status !== "authorized")
+      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`)
+    return record
+  }
+
+  async function sharedConnectionValue(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<string> {
+    const toolboxID = context.toolboxID!
+    const shared = await connectionStore.find({ toolboxID, authSchemeID: scheme.id, scope: "shared" })
+    return resolveConnectionValue(usableConnection(shared, scheme, toolboxID, true), scheme, context)
+  }
+
+  async function resolveAuthValue(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<string> {
+    const toolboxID = context.toolboxID
+    if (!toolboxID) throw new Tool.Error(`Auth scheme '${scheme.id}' is not bound to a toolbox`)
+    const mode = context.authModes?.[scheme.id] ?? "shared"
+    const perUser = mode !== "shared"
+    const allowShared = typeof mode === "object" && mode.allowShared
+    if (!perUser) return sharedConnectionValue(scheme, context)
+    if (scheme.type === "oauth2" && scheme.flow === "clientCredentials")
+      throw new Tool.Error(
+        `Auth scheme '${scheme.id}' uses client credentials and cannot resolve a per-user connection`,
+      )
+    let userID = context.userID
+    if (userID === undefined) {
+      const runID = sessionScoped.getStore()?.runID
+      const run = runID ? await options.runs.get(runID) : undefined
+      userID = run?.userID ?? null
+    }
+    if (userID !== null) {
+      const personal = await connectionStore.find({
+        toolboxID,
+        authSchemeID: scheme.id,
+        scope: "personal",
+        ownerID: userID,
+      })
+      if (personal) {
+        if (personal.disabled)
+          throw new Tool.Error(`Connection '${personal.id}' for auth scheme '${scheme.id}' is disabled`)
+        if (!matchesFingerprint(personal, toolboxID, scheme))
+          throw new Tool.Error(
+            `Connection '${personal.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
+          )
+        if (personal.status === "authorized") return resolveConnectionValue(personal, scheme, { ...context, userID })
+        throw new Tool.Error(`Connection '${personal.id}' for auth scheme '${scheme.id}' needs authorization`)
+      }
+    }
+    if (userID === null) {
+      if (allowShared) return sharedConnectionValue(scheme, context)
+      throw new Tool.Error(
+        `Auth scheme '${scheme.id}' requires a per-user connection, but the run has no signed-in user`,
+      )
+    }
+    if (allowShared)
+      throw new Tool.Error(
+        `Auth scheme '${scheme.id}' requires the signed-in user's personal connection; shared fallback is only for runs without a signed-in user`,
+      )
+    throw new Tool.Error(`No connection is configured for auth scheme '${scheme.id}' and user '${userID}'`)
+  }
+
   interface CompileContext {
     toolboxID?: string
     toolboxVersion?: number
     ownerID?: string | null
     envFallback?: boolean
+    authModes?: Record<string, AgentSpecContract.AuthMode>
+    /** Explicit resolving user for toolbox tests, instead of looking up the active run. */
+    userID?: string | null
+  }
+
+  function scopeTool(tool: Tool.Info): Tool.Info {
+    return {
+      ...tool,
+      execute: (input, context) => sessionScoped.run({ runID: context.runID }, () => tool.execute(input, context)),
+    }
   }
 
   function compileTools(spec: Toolbox.Spec, context: CompileContext = {}): Tool.Info[] {
     const ownerID = context.ownerID ?? null
     const envFallback = context.envFallback ?? true
-    const safe = redactSpec(spec, ownerID, envFallback)
+    const scope = { toolboxID: context.toolboxID, users: [ownerID, context.userID] }
+    const safe = redactSpec(spec, ownerID, envFallback, scope)
     const source = safe.sources[0]
     if (!source) throw new Error("Toolbox has no source")
     if (source.type === "native")
@@ -1628,16 +1900,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source,
         category: safe.category,
       })
-    return HttpOperation.tools({
+    const auth = spec.auth ?? []
+    const tools = HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
       prefix: safe.prefix,
       source,
       category: safe.category,
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
+      ...(auth.length ? { auth, resolveAuth: (scheme: Toolbox.AuthScheme) => resolveAuthValue(scheme, context) } : {}),
       approvedInternalHosts: approvedInternalHosts(),
-      knownSecrets: knownSecrets(spec, ownerID, envFallback),
+      knownSecrets: knownSecrets(spec, ownerID, envFallback, scope),
     })
+    return auth.length ? tools.map(scopeTool) : tools
   }
 
   function snapshotsOf(
@@ -1656,12 +1931,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }))
   }
 
-  function validateSpec(spec: Toolbox.Spec, ownerID: string | null = null, envFallback = true): Toolbox.FieldError[] {
+  function validateSpec(
+    spec: Toolbox.Spec,
+    ownerID: string | null = null,
+    envFallback = true,
+    toolboxID?: string,
+  ): Toolbox.FieldError[] {
     const source = spec.sources[0]
     const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
     if (errors.length) return errors
     try {
-      compileTools(spec, { ownerID, envFallback })
+      compileTools(spec, { ownerID, envFallback, ...(toolboxID === undefined ? {} : { toolboxID }) })
     } catch (cause) {
       return [{ path: ["sources"], message: message(cause) }]
     }
@@ -1673,6 +1953,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     previous: ToolboxStore.HeadRecord | undefined,
     actor: Auth.Actor,
   ): Promise<SavedToolbox> {
+    await refreshConnections()
     const expectedDraftVersion = "expectedDraftVersion" in input ? input.expectedDraftVersion : undefined
     if (previous && expectedDraftVersion !== undefined && expectedDraftVersion !== previous.draftVersion) {
       return {
@@ -1694,7 +1975,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const ownerID = previous ? previous.ownerID : actor.id
     const envFallback = previous ? previous.envFallback : actor.role === "admin"
-    const spec = redactSpec(parsed.data, ownerID, envFallback)
+    const spec = redactSpec(parsed.data, ownerID, envFallback, {
+      ...(previous ? { toolboxID: previous.id } : {}),
+      users: [ownerID],
+    })
     if (previous && draftOf(previous)?.hash === Hash.sha256(spec)) {
       const stored = await toolboxStore.head(previous.id)
       if (
@@ -1721,7 +2005,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (others.some((head) => draftOf(head)?.spec.prefix === spec.prefix)) {
       errors.push({ path: ["prefix"], message: `Another toolbox uses the prefix '${spec.prefix}'` })
     }
-    errors.push(...validateSpec(spec, ownerID, envFallback))
+    errors.push(...validateSpec(spec, ownerID, envFallback, previous?.id))
     if (errors.length) return { errors }
     const now = new Date().toISOString()
     const id = previous?.id ?? Id.create("toolbox")
@@ -1790,7 +2074,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function validateToolbox(head: ToolboxStore.HeadRecord): Toolbox.Validation {
     const draft = draftOf(head)
     if (!draft) return { ok: false, errors: [{ path: ["id"], message: "The toolbox has no draft" }], tools: [] }
-    const errors = validateSpec(draft.spec, head.ownerID, head.envFallback)
+    const errors = validateSpec(draft.spec, head.ownerID, head.envFallback, head.id)
     const tools = errors.length
       ? []
       : snapshotsOf(draft.spec, head.id, draft.version, head.ownerID, head.envFallback).map((snapshot) => ({
@@ -1806,12 +2090,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
     rawInput: Toolbox.TestInput,
     actor: Auth.Actor,
   ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] }> {
+    await refreshConnections()
     const input = Toolbox.TestInput.parse(rawInput)
     const draft = draftOf(head)
     const ownerID = head.ownerID
     const envFallback = head.envFallback
-    const values = knownSecrets(draft?.spec, ownerID, envFallback)
-    const safe = draft ? redactSpec(draft.spec, ownerID, envFallback) : undefined
+    const scope = { toolboxID: head.id, users: [actor.id] }
+    const values = knownSecrets(draft?.spec, ownerID, envFallback, scope)
+    const safe = draft ? redactSpec(draft.spec, ownerID, envFallback, scope) : undefined
+    const testUserID = actor.role === "admin" ? null : actor.id
+    const testAuthModes = Object.fromEntries(
+      (safe?.auth ?? []).map((scheme) => [
+        scheme.id,
+        actor.role === "admin" ? ("shared" as const) : ("per-user" as const),
+      ]),
+    )
     const source = safe?.sources[0]
     const baseRequest: Toolbox.TestRequest = {
       method: "GET",
@@ -1843,7 +2136,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     let request: Toolbox.TestRequest
     try {
       request = HttpOperation.preview(
-        { prefix: safe!.prefix, source, operation, knownSecrets: values },
+        {
+          prefix: safe!.prefix,
+          source,
+          operation,
+          ...(safe!.auth?.length ? { auth: safe!.auth } : {}),
+          knownSecrets: values,
+        },
         input.arguments,
       )
     } catch (cause) {
@@ -1854,7 +2153,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         request: { ...baseRequest, method: operation.method },
         error: redactText(message(cause), values),
       }
-      await recordTest(head, draft.version, input, result)
+      await recordTest(head, draft.version, input, result, actor)
       return result
     }
     const binding = Hash.sha256({
@@ -1901,6 +2200,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
       operation,
       category: safe!.category,
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
+      ...(safe!.auth?.length
+        ? {
+            auth: safe!.auth,
+            resolveAuth: (scheme: Toolbox.AuthScheme) =>
+              resolveAuthValue(scheme, {
+                toolboxID: head.id,
+                toolboxVersion: draft.version,
+                ownerID,
+                envFallback,
+                authModes: testAuthModes,
+                userID: testUserID,
+              }),
+          }
+        : {}),
       approvedInternalHosts: approvedInternalHosts(),
       knownSecrets: values,
     })
@@ -1924,7 +2237,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               request,
               ...(outcome.isError ? { error: outcome.output } : { output: outcome.output }),
             }))
-    await recordTest(head, draft.version, input, result)
+    await recordTest(head, draft.version, input, result, actor)
     return result
   }
 
@@ -1957,8 +2270,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     version: number,
     input: Toolbox.TestInput,
     result: Toolbox.TestResult,
+    actor: Auth.Actor,
   ) {
-    const values = knownSecrets(draftOf(head)?.spec, head.ownerID, head.envFallback)
+    const values = knownSecrets(draftOf(head)?.spec, head.ownerID, head.envFallback, {
+      toolboxID: head.id,
+      users: [actor.id],
+    })
     const record: Toolbox.TestRecord = {
       id: Id.create("toolboxTest") as Toolbox.TestRecord["id"],
       toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
@@ -1998,7 +2315,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     revertedFrom: number | null,
     finalize?: { review: ToolboxReview.Record; actor: Auth.Actor; decisionNote: string | null },
   ): Promise<SavedToolbox> {
-    const errors = validateSpec(target.spec, head.ownerID, head.envFallback)
+    await refreshConnections()
+    const errors = validateSpec(target.spec, head.ownerID, head.envFallback, head.id)
     if (errors.length) return { errors }
     const now = new Date().toISOString()
     const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
@@ -2052,12 +2370,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return { detail: detailOf(updated) }
   }
 
-  async function publishToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.PublishInput): Promise<SavedToolbox> {
+  async function publishToolbox(
+    head: ToolboxStore.HeadRecord,
+    input: Toolbox.PublishInput,
+    actor: Auth.Actor,
+  ): Promise<SavedToolbox> {
     const stale = expectedConflict(head, input)
     if (stale) return stale
+    await refreshConnections()
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    return publishVersion(head, draft, input.note ?? null, null)
+    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback, {
+      toolboxID: head.id,
+      users: [actor.id],
+    })
+    const note = input.note === undefined ? null : redactText(input.note, values)
+    return publishVersion(head, draft, note, null)
   }
 
   async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
@@ -2138,6 +2466,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     rawInput: ToolboxReview.SubmitInput,
     actor: Auth.Actor,
   ): Promise<SavedReview> {
+    await refreshConnections()
     const parsed = ToolboxReview.SubmitInput.safeParse(rawInput)
     if (!parsed.success)
       return {
@@ -2153,7 +2482,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const now = new Date().toISOString()
     await supersedePendingReviews(head.id, now)
-    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback)
+    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback, {
+      toolboxID: head.id,
+      users: [actor.id],
+    })
     const review = ToolboxReview.Record.parse({
       id: Id.create("toolboxReview"),
       toolboxID: head.id,
@@ -2181,6 +2513,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     rawInput: ToolboxReview.DecideInput,
     actor: Auth.Actor,
   ): Promise<SavedReview> {
+    await refreshConnections()
     const parsed = ToolboxReview.DecideInput.safeParse(rawInput)
     if (!parsed.success)
       return {
@@ -2193,7 +2526,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (review.state !== "pending")
       return { errors: [{ path: ["state"], message: `Review is already ${review.state}` }] }
     const draft = draftOf(head)
-    const values = knownSecrets(draft?.spec, head.ownerID, head.envFallback)
+    const values = knownSecrets(draft?.spec, head.ownerID, head.envFallback, {
+      toolboxID: head.id,
+      users: [actor.id],
+    })
     const now = new Date().toISOString()
     const updated = ToolboxReview.Record.parse({
       ...review,
@@ -2214,6 +2550,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     rawInput: ToolboxReview.DecideInput,
     actor: Auth.Actor,
   ): Promise<SavedToolbox> {
+    await refreshConnections()
     const parsed = ToolboxReview.DecideInput.safeParse(rawInput)
     if (!parsed.success)
       return {
@@ -2243,7 +2580,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           },
         ],
       }
-    const specErrors = validateSpec(draft.spec, head.ownerID, head.envFallback)
+    const specErrors = validateSpec(draft.spec, head.ownerID, head.envFallback, head.id)
     if (specErrors.length) return { errors: specErrors }
     const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
     const missingSecrets: Toolbox.FieldError[] = []
@@ -2258,7 +2595,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       })
     })
     if (missingSecrets.length) return { errors: missingSecrets }
-    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback)
+    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback, {
+      toolboxID: head.id,
+      users: [actor.id],
+    })
     const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
   }
@@ -2266,6 +2606,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function toolboxCatalog(
     id: string,
     version: number,
+    authModes?: Record<string, AgentSpecContract.AuthMode>,
   ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string } {
     const head = toolboxHeads.get(id)
     if (!head || head.deletedAt) return { error: `Unknown toolbox '${id}'` }
@@ -2274,13 +2615,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!record) return { error: `Toolbox '${head.name}' has no published version ${version}` }
     const source = record.spec.sources[0]
     if (!source) return { error: `Toolbox '${head.name}' has no source` }
+    if (authModes) {
+      for (const [schemeID, mode] of Object.entries(authModes)) {
+        const scheme = record.spec.auth?.find((entry) => entry.id === schemeID)
+        if (!scheme) return { error: `Toolbox '${head.name}' has no auth scheme '${schemeID}'` }
+        if (mode !== "shared" && scheme.type === "oauth2" && scheme.flow === "clientCredentials")
+          return {
+            error: `Auth scheme '${schemeID}' uses client credentials and can only resolve a shared connection`,
+          }
+      }
+    }
     try {
-      const safe = redactSpec(record.spec, record.ownerID, record.envFallback)
+      const safe = redactSpec(record.spec, record.ownerID, record.envFallback, {
+        toolboxID: id,
+        users: [record.ownerID],
+      })
       const tools = compileTools(record.spec, {
         toolboxID: id,
         toolboxVersion: version,
         ownerID: record.ownerID,
         envFallback: record.envFallback,
+        ...(authModes ? { authModes } : {}),
       })
       const operations = Object.fromEntries(
         tools.map((tool) => {
@@ -2456,6 +2811,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           version: pinned.version,
           tools: pinned.operations,
           ...(ref.discover ? { discover: true } : {}),
+          ...(ref.auth ? { auth: ref.auth } : {}),
         },
       ]
     })
@@ -2481,7 +2837,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (head.deletedAt || !head.enabled) continue
       const published = publishedOf(head)
       if (!published) continue
-      const source = redactSpec(published.spec, published.ownerID, published.envFallback).sources[0]
+      const source = redactSpec(published.spec, published.ownerID, published.envFallback, {
+        toolboxID: head.id,
+        users: [published.ownerID],
+      }).sources[0]
       if (!source) continue
       for (const tool of compileTools(published.spec, {
         toolboxID: head.id,
@@ -2808,6 +3167,31 @@ function sameAllowEnv(a: readonly string[], b: readonly string[]) {
 
 function inUse(path: FieldError["path"], label: string, users: { name: string }[]) {
   return { errors: [{ path, message: `${label}: ${users.map((user) => user.name).join(", ")}` }] }
+}
+
+type ConnectionListener = () => Promise<void>
+const connectionWatchers = new WeakMap<ConnectionStore.Store, Set<ConnectionListener>>()
+
+/** Refreshes a builder's connection cache after writes made directly through the shared injected store. */
+function watchConnectionWrites(store: ConnectionStore.Store, listener: ConnectionListener): () => void {
+  const existing = connectionWatchers.get(store)
+  if (existing) {
+    existing.add(listener)
+    return () => existing.delete(listener)
+  }
+  const listeners = new Set<ConnectionListener>([listener])
+  connectionWatchers.set(store, listeners)
+  const notify = async <T>(result: T): Promise<T> => {
+    await Promise.all([...listeners].map((entry) => entry()))
+    return result
+  }
+  const create = store.create
+  const update = store.update
+  const remove = store.remove
+  store.create = async (record) => notify(await create.call(store, record))
+  store.update = async (record, expectedRevision) => notify(await update.call(store, record, expectedRevision))
+  store.remove = async (id) => notify(await remove.call(store, id))
+  return () => listeners.delete(listener)
 }
 
 function message(cause: unknown) {
