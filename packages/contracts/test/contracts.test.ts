@@ -53,7 +53,12 @@ test("Run.CreateInput rejects an empty task", () => {
   expect(Run.CreateInput.safeParse({ task: "  " }).success).toBe(false)
 })
 
-
+test("Run.CreateInput accepts artifact attachments and rejects empty IDs", () => {
+  expect(Run.CreateInput.parse({ task: "read", sessionID: "ses_1", attachments: ["art_1", "art_2"] })).toMatchObject({
+    attachments: ["art_1", "art_2"],
+  })
+  expect(Run.CreateInput.safeParse({ task: "read", attachments: [""] }).success).toBe(false)
+})
 
 describe("Api", () => {
   test("every route lives under /api", () => {

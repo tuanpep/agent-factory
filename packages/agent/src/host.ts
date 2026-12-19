@@ -33,6 +33,8 @@ export interface Options {
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
   memory?: Engine.MemorySource
+  /** Reads workspace attachments referenced by run input and later messages. */
+  attachments?: Model.AttachmentSource
   /** Redacts live-only events before they reach listeners. */
   redactEphemeral?: (
     runID: string,
@@ -99,6 +101,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     agents,
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.attachments ? { attachments: options.attachments } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })

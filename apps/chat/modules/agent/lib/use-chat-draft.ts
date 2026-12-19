@@ -25,6 +25,7 @@ export function useChatDraft({
 }) {
   const t = useTranslations("Agent");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [attachments, setAttachments] = useState<Record<string, File[]>>({});
   const [issues, setIssues] = useState<Record<string, SendIssue | null>>({});
   const [checkFailedKey, setCheckFailedKey] = useState<string | null>(null);
   const [checkingKey, setCheckingKey] = useState<string | null>(null);
@@ -69,11 +70,16 @@ export function useChatDraft({
     if (currentIssue?.kind === "rejected") recordIssue(key, null);
   }
 
+  function setCurrentAttachments(files: File[]) {
+    setAttachments((current) => ({ ...current, [key]: files }));
+    if (currentIssue?.kind === "rejected") recordIssue(key, null);
+  }
+
   function recordIssue(id: string, next: SendIssue | null) {
     setIssues((current) => ({ ...current, [id]: next }));
   }
 
-  async function send(task: string) {
+  async function send(task: string, files: File[] = []) {
     if (
       sending.current ||
       busy ||
@@ -93,26 +99,41 @@ export function useChatDraft({
     const originalDraft = drafts[key];
     let target = key;
     try {
-      await state.start(task, agent?.id ?? null, (id) => {
-        target = id;
-        writeDispatch(id, originalDraft ?? task);
-        writeDispatch(key, null);
-        recordIssue(id, null);
-        setSendingKey(id);
-        setDrafts((current) => ({ ...current, [id]: current[key], [key]: "" }));
-        if (
-          window.location.href === startedAt &&
-          navigationVersion.current === version
-        ) {
-          navigate(conversationHref(id));
-        }
-      });
+      await state.start(
+        task,
+        agent?.id ?? null,
+        (id) => {
+          target = id;
+          writeDispatch(id, originalDraft ?? task);
+          writeDispatch(key, null);
+          recordIssue(id, null);
+          setSendingKey(id);
+          setDrafts((current) => ({
+            ...current,
+            [id]: current[key],
+            [key]: "",
+          }));
+          setAttachments((current) => ({
+            ...current,
+            [id]: current[key] ?? [],
+            [key]: [],
+          }));
+          if (
+            window.location.href === startedAt &&
+            navigationVersion.current === version
+          ) {
+            navigate(conversationHref(id));
+          }
+        },
+        files,
+      );
       writeDispatch(target, null);
       setDrafts((current) =>
         current[target] === originalDraft
           ? { ...current, [target]: "" }
           : current,
       );
+      setAttachments((current) => ({ ...current, [target]: [] }));
     } catch (cause) {
       if (!(cause instanceof SendUncertainError)) writeDispatch(target, null);
       recordIssue(
@@ -154,6 +175,8 @@ export function useChatDraft({
 
   return {
     draft: drafts[key] ?? "",
+    attachments: attachments[key] ?? [],
+    setAttachments: setCurrentAttachments,
     currentIssue,
     checkError: checkFailedKey === key ? t("checkSendFailed") : null,
     checking: checkingKey === key,

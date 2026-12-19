@@ -87,6 +87,8 @@ export interface Options {
   confirmationTtlMs?: number
   /** In place of the model the config names, for tests. */
   model?: Model.Info
+  /** Reads workspace attachments referenced by runs and model content parts. */
+  attachments?: Model.AttachmentSource
 }
 
 type FieldError = AgentSpecContract.FieldError
@@ -542,6 +544,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         },
       }
     },
+    ...(options.attachments ? { attachments: options.attachments } : {}),
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
