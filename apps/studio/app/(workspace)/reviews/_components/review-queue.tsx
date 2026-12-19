@@ -1,6 +1,15 @@
 "use client";
 
-import { Alert, Anchor, Button, Select, Stack, Text } from "@mantine/core";
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Button,
+  Group,
+  Select,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
@@ -22,6 +31,7 @@ import {
   joinReviewQueue,
   parseReviewFilter,
   REVIEW_STATES,
+  reviewHref,
   reviewQueueQuery,
   toReviewSearch,
   type ReviewFilter,
@@ -39,11 +49,7 @@ function formatDate(value: string, locale: string): string {
   }).format(date);
 }
 
-function toolboxVersionsHref(toolboxID: string): string {
-  return `/toolboxes/${toolboxID}?tab=versions`;
-}
-
-/** Admin P1 work queue. Pending rows open the toolbox Versions tab to decide. */
+/** Admin P1 work queue. Pending rows open the toolbox tab that owns the review. */
 export function ReviewQueue() {
   const t = useTranslations("Reviews");
   const locale = useLocale();
@@ -104,12 +110,7 @@ export function ReviewQueue() {
       header: t("table.columns.toolbox"),
       render: ({ review, toolbox }) => (
         <Stack gap={2}>
-          <Anchor
-            component={Link}
-            href={toolboxVersionsHref(review.toolboxID)}
-            size="sm"
-            fw={500}
-          >
+          <Anchor component={Link} href={reviewHref(review)} size="sm" fw={500}>
             {toolbox.name}
           </Anchor>
           <Text size="xs" c="dimmed" ff="monospace">
@@ -127,9 +128,21 @@ export function ReviewQueue() {
       header: t("table.columns.draft"),
       render: ({ review }) => (
         <Stack gap={2}>
-          <Text size="sm" fw={500}>
-            {t("draftVersion", { version: review.version })}
-          </Text>
+          <Group gap={6} wrap="wrap">
+            <Text size="sm" fw={500}>
+              {t("draftVersion", { version: review.version })}
+            </Text>
+            {review.changeID && (
+              <Badge variant="light" size="sm">
+                {t("changeRequest")}
+              </Badge>
+            )}
+          </Group>
+          {review.changeID && review.revision !== undefined && (
+            <Text size="xs" c="dimmed">
+              {t("changeRevision", { value: review.revision })}
+            </Text>
+          )}
           <Text size="xs" ff="monospace" style={{ wordBreak: "break-all" }}>
             {review.hash}
           </Text>
@@ -214,7 +227,7 @@ export function ReviewQueue() {
         review.state === "pending" ? (
           <Button
             component={Link}
-            href={toolboxVersionsHref(review.toolboxID)}
+            href={reviewHref(review)}
             size="xs"
             aria-label={t("reviewLabel", {
               name: `${toolbox.name} v${review.version}`,
@@ -225,7 +238,7 @@ export function ReviewQueue() {
         ) : (
           <Button
             component={Link}
-            href={toolboxVersionsHref(review.toolboxID)}
+            href={reviewHref(review)}
             size="xs"
             variant="subtle"
             aria-label={t("openToolboxLabel", { name: toolbox.name })}
