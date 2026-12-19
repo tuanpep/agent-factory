@@ -38,6 +38,7 @@ async function setup(
     keyring?: { active: string; keys: Record<string, string> }
     env?: Record<string, string | undefined>
     cookieSecure?: boolean
+    sessionCleanupMs?: number
     script?: ScriptedModel.Reply[]
     model?: Model.Info
   } = {},
@@ -66,7 +67,11 @@ async function setup(
     permission: { "*": "allow" },
     egress: { approvedInternalHosts: ["127.0.0.1"] },
   })
-  const server = Server.listen(application, { port: 0, cookieSecure: options.cookieSecure })
+  const server = Server.listen(application, {
+    port: 0,
+    cookieSecure: options.cookieSecure,
+    sessionCleanupMs: options.sessionCleanupMs,
+  })
   cleanup.push(
     () => server.stop(true),
     () => app.close(),
@@ -349,8 +354,26 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     origin: ctx.url,
   })
   expect(login.status).toBe(200)
-  expect(login.headers.get("set-cookie")).toContain("Secure")
+  const secureCookie = login.headers.get("set-cookie") ?? ""
+  expect(secureCookie).toContain("__Host-xone_session=")
+  expect(secureCookie).toContain("HttpOnly")
+  expect(secureCookie).toContain("Path=/")
+  expect(secureCookie).toContain("SameSite=Lax")
+  expect(secureCookie).toContain("Secure")
+  expect(secureCookie).not.toContain("Domain")
+  expect(jar.cookie("__Host-xone_session")).toBeTruthy()
   expect((await jar.request("/api/settings/preferences")).status).toBe(200)
+  const token = jar.cookie("__Host-xone_session")!
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${token}` } })).status,
+  ).toBe(200)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/auth/me`, {
+        headers: { cookie: `xone_session=stale; __Host-xone_session=${token}` },
+      })
+    ).status,
+  ).toBe(200)
   expect(
     (
       await jar.request("/api/settings/preferences", {
@@ -378,6 +401,28 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     ).status,
   ).toBe(200)
   expect((await ctx.admin.client.settings.updatePreferences({ pinnedAgentIDs: [] })).pinnedAgentIDs).toEqual([])
+  const logoutResponse = await fetch(`${ctx.url}/api/auth/logout`, {
+    method: "POST",
+    headers: { cookie: `__Host-xone_session=${token}`, origin: ctx.url },
+  })
+  expect(logoutResponse.status).toBe(204)
+  const cleared = logoutResponse.headers.getSetCookie?.() ?? [logoutResponse.headers.get("set-cookie") ?? ""]
+  expect(cleared.some((value) => value.startsWith("__Host-xone_session=;"))).toBe(true)
+  expect(cleared.some((value) => value.startsWith("xone_session=;"))).toBe(true)
+})
+
+test("the server app removes expired sessions now and on a timer", async () => {
+  const ctx = await setup({ sessionCleanupMs: 5 })
+  const token = "hourly-cleanup-token"
+  const hash = Session.hashToken(token)
+  await ctx.identity.createSession({
+    tokenHash: hash,
+    userID: ctx.admin.account.id,
+    expiresAt: new Date(Date.now() - 1000).toISOString(),
+    createdAt: new Date().toISOString(),
+  })
+  await Bun.sleep(50)
+  expect(await ctx.identity.session(hash)).toBeUndefined()
 })
 
 test("expired sessions are rejected and removed", async () => {
