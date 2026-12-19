@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 
 import type { IdentityStore } from "@xone/builder/identity-store"
+import type { SecretBox } from "@xone/builder/secret-box"
 import { Api } from "@xone/contracts/api"
 import type { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
@@ -15,6 +16,7 @@ import { Oidc } from "../auth/oidc"
 import { Password } from "../auth/password"
 import { Session } from "../auth/session"
 import { Throttle } from "../auth/throttle"
+import { Totp } from "../auth/totp"
 import { Http } from "../http"
 
 interface Pending {
@@ -28,9 +30,19 @@ interface Pending {
   expiresAt: number
 }
 
+interface MfaPending {
+  userID: string
+  method: "cookie" | "token" | "sso"
+  expiresAt: number
+}
+
+type FactorCheck = { ok: true; kind: "totp" | "recovery"; mfa: IdentityStore.Mfa } | { ok: false; reason: string }
+
 const MAX_PENDING = 1000
 const SSO_COOKIE = "xone_sso"
 const SSO_COOKIE_PATH = "/api/auth/sso"
+const MFA_CHALLENGE_TTL_MS = 5 * 60_000
+const TOTP_SECRET_NAME = "MFA_TOTP"
 
 function randomToken() {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
@@ -70,17 +82,24 @@ export interface Options {
   settings?: () => Settings.Info
   /** Resolves an admin-owned encrypted secret reference through the server keyring. */
   resolveSecret?: (name: string) => Promise<string | undefined>
+  /** Seals and opens MFA TOTP secrets with the server keyring. */
+  secretBox?: SecretBox.Box
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
   const cookieSecure = options.cookieSecure ?? false
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const resolveSecret = options.resolveSecret ?? (async () => undefined)
+  const secretBox = options.secretBox
   const throttle = Throttle.create()
+  const mfaThrottle = Throttle.create()
   const pending = new Map<string, Pending>()
+  const mfaChallenges = new Map<string, MfaPending>()
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
   const tooMany = () => Http.error("unauthorized", "Too many sign-in attempts. Try again later.", 429)
+  const tooManyVerify = () => Http.error("unauthorized", "Too many verification attempts. Try again later.", 429)
+  const invalidCode = () => Http.error("unauthorized", "Invalid verification code")
   const ssoRefused = () => Http.error("forbidden", "Sign-in is not allowed for this account")
   const ssoFailed = () => Http.error("unauthorized", "SSO sign-in could not be completed")
 
@@ -117,6 +136,83 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!correlation || !sameToken(correlation, entry.correlation)) return undefined
     pending.delete(state)
     return entry
+  }
+
+  function pruneMfaChallenges(now = Date.now()) {
+    for (const [token, entry] of mfaChallenges) if (entry.expiresAt <= now) mfaChallenges.delete(token)
+  }
+
+  function issueMfaChallenge(userID: string, method: MfaPending["method"], now = Date.now()): Auth.MfaChallenge {
+    pruneMfaChallenges(now)
+    while (mfaChallenges.size >= MAX_PENDING) {
+      const oldest = mfaChallenges.keys().next().value
+      if (oldest === undefined) break
+      mfaChallenges.delete(oldest)
+    }
+    const challenge = randomToken()
+    const expiresAt = now + MFA_CHALLENGE_TTL_MS
+    mfaChallenges.set(challenge, { userID, method, expiresAt })
+    return { mfaRequired: true, challenge, expiresAt: new Date(expiresAt).toISOString() }
+  }
+
+  function hasMfa(account: IdentityStore.Account) {
+    return Boolean(account.mfa?.secret)
+  }
+
+  function decodeSealed(value: string | undefined): SecretBox.Sealed | undefined {
+    if (!value) return undefined
+    try {
+      const parsed = JSON.parse(value) as Partial<SecretBox.Sealed>
+      if (
+        typeof parsed.keyID !== "string" ||
+        typeof parsed.alg !== "string" ||
+        typeof parsed.nonce !== "string" ||
+        typeof parsed.ciphertext !== "string"
+      )
+        return undefined
+      return parsed as SecretBox.Sealed
+    } catch {
+      return undefined
+    }
+  }
+
+  async function openTotpSecret(account: IdentityStore.Account, sealedValue = account.mfa?.secret) {
+    if (!secretBox) return undefined
+    const sealed = decodeSealed(sealedValue)
+    if (!sealed) return undefined
+    return secretBox.open(account.id, TOTP_SECRET_NAME, sealed).catch(() => undefined)
+  }
+
+  async function recordAuthEvent(type: IdentityStore.AuthEventType, userID: string | null, detail?: string) {
+    await identity.recordAuthEvent({
+      userID,
+      type,
+      time: new Date().toISOString(),
+      ...(detail === undefined ? {} : { detail }),
+    })
+  }
+
+  async function checkFactor(account: IdentityStore.Account, input: string): Promise<FactorCheck> {
+    const mfa = account.mfa
+    if (!mfa?.secret) return { ok: false, reason: "no_secret" }
+    const code = input.trim()
+    if (/^\d{6}$/.test(code)) {
+      const secret = await openTotpSecret(account)
+      if (!secret) return { ok: false, reason: "unreadable_secret" }
+      const checked = Totp.verify(secret, code, { lastUsedStep: mfa.lastUsedStep })
+      if (!checked.ok) return { ok: false, reason: checked.reason === "reused" ? "reused_code" : "invalid_code" }
+      return { ok: true, kind: "totp", mfa: { ...mfa, lastUsedStep: checked.step } }
+    }
+    const hashes = mfa.recoveryCodes ?? []
+    const matched = Totp.matchRecoveryCode(hashes, code)
+    if (!matched) return { ok: false, reason: "invalid_recovery_code" }
+    return { ok: true, kind: "recovery", mfa: { ...mfa, recoveryCodes: hashes.filter((hash) => hash !== matched) } }
+  }
+
+  async function saveMfa(account: IdentityStore.Account, mfa: IdentityStore.Mfa) {
+    const updated: IdentityStore.Account = { ...account, mfa, updatedAt: new Date().toISOString() }
+    await identity.updateUser(updated)
+    return updated
   }
 
   async function signIn(emailInput: string, password: string) {
@@ -158,6 +254,16 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!claims) return ssoFailed()
     const account = await linkAccount(identity, provider, claims)
     if (!account) return ssoRefused()
+    if (hasMfa(account)) {
+      const challenge = issueMfaChallenge(account.id, "sso")
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: `${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`,
+          "Cache-Control": "no-store",
+        },
+      })
+    }
     const cookie = await browserSession(c, account)
     return new Response(null, {
       status: 302,
@@ -179,6 +285,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if ("response" in input) return input.response
       const signed = await signIn(input.data.email, input.data.password)
       if ("response" in signed) return signed.response
+      if (hasMfa(signed.account)) return Http.json(issueMfaChallenge(signed.account.id, "cookie"))
       const cookie = await browserSession(c, signed.account)
       return Http.json(Account.publicUser(signed.account), 200, { "Set-Cookie": cookie })
     })
@@ -187,6 +294,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if ("response" in input) return input.response
       const signed = await signIn(input.data.email, input.data.password)
       if ("response" in signed) return signed.response
+      if (hasMfa(signed.account)) return Http.json(issueMfaChallenge(signed.account.id, "token"))
       const session = await Session.create(identity, signed.account.id)
       const result: Auth.TokenResult = {
         token: session.token,
@@ -279,6 +387,118 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       return Http.json(Account.publicUser(updated), 200, {
         "Set-Cookie": Session.clearCookieHeader(cookieSecure),
       })
+    })
+    .post(Api.routes.auth.mfaEnroll.path, async (c) => {
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      if (hasMfa(account)) return Http.error("conflict", "MFA is already enrolled")
+      if (!secretBox)
+        return Http.error(
+          "bad_request",
+          "MFA enrollment needs a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
+        )
+      const secret = Totp.generateSecret()
+      const sealed = await secretBox.seal(account.id, TOTP_SECRET_NAME, secret)
+      await identity.updateUser({
+        ...account,
+        mfa: { pendingSecret: JSON.stringify(sealed) },
+        updatedAt: new Date().toISOString(),
+      })
+      const result: Auth.MfaEnrollResult = { secret, otpauthUri: Totp.otpauthUri(secret, account.email) }
+      return Http.json(result)
+    })
+    .post(Api.routes.auth.mfaConfirm.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.mfaConfirm.body)
+      if ("response" in input) return input.response
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      if (hasMfa(account)) return Http.error("conflict", "MFA is already enrolled")
+      const pendingSealed = account.mfa?.pendingSecret
+      if (!pendingSealed) return Http.error("bad_request", "Start MFA enrollment first")
+      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const secret = await openTotpSecret(account, pendingSealed)
+      if (!secret) return Http.error("internal", "The pending MFA secret could not be read")
+      const checked = Totp.verify(secret, input.data.code)
+      if (!checked.ok) {
+        mfaThrottle.fail(account.id)
+        await recordAuthEvent("mfa.verify_failed", account.id, `confirm:${checked.reason}`)
+        return invalidCode()
+      }
+      mfaThrottle.reset(account.id)
+      const recoveryCodes = Totp.generateRecoveryCodes()
+      const updated: IdentityStore.Account = {
+        ...account,
+        mfa: {
+          secret: pendingSealed,
+          recoveryCodes: recoveryCodes.map((code) => Totp.hashRecoveryCode(code)),
+          lastUsedStep: checked.step,
+        },
+        updatedAt: new Date().toISOString(),
+      }
+      await identity.updateUser(updated)
+      await recordAuthEvent("mfa.enrolled", account.id)
+      const result: Auth.MfaConfirmResult = { recoveryCodes }
+      return Http.json(result)
+    })
+    .post(Api.routes.auth.mfaDisable.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.mfaDisable.body)
+      if ("response" in input) return input.response
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      if (!hasMfa(account)) return Http.error("bad_request", "MFA is not enabled")
+      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const checked = await checkFactor(account, input.data.code)
+      if (!checked.ok) {
+        mfaThrottle.fail(account.id)
+        await recordAuthEvent("mfa.verify_failed", account.id, `disable:${checked.reason}`)
+        return invalidCode()
+      }
+      mfaThrottle.reset(account.id)
+      const cleared: IdentityStore.Account = { ...account, updatedAt: new Date().toISOString() }
+      delete cleared.mfa
+      await identity.updateUser(cleared)
+      if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "disable")
+      return Http.empty()
+    })
+    .post(Api.routes.auth.mfaVerify.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.mfaVerify.body)
+      if ("response" in input) return input.response
+      const now = Date.now()
+      pruneMfaChallenges(now)
+      const challenge = mfaChallenges.get(input.data.challenge)
+      if (!challenge || challenge.expiresAt <= now) {
+        if (challenge) mfaChallenges.delete(input.data.challenge)
+        return Http.error("unauthorized", "MFA challenge is invalid or expired")
+      }
+      if (
+        (challenge.method === "cookie" || challenge.method === "sso") &&
+        !Middleware.originAllowed(c.req.raw, allowedHosts)
+      )
+        return Http.error("forbidden", "Origin is required and must be allowed")
+      const account = await identity.user(challenge.userID)
+      if (!account || account.disabled) return Http.error("unauthorized", "MFA challenge is invalid or expired")
+      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const checked = await checkFactor(account, input.data.code)
+      if (!checked.ok) {
+        mfaThrottle.fail(account.id)
+        await recordAuthEvent("mfa.verify_failed", account.id, `verify:${checked.reason}`)
+        return invalidCode()
+      }
+      mfaThrottle.reset(account.id)
+      const updated = await saveMfa(account, checked.mfa)
+      if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "verify")
+      mfaChallenges.delete(input.data.challenge)
+      if (challenge.method === "token") {
+        const session = await Session.create(identity, account.id)
+        const result: Auth.TokenResult = {
+          token: session.token,
+          expiresAt: session.expiresAt,
+          user: Account.publicUser(updated),
+        }
+        return Http.json(result)
+      }
+      const cookie = await browserSession(c, updated)
+      return Http.json(Account.publicUser(updated), 200, { "Set-Cookie": cookie })
     })
 }
 

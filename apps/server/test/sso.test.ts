@@ -21,6 +21,7 @@ import type { Settings } from "@xone/contracts/settings"
 
 import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
+import { Totp } from "../src/auth/totp"
 import { ADMIN, adminSession, cookieJar, seedUser, userSession } from "./lib/client"
 import { startIdp } from "./lib/oidc-idp"
 
@@ -386,6 +387,60 @@ test("sso: start requires an allowed Origin and the provider secret comes only f
   expect(allowed.response.status).toBe(302)
   expect(allowed.token).toBeTruthy()
   expect(ctx.idp.tokenRequests()).toHaveLength(1)
+})
+
+test("sso: an MFA-enrolled account receives a pending challenge instead of a session and completes it with mfaVerify", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const firstStart = await begin(ctx)
+  const firstAuthorized = ctx.idp.authorize(firstStart.authorizationUrl, {
+    subject: "sub-mfa",
+    email: "mfa-sso@example.test",
+    emailVerified: true,
+    name: "MFA SSO",
+  })
+  const first = await callback(ctx, firstAuthorized.callbackUrl, firstStart.cookie)
+  expect(first.response.status).toBe(302)
+  expect(first.token).toBeTruthy()
+
+  const cookieHeaders = { cookie: `xone_session=${first.token}`, origin: ctx.url }
+  const started = await fetch(`${ctx.url}/api/auth/mfa/enroll`, { method: "POST", headers: cookieHeaders })
+  expect(started.status).toBe(200)
+  const enrollment = (await started.json()) as Auth.MfaEnrollResult
+  const step = Totp.stepAt()
+  const confirmed = await fetch(`${ctx.url}/api/auth/mfa/confirm`, {
+    method: "POST",
+    headers: { ...cookieHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ code: Totp.code(enrollment.secret, step) }),
+  })
+  expect(confirmed.status).toBe(200)
+
+  const secondStart = await begin(ctx)
+  const secondAuthorized = ctx.idp.authorize(secondStart.authorizationUrl, {
+    subject: "sub-mfa",
+    email: "mfa-sso@example.test",
+    emailVerified: true,
+    name: "MFA SSO",
+  })
+  const second = await callback(ctx, secondAuthorized.callbackUrl, secondStart.cookie)
+  expect(second.response.status).toBe(302)
+  expect(second.token).toBeUndefined()
+  expect(second.cookie).toBeUndefined()
+  expect(second.location).toStartWith(`${ctx.url}/login?mfaChallenge=`)
+  const challenge = new URL(second.location!).searchParams.get("mfaChallenge")
+  expect(challenge).toBeTruthy()
+
+  const verified = await fetch(`${ctx.url}/api/auth/mfa/verify`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ctx.url },
+    body: JSON.stringify({ challenge, code: Totp.code(enrollment.secret, step + 1) }),
+  })
+  expect(verified.status).toBe(200)
+  const cookie = verified.headers.getSetCookie().find((value) => value.startsWith("xone_session="))
+  expect(cookie).toBeTruthy()
+  expect(await me(ctx, cookie!.split(";")[0]!.slice("xone_session=".length))).toMatchObject({
+    email: "mfa-sso@example.test",
+  })
 })
 
 test("sso: rejects ID tokens with a wrong issuer, audience or nonce before touching accounts", async () => {

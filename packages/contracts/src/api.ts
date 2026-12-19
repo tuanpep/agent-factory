@@ -36,14 +36,32 @@ export const routes = {
   },
   auth: {
     me: { method: "GET", path: "/api/auth/me", response: Auth.User },
-    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
-    token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenResult },
+    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.LoginResult },
+    token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenLoginResult },
     logout: { method: "POST", path: "/api/auth/logout" },
     password: {
       method: "POST",
       path: "/api/auth/password",
       body: Auth.PasswordInput,
       response: Auth.User,
+    },
+    /** Starts MFA enrollment; returns the secret and otpauth URI once. */
+    mfaEnroll: { method: "POST", path: "/api/auth/mfa/enroll", response: Auth.MfaEnrollResult },
+    /** Confirms the pending TOTP secret and returns ten single-use recovery codes once. */
+    mfaConfirm: {
+      method: "POST",
+      path: "/api/auth/mfa/confirm",
+      body: Auth.MfaCodeInput,
+      response: Auth.MfaConfirmResult,
+    },
+    /** Disables MFA after a fresh TOTP code or an unused recovery code. */
+    mfaDisable: { method: "POST", path: "/api/auth/mfa/disable", body: Auth.MfaCodeInput },
+    /** Public; exchanges a pending MFA challenge and TOTP or recovery code for a session. */
+    mfaVerify: {
+      method: "POST",
+      path: "/api/auth/mfa/verify",
+      body: Auth.MfaVerifyInput,
+      response: Auth.MfaVerifyResult,
     },
     /** Public provider names only. */
     ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
