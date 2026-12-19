@@ -25,6 +25,30 @@ export interface ToolOptions {
   knownSecrets?: readonly string[]
 }
 
+/** One request execution, live or replayed from a recorded fixture. */
+export interface CallOptions extends Omit<ToolOptions, "resolveSecret"> {
+  resolveSecret?: (name: string) => string
+  signal?: AbortSignal
+}
+
+export interface ReplayResponse {
+  status: number
+  body: string
+}
+
+export interface CallResult {
+  status?: number
+  /** Raw response body, with secret values redacted. Empty when a live call failed before a body was available. */
+  body: string
+  /** Projected output the extracted tool returns, with secret values redacted. */
+  output: string
+  /** The redacted request preview. */
+  request: Toolbox.TestRequest
+  error?: string
+  /** Set when the call failed after building a request; `http` means a non-2xx response. */
+  failureKind?: HttpRequest.FailureKind
+}
+
 /** Every operation of one API source as a `Tool.Info`, with its pin metadata attached. */
 export function tools(options: Omit<ToolOptions, "operation">): Tool.Info[] {
   return options.source.operations.map((operation) => create({ ...options, operation }))
@@ -44,43 +68,13 @@ export function create(options: ToolOptions): Tool.Info {
     ...(category === undefined ? {} : { category }),
     resources: () => [baseHost(source.baseUrl)],
     async execute(argumentsInput, context) {
-      const used: string[] = []
-      try {
-        const args = argumentsInput as Record<string, unknown>
-        const built = buildRequest(prefix, source, operation, args)
-        checkRateLimit(options, built)
-        const headers = resolveHeaders(built, options.resolveSecret, used)
-        const secrets = [...(options.knownSecrets ?? []), ...used]
-        const base = new URL(source.baseUrl)
-        const basePath = base.pathname.replace(/\/+$/, "")
-        const response = await HttpRequest.send({
-          url: built.url,
-          method: built.method,
-          headers,
-          body: built.body,
-          policy: {
-            allowHosts: source.allowHosts.length ? source.allowHosts : undefined,
-            approvedInternalHosts: options.approvedInternalHosts,
-          },
-          signal: context.signal,
-          timeoutMs: source.limits.timeoutMs,
-          maxBytes: operationMaxBytes(source, operation),
-          maxRedirects: source.limits.maxRedirects,
-          retries: source.limits.retries,
-          overflow: "error",
-          checkHop: (url, hop) => {
-            if (url.origin !== base.origin) {
-              throw new Tool.Error(
-                hop === 0 ? "The request left the API origin." : `Redirect left the API origin: '${url.toString()}'.`,
-              )
-            }
-            validateBasePath(url, basePath)
-          },
-        })
-        return project(response.body, operation, secrets)
-      } catch (cause) {
-        throw redactError(cause, [...(options.knownSecrets ?? []), ...used])
+      const result = await call({ ...options, signal: context.signal }, argumentsInput as Record<string, unknown>)
+      if (result.error !== undefined) {
+        if (result.failureKind === "http" && result.status !== undefined)
+          throw new HttpRequest.Failure(result.error, "http", result.status)
+        throw new Tool.Error(result.error)
       }
+      return result.output
     },
   })
   const pin: Toolbox.ToolPin = {
@@ -106,27 +100,135 @@ export function preview(
   try {
     const args = parseArguments(options.operation, argumentsInput)
     const built = buildRequest(options.prefix, options.source, options.operation, args)
-    const headers: Record<string, string> = Object.fromEntries(
-      Object.entries(built.headers).map(([name, value]) => [name, redactText(value, secrets)]),
-    )
-    for (const credential of built.credentials) {
-      headers[credential.header] = redactText(
-        `${credential.prefix}\${secret:${credential.secret}}`,
-        secrets,
-      )
-    }
-    const parsedBody = built.body === undefined ? undefined : parseJson(built.body)
-    return {
-      method: built.method,
-      url: redactText(built.url.toString(), secrets),
-      headers,
-      ...(built.body === undefined
-        ? {}
-        : { body: parsedBody === undefined ? redactText(built.body, secrets) : redactValue(parsedBody, secrets) }),
-    }
+    return redactedRequest(built, secrets)
   } catch (cause) {
     throw redactError(cause, secrets)
   }
+}
+
+function redactedRequest(built: BuiltRequest, secrets: readonly string[]): Toolbox.TestRequest {
+  const headers: Record<string, string> = Object.fromEntries(
+    Object.entries(built.headers).map(([name, value]) => [name, redactText(value, secrets)]),
+  )
+  for (const credential of built.credentials) {
+    headers[credential.header] = redactText(`${credential.prefix}\${secret:${credential.secret}}`, secrets)
+  }
+  const parsedBody = built.body === undefined ? undefined : parseJson(built.body)
+  return {
+    method: built.method,
+    url: redactText(built.url.toString(), secrets),
+    headers,
+    ...(built.body === undefined
+      ? {}
+      : { body: parsedBody === undefined ? redactText(built.body, secrets) : redactValue(parsedBody, secrets) }),
+  }
+}
+
+/**
+ * Runs one operation and returns the status, raw body and projected output. With `replay`, uses the given recorded
+ * response instead of sending a request. Request building failures throw; failures after building return `error`.
+ */
+export async function call(
+  options: CallOptions,
+  argumentsInput: Record<string, unknown>,
+  replay?: ReplayResponse,
+): Promise<CallResult> {
+  const { prefix, source, operation } = options
+  const known = options.knownSecrets ?? []
+  let request: Toolbox.TestRequest
+  let built: BuiltRequest
+  try {
+    const args = parseArguments(operation, argumentsInput)
+    built = buildRequest(prefix, source, operation, args)
+    request = redactedRequest(built, known)
+  } catch (cause) {
+    throw redactError(cause, known)
+  }
+  if (replay) {
+    if (replay.status < 200 || replay.status >= 300)
+      return httpFailure(replay.status, request, `Request failed with status ${replay.status}`)
+    const body = redactBody(replay.body, known)
+    try {
+      const output = project(body, operation, known)
+      return { status: replay.status, body, output, request }
+    } catch (cause) {
+      return {
+        status: replay.status,
+        body,
+        output: "",
+        request,
+        error: redactText(message(cause), known),
+        failureKind: "validation",
+      }
+    }
+  }
+  const used: string[] = []
+  try {
+    checkRateLimit(options, built)
+    const resolveSecret =
+      options.resolveSecret ??
+      ((name: string) => {
+        throw new Tool.Error(`Unknown secret '${name}'.`)
+      })
+    const headers = resolveHeaders(built, resolveSecret, used)
+    const secrets = [...known, ...used]
+    const base = new URL(source.baseUrl)
+    const basePath = base.pathname.replace(/\/+$/, "")
+    const response = await HttpRequest.send({
+      url: built.url,
+      method: built.method,
+      headers,
+      body: built.body,
+      policy: {
+        allowHosts: source.allowHosts.length ? source.allowHosts : undefined,
+        approvedInternalHosts: options.approvedInternalHosts,
+      },
+      signal: options.signal,
+      timeoutMs: source.limits.timeoutMs,
+      maxBytes: operationMaxBytes(source, operation),
+      maxRedirects: source.limits.maxRedirects,
+      retries: source.limits.retries,
+      overflow: "error",
+      checkHop: (url, hop) => {
+        if (url.origin !== base.origin) {
+          throw new Tool.Error(
+            hop === 0 ? "The request left the API origin." : `Redirect left the API origin: '${url.toString()}'.`,
+          )
+        }
+        validateBasePath(url, basePath)
+      },
+    })
+    const body = redactBody(response.body, secrets)
+    try {
+      const output = project(body, operation, secrets)
+      return { status: response.status, body, output, request }
+    } catch (cause) {
+      return {
+        status: response.status,
+        body,
+        output: "",
+        request,
+        error: redactText(message(cause), secrets),
+        failureKind: "validation",
+      }
+    }
+  } catch (cause) {
+    const redacted = redactError(cause, [...known, ...used])
+    const error = redacted.message
+    if (redacted instanceof HttpRequest.Failure && redacted.kind === "http" && redacted.status !== undefined)
+      return httpFailure(redacted.status, request, error)
+    return {
+      body: "",
+      output: "",
+      request,
+      error,
+      failureKind: redacted instanceof HttpRequest.Failure ? redacted.kind : "validation",
+    }
+  }
+}
+
+function httpFailure(status: number, request: Toolbox.TestRequest, error: string): CallResult {
+  return { status, body: "", output: "", request, error, failureKind: "http" }
 }
 
 /** Parses arguments with the operation's strict schema, turning failures into `Tool.Error`. */
@@ -211,7 +313,36 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
       if (!field.trim()) fail([...at, "response", "select", fieldIndex], "Selected fields cannot be empty")
     })
   })
+  validateTests(spec, source, fail)
   return errors
+}
+
+function validateTests(
+  spec: Toolbox.Spec,
+  source: Toolbox.ApiSource,
+  fail: (path: (string | number)[], message: string) => void,
+) {
+  const tests = spec.tests
+  if (!tests) return
+  const operations = new Set(source.operations.map((operation) => operation.name))
+  tests.forEach((entry, index) => {
+    const at = ["tests", index]
+    if (!operations.has(entry.operation)) {
+      fail([...at, "operation"], `Unknown operation '${entry.operation}'`)
+      return
+    }
+    entry.assertions.forEach((assertion, assertionIndex) => {
+      const path = [...at, "assertions", assertionIndex]
+      const hasStatus = assertion.status !== undefined
+      const hasSchema = assertion.matchesOutputSchema === true
+      const hasPath = assertion.path !== undefined
+      if (!hasStatus && !hasSchema && !hasPath) fail([...path], "Add a status, matchesOutputSchema or path assertion")
+      if (hasPath && assertion.equals === undefined && assertion.exists === undefined)
+        fail([...path, "path"], "A path assertion needs equals or exists")
+      if (assertion.equals !== undefined && assertion.exists !== undefined)
+        fail([...path], "Use either equals or exists, not both")
+    })
+  })
 }
 
 type SchemaPath = (string | number)[]
@@ -244,8 +375,7 @@ function validatePathTemplate(
     return fail([...at, "path"], "Put query values in fixed.query or parameters")
   if (/\s/.test(path)) return fail([...at, "path"], "The path cannot contain spaces")
   if (path.includes("\\")) return fail([...at, "path"], "The path cannot contain backslashes")
-  if (/%(?:2e|2f|5c)/i.test(path))
-    return fail([...at, "path"], "The path cannot contain encoded traversal or slashes")
+  if (/%(?:2e|2f|5c)/i.test(path)) return fail([...at, "path"], "The path cannot contain encoded traversal or slashes")
   if (path.includes("//")) return fail([...at, "path"], "The path cannot contain empty segments")
   for (const segment of path.split("/")) {
     let decoded: string
@@ -306,6 +436,16 @@ function decodeUriFully(segment: string): string {
   return current
 }
 
+/** Validates a decoded response value against an output schema, using the same strict subset as parameters. */
+export function validateOutput(schema: unknown, value: unknown): string[] {
+  const { zod, issues } = compileSchema(schema)
+  if (issues.length)
+    return issues.map((issue) => `${["output", ...issue.path.map(String)].join(".")}: ${issue.message}`)
+  const parsed = zod.safeParse(value)
+  if (parsed.success) return []
+  return parsed.error.issues.map((issue) => `${issue.path.join(".") || "output"}: ${issue.message}`)
+}
+
 function validateParametersSchema(
   operation: Toolbox.HttpOperation,
   fail: (path: (string | number)[], message: string) => void,
@@ -317,8 +457,7 @@ function validateParametersSchema(
   const { issues } = compileSchema(schema)
   if (schema.type !== "object" && !issues.some((issue) => issue.path.length === 1 && issue.path[0] === "type"))
     issues.push({ path: ["type"], message: "Parameters must have type object." })
-  for (const issue of issues)
-    fail([...at, "parameters", ...issue.path], issue.message)
+  for (const issue of issues) fail([...at, "parameters", ...issue.path], issue.message)
 }
 
 function compileSchema(schema: unknown): { zod: z.ZodType; issues: SchemaIssue[] } {
@@ -334,9 +473,7 @@ function schemaToZod(schema: unknown): z.ZodType {
 }
 
 function formatSchemaIssues(issues: SchemaIssue[], base: string) {
-  return issues
-    .map((issue) => `${[base, ...issue.path.map(String)].join(".")}: ${issue.message}`)
-    .join("; ")
+  return issues.map((issue) => `${[base, ...issue.path.map(String)].join(".")}: ${issue.message}`).join("; ")
 }
 
 function schemaIssue(issues: SchemaIssue[], path: SchemaPath, message: string) {
@@ -379,11 +516,9 @@ function compileNode(schema: unknown, path: SchemaPath, issues: SchemaIssue[]): 
   const hasObject = types.includes("object")
   const hasArray = types.includes("array")
   for (const key of ["properties", "required", "additionalProperties"]) {
-    if (key in node && !hasObject)
-      schemaIssue(issues, [...path, key], `'${key}' is only valid for type object.`)
+    if (key in node && !hasObject) schemaIssue(issues, [...path, key], `'${key}' is only valid for type object.`)
   }
-  if ("items" in node && !hasArray)
-    schemaIssue(issues, [...path, "items"], "'items' is only valid for type array.")
+  if ("items" in node && !hasArray) schemaIssue(issues, [...path, "items"], "'items' is only valid for type array.")
   const options = types.map((type) => compileType(node, type, path, issues))
   return withDescription(
     options.length === 1 ? options[0]! : z.union(options as [z.ZodType, z.ZodType, ...z.ZodType[]]),
@@ -398,16 +533,8 @@ function schemaTypes(node: Record<string, unknown>, path: SchemaPath, issues: Sc
     return []
   }
   const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : undefined
-  if (
-    !list ||
-    !list.length ||
-    list.some((type) => typeof type !== "string" || !ALL_TYPES.has(type))
-  ) {
-    schemaIssue(
-      issues,
-      [...path, "type"],
-      "type must be one of string, number, integer, boolean, null, array, object.",
-    )
+  if (!list || !list.length || list.some((type) => typeof type !== "string" || !ALL_TYPES.has(type))) {
+    schemaIssue(issues, [...path, "type"], "type must be one of string, number, integer, boolean, null, array, object.")
     return []
   }
   return [...new Set(list as string[])]
@@ -600,14 +727,24 @@ function pick(value: Record<string, unknown>, fields: string[]) {
   return Object.fromEntries(fields.filter((field) => field in value).map((field) => [field, value[field]]))
 }
 
-function redactText(text: string, secrets: readonly string[]) {
+export function redactText(text: string, secrets: readonly string[]) {
   return [...new Set(secrets)]
     .filter((secret) => secret.length > 0)
     .sort((a, b) => b.length - a.length)
     .reduce((result, secret) => result.replaceAll(secret, "***"), text)
 }
 
-function redactValue(value: unknown, secrets: readonly string[]): unknown {
+/**
+ * Redacts secret values from a response body. JSON bodies are parsed and redacted by value so secrets containing
+ * JSON-escaped characters (quotes, backslashes, control characters) are caught and syntax characters cannot corrupt
+ * the JSON; other bodies are redacted as plain text.
+ */
+export function redactBody(body: string, secrets: readonly string[]) {
+  const parsed = parseJson(body)
+  return parsed === undefined ? redactText(body, secrets) : JSON.stringify(redactValue(parsed, secrets))
+}
+
+export function redactValue(value: unknown, secrets: readonly string[]): unknown {
   if (typeof value === "string") return redactText(value, secrets)
   if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets))
   if (value && typeof value === "object")
@@ -626,6 +763,10 @@ function redactError(cause: unknown, secrets: readonly string[]) {
   if (cause instanceof Tool.Error) return new Tool.Error(redactText(cause.message, secrets))
   if (cause instanceof Error) return new Tool.Error(redactText(cause.message, secrets))
   return new Tool.Error(redactText(String(cause), secrets))
+}
+
+function message(cause: unknown) {
+  return cause instanceof Error ? cause.message : String(cause)
 }
 
 function operationMaxBytes(source: Toolbox.ApiSource, operation: Toolbox.HttpOperation) {
@@ -653,7 +794,10 @@ function parseJson(text: string) {
 
 const rateLimits = new Map<string, number[]>()
 
-function checkRateLimit(options: ToolOptions, built: BuiltRequest) {
+function checkRateLimit(
+  options: Pick<ToolOptions, "toolboxID" | "prefix" | "source" | "operation">,
+  built: BuiltRequest,
+) {
   const limit = options.source.limits.rateLimitPerMinute
   if (limit === 0) return
   const key = `${options.toolboxID ?? options.prefix}:${options.operation.name}:${built.url.origin}`
