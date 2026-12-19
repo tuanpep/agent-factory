@@ -61,12 +61,34 @@ export const ResetPasswordInput = z.object({
 })
 export type ResetPasswordInput = z.infer<typeof ResetPasswordInput>
 
-export const TokenResult = z.object({
-  token: z.string().min(1),
+export const Scope = z.enum(["read", "write", "admin"])
+export type Scope = z.infer<typeof Scope>
+
+export const DEFAULT_TOKEN_EXPIRY_DAYS = 90
+export const MAX_TOKEN_EXPIRY_DAYS = 365
+
+/** Public metadata for a personal access token. The digest and the raw token are never returned in lists. */
+export const Token = z.object({
+  id: Id.Token,
+  name: z.string().min(1),
+  scopes: z.array(Scope).min(1),
   expiresAt: z.string(),
-  user: User,
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
 })
-export type TokenResult = z.infer<typeof TokenResult>
+export type Token = z.infer<typeof Token>
+
+export const CreateTokenInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  scopes: z.array(Scope).min(1),
+  /** Days until expiry; defaults to 90 and may not exceed one year. */
+  expiresInDays: z.number().int().min(1).max(MAX_TOKEN_EXPIRY_DAYS).optional(),
+})
+export type CreateTokenInput = z.infer<typeof CreateTokenInput>
+
+/** Returned once when a token is created; the raw `token` is not stored and cannot be read again. */
+export const CreatedToken = Token.extend({ token: z.string().min(1) })
+export type CreatedToken = z.infer<typeof CreatedToken>
 
 /** Public view of an authenticated session. Tokens and token hashes are never returned; `id` is opaque. */
 export const Session = z.object({

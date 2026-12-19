@@ -7,7 +7,6 @@ const { auth, agent, artifact, run, search, session, settings, permission } =
 const allowed = [
   auth.me,
   auth.login,
-  auth.token,
   auth.logout,
   auth.sessions,
   auth.revokeSession,

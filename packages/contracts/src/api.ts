@@ -37,7 +37,6 @@ export const routes = {
   auth: {
     me: { method: "GET", path: "/api/auth/me", response: Auth.User },
     login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
-    token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenResult },
     logout: { method: "POST", path: "/api/auth/logout" },
     sessions: { method: "GET", path: "/api/auth/sessions", response: z.array(Auth.Session) },
     revokeSession: { method: "DELETE", path: "/api/auth/sessions/:sessionID" },
@@ -48,6 +47,11 @@ export const routes = {
       body: Auth.PasswordInput,
       response: Auth.User,
     },
+  },
+  token: {
+    list: { method: "GET", path: "/api/tokens", response: z.array(Auth.Token) },
+    create: { method: "POST", path: "/api/tokens", body: Auth.CreateTokenInput, response: Auth.CreatedToken },
+    revoke: { method: "DELETE", path: "/api/tokens/:tokenID" },
   },
   user: {
     list: { method: "GET", path: "/api/users", response: z.array(Auth.User) },

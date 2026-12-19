@@ -96,8 +96,6 @@ export function create(options: Options = {}) {
       me: async () => read(await send(Api.routes.auth.me), Api.routes.auth.me.response),
       login: async (input: z.input<typeof Api.routes.auth.login.body>) =>
         read(await send(Api.routes.auth.login, { body: input }), Api.routes.auth.login.response),
-      token: async (input: z.input<typeof Api.routes.auth.token.body>) =>
-        read(await send(Api.routes.auth.token, { body: input }), Api.routes.auth.token.response),
       logout: async () => void (await send(Api.routes.auth.logout)),
       sessions: async () => read(await send(Api.routes.auth.sessions), Api.routes.auth.sessions.response),
       revokeSession: async (sessionID: string) =>
@@ -105,6 +103,13 @@ export function create(options: Options = {}) {
       revokeOtherSessions: async () => void (await send(Api.routes.auth.revokeOtherSessions)),
       password: async (input: z.input<typeof Api.routes.auth.password.body>) =>
         read(await send(Api.routes.auth.password, { body: input }), Api.routes.auth.password.response),
+    },
+
+    token: {
+      list: async () => read(await send(Api.routes.token.list), Api.routes.token.list.response),
+      create: async (input: z.input<typeof Api.routes.token.create.body>) =>
+        read(await send(Api.routes.token.create, { body: input }), Api.routes.token.create.response),
+      revoke: async (tokenID: string) => void (await send(Api.routes.token.revoke, { params: { tokenID } })),
     },
 
     user: {
