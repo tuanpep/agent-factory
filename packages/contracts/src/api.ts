@@ -9,6 +9,7 @@ import { AgentSpec } from "./agent-spec"
 import { Audit } from "./audit"
 import { Auth } from "./auth"
 import { Catalog } from "./catalog"
+import { Connection } from "./connection"
 import { Event } from "./event"
 import { Health } from "./health"
 import { McpReview } from "./mcp-review"
@@ -66,6 +67,36 @@ export const routes = {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
     put: { method: "PUT", path: "/api/secrets/:name", body: Secret.PutInput, response: Secret.Metadata },
     remove: { method: "DELETE", path: "/api/secrets/:name" },
+  },
+  connection: {
+    list: { method: "GET", path: "/api/connections", response: z.array(Connection.Metadata) },
+    create: {
+      method: "POST",
+      path: "/api/connections",
+      body: Connection.CreateInput,
+      response: Connection.Metadata,
+    },
+    get: { method: "GET", path: "/api/connections/:connectionID", response: Connection.Metadata },
+    update: {
+      method: "PATCH",
+      path: "/api/connections/:connectionID",
+      body: Connection.UpdateInput,
+      response: Connection.Metadata,
+    },
+    remove: { method: "DELETE", path: "/api/connections/:connectionID" },
+    /** Start an authorization-code OAuth attempt; the server owns the fixed redirect URI and state. */
+    oauthStart: {
+      method: "POST",
+      path: "/api/connections/oauth/start",
+      body: Connection.OAuthStartInput,
+      response: Connection.OAuthStart,
+    },
+    /** Public provider callback protected by single-use state and PKCE; answers a fixed same-origin result page. */
+    oauthCallback: {
+      method: "GET",
+      path: "/api/connections/oauth/callback",
+      query: Connection.OAuthCallbackQuery,
+    },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },

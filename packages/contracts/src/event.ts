@@ -2,6 +2,7 @@ export * as Event from "./event"
 
 import { z } from "zod"
 
+import { Connection } from "./connection"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
@@ -43,6 +44,16 @@ export const Info = z.discriminatedUnion("type", [
     arguments: z.string(),
   }),
   z.object({ ...base, type: z.literal("permission.asked"), request: Permission.Request }),
+  z.object({ ...base, type: z.literal("connection.required"), request: Connection.Request }),
+  z.object({
+    ...base,
+    type: z.literal("connection.resolved"),
+    requestID: z.string(),
+    callID: z.string(),
+    outcome: Connection.Outcome,
+    /** The connection that satisfied the ask, when the outcome is `connected`. */
+    connectionID: z.string().optional(),
+  }),
   z.object({
     ...base,
     type: z.literal("permission.replied"),
