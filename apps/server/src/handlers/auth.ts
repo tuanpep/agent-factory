@@ -93,6 +93,7 @@ export interface Options {
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
+  Middleware.bindSettings(identity, options.settings)
   const cookieSecure = options.cookieSecure ?? false
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const resolveSecret = options.resolveSecret ?? (async () => undefined)
@@ -419,7 +420,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       return Http.empty()
     })
     .post(Api.routes.auth.logout.path, async (c) => {
-      await identity.deleteSession(Middleware.sessionHashOf(c))
+      const sessionHash = Middleware.sessionHashOf(c)
+      await identity.deleteSession(sessionHash)
+      Middleware.forgetAuthenticated(identity, sessionHash)
       return Http.empty({ "Set-Cookie": Session.clearCookieHeader(cookieSecure) })
     })
     .post(Api.routes.auth.password.path, async (c) => {
@@ -436,9 +439,42 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       }
       // Change revokes every session, including the current one, and clears the cookie: sign in again with the new password.
       await identity.updateUserAndRevokeSessions(updated)
+      Middleware.forgetAuthenticated(identity, Middleware.sessionHashOf(c))
       return Http.json(Account.publicUser(updated), 200, {
         "Set-Cookie": Session.clearCookieHeader(cookieSecure),
       })
+    })
+    .post(Api.routes.auth.reauth.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.reauth.body)
+      if ("response" in input) return input.response
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      if (!account.passwordHash)
+        return Http.error("bad_request", "Sign in with your passkey or SSO to confirm your identity")
+      if (throttle.blocked(account.email)) return tooMany()
+      const valid = await Password.verify(input.data.password, account.passwordHash)
+      if (!valid) {
+        throttle.fail(account.email)
+        return Http.error("unauthorized", "Current password is incorrect")
+      }
+      throttle.reset(account.email)
+      if (hasMfa(account)) {
+        if (!account.mfa?.secret) return Http.error("bad_request", "Sign in with your passkey to confirm your identity")
+        if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+        const checked = input.data.code ? await checkFactor(account, input.data.code) : undefined
+        if (!checked?.ok) {
+          mfaThrottle.fail(account.id)
+          await recordAuthEvent("mfa.verify_failed", account.id, `reauth:${checked?.reason ?? "missing_code"}`)
+          return invalidCode()
+        }
+        mfaThrottle.reset(account.id)
+        await saveMfa(account, checked.mfa)
+        if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "reauth")
+      }
+      const now = Date.now()
+      Middleware.noteAuthenticated(identity, Middleware.sessionHashOf(c), now)
+      const result: Auth.ReauthResult = { authenticatedAt: new Date(now).toISOString() }
+      return Http.json(result)
     })
     .post(Api.routes.auth.mfaEnroll.path, async (c) => {
       const account = await identity.user(Middleware.actorOf(c).id)

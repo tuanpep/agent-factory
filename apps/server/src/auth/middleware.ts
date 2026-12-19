@@ -3,11 +3,15 @@ export * as Middleware from "./middleware"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
+import type { Settings } from "@xone/contracts/settings"
 import type { Context, Next } from "hono"
 
 import { Http } from "../http"
 import { Policy } from "./policy"
 import { Session } from "./session"
+
+/** How long a sign-in (or step-up re-authentication) keeps `recent` routes available. */
+export const RECENT_WINDOW_MS = 10 * 60_000
 
 export type AuthEnv = {
   Variables: {
@@ -15,6 +19,62 @@ export type AuthEnv = {
     authMethod: "bearer" | "cookie"
     sessionTokenHash: string
   }
+}
+
+const settingsBindings = new WeakMap<IdentityStore.Store, () => Settings.Info>()
+const authenticatedAt = new WeakMap<IdentityStore.Store, Map<string, number>>()
+
+/** Wires the live platform settings to the identity store so the middleware can enforce MFA enrollment. */
+export function bindSettings(identity: IdentityStore.Store, settings: (() => Settings.Info) | undefined) {
+  if (settings) settingsBindings.set(identity, settings)
+  else settingsBindings.delete(identity)
+}
+
+/** Records a fresh authentication for the session, used by step-up re-authentication. */
+export function noteAuthenticated(identity: IdentityStore.Store, tokenHash: string, at = Date.now()) {
+  const times = authenticatedAt.get(identity) ?? new Map<string, number>()
+  times.set(tokenHash, at)
+  authenticatedAt.set(identity, times)
+}
+
+/** Drops the step-up timestamp for a session that was logged out or revoked. */
+export function forgetAuthenticated(identity: IdentityStore.Store, tokenHash: string) {
+  authenticatedAt.get(identity)?.delete(tokenHash)
+}
+
+/** The last time the session authenticated: its sign-in time, or the later step-up confirmation. */
+export function sessionAuthenticatedAt(identity: IdentityStore.Store, session: IdentityStore.Session) {
+  return authenticatedAt.get(identity)?.get(session.tokenHash) ?? Date.parse(session.createdAt)
+}
+
+/** True when the session authenticated within the last 10 minutes. */
+export function isRecent(identity: IdentityStore.Store, session: IdentityStore.Session, now = Date.now()) {
+  const at = sessionAuthenticatedAt(identity, session)
+  return Number.isFinite(at) && now - at <= RECENT_WINDOW_MS
+}
+
+const ENROLLMENT_ROUTES = new Set([
+  "auth.me",
+  "auth.logout",
+  "auth.mfaEnroll",
+  "auth.mfaConfirm",
+  "auth.passkeyRegisterOptions",
+  "auth.passkeyRegister",
+])
+
+function hasMfa(account: IdentityStore.Account) {
+  return Boolean(account.mfa?.secret) || (account.passkeys?.length ?? 0) > 0
+}
+
+/** True once an account in scope of the MFA requirement is past its grace period without an MFA factor. */
+function enrollmentRequired(identity: IdentityStore.Store, account: IdentityStore.Account, now = Date.now()) {
+  const settings = settingsBindings.get(identity)?.()
+  if (!settings) return false
+  const required = settings.mfa.requireForEveryone || (settings.mfa.requireForAdmins && account.role === "admin")
+  if (!required || hasMfa(account)) return false
+  const createdAt = Date.parse(account.createdAt)
+  if (!Number.isFinite(createdAt)) return true
+  return createdAt + settings.mfa.graceDays * 24 * 60 * 60 * 1000 <= now
 }
 
 /** The authenticated actor for a protected route. */
@@ -43,6 +103,7 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]): bo
 /**
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
  * cookies. Unsafe cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  */
 export function authenticate(options: { identity: IdentityStore.Store; allowedHosts?: readonly string[] }) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -60,8 +121,14 @@ export function authenticate(options: { identity: IdentityStore.Store; allowedHo
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
-    if (route.policy === "admin" && resolved.account.role !== "admin")
-      return Http.error("forbidden", "Admin role required")
+    const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
+    if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
+    if (route.policy === "recent" || route.policy === "admin-recent") {
+      if (!isRecent(options.identity, resolved.session))
+        return Http.error("reauth_required", "Confirm your identity to continue")
+    }
+    if (enrollmentRequired(options.identity, resolved.account) && !ENROLLMENT_ROUTES.has(route.key))
+      return Http.error("mfa_enrollment_required", "Enroll MFA to continue")
     const context = c as unknown as Context<AuthEnv>
     context.set("actor", {
       id: resolved.account.id as Auth.Actor["id"],
@@ -91,11 +158,13 @@ async function resolveToken(identity: IdentityStore.Store, token: string, method
   if (!session) return undefined
   if (Date.parse(session.expiresAt) <= Date.now()) {
     await identity.deleteSession(tokenHash)
+    forgetAuthenticated(identity, tokenHash)
     return undefined
   }
   const account = await identity.user(session.userID)
   if (!account || account.disabled) {
     if (account?.disabled) await identity.deleteSession(tokenHash)
+    forgetAuthenticated(identity, tokenHash)
     return undefined
   }
   return { account, session, method }

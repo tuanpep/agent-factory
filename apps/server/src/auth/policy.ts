@@ -2,8 +2,12 @@ export * as Policy from "./policy"
 
 import { Api } from "@xone/contracts/api"
 
-/** Who may call a route. Resource-level ownership and role checks live in `@xone/builder`. */
-export type Policy = "public" | "authenticated" | "admin"
+/**
+ * Who may call a route. `recent` additionally requires the session to have authenticated within the last 10 minutes;
+ * `admin-recent` requires both an admin role and recent authentication. Resource-level ownership and role checks live
+ * in `@xone/builder`.
+ */
+export type Policy = "public" | "authenticated" | "admin" | "recent" | "admin-recent"
 
 export const MATRIX: Record<string, Policy> = {
   "health.get": "public",
@@ -12,15 +16,16 @@ export const MATRIX: Record<string, Policy> = {
   "auth.login": "public",
   "auth.token": "public",
   "auth.logout": "authenticated",
-  "auth.password": "authenticated",
-  "auth.mfaEnroll": "authenticated",
-  "auth.mfaConfirm": "authenticated",
-  "auth.mfaDisable": "authenticated",
+  "auth.password": "recent",
+  "auth.reauth": "authenticated",
+  "auth.mfaEnroll": "recent",
+  "auth.mfaConfirm": "recent",
+  "auth.mfaDisable": "recent",
   "auth.mfaVerify": "public",
   "auth.passkeys": "authenticated",
-  "auth.passkeyRegisterOptions": "authenticated",
-  "auth.passkeyRegister": "authenticated",
-  "auth.passkeyRemove": "authenticated",
+  "auth.passkeyRegisterOptions": "recent",
+  "auth.passkeyRegister": "recent",
+  "auth.passkeyRemove": "recent",
   "auth.passkeySignInOptions": "public",
   "auth.passkeySignIn": "public",
   "auth.passkeyMfaOptions": "public",
@@ -29,16 +34,16 @@ export const MATRIX: Record<string, Policy> = {
   "auth.ssoStart": "public",
   "auth.ssoCallback": "public",
   "auth.identities": "authenticated",
-  "auth.unlinkIdentity": "authenticated",
+  "auth.unlinkIdentity": "recent",
 
-  "user.list": "admin",
-  "user.create": "admin",
-  "user.update": "admin",
-  "user.resetPassword": "admin",
+  "user.list": "admin-recent",
+  "user.create": "admin-recent",
+  "user.update": "admin-recent",
+  "user.resetPassword": "admin-recent",
 
   "secret.list": "authenticated",
-  "secret.put": "authenticated",
-  "secret.remove": "authenticated",
+  "secret.put": "recent",
+  "secret.remove": "recent",
 
   "agent.list": "authenticated",
   "agent.create": "admin",
@@ -93,7 +98,7 @@ export const MATRIX: Record<string, Policy> = {
   "registry.removeFile": "admin",
 
   "settings.get": "authenticated",
-  "settings.update": "admin",
+  "settings.update": "admin-recent",
   "settings.ceiling": "authenticated",
   "settings.setCeiling": "admin",
   "settings.preferences": "authenticated",

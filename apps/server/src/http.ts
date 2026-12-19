@@ -9,6 +9,8 @@ const STATUS: Record<ErrorBody.Code, number> = {
   forbidden: 403,
   not_found: 404,
   unauthorized: 401,
+  reauth_required: 401,
+  mfa_enrollment_required: 403,
   upstream: 502,
   internal: 500,
 }

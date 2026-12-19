@@ -186,7 +186,7 @@ test("every API route has an explicit access policy", () => {
   expect(routes.length).toBeGreaterThan(0)
   const keys = new Set<string>()
   for (const route of routes) {
-    expect(Policy.MATRIX[route.key], route.key).toMatch(/^(public|authenticated|admin)$/)
+    expect(Policy.MATRIX[route.key], route.key).toMatch(/^(public|authenticated|admin|recent|admin-recent)$/)
     keys.add(route.key)
     const sample = route.path.replace(/:\w+/g, "sample")
     expect(Policy.match(route.method, sample)).toEqual({ key: route.key, policy: Policy.MATRIX[route.key] })

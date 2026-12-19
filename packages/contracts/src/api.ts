@@ -45,6 +45,13 @@ export const routes = {
       body: Auth.PasswordInput,
       response: Auth.User,
     },
+    /** Re-confirms the signed-in account so recent-only routes accept the session for another 10 minutes. */
+    reauth: {
+      method: "POST",
+      path: "/api/auth/reauth",
+      body: Auth.ReauthInput,
+      response: Auth.ReauthResult,
+    },
     /** Starts MFA enrollment; returns the secret and otpauth URI once. */
     mfaEnroll: { method: "POST", path: "/api/auth/mfa/enroll", response: Auth.MfaEnrollResult },
     /** Confirms the pending TOTP secret and returns ten single-use recovery codes once. */
