@@ -9,6 +9,7 @@ import {
   apiSourceEntries,
   argumentsFromForm,
   conflictFromFailure,
+  credentialTitle,
   emptyDraft,
   fixedQueryPairs,
   fixedQueryText,
@@ -26,9 +27,13 @@ import {
   parseOperationSelection,
   parseTestArguments,
   permissionDefault,
+  removeSource,
+  testDisabledReasonKey,
   testFingerprint,
   toDraft,
   toInput,
+  updateApiSource,
+  updateNativeSource,
   type OperationDraft,
   type ParameterRow,
 } from "./toolbox-form";
@@ -481,6 +486,99 @@ it("parses and formats operation selection URL values", () => {
   expect(parseOperationSelection("")).toBeUndefined();
   expect(parseOperationSelection(null)).toBeUndefined();
   expect(formatOperationSelection({ source: 1, operation: 3 })).toBe("1:3");
+});
+
+it("updates and removes draft sources by index", () => {
+  const api = newApiSource();
+  const native = newNativeSource();
+  const sources = [api, native];
+  const updatedApi = updateApiSource(sources, 0, { baseUrl: "https://x.test" });
+  expect(updatedApi[0]).toMatchObject({
+    type: "api",
+    baseUrl: "https://x.test",
+  });
+  expect(updatedApi[1]).toBe(native);
+  const updatedNative = updateNativeSource(updatedApi, 1, { name: "Local" });
+  expect(updatedNative[1]).toMatchObject({ type: "native", name: "Local" });
+  expect(removeSource(updatedNative, 0)).toEqual([updatedNative[1]]);
+});
+
+it("titles credential cards from the secret, header and host", () => {
+  const t = (key: string, values?: Record<string, string | number>) =>
+    key === "credentials.untitled"
+      ? `untitled ${values?.count}`
+      : key === "credentials.unsetHost"
+        ? "unset host"
+        : key;
+  expect(
+    credentialTitle(
+      {
+        secret: "TOKEN",
+        header: "Authorization",
+        prefix: "Bearer ",
+        host: "api.test",
+        scheme: "https",
+      },
+      0,
+      t,
+    ),
+  ).toBe("TOKEN → Authorization @ api.test");
+  expect(
+    credentialTitle(
+      {
+        secret: "",
+        header: "",
+        prefix: "",
+        host: "",
+        scheme: "https",
+      },
+      2,
+      t,
+    ),
+  ).toBe("untitled 3 → ? @ unset host");
+});
+
+it("picks the test panel disabled reason in priority order", () => {
+  expect(
+    testDisabledReasonKey({
+      toolboxID: undefined,
+      canManage: true,
+      dirty: false,
+      hasOperations: true,
+    }),
+  ).toBe("test.saveFirst");
+  expect(
+    testDisabledReasonKey({
+      toolboxID: "tbx_1",
+      canManage: false,
+      dirty: true,
+      hasOperations: true,
+    }),
+  ).toBe("editor.ownerHint");
+  expect(
+    testDisabledReasonKey({
+      toolboxID: "tbx_1",
+      canManage: true,
+      dirty: true,
+      hasOperations: true,
+    }),
+  ).toBe("test.saveFirst");
+  expect(
+    testDisabledReasonKey({
+      toolboxID: "tbx_1",
+      canManage: true,
+      dirty: false,
+      hasOperations: false,
+    }),
+  ).toBe("test.noOperations");
+  expect(
+    testDisabledReasonKey({
+      toolboxID: "tbx_1",
+      canManage: true,
+      dirty: false,
+      hasOperations: true,
+    }),
+  ).toBeUndefined();
 });
 
 it("tracks the fresh draft while keeping the published version the editor loaded", () => {
