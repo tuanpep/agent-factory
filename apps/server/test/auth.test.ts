@@ -206,6 +206,8 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["audit.toolboxCalls"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
+  expect(Policy.MATRIX["toolbox.importManifest"]).toBe("authenticated")
+  expect(Policy.MATRIX["toolbox.export"]).toBe("authenticated")
 })
 
 test("HEAD requests take the GET route's policy", async () => {
