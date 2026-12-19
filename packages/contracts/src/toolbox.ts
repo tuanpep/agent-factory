@@ -3,6 +3,7 @@ export * as Toolbox from "./toolbox"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { JsonSchema } from "./json-schema"
 import { ToolboxReview } from "./toolbox-review"
 
 /** What an operation can do. Write and destructive operations default to `ask`; destructive ones are never remembered. */
@@ -80,6 +81,43 @@ export const ResponseSpec = z
   .prefault({})
 export type ResponseSpec = z.infer<typeof ResponseSpec>
 
+/** Where one argument is sent in the request. */
+export const BindLocation = z.enum(["path", "query", "header", "body", "form"])
+export type BindLocation = z.infer<typeof BindLocation>
+
+/** How a bound value is serialized. Values follow the OpenAPI style names. */
+export const BindStyle = z.enum(["matrix", "label", "form", "simple", "spaceDelimited", "pipeDelimited", "deepObject"])
+export type BindStyle = z.infer<typeof BindStyle>
+
+/** A full binding target. A body binding without `pointer` sends the value as the whole body. */
+export const BindTarget = z.strictObject({
+  in: BindLocation,
+  /** Wire name when it differs from the parameter key, such as a header name. */
+  name: z.string().min(1).optional(),
+  /** JSON pointer inside the body, such as `/customer/name`. */
+  pointer: z.string().regex(/^\//, "Use a JSON pointer such as /customer/name").optional(),
+  style: BindStyle.optional(),
+  explode: z.boolean().optional(),
+})
+export type BindTarget = z.infer<typeof BindTarget>
+
+/** One parameter binding: a location shorthand or an explicit target. */
+export const Bind = z.union([BindLocation, BindTarget])
+export type Bind = z.infer<typeof Bind>
+
+/** Optional output schema and selected response paths such as `items[*].sku`. */
+export const OutputSpec = z.strictObject({
+  schema: JsonSchema.Info.optional(),
+  select: z.array(z.string().min(1)).optional(),
+})
+export type OutputSpec = z.infer<typeof OutputSpec>
+
+/** One example call, shown to the model on demand and used as a test seed. */
+export const Example = z.strictObject({
+  arguments: z.record(z.string(), z.unknown()),
+})
+export type Example = z.infer<typeof Example>
+
 const emptyObjectSchema = () => ({ type: "object", additionalProperties: false, properties: {}, required: [] })
 
 /**
@@ -88,14 +126,22 @@ const emptyObjectSchema = () => ({ type: "object", additionalProperties: false, 
  */
 export const HttpOperation = z.strictObject({
   name: OperationName,
+  title: z.string().min(1).optional(),
   description: z.string().min(1),
   method: HttpMethod,
   path: z.string().min(1),
   parameters: z.record(z.string(), z.unknown()).default(emptyObjectSchema),
+  /** Explicit argument mapping; omitted keeps the implicit path, query and body rule. */
+  bind: z.record(z.string().min(1), Bind).optional(),
   fixed: Fixed,
   response: ResponseSpec,
+  /** Optional output schema and selected response paths. */
+  output: OutputSpec.optional(),
   risk: Risk,
   category: Category.optional(),
+  idempotent: z.boolean().optional(),
+  examples: z.array(Example).optional(),
+  deprecated: z.boolean().optional(),
 })
 export type HttpOperation = z.infer<typeof HttpOperation>
 
