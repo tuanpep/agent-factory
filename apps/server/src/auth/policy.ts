@@ -62,6 +62,7 @@ export const MATRIX: Record<string, Policy> = {
   "review.queue": "admin",
 
   "audit.toolboxCalls": "admin",
+  "audit.auth": "admin",
 
   "registry.list": "authenticated",
   "registry.create": "admin",

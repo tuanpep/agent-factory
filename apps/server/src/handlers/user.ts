@@ -1,3 +1,4 @@
+import { AuditStore } from "@xone/builder/audit-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
 import { Id } from "@xone/contracts/id"
@@ -8,7 +9,8 @@ import { Middleware } from "../auth/middleware"
 import { Password } from "../auth/password"
 import { Http } from "../http"
 
-export function userHandlers(identity: IdentityStore.Store) {
+export function userHandlers(identity: IdentityStore.Store, options: { audit?: AuditStore.Store } = {}) {
+  const audit = options.audit ?? AuditStore.memory()
   return new Hono()
     .get(Api.routes.user.list.path, async () => Http.json((await identity.listUsers()).map(Account.publicUser)))
     .post(Api.routes.user.create.path, async (c) => {
@@ -56,6 +58,27 @@ export function userHandlers(identity: IdentityStore.Store) {
       }
       if (disabling) await identity.updateUserAndRevokeSessions(next)
       else await identity.updateUser(next)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      if (next.role !== account.role)
+        await audit.append({
+          type: "user.role_changed",
+          actor: actor.id,
+          subject: account.id,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          outcome: "ok",
+          reason: `${account.role}->${next.role}`,
+        })
+      if (next.disabled !== account.disabled)
+        await audit.append({
+          type: "user.disabled",
+          actor: actor.id,
+          subject: account.id,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          outcome: "ok",
+          reason: next.disabled ? "disabled" : "enabled",
+        })
       return Http.json(Account.publicUser(next))
     })
     .post(Api.routes.user.resetPassword.path, async (c) => {
@@ -69,6 +92,17 @@ export function userHandlers(identity: IdentityStore.Store) {
         updatedAt: new Date().toISOString(),
       }
       await identity.updateUserAndRevokeSessions(updated)
+      const actor = Middleware.actorOf(c)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.password_changed",
+        actor: actor.id,
+        subject: account.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: "password_reset",
+      })
       return Http.json(Account.publicUser(updated))
     })
 }

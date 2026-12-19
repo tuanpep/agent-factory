@@ -1,3 +1,4 @@
+import { AuditStore } from "@xone/builder/audit-store"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
 import type { Auth } from "@xone/contracts/auth"
@@ -21,25 +22,56 @@ function publicSessionID(tokenHash: string) {
 
 export function authHandlers(
   identity: IdentityStore.Store,
-  options: { cookieSecure?: boolean; session?: () => SessionSettings } = {},
+  options: { cookieSecure?: boolean; session?: () => SessionSettings; audit?: AuditStore.Store } = {},
 ) {
   const cookieSecure = options.cookieSecure ?? false
   const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
+  const audit = options.audit ?? AuditStore.memory()
   const throttle = Throttle.create()
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
   const tooMany = () => Http.error("unauthorized", "Too many sign-in attempts. Try again later.", 429)
 
-  async function signIn(emailInput: string, password: string) {
+  async function signIn(emailInput: string, password: string, meta: AuditStore.RequestMeta) {
     const email = Account.normalizeEmail(emailInput)
-    if (throttle.blocked(email)) return { response: tooMany() }
+    if (throttle.blocked(email)) {
+      const account = await identity.userByEmail(email)
+      await audit.append({
+        type: "auth.rate_limited",
+        actor: null,
+        subject: account?.id ?? null,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "error",
+        reason: "rate_limited",
+      })
+      return { response: tooMany() }
+    }
     const account = await identity.userByEmail(email)
     const valid = await Password.verify(password, account?.passwordHash)
     if (!account || account.disabled || !valid) {
       throttle.fail(email)
+      await audit.append({
+        type: "auth.sign_in_failed",
+        actor: null,
+        subject: account?.id ?? null,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "error",
+        reason: "invalid_credentials",
+      })
       return { response: invalidCredentials() }
     }
     throttle.reset(email)
+    await audit.append({
+      type: "auth.signed_in",
+      actor: account.id,
+      subject: account.id,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: "password",
+    })
     return { account }
   }
 
@@ -58,7 +90,7 @@ export function authHandlers(
     .post(Api.routes.auth.login.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.login.body)
       if ("response" in input) return input.response
-      const signed = await signIn(input.data.email, input.data.password)
+      const signed = await signIn(input.data.email, input.data.password, AuditStore.requestMeta(c.req.raw, c.env))
       if ("response" in signed) return signed.response
       // Rotate any session the browser already had, so a new login never keeps an older cookie valid.
       const previous = Session.fromCookie(c.req.header("cookie"))
@@ -74,7 +106,7 @@ export function authHandlers(
     .post(Api.routes.auth.token.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.token.body)
       if ("response" in input) return input.response
-      const signed = await signIn(input.data.email, input.data.password)
+      const signed = await signIn(input.data.email, input.data.password, AuditStore.requestMeta(c.req.raw, c.env))
       if ("response" in signed) return signed.response
       const session = await createSession(signed.account.id, c.req.raw, sessionSettings())
       const result: Auth.TokenResult = {
@@ -85,7 +117,18 @@ export function authHandlers(
       return Http.json(result)
     })
     .post(Api.routes.auth.logout.path, async (c) => {
+      const actor = Middleware.actorOf(c)
       await identity.deleteSession(Middleware.sessionHashOf(c))
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.signed_out",
+        actor: actor.id,
+        subject: actor.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: "logout",
+      })
       return Http.empty(Session.clearCookieHeaders(cookieSecure))
     })
     .get(Api.routes.auth.sessions.path, async (c) => {
@@ -132,7 +175,8 @@ export function authHandlers(
     .post(Api.routes.auth.password.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.password.body)
       if ("response" in input) return input.response
-      const account = await identity.user(Middleware.actorOf(c).id)
+      const actor = Middleware.actorOf(c)
+      const account = await identity.user(actor.id)
       if (!account) return Http.error("unauthorized", "Sign in is required")
       const valid = await Password.verify(input.data.currentPassword, account.passwordHash)
       if (!valid) return Http.error("unauthorized", "Current password is incorrect")
@@ -143,6 +187,16 @@ export function authHandlers(
       }
       // Change revokes every session, including the current one, and clears the cookie: sign in again with the new password.
       await identity.updateUserAndRevokeSessions(updated)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.password_changed",
+        actor: actor.id,
+        subject: account.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: "password_changed",
+      })
       return Http.json(Account.publicUser(updated), 200, Session.clearCookieHeaders(cookieSecure))
     })
 }

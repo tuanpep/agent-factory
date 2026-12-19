@@ -5,6 +5,7 @@ import path from "node:path"
 import type { Config } from "@xone/agent/config"
 import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
+import { AuditStore } from "@xone/builder/audit-store"
 import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { Hosts } from "@xone/contracts/hosts"
@@ -48,7 +49,12 @@ const limit = (maxSize: number) =>
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
-type Application = { builder: Builder.Info; artifacts: Artifacts.Service; identity: IdentityStore.Store }
+type Application = {
+  builder: Builder.Info
+  artifacts: Artifacts.Service
+  identity: IdentityStore.Store
+  audit: AuditStore.Store
+}
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
   artifacts: Artifacts.Service
@@ -60,7 +66,14 @@ type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boo
 /** Use one artifact service for HTTP and the built-in files tools. */
 export async function compose(
   config: Config.Resolved,
-  { artifacts, identity = IdentityStore.memory(), secretStore, secretKeyring, ...options }: ComposeOptions,
+  {
+    artifacts,
+    identity = IdentityStore.memory(),
+    secretStore,
+    secretKeyring,
+    audit = AuditStore.memory(),
+    ...options
+  }: ComposeOptions,
 ): Promise<Application> {
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
@@ -103,6 +116,7 @@ export async function compose(
   const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
   const builderOptions: BuilderOptions = {
     ...options,
+    audit,
     secretStore,
     secretKeyring,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
@@ -115,7 +129,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity }
+  return { builder, artifacts, identity: liveIdentity, audit }
 }
 
 /**
@@ -123,7 +137,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity }: Application,
+  { builder: app, artifacts, identity, audit }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -154,8 +168,8 @@ export function create(
       })
       .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings }))
       .route("/", healthHandlers(app))
-      .route("/", authHandlers(identity, { cookieSecure, session: sessionSettings }))
-      .route("/", userHandlers(identity))
+      .route("/", authHandlers(identity, { cookieSecure, session: sessionSettings, audit }))
+      .route("/", userHandlers(identity, { audit }))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", providerHandlers(app))

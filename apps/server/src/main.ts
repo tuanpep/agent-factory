@@ -7,6 +7,7 @@ import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
+import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
@@ -34,6 +35,7 @@ const adapters = [
   PostgresIdentityStore,
   PostgresSecretStore,
   PostgresProviderStore,
+  PostgresAuditStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -42,8 +44,17 @@ await Migrations.applyAll(
   console.error("Cannot prepare PostgreSQL (XONE_DATABASE_URL):", cause instanceof Error ? cause.message : cause)
   process.exit(1)
 })
-const [runAdapter, agentAdapter, registryAdapter, , toolboxAdapter, identityAdapter, secretAdapter, providerAdapter] =
-  adapters
+const [
+  runAdapter,
+  agentAdapter,
+  registryAdapter,
+  ,
+  toolboxAdapter,
+  identityAdapter,
+  secretAdapter,
+  providerAdapter,
+  auditAdapter,
+] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
 const registry = registryAdapter.connect(sql)
@@ -51,6 +62,7 @@ const toolboxes = toolboxAdapter.connect(sql)
 const identity = identityAdapter.connect(sql)
 const secretStore = secretAdapter.connect(sql)
 const providers = providerAdapter.connect(sql)
+const audit = auditAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -78,6 +90,7 @@ const application = await Server.compose(config, {
   secretStore,
   secretKeyring,
   providers,
+  audit,
   files,
   artifacts,
   env: process.env,
