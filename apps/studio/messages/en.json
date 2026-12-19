@@ -59,6 +59,7 @@
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
+      "usage": "Usage",
       "settings": "Settings",
       "secrets": "Secrets",
       "sessions": "Sessions",
@@ -656,7 +657,8 @@
     "tabs": {
       "label": "Agent sections",
       "editor": "Editor",
-      "versions": "Versions"
+      "versions": "Versions",
+      "triggers": "Triggers"
     },
     "changelog": {
       "title": "Version changelog",
@@ -744,6 +746,7 @@
     "rules": "Own rules",
     "maxSteps": "Step limit",
     "maxTokens": "Token budget",
+    "maxCost": "Cost budget (USD)",
     "serverDefault": "Server default",
     "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
     "provider": "Model provider",
@@ -777,6 +780,41 @@
       "ceiling": "Policy ceiling: {name}",
       "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
       "none": "None"
+    },
+    "triggers": {
+      "title": "Triggers",
+      "description": "Start runs on a cron schedule or from a secret-verified webhook.",
+      "empty": "No triggers yet.",
+      "create": "Create trigger",
+      "kind": "Trigger type",
+      "kinds": {
+        "cron": "Cron",
+        "webhook": "Webhook"
+      },
+      "schedule": "Cron schedule",
+      "scheduleHint": "Five fields in UTC: minute hour day month weekday.",
+      "taskTemplate": "Task template",
+      "templateHint": "For webhooks, insert JSON body fields with double curly braces around a dotted path.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "runAs": "Runs as",
+      "remove": "Delete",
+      "rotate": "Rotate secret",
+      "webhookPath": "Webhook endpoint",
+      "secretOnce": "Copy this secret now. It is shown only once.",
+      "secretHeader": "Send it in the X-Trigger-Secret header.",
+      "keys": {
+        "title": "Agent API keys",
+        "description": "Hashed, revocable keys that may only start runs of this agent.",
+        "empty": "No API keys yet.",
+        "name": "Key name",
+        "create": "Create key",
+        "once": "Copy this key now. It is shown only once.",
+        "hint": "Send it as Authorization: Bearer on POST /api/runs.",
+        "revoke": "Revoke",
+        "revoked": "Revoked",
+        "active": "Active"
+      }
     },
     "versionMode": "Version range",
     "versionModes": {
@@ -936,8 +974,9 @@
       "list_files": "List workspace files",
       "read_file": "Read a workspace file",
       "write_file": "Write a workspace file",
-      "save_note": "Save a note",
-      "read_notes": "Read saved notes",
+      "memory_save": "Save a memory",
+      "memory_search": "Search saved memories",
+      "memory_forget": "Delete a saved memory",
       "get_current_time": "Get current time",
       "http_fetch": "Fetch an HTTP URL"
     },
@@ -1490,8 +1529,11 @@
       "name": "Name",
       "models": "Models",
       "baseUrl": "Base URL",
+      "pricing": "Model prices",
       "apiKey": "API key"
     },
+    "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok and optional cachedPerMTok.",
+    "pricingPlaceholder": "Enter model prices as JSON",
     "modelsHint": "Add at least one model. The first model is the default.",
     "modelsPlaceholder": "Type a model name and press Enter",
     "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
@@ -1860,6 +1902,38 @@
     "toolboxLoadFailed": "Could not load toolbox summaries",
     "toolboxLoadHint": "Showing toolbox IDs instead of names.",
     "toolboxRetry": "Reload toolboxes"
+  },
+  "Usage": {
+    "title": "Usage",
+    "hint": "Token and cost usage across runs. Contributors see only their own runs.",
+    "groupBy": "Group by",
+    "groups": {
+      "user": "User",
+      "agent": "Agent",
+      "model": "Model"
+    },
+    "totals": {
+      "runs": "Runs",
+      "tokens": "Total tokens",
+      "cached": "Cached tokens",
+      "cost": "Total cost"
+    },
+    "columns": {
+      "key": "Group",
+      "runs": "Runs",
+      "input": "Input tokens",
+      "output": "Output tokens",
+      "cached": "Cached tokens",
+      "total": "Total tokens",
+      "cost": "Cost"
+    },
+    "table": {
+      "label": "Usage by group"
+    },
+    "empty": {
+      "title": "No usage yet",
+      "description": "Runs record token and cost usage here."
+    }
   },
   "Security": {
     "title": "Security",

@@ -59,6 +59,7 @@
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
+      "usage": "Sử dụng",
       "settings": "Cài đặt",
       "secrets": "Bí mật",
       "sessions": "Phiên đăng nhập",
@@ -656,7 +657,8 @@
     "tabs": {
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
-      "versions": "Phiên bản"
+      "versions": "Phiên bản",
+      "triggers": "Kích hoạt"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
@@ -744,6 +746,7 @@
     "rules": "Quy tắc riêng",
     "maxSteps": "Giới hạn bước",
     "maxTokens": "Ngân sách token",
+    "maxCost": "Ngân sách chi phí (USD)",
     "serverDefault": "Mặc định máy chủ",
     "modelDescription": "Nhà cung cấp mô hình Studio tùy chọn. Bỏ trống sẽ dùng mô hình mặc định của nền tảng.",
     "provider": "Nhà cung cấp mô hình",
@@ -777,6 +780,41 @@
       "ceiling": "Giới hạn quyền: {name}",
       "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
       "none": "Không có"
+    },
+    "triggers": {
+      "title": "Kích hoạt",
+      "description": "Bắt đầu lượt chạy theo lịch cron hoặc từ webhook xác thực bằng bí mật.",
+      "empty": "Chưa có kích hoạt nào.",
+      "create": "Tạo kích hoạt",
+      "kind": "Loại kích hoạt",
+      "kinds": {
+        "cron": "Cron",
+        "webhook": "Webhook"
+      },
+      "schedule": "Lịch cron",
+      "scheduleHint": "Năm trường theo UTC: phút giờ ngày tháng thứ.",
+      "taskTemplate": "Mẫu nhiệm vụ",
+      "templateHint": "Với webhook, chèn trường từ phần thân JSON bằng hai dấu ngoặc nhọn quanh đường dẫn có dấu chấm.",
+      "enabled": "Đang bật",
+      "disabled": "Đã tắt",
+      "runAs": "Chạy với tư cách",
+      "remove": "Xóa",
+      "rotate": "Xoay bí mật",
+      "webhookPath": "Điểm cuối webhook",
+      "secretOnce": "Hãy sao chép bí mật này ngay. Nó chỉ hiển thị một lần.",
+      "secretHeader": "Gửi nó trong header X-Trigger-Secret.",
+      "keys": {
+        "title": "Khóa API của trợ lý",
+        "description": "Khóa được băm, có thể thu hồi và chỉ có thể bắt đầu lượt chạy của trợ lý này.",
+        "empty": "Chưa có khóa API nào.",
+        "name": "Tên khóa",
+        "create": "Tạo khóa",
+        "once": "Hãy sao chép khóa này ngay. Nó chỉ hiển thị một lần.",
+        "hint": "Gửi nó trong Authorization: Bearer trên POST /api/runs.",
+        "revoke": "Thu hồi",
+        "revoked": "Đã thu hồi",
+        "active": "Đang hoạt động"
+      }
     },
     "versionMode": "Dải phiên bản",
     "versionModes": {
@@ -936,8 +974,9 @@
       "list_files": "Liệt kê tệp trong không gian làm việc",
       "read_file": "Đọc tệp trong không gian làm việc",
       "write_file": "Ghi tệp trong không gian làm việc",
-      "save_note": "Lưu ghi chú",
-      "read_notes": "Đọc ghi chú đã lưu",
+      "memory_save": "Lưu bộ nhớ",
+      "memory_search": "Tìm bộ nhớ đã lưu",
+      "memory_forget": "Xóa bộ nhớ đã lưu",
       "get_current_time": "Lấy thời gian hiện tại",
       "http_fetch": "Gọi một URL HTTP"
     },
@@ -1490,8 +1529,11 @@
       "name": "Tên",
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
+      "pricing": "Giá mô hình",
       "apiKey": "Khóa API"
     },
+    "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok và cachedPerMTok tùy chọn.",
+    "pricingPlaceholder": "Nhập giá mô hình dạng JSON",
     "modelsHint": "Thêm ít nhất một mô hình. Mô hình đầu tiên là mặc định.",
     "modelsPlaceholder": "Nhập tên mô hình và nhấn Enter",
     "baseUrlHint": "URL http hoặc https tùy chọn, có máy chủ và không chứa thông tin đăng nhập, truy vấn hoặc mảnh.",
@@ -1860,6 +1902,38 @@
     "toolboxLoadFailed": "Không tải được tóm tắt bộ công cụ",
     "toolboxLoadHint": "Đang hiển thị ID bộ công cụ thay vì tên.",
     "toolboxRetry": "Tải lại bộ công cụ"
+  },
+  "Usage": {
+    "title": "Sử dụng",
+    "hint": "Mức dùng token và chi phí theo các lượt chạy. Cộng tác viên chỉ thấy lượt chạy của mình.",
+    "groupBy": "Nhóm theo",
+    "groups": {
+      "user": "Người dùng",
+      "agent": "Trợ lý",
+      "model": "Mô hình"
+    },
+    "totals": {
+      "runs": "Lượt chạy",
+      "tokens": "Tổng token",
+      "cached": "Token đã lưu đệm",
+      "cost": "Tổng chi phí"
+    },
+    "columns": {
+      "key": "Nhóm",
+      "runs": "Lượt chạy",
+      "input": "Token đầu vào",
+      "output": "Token đầu ra",
+      "cached": "Token đã lưu đệm",
+      "total": "Tổng token",
+      "cost": "Chi phí"
+    },
+    "table": {
+      "label": "Sử dụng theo nhóm"
+    },
+    "empty": {
+      "title": "Chưa có mức sử dụng",
+      "description": "Các lượt chạy sẽ ghi token và chi phí sử dụng tại đây."
+    }
   },
   "Security": {
     "title": "Bảo mật",

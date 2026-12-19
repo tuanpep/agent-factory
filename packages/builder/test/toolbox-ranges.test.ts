@@ -69,9 +69,9 @@ async function rangedToolbox(builder: Builder.Info) {
   })
   await publishNext(builder, first.id, ["get_current_time"], "One zero zero.", "major")
   await publishNext(builder, first.id, ["get_current_time"], "One zero one.")
-  await publishNext(builder, first.id, ["get_current_time", "save_note"], "One one zero.", "minor")
-  await publishNext(builder, first.id, ["get_current_time", "save_note"], "One one one.")
-  await publishNext(builder, first.id, ["get_current_time", "save_note", "read_notes"], "Two zero zero.", "major")
+  await publishNext(builder, first.id, ["get_current_time", "memory_save"], "One one zero.", "minor")
+  await publishNext(builder, first.id, ["get_current_time", "memory_save"], "One one one.")
+  await publishNext(builder, first.id, ["get_current_time", "memory_save", "memory_search"], "Two zero zero.", "major")
   return first.id
 }
 
@@ -97,14 +97,14 @@ describe("toolbox version ranges", () => {
     }[] = [
       { name: "by-build", version: 4, build: 4, tools: ["get_current_time"] },
       { name: "by-semver", version: "1.0.1", build: 6, tools: ["get_current_time"] },
-      { name: "by-tilde", version: "~1.1", build: 10, tools: ["get_current_time", "save_note"] },
-      { name: "by-caret", version: "^1.0", build: 10, tools: ["get_current_time", "save_note"] },
+      { name: "by-tilde", version: "~1.1", build: 10, tools: ["get_current_time", "memory_save"] },
+      { name: "by-caret", version: "^1.0", build: 10, tools: ["get_current_time", "memory_save"] },
       { name: "by-zero-caret", version: "^0.1", build: 2, tools: ["get_current_time"] },
       {
         name: "by-major",
         version: "2.0.0",
         build: 12,
-        tools: ["get_current_time", "save_note", "read_notes"],
+        tools: ["get_current_time", "memory_save", "memory_search"],
       },
     ]
     for (const entry of cases) {

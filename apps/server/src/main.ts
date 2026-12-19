@@ -12,16 +12,19 @@ import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { Mailer } from "@xone/builder/mailer"
+import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
+import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
 import { Server } from "./server"
 import { Shutdown } from "./shutdown"
+import { Telemetry } from "./telemetry"
 
 const config = await Config.load({ env: process.env }).catch((cause: unknown) => {
   console.error(cause instanceof Error ? cause.message : cause)
@@ -39,6 +42,8 @@ const adapters = [
   PostgresProviderStore,
   PostgresAuditStore,
   PostgresRateLimitStore,
+  PostgresMemoryStore,
+  PostgresTriggerStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -58,6 +63,8 @@ const [
   providerAdapter,
   auditAdapter,
   rateLimitAdapter,
+  memoryAdapter,
+  triggerAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -68,6 +75,8 @@ const secretStore = secretAdapter.connect(sql)
 const providers = providerAdapter.connect(sql)
 const audit = auditAdapter.connect(sql)
 const rateLimit = rateLimitAdapter.connect(sql)
+const memoryStore = memoryAdapter.connect(sql)
+const triggers = triggerAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -98,12 +107,16 @@ const application = await Server.compose(config, {
   providers,
   audit,
   rateLimit,
+  memoryStore,
+  triggers,
   files,
   artifacts,
   env: process.env,
   mailer,
   publicUrl: process.env.XONE_PUBLIC_URL,
 })
+// Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
+const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env))
 const app = application.builder
 activeApp = app
 void artifacts.sweep()
@@ -115,6 +128,18 @@ const recovered = await app.engine.recover({ resume: app.settings.current().reco
 const stopLease = Lease.keep(app.engine, () => app.settings.current().recovery.leaseSeconds * 1000)
 let stopped = false
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
+// Due cron triggers are claimed by compare-and-swap inside the same periodic loop as orphan recovery.
+const runCron = async () => {
+  const due = await app.triggers.runDue().catch((cause: unknown) => {
+    console.error("Could not check cron triggers; trying again at the next sweep.", cause)
+    return undefined
+  })
+  if (!due) return
+  if (due.started.length) console.log(`Started ${due.started.length} run(s) from cron triggers.`)
+  for (const failure of due.failed)
+    console.error(`Cron trigger ${failure.triggerID} could not start a run: ${failure.message}`)
+}
+await runCron()
 const sweep = async () => {
   const recovery = app.settings.current().recovery
   const later = await app.engine.recover({ resume: recovery.resume }).catch((cause: unknown) => {
@@ -126,6 +151,7 @@ const sweep = async () => {
     if (later.interrupted.length)
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
   }
+  await runCron()
   if (stopped) return
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
@@ -160,6 +186,7 @@ const shutdown = () => {
   void Shutdown.stop({
     server,
     close: async () => {
+      await telemetry.close()
       await app.close()
       await sql.close()
     },

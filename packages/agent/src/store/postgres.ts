@@ -140,6 +140,34 @@ export function connect(sql: SQL): Store.Store {
         WHERE info->>'userID' = ${userID} ORDER BY id DESC`
       return rows.map(readInfo)
     },
+    async children(parentRunID) {
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE info->>'parentRunID' = ${parentRunID} ORDER BY id`
+      return rows.map(readInfo)
+    },
+    async costSince(query) {
+      const excluded = query.excludeRunID ?? null
+      const user = query.userID ?? null
+      const agent = query.agentID ?? null
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE (${excluded}::text IS NULL OR id <> ${excluded}::text)
+          AND (${user}::text IS NULL OR info->>'userID' = ${user}::text)
+          AND (${agent}::text IS NULL OR info->>'agentID' = ${agent}::text)
+          AND COALESCE(info->>'finishedAt', info->>'createdAt') >= ${query.since}`
+      const matched = rows.map(readInfo)
+      if (!matched.length) return 0
+      const ids = JSON.stringify(matched.map((run) => run.id))
+      const childRows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE info->>'parentRunID' IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
+      // Children of matched runs may also be matched themselves, so keep one copy before reading folded usage.
+      const all = new Map(matched.map((run) => [run.id, run]))
+      for (const row of childRows) {
+        const child = readInfo(row)
+        all.set(child.id, child)
+      }
+      const own = Store.ownUsage([...all.values()])
+      return matched.reduce((sum, run) => sum + (own.get(run.id)?.cost ?? 0), 0)
+    },
     async events(runID, after = 0) {
       const rows: EventRow[] = await sql`SELECT seq::int AS seq, time, data::text AS data FROM run_event
         WHERE run_id = ${runID} AND seq > ${after} ORDER BY run_event.seq`

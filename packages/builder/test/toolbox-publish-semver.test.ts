@@ -103,7 +103,7 @@ describe("publish and review approval assign semver", () => {
     expect(ctx.builder.toolboxes.version(toolbox.id, 6)!.semver).toBe("0.2.0")
 
     // Adding a tool is a minor bump.
-    await ctx.builder.toolboxes.update(toolbox.id, input(["get_current_time", "save_note"]), admin)
+    await ctx.builder.toolboxes.update(toolbox.id, input(["get_current_time", "memory_save"]), admin)
     const computedMinor = detailOf(await ctx.builder.toolboxes.publish(toolbox.id, {}, admin))
     expect(computedMinor.publishedVersion).toBe(8)
     expect(ctx.builder.toolboxes.version(toolbox.id, 8)!.semver).toBe("0.3.0")
@@ -132,7 +132,7 @@ describe("publish and review approval assign semver", () => {
 
     await ctx.builder.toolboxes.update(
       toolbox.id,
-      input(["get_current_time", "save_note"], "Added save_note."),
+      input(["get_current_time", "memory_save"], "Added memory_save."),
       contributor,
     )
     const secondReview = await ctx.builder.toolboxes.submit(

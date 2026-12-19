@@ -16,6 +16,7 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import {
+  IconBrain,
   IconCheck,
   IconChevronDown,
   IconHistory,
@@ -72,6 +73,7 @@ export function ConversationHistory({
   onSettings,
   onSecurity,
   onPermissions,
+  onMemory,
   onFilterChange,
   onShowArchivedChange,
   onLoadMore,
@@ -99,6 +101,7 @@ export function ConversationHistory({
   onSettings: () => void;
   onSecurity: () => void;
   onPermissions: () => void;
+  onMemory: () => void;
   onFilterChange: (filter: SessionFilter) => void;
   onShowArchivedChange: (show: boolean) => void;
   onLoadMore: () => void;
@@ -515,6 +518,12 @@ export function ConversationHistory({
               onClick={onPermissions}
             >
               {t("savedApprovals")}
+            </Menu.Item>
+            <Menu.Item
+              leftSection={<IconBrain size={16} aria-hidden />}
+              onClick={onMemory}
+            >
+              {t("memory")}
             </Menu.Item>
             <Menu.Divider />
             <Menu.Label>{t("menuPreferences")}</Menu.Label>

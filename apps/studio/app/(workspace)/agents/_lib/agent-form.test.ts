@@ -47,7 +47,7 @@ it("saves an untouched stored agent unchanged, including ordered references and 
       { mcp: MCP_ID_2 },
     ],
     permission: { "*": "allow", write_file: { "*": "ask" } },
-    limits: { maxSteps: 5, budget: { maxTokens: 1000 } },
+    limits: { maxSteps: 5, budget: { maxTokens: 1000, maxCost: 2.5 } },
   });
   const { id: _, ...input } = spec;
   expect(toDraft(spec).prompts).toEqual([PROMPT_ID, PROMPT_ID]);
@@ -132,16 +132,27 @@ it("validates limits with empty strings as unset", () => {
     });
   }
 
+  const cost = toInput({
+    ...emptyDraft(),
+    name: "a",
+    maxCost: "1.5",
+  });
+  if ("input" in cost) {
+    expect(cost.input.limits).toEqual({ budget: { maxCost: 1.5 } });
+  }
+
   const invalid = toInput({
     ...emptyDraft(),
     name: "a",
     maxSteps: "abc",
     maxTokens: "0",
+    maxCost: "-1",
   });
   expect(invalid).toHaveProperty("issues");
   if ("issues" in invalid) {
     expect(invalid.issues["limits.maxSteps"]).toBeDefined();
     expect(invalid.issues["limits.budget.maxTokens"]).toBeDefined();
+    expect(invalid.issues["limits.budget.maxCost"]).toBeDefined();
   }
 });
 

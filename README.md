@@ -1,7 +1,8 @@
 # Agent playground
 
 A generic agent engine with an HTTP server and two sites: **Xone Chat**, where people give agents tasks, and **Xone
-Studio**, where they build them. Agents work with the files in `workspace/`, the web and the time.
+Studio**, where they build them. Agents work with their session's files in object storage, an optional read-only
+`workspace/` folder, the web and the time.
 
 ```bash
 cp .env.example .env
@@ -11,7 +12,7 @@ bun run dev                                                     # server :3001, 
 ```
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
-step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist and
+step limit, compaction, tool output cap, loop guard, retries, workspace source, permission rules, registry env allowlist and
 autoPromote, egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
 (`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user toolbox
 credentials and provider API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
@@ -32,7 +33,8 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
 - Bootstrap settings come from `.env` through `env_file`; they never enter an image. Behavior settings are stored in
   PostgreSQL and changed through the admin settings API, so no image rebuild is needed. Per-user toolbox secrets are
   encrypted with the keyring from `.env` and stored only as ciphertext in PostgreSQL.
-- `./workspace` is mounted into the server for local inputs and saved notes. Generated files do not go there.
+- `./workspace` is an optional, read-only source of local inputs (the default `settings.workspace`). File tools never
+  write there; generated files and session uploads live in the artifact store.
 - Runs, agents and the registry live in the `xone-pg` volume, skill files in `xone-files`.
   `docker compose down -v` deletes both.
 - PostgreSQL is published on `127.0.0.1:5433` (`XONE_DB_PORT`) so `bun run dev` can use it.
@@ -40,20 +42,41 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
   the API port, set `XONE_S3_ENDPOINT` to match for `bun run dev`.
 - On Docker Desktop with WSL, turn on WSL integration for your distro, or mounting `./workspace` fails.
 
-### Enable generated files in Chat
+## Workspace and generated files
+
+Each session has its own workspace in the existing private artifact store, never one folder shared by every user and
+session. The store indexes file metadata in PostgreSQL and keeps the bytes in the existing private MinIO bucket. File
+tools resolve file names against that workspace:
+
+- `list_files` lists the session's files (uploads and artifacts from earlier runs) and the read-only local source's
+  visible files, separately.
+- `read_file` reads the newest file with that name from the session workspace, falling back to a read-only local input,
+  or reads a run/session artifact by ID.
+- `write_file` saves a new text file version to the session workspace so later runs in the same session can read it and
+  a person can download it. An agent run without a session keeps the previous per-run scope.
+
+Chat can attach files to a message by drag-and-drop or the file picker. They upload into the session workspace, appear
+as removable chips, and go to the model as text, image or file content parts by artifact ID. Vision models receive the
+original image or file; other models receive extracted text. Uploaded files are also listed by `list_files` and readable
+by `read_file`.
+
+`settings.workspace` stays only as an optional admin-mounted read-only source (default `workspace`, relative to the
+server working directory). File tools never create or overwrite files there, and a missing or empty folder simply has
+no local inputs. A session file with the same name shadows the mounted input. Existing artifacts written before this
+change have no session association and remain scoped to their run.
 
 `write_file` is disabled by default. Set `artifactWrites` to `true` in the platform settings (`PUT /api/settings`);
-the change applies to later writes without restarting the server. The server indexes generated files in PostgreSQL and
-stores their bytes in the existing private MinIO bucket. In Chat, download a file from the run that created it.
-For a child run, open its activity details. Existing workspace files are not moved.
+the change applies to later writes without restarting the server. In Chat, download a file from the run that created
+it. For a child run, open its activity details. Existing workspace files are not moved.
 
 Set `artifactWrites` to `false` through the settings API to stop new writes without removing access to saved artifacts. Keep the
-bucket private and the apps local or behind trusted access: the API checks run IDs, not caller ownership.
-Ready files in existing sessions are retained indefinitely by default; deleting a session cleans up its artifacts (see
-[Database and API hardening notes](#database-and-api-hardening-notes)). Agree on retention and quotas before wider
-deployment; don't expire objects independently of the index. Server `artifact` logs report stored bytes, failed writes,
-abandoned pending age, cleanup failures and missing objects without logging filenames or contents. The existing
-tool-call transcript still contains generated text.
+bucket private and the apps local or behind trusted access: artifact lists, search and downloads are limited to the run's
+owner or an admin.
+Ready files in existing sessions are retained indefinitely by default; deleting a session cleans up its artifacts and
+uploaded session files (see [Database and API hardening notes](#database-and-api-hardening-notes)). Agree on retention
+and quotas before wider deployment; don't expire objects independently of the index. Server `artifact` logs report
+stored bytes, failed writes, abandoned pending age, cleanup failures and missing objects without logging filenames or
+contents. The existing tool-call transcript still contains generated text.
 
 - Change the host ports with `XONE_CHAT_PORT`, `XONE_STUDIO_PORT` and `XONE_SERVER_PORT`.
 
@@ -117,7 +140,8 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   default to `Cache-Control: no-store`, while SSE keeps `no-cache, no-transform` and attachments keep their own
   headers.
 - Deleting a session is refused with a typed 409 while any run in it is running. Once idle, deleting it also
-  tombstones, deletes object bytes and removes index rows for the session's artifacts through the artifact service.
+  tombstones, deletes object bytes and removes index rows for the session's artifacts and uploaded session files
+  through the artifact service.
 - `toolbox_test` remains append-only and is loaded in full at startup with toolbox versions, snapshots and reviews. At
   local scale this is accepted as an audit trail; there is no automatic pruning or pagination yet. Deployments
   expecting long-lived, heavy toolbox test usage need a retention/pagination policy or manual pruning of old test rows
@@ -158,8 +182,8 @@ fresh install has none.
 > non-browser clients create a personal access token and send `Authorization: Bearer xone_pat_…`. Creating agents, registry
 > items and publishing toolboxes requires an `admin` account; contributors can edit and test their own toolbox drafts and
 > submit them for review. Chat forwards only the calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a
-> run, or an admin, may answer or cancel it; run and session history is still visible to every signed-in user in this
-> version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
+> run or session, or an admin, may see, list, continue, answer, cancel or delete it, including its events, artifacts and
+> search results. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
 # Sign in with an allowed Origin, then mint a personal access token (returned once).
@@ -525,7 +549,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                     |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                       |
 | `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                      |
-| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                                                                                                               |
+| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                               |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                 |
 | `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                     |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                  |
@@ -535,6 +559,7 @@ field is the agent's name at the time, for display.
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                     |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                             |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                     |
+| `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                  |
 | `GET /api/registry`                                            | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                                                                                                                 |
 | `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; an MCP server must connect first, and only `http` ones are accepted.                                              |
 | `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                |
@@ -612,12 +637,13 @@ Roles and ownership are enforced in `@xone/builder`: admins manage users, agents
 approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them
 for review, but cannot publish, roll back or approve. A contributor-owned toolbox is published only when an admin approves
 its pending review, bound to the draft version and hash; any later draft save supersedes the pending review. Each run
-records the user who started it (`Run.Info.userID`; a subagent run carries its parent's). Only that user or an admin may
-list, answer or cancel its approvals, and a remembered approval (`SavedRule.userID`) covers only its user's later runs
-and is listed and forgotten only by them or an admin; anyone else gets `404`. Runs and approvals stored before this
-have no user: only admins may act on them, and their saved approvals still cover everyone. Run and session history,
-events and artifacts are still readable by every signed-in user in this version, not per-user isolated. The full
-model and threat notes are in [docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
+records the user who started it (`Run.Info.userID`; a subagent run carries its parent's), and each session records its
+creator (`Session.Info.userID`). Only that user or an admin may see, list, continue, answer, cancel, update or delete a
+run or session, its approvals, events and artifacts; search returns only the caller's own sessions and artifacts (admins
+see all). Anyone else gets `404`. A remembered approval (`SavedRule.userID`) covers only its user's later runs and is
+listed and forgotten only by them or an admin. Runs, sessions and approvals stored before this have no user: only
+admins may see or act on them, and their saved approvals still cover everyone. The full model and threat notes are in
+[docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
 
 The first admin is created at startup only when no accounts exist, from `XONE_BOOTSTRAP_ADMIN_EMAIL`,
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) and optional `XONE_BOOTSTRAP_ADMIN_NAME`. Without accounts and those

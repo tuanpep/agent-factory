@@ -25,14 +25,32 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const input = await Http.body(c.req.raw, Api.routes.run.create.body)
         if ("response" in input) return input.response
         const actor = Middleware.actorOf(c)
+        const key = Middleware.agentKeyOf(c)
+        if (key) {
+          if (input.data.sessionID !== undefined)
+            return Http.error("forbidden", "Agent API keys may only start new runs")
+          if (input.data.agentID !== undefined && input.data.agentID !== key.agentID)
+            return Http.error("forbidden", "This API key may only start runs of its agent")
+        }
         if (input.data.sessionID !== undefined) {
           const session = await engine.getSession(input.data.sessionID)
           if (!session || !Access.canManage(session.userID ?? null, actor))
             return Http.error("not_found", "No session with that ID")
         }
+        const start = key
+          ? { ...input.data, agentID: key.agentID, userID: actor.id }
+          : { ...input.data, userID: actor.id }
+        if (start.attachments?.length) {
+          if (start.sessionID === undefined)
+            return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")
+          for (const artifactID of start.attachments) {
+            if (!(await artifacts.sessionInfo(start.sessionID, artifactID)))
+              return Http.error("bad_request", `Attachment '${artifactID}' is not in this session workspace`)
+          }
+        }
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.
         try {
-          return Http.json(await engine.start({ ...input.data, userID: actor.id }), 201)
+          return Http.json(await engine.start(start), 201)
         } catch (cause) {
           if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError) {
             return Http.error("bad_request", cause.message)
@@ -92,6 +110,22 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const run = await engine.store.get(c.req.param("runID"))
         if (!run || !Access.canManage(run.userID ?? null, Middleware.actorOf(c)) || !engine.cancel(run.id))
           return Http.error("not_found", "No running run with that ID")
+        return Http.empty()
+      })
+      /** Answers a pending `ask_user` question, or queues a message for the run's next step. */
+      .post(Api.routes.run.input.path, async (c) => {
+        const run = await engine.store.get(c.req.param("runID"))
+        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        const input = await Http.body(c.req.raw, Api.routes.run.input.body)
+        if ("response" in input) return input.response
+        const data = input.data
+        if ("message" in data)
+          return engine.send(run.id, data.message)
+            ? Http.empty()
+            : Http.error("not_found", "No running run with that ID")
+        const request = engine.permission.questions(run.id).find((candidate) => candidate.id === data.requestID)
+        if (!request || !engine.permission.answerQuestion(request.id, data.answer))
+          return Http.error("not_found", "No pending question with that ID in this run")
         return Http.empty()
       })
   )

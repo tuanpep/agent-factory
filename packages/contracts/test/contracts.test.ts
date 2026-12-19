@@ -36,7 +36,7 @@ describe("Event.Info", () => {
       steps: 1,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     }
     const future = { format: "openui", library: "future", version: 2, document: "unknown syntax" }
     expect(Event.Info.parse({ ...terminal, presentation: future })).toMatchObject({ presentation: future })
@@ -51,6 +51,13 @@ describe("Event.Info", () => {
 
 test("Run.CreateInput rejects an empty task", () => {
   expect(Run.CreateInput.safeParse({ task: "  " }).success).toBe(false)
+})
+
+test("Run.CreateInput accepts artifact attachments and rejects empty IDs", () => {
+  expect(Run.CreateInput.parse({ task: "read", sessionID: "ses_1", attachments: ["art_1", "art_2"] })).toMatchObject({
+    attachments: ["art_1", "art_2"],
+  })
+  expect(Run.CreateInput.safeParse({ task: "read", attachments: [""] }).success).toBe(false)
 })
 
 describe("Run.PartPin", () => {

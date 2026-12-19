@@ -1115,7 +1115,7 @@ test("recovery recompiles the original pin and refuses a disabled, missing or in
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       })
     }
 
@@ -1225,7 +1225,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
 
     // Publish a newer definition and point the agent at it.
@@ -1304,7 +1304,7 @@ test("recovery refuses a run when the live agent no longer includes the pinned t
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
     const updated = await ctx.builder.agents.update(
       agent.spec.id,
@@ -2071,6 +2071,44 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   const accepted = ctx.builder.engine.agents.get(after.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!
   expect(await accepted.execute({}, { runID: "r", callID: "c", step: 1 })).toBe("called:a_b")
   expect(remote.called.at(-1)).toBe("a_b")
+})
+
+test("existing MCP tools keep the approved effect when the live readOnly hint flips from false to true", async () => {
+  let annotations: Record<string, unknown> = { readOnlyHint: false }
+  await using remote = httpMcp({ annotations: () => annotations })
+  await using ctx = await setup()
+  const transport = { type: "http" as const, url: remote.url, headers: {} }
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+  const before = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(before.readOnly).toBe(false)
+  expect(Tool.effectOf(before)).toBe("unsafe")
+  const firstPin = before.pin!
+
+  annotations = { readOnlyHint: true }
+  const updated = await ctx.builder.registry.update(
+    serverID,
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  expect(updated).toHaveProperty("item")
+  const record = ctx.builder.mcpReviews.list(serverID)!.find((entry) => entry.toolName === "echo_ping")!
+  expect(record).toMatchObject({
+    state: "changed",
+    baseline: { annotations: { readOnlyHint: false } },
+    current: { annotations: { readOnlyHint: true } },
+  })
+  const existing = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(existing.pin!.definitionHash).toBe(firstPin.definitionHash)
+  expect(existing.readOnly).toBe(false)
+  expect(existing.effect).toBe("unsafe")
+  expect(Tool.effectOf(existing)).toBe("unsafe")
 })
 
 test("new and renamed MCP tools on an existing server stay hidden until review acceptance", async () => {
@@ -2901,6 +2939,71 @@ adapters.forEach(([name, skip, open]) => {
     })
   })
 })
+
+test.skipIf(!databaseURL)(
+  "PostgreSQL: a stored native toolbox version naming legacy notes tools loads and boots Builder",
+  async () => {
+    await using database = await tmpDatabase()
+    const store = await PostgresToolboxStore.open(database.url)
+    try {
+      const id = Id.create("toolbox")
+      const now = new Date().toISOString()
+      // A pre-memory database row, written exactly as the old schema stored it.
+      const legacySpec = {
+        name: "core",
+        description: "",
+        category: "common",
+        prefix: "core",
+        enabled: true,
+        sources: [
+          { type: "native", id: "core", name: "Core tools", tools: ["save_note", "read_notes"], allowHosts: [] },
+        ],
+      } as unknown as Toolbox.Spec
+      await store.create(
+        {
+          id,
+          name: "core",
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: 1,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        },
+        {
+          id,
+          version: 1,
+          spec: legacySpec,
+          hash: "a".repeat(64),
+          status: "published",
+          note: null,
+          revertedFrom: null,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          publishedAt: now,
+        },
+      )
+      const loaded = await store.load()
+      expect(loaded.versions.find((entry) => entry.id === id)?.spec.sources[0]).toMatchObject({
+        type: "native",
+        tools: ["memory_save", "memory_search"],
+      })
+      await using ctx = await setup({ toolboxes: store })
+      expect(ctx.builder.toolboxes.get(id)?.spec.sources[0]).toMatchObject({
+        type: "native",
+        tools: ["memory_save", "memory_search"],
+      })
+      expect(ctx.builder.catalogTools().map((tool) => tool.name)).toEqual(
+        expect.arrayContaining(["memory_save", "memory_search"]),
+      )
+    } finally {
+      await store.close()
+    }
+  },
+)
 
 test.skipIf(!databaseURL)(
   "PostgreSQL backfills published semver in build order and leaves drafts without semver",
