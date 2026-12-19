@@ -70,7 +70,7 @@ The server does not import SQLite run history. Keep any old SQLite files if you 
 
 This version removes code-defined tool packs. Stored agents that reference a `{ "pack": ... }` entry are no longer
 valid. Before starting the new server, create and publish a Studio toolbox with the tools those agents took (a `native`
-source for the core built-in tools, or an `api` source for an HTTP integration), then update each agent's `tools` entry
+source for the core built-in tools, or an `api` or `openapi` source for an HTTP integration), then update each agent's `tools` entry
 to select the published toolbox version. Keep a backup of the database until every agent has been updated.
 
 ### Review stored permission order
@@ -180,10 +180,144 @@ curl -X POST localhost:3001/api/agents -H "Authorization: Bearer $TOKEN" -H 'con
 }'
 ```
 
+### Toolbox sources
+
 Agents select tools only from published Studio toolboxes and registry MCP servers (`{ "mcp": "<mcpID>" }`). Studio
-owns all toolboxes: a `native` source selects the core built-in tools (`list_files`, `read_file`, `write_file`,
-`save_note`, `read_notes`, `get_current_time`, `http_fetch`), and an `api` source defines restricted HTTP operations
-(including those imported from OpenAPI). Product and service integrations belong in Studio toolboxes rather than code.
+owns all toolboxes, and a toolbox has exactly one source:
+
+- `native` selects the core built-in tools (`list_files`, `read_file`, `write_file`, `save_note`, `read_notes`,
+  `get_current_time`, `http_fetch`).
+- `api` defines restricted HTTP operations by hand. `POST /api/toolboxes/:toolboxID/import` can copy selected
+  operations from an OpenAPI 3.x JSON document into the draft once; the link to the document is not kept.
+- `openapi` links a stored OpenAPI 3.x JSON document (`document: { fileID, hash }`) and compiles its operations through
+  an OpenAPI Overlay 1.0 `overlay`. Every compatible operation is included unless an action sets `x-xone-include` to
+  `false`; `x-xone-name`, `x-xone-risk` and `x-xone-select` curate the operation's name, risk and response field
+  selection (`response.select`). Saving a toolbox recompiles its operations from the stored document and overlay.
+  `POST /api/toolboxes/:toolboxID/sources/:sourceID/sync` stores a new document, re-applies the existing overlay, saves
+  the draft and returns the added, removed and changed operations (`diff`); unchanged operations are omitted.
+
+HTTP operations accept the operation v2 fields shown below. `bind` maps arguments explicitly to `path`, `query`,
+`header`, `body` (the whole body or a JSON `pointer`) or `form`, with optional wire `name`, OpenAPI `style` and
+`explode`; omitted `bind` keeps the implicit path, query and body rule. `output` sets the model-facing schema and
+response `select` paths such as `items[*].sku` (the older top-level `response.select` still works). `idempotent`
+allows retries for non-GET calls, `title` feeds the compiled tool's annotations, and `output.schema` becomes its
+`outputSchema`. `examples` lists example argument objects and `deprecated` marks an operation without removing it.
+Compiled tools carry MCP-aligned annotations (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`,
+`openWorldHint`). Product and service integrations belong in Studio toolboxes rather than code.
+
+An `api` source with an operation v2 definition:
+
+```json
+{
+  "name": "orders",
+  "prefix": "orders",
+  "sources": [
+    {
+      "type": "api",
+      "id": "orders-api",
+      "name": "Orders API",
+      "baseUrl": "https://orders.example/api",
+      "credentials": [
+        {
+          "secret": "ORDERS_TOKEN",
+          "header": "Authorization",
+          "prefix": "Bearer ",
+          "host": "orders.example",
+          "scheme": "https"
+        }
+      ],
+      "operations": [
+        {
+          "name": "get_order",
+          "title": "Get order",
+          "description": "Look up one order by its ID.",
+          "method": "GET",
+          "path": "/orders/{order_id}",
+          "parameters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "order_id": { "type": "string" },
+              "expand": { "type": "array", "items": { "type": "string", "enum": ["items", "customer"] } },
+              "x_request_id": { "type": "string" }
+            },
+            "required": ["order_id"]
+          },
+          "bind": {
+            "order_id": "path",
+            "expand": { "in": "query", "style": "form", "explode": false },
+            "x_request_id": { "in": "header", "name": "X-Request-Id" }
+          },
+          "output": {
+            "schema": {
+              "type": "object",
+              "properties": { "id": { "type": "string" }, "status": { "type": "string" } }
+            },
+            "select": ["id", "status", "items[*].sku"]
+          },
+          "risk": "read",
+          "idempotent": true,
+          "examples": [{ "arguments": { "order_id": "ord_123" } }],
+          "deprecated": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+An `openapi` source links its document and curates the compiled operations with an overlay:
+
+```json
+{
+  "type": "openapi",
+  "id": "catalog",
+  "name": "Catalog API",
+  "baseUrl": "https://catalog.example",
+  "document": { "fileID": "<openapi-fileID>", "hash": "<sha256-of-document-bytes>" },
+  "overlay": {
+    "overlay": "1.0.0",
+    "actions": [
+      {
+        "target": "$.paths['/items'].get",
+        "update": {
+          "x-xone-name": "browse_items",
+          "x-xone-select": ["id", "status"],
+          "description": "List catalog items."
+        }
+      },
+      { "target": "$.paths['/items'].post", "update": { "x-xone-include": false } }
+    ]
+  }
+}
+```
+
+Re-syncing that source with a new document keeps the overlay and returns the operation diff:
+
+```bash
+curl -X POST localhost:3001/api/toolboxes/<toolboxID>/sources/catalog/sync \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
+  "document": {
+    "openapi": "3.0.3",
+    "info": { "title": "Catalog API", "version": "2.0" },
+    "paths": {
+      "/items": {
+        "get": {
+          "operationId": "listItems",
+          "description": "List catalog items.",
+          "responses": { "200": { "description": "OK" } }
+        },
+        "post": {
+          "operationId": "createItem",
+          "description": "Create a catalog item.",
+          "responses": { "200": { "description": "OK" } }
+        }
+      }
+    }
+  },
+  "expectedDraftVersion": 2
+}'
+```
 
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
@@ -292,7 +426,8 @@ field is the agent's name at the time, for display.
 | `GET /api/toolboxes/:toolboxID/versions`                   | List versions with notes and agent references.                                                                                                                      |
 | `GET /api/toolboxes/:toolboxID/versions/:version`          | Version detail with tools, tests and references.                                                                                                                    |
 | `POST /api/toolboxes/:toolboxID/rollback`                  | Admin: roll back by publishing a new version pointing at prior content.                                                                                             |
-| `POST /api/toolboxes/:toolboxID/import`                    | Inspect or import selected OpenAPI operations into the draft. Never publishes.                                                                                      |
+| `POST /api/toolboxes/:toolboxID/import`                    | Inspect or copy selected OpenAPI operations once into an `api` source draft. Never publishes.                                                                       |
+| `POST /api/toolboxes/:toolboxID/sources/:sourceID/sync`    | Re-read a new OpenAPI document into an `openapi` source, re-apply its overlay and return the draft plus operation diff.                                             |
 | `POST /api/toolboxes/:toolboxID/submit`                    | Owner or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                                                                                  |
 | `GET /api/toolboxes/:toolboxID/reviews`                    | Review history for a toolbox.                                                                                                                                       |
 | `POST /api/toolboxes/:toolboxID/reviews/:reviewID/approve` | Admin: validate and publish the reviewed draft as a new immutable version.                                                                                          |
