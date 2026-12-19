@@ -4,6 +4,22 @@ import { z } from "zod"
 
 import { Permission } from "./permission"
 
+/** Optional US-dollar cost ceilings for one day and/or calendar month. */
+export const Quota = z.object({
+  daily: z.number().nonnegative().optional(),
+  monthly: z.number().nonnegative().optional(),
+})
+export type Quota = z.infer<typeof Quota>
+
+/** Cost quotas per signed-in user and per agent, checked at run start and between steps. */
+export const Quotas = z
+  .object({
+    user: Quota.prefault({}),
+    agent: Quota.prefault({}),
+  })
+  .prefault({})
+export type Quotas = z.infer<typeof Quotas>
+
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
@@ -62,5 +78,7 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
+  quotas: Quotas,
 })
 export type Info = z.infer<typeof Info>

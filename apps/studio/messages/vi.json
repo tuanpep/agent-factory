@@ -28,6 +28,7 @@
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
+      "usage": "Sử dụng",
       "secrets": "Bí mật"
     },
     "groups": {
@@ -484,6 +485,7 @@
     "rules": "Quy tắc riêng",
     "maxSteps": "Giới hạn bước",
     "maxTokens": "Ngân sách token",
+    "maxCost": "Ngân sách chi phí (USD)",
     "serverDefault": "Mặc định máy chủ",
     "modelDescription": "Nhà cung cấp mô hình Studio tùy chọn. Bỏ trống sẽ dùng mô hình mặc định của nền tảng.",
     "provider": "Nhà cung cấp mô hình",
@@ -1098,8 +1100,11 @@
       "name": "Tên",
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
+      "pricing": "Giá mô hình",
       "apiKey": "Khóa API"
     },
+    "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok và cachedPerMTok tùy chọn.",
+    "pricingPlaceholder": "Nhập giá mô hình dạng JSON",
     "modelsHint": "Thêm ít nhất một mô hình. Mô hình đầu tiên là mặc định.",
     "modelsPlaceholder": "Nhập tên mô hình và nhấn Enter",
     "baseUrlHint": "URL http hoặc https tùy chọn, có máy chủ và không chứa thông tin đăng nhập, truy vấn hoặc mảnh.",
@@ -1397,5 +1402,37 @@
     "toolboxLoadFailed": "Không tải được tóm tắt bộ công cụ",
     "toolboxLoadHint": "Đang hiển thị ID bộ công cụ thay vì tên.",
     "toolboxRetry": "Tải lại bộ công cụ"
+  },
+  "Usage": {
+    "title": "Sử dụng",
+    "hint": "Mức dùng token và chi phí theo các lượt chạy. Cộng tác viên chỉ thấy lượt chạy của mình.",
+    "groupBy": "Nhóm theo",
+    "groups": {
+      "user": "Người dùng",
+      "agent": "Trợ lý",
+      "model": "Mô hình"
+    },
+    "totals": {
+      "runs": "Lượt chạy",
+      "tokens": "Tổng token",
+      "cached": "Token đã lưu đệm",
+      "cost": "Tổng chi phí"
+    },
+    "columns": {
+      "key": "Nhóm",
+      "runs": "Lượt chạy",
+      "input": "Token đầu vào",
+      "output": "Token đầu ra",
+      "cached": "Token đã lưu đệm",
+      "total": "Tổng token",
+      "cost": "Chi phí"
+    },
+    "table": {
+      "label": "Sử dụng theo nhóm"
+    },
+    "empty": {
+      "title": "Chưa có mức sử dụng",
+      "description": "Các lượt chạy sẽ ghi token và chi phí sử dụng tại đây."
+    }
   }
 }

@@ -88,6 +88,8 @@ export const MATRIX: Record<string, Policy> = {
   "registry.fileText": "authenticated",
   "registry.removeFile": "admin",
 
+  "usage.get": "authenticated",
+
   "settings.get": "authenticated",
   "settings.update": "admin",
   "settings.ceiling": "authenticated",

@@ -652,7 +652,7 @@ describe("Deferred toolbox discovery end to end", () => {
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       })
       const recovered = await ctx.builder.engine.recover({ resume: true })
       expect(recovered.resumed).toContain("run_deferred_recover")

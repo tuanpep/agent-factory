@@ -50,11 +50,50 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 2,
         toolCalls: 1,
         toolErrors: 0,
-        usage: { input: 1, output: 2, total: 3 },
+        usage: { input: 1, output: 2, total: 3, cached: 0, cost: 0 },
         messages: [{ role: "user", content: "t" }],
       })
       expect(await store.get("run_a")).toMatchObject({ status: "completed", answer: "done", steps: 2 })
       expect(await store.messages("run_a")).toEqual([{ role: "user", content: "t" }])
+    })
+
+    test("costSince counts a delegated run's own usage once for users and per agent", async () => {
+      await using made = await make()
+      const store = made.store
+      const outcome = (input: number, output: number, cost: number): Store.Outcome => ({
+        status: "completed",
+        answer: "ok",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input, output, total: input + output, cached: 0, cost },
+        messages: [],
+      })
+      const create = (id: string, agentID: string, parentRunID?: string) =>
+        store.create({
+          id,
+          task: "t",
+          agentID,
+          agent: agentID,
+          model: "m",
+          owner: "proc_1",
+          userID: "usr_alice",
+          ...(parentRunID ? { parentRunID } : {}),
+        })
+      // lead own 1.0, researcher own 0.3, helper own 0.2. Each parent's recorded usage includes its direct child.
+      await create("run_lead", "lead")
+      await create("run_researcher", "researcher", "run_lead")
+      await create("run_helper", "helper", "run_researcher")
+      await store.finish("run_helper", "proc_1", outcome(10, 0, 0.2))
+      await store.finish("run_researcher", "proc_1", outcome(20, 0, 0.5))
+      await store.finish("run_lead", "proc_1", outcome(40, 0, 1.5))
+
+      const since = "1970-01-01T00:00:00.000Z"
+      expect(await store.costSince({ since, userID: "usr_alice" })).toBeCloseTo(1.5)
+      expect(await store.costSince({ since, agentID: "lead" })).toBeCloseTo(1)
+      expect(await store.costSince({ since, agentID: "researcher" })).toBeCloseTo(0.3)
+      expect(await store.costSince({ since, agentID: "helper" })).toBeCloseTo(0.2)
+      expect(await store.costSince({ since, userID: "usr_alice", excludeRunID: "run_lead" })).toBeCloseTo(0.5)
     })
 
     test("records the agent and the parent run", async () => {
@@ -73,6 +112,33 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_a")).toMatchObject({ agent: "planner", parentRunID: null })
       expect(await store.get("run_b")).toMatchObject({ agent: "worker", parentRunID: "run_a" })
       expect((await store.list()).map((run) => run.agent)).toEqual(["worker", "planner"])
+    })
+
+    test("lists a run's direct children", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "planner", agent: "planner", model: "m", owner: "proc_1" })
+      await store.create({
+        id: "run_b",
+        task: "t",
+        agentID: "worker",
+        agent: "worker",
+        model: "m",
+        owner: "proc_1",
+        parentRunID: "run_a",
+      })
+      await store.create({
+        id: "run_c",
+        task: "t",
+        agentID: "helper",
+        agent: "helper",
+        model: "m",
+        owner: "proc_1",
+        parentRunID: "run_b",
+      })
+      expect((await store.children("run_a")).map((run) => run.id)).toEqual(["run_b"])
+      expect((await store.children("run_b")).map((run) => run.id)).toEqual(["run_c"])
+      expect(await store.children("run_c")).toEqual([])
     })
 
     test("lists one user's runs newest first and leaves legacy runs out", async () => {
@@ -220,8 +286,12 @@ for (const [name, make] of Object.entries(adapters)) {
       await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
       expect(await store.lastCheckpoint("run_a")).toBeUndefined()
       const snapshot = { messages: [{ role: "user" as const, content: "t" }], steps: 1, toolCalls: 0, toolErrors: 0 }
-      await store.checkpoint("run_a", { ...snapshot, usage: { input: 1, output: 1, total: 2 } })
-      await store.checkpoint("run_a", { ...snapshot, steps: 2, usage: { input: 2, output: 2, total: 4 } })
+      await store.checkpoint("run_a", { ...snapshot, usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 } })
+      await store.checkpoint("run_a", {
+        ...snapshot,
+        steps: 2,
+        usage: { input: 2, output: 2, total: 4, cached: 0, cost: 0 },
+      })
       expect(await store.lastCheckpoint("run_a")).toMatchObject({ steps: 2, usage: { total: 4 } })
       await store.heartbeat("proc_7", 1000)
       expect(await store.adopt("run_a", "proc_1", "proc_7")).toBe(true)
@@ -278,7 +348,7 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
         messages: [],
       })
       expect((await store.list()).map((info) => info.id)).toEqual(["run_d", "run_c", "run_b", "run_a"])
@@ -309,7 +379,7 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
         messages: [],
       }
       expect(await store.finish("run_a", "proc_2", outcome)).toBeUndefined()
@@ -356,7 +426,7 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
         messages: [],
       })
       expect(await store.deleteSession("session_a")).toBe(true)
@@ -371,7 +441,7 @@ for (const [name, make] of Object.entries(adapters)) {
       await store.create({ id: "run_a", task: odd, agentID: "a", agent: "a", model: "m", owner: "proc_1" })
       await store.append("run_a", { type: "run.failed", message: odd })
       const messages = [{ role: "user" as const, content: odd }]
-      const usage = { input: 0, output: 0, total: 0 }
+      const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 }
       await store.checkpoint("run_a", { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage })
       await store.finish("run_a", "proc_1", {
         status: "failed",

@@ -209,7 +209,9 @@
     "openRun": "Mở lượt chạy",
     "budgetExceeded": "Vượt ngân sách: {used}/{max} {limit}",
     "budgetLimit": {
-      "tokens": "token"
+      "tokens": "token",
+      "cost": "chi phí",
+      "quota": "hạn mức"
     },
     "subagentRunning": "Đã giao cho {agent}",
     "subagentFinished": "{agent} xong: {status} · {tokens} token"

@@ -209,7 +209,9 @@
     "openRun": "Open run",
     "budgetExceeded": "Budget exceeded: {used} of {max} {limit}",
     "budgetLimit": {
-      "tokens": "tokens"
+      "tokens": "tokens",
+      "cost": "cost",
+      "quota": "quota"
     },
     "subagentRunning": "Delegated to {agent}",
     "subagentFinished": "{agent} finished: {status} · {tokens} tokens"

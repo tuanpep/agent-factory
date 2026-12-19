@@ -18,6 +18,7 @@ import type { Session } from "./session"
 import type { Settings } from "./settings"
 import { Sse } from "./sse"
 import type { ToolboxReview } from "./toolbox-review"
+import type { Usage } from "./usage"
 
 export interface Options {
   /** Server origin. Empty means the current site, which is how the sites reach it through Next. */
@@ -319,6 +320,11 @@ export function create(options: Options = {}) {
         ),
       removeFile: async (itemID: string, fileID: string) =>
         void (await send(Api.routes.registry.removeFile, { params: { itemID, fileID } })),
+    },
+
+    usage: {
+      get: async (query: Partial<Usage.Query> = {}) =>
+        read(await send(Api.routes.usage.get, { query: defined(query) }), Api.routes.usage.get.response),
     },
 
     settings: {

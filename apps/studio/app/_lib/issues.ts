@@ -57,6 +57,7 @@ const FIELD_LABELS: Record<string, string> = {
   maxRedirects: "Max redirects",
   maxRequestBytes: "Max request bytes",
   maxResponseBytes: "Max response bytes",
+  maxCost: "Max cost",
   maxSteps: "Max steps",
   maxTokens: "Max tokens",
   method: "Method",
