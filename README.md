@@ -257,7 +257,7 @@ field is the agent's name at the time, for display.
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                                          | `{ ok, model }`                                                                                                                                                     |
 | `GET /api/auth/me`                                         | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                     |
-| `POST /api/auth/login`                                     | Browser sign-in (allowed `Origin` required); sets the HttpOnly `xone_session` cookie.                                                                               |
+| `POST /api/auth/login`                                     | Browser sign-in (allowed `Origin` required); sets the HttpOnly session cookie (`__Host-xone_session` when Secure).                                                  |
 | `POST /api/auth/token`                                     | Create a bearer session for non-browser clients: `{ token, expiresAt, user }`.                                                                                      |
 | `POST /api/auth/logout`                                    | Revoke the current session and clear the cookie.                                                                                                                    |
 | `POST /api/auth/password`                                  | Change own password (`Auth.PasswordInput`); revokes all sessions.                                                                                                   |
@@ -339,8 +339,11 @@ field is the agent's name at the time, for display.
 
 The server keeps local accounts (`admin` and `contributor`) in PostgreSQL and requires a session for every `/api/*` route
 except `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/token`. Passwords are hashed with argon2id; session
-tokens are opaque, stored only as SHA-256 digests, and expire after seven days. Browser sign-in at Studio or Chat `/login`
-sets the `HttpOnly`, `SameSite=Lax` `xone_session` cookie (add `Secure` with `XONE_COOKIE_SECURE=1` over HTTPS). Non-browser
+tokens are opaque, stored only as SHA-256 digests, and expire after seven days; expired sessions are deleted hourly.
+Browser sign-in at Studio or Chat `/login` sets the `HttpOnly`, `Path=/`, `SameSite=Lax` session cookie. It is `Secure`
+by default unless every `XONE_ALLOWED_HOSTS` entry is `localhost`, `127.0.0.1` or `[::1]`; while Secure it is named
+`__Host-xone_session` (no `Domain`) and the legacy `xone_session` name is still read for one release. Set
+`XONE_COOKIE_SECURE=0` to opt out, or `1`/`true` to force it. Non-browser
 clients get a bearer token from `/api/auth/token`. The server enforces an allowed `Origin` on cookie-authenticated unsafe
 methods and on login, in addition to the `Host` check described under [Network access](#network-access). Login failures
 are throttled per normalized email in the server process.

@@ -3,6 +3,7 @@ export * as Bootstrap from "./bootstrap"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { SecretBox } from "@xone/builder/secret-box"
 import { Auth } from "@xone/contracts/auth"
+import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
 
 import { Account } from "./auth/account"
@@ -68,8 +69,26 @@ export async function secretKeyring(env: Record<string, string | undefined>): Pr
   return keyring
 }
 
-/** `XONE_COOKIE_SECURE=1` or `true` adds `Secure` to session cookies. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
+
+function hostName(entry: string) {
+  const value = entry.trim().toLowerCase()
+  const end = value.startsWith("[") ? value.indexOf("]") + 1 : value.lastIndexOf(":")
+  return end > 0 ? value.slice(0, end) : value
+}
+
+/** Secure is the default unless every allowed host is localhost, 127.0.0.1 or [::1]. */
+export function defaultCookieSecure(allowedHosts: readonly string[]) {
+  return !allowedHosts.every((host) => LOCAL_HOSTS.has(hostName(host)))
+}
+
+/**
+ * `XONE_COOKIE_SECURE=0` opts out and `1`/`true` forces Secure. Otherwise Secure is the default unless every allowed
+ * host (`XONE_ALLOWED_HOSTS`) is local.
+ */
 export function cookieSecure(env: Record<string, string | undefined>) {
   const value = env.XONE_COOKIE_SECURE?.trim().toLowerCase()
-  return value === "1" || value === "true"
+  if (value === "0" || value === "false") return false
+  if (value === "1" || value === "true") return true
+  return defaultCookieSecure(Hosts.parse(env.XONE_ALLOWED_HOSTS))
 }

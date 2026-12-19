@@ -65,9 +65,11 @@ export function authHandlers(
       if (previous) await identity.deleteSession(Session.hashToken(previous))
       const policy = sessionSettings()
       const session = await createSession(signed.account.id, c.req.raw, policy)
-      return Http.json(Account.publicUser(signed.account), 200, {
-        "Set-Cookie": Session.cookieHeader(session.token, cookieSecure, policy.absoluteTimeoutSeconds),
-      })
+      return Http.json(
+        Account.publicUser(signed.account),
+        200,
+        Session.cookieHeaders(session.token, cookieSecure, policy.absoluteTimeoutSeconds),
+      )
     })
     .post(Api.routes.auth.token.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.token.body)
@@ -84,7 +86,7 @@ export function authHandlers(
     })
     .post(Api.routes.auth.logout.path, async (c) => {
       await identity.deleteSession(Middleware.sessionHashOf(c))
-      return Http.empty({ "Set-Cookie": Session.clearCookieHeader(cookieSecure) })
+      return Http.empty(Session.clearCookieHeaders(cookieSecure))
     })
     .get(Api.routes.auth.sessions.path, async (c) => {
       const actor = Middleware.actorOf(c)
@@ -141,8 +143,6 @@ export function authHandlers(
       }
       // Change revokes every session, including the current one, and clears the cookie: sign in again with the new password.
       await identity.updateUserAndRevokeSessions(updated)
-      return Http.json(Account.publicUser(updated), 200, {
-        "Set-Cookie": Session.clearCookieHeader(cookieSecure),
-      })
+      return Http.json(Account.publicUser(updated), 200, Session.clearCookieHeaders(cookieSecure))
     })
 }

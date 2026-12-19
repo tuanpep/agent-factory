@@ -17,6 +17,7 @@ import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
 import { Policy } from "./auth/policy"
+import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
@@ -37,6 +38,8 @@ import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
 const MAX_BODY_BYTES = 1024 * 1024
+/** Expired sessions are swept from the server app once an hour. */
+export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads, the one route whose body is not JSON. */
 const UPLOAD = /^\/api\/registry\/[^/]+\/files$/
 
@@ -124,6 +127,7 @@ export function create(
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
+  const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
   const sessionSettings = () => app.settings.current().session
   return (
     new Hono()
@@ -150,7 +154,7 @@ export function create(
       })
       .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings }))
       .route("/", healthHandlers(app))
-      .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure, session: sessionSettings }))
+      .route("/", authHandlers(identity, { cookieSecure, session: sessionSettings }))
       .route("/", userHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))
@@ -175,6 +179,21 @@ export function create(
   )
 }
 
+/** Deletes expired sessions now and on an hourly timer; returns the function that stops the timer. */
+export function cleanupExpiredSessions(
+  identity: Pick<IdentityStore.Store, "deleteExpiredSessions">,
+  intervalMs = SESSION_CLEANUP_MS,
+) {
+  const sweep = () =>
+    void identity
+      .deleteExpiredSessions()
+      .catch((cause: unknown) => console.error("Could not delete expired sessions.", cause))
+  sweep()
+  const timer = setInterval(sweep, intervalMs)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
 /** Serves the app. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
 export function listen(
   app: Application,
@@ -184,9 +203,10 @@ export function listen(
     log?: boolean
     allowedHosts?: readonly string[]
     cookieSecure?: boolean
+    sessionCleanupMs?: number
   },
 ) {
-  return Bun.serve({
+  const server = Bun.serve({
     port: options.port,
     hostname: options.hostname,
     // Event streams stay open for as long as a run takes, including while a person decides.
@@ -196,5 +216,13 @@ export function listen(
       allowedHosts: options.allowedHosts,
       cookieSecure: options.cookieSecure,
     }).fetch,
+  })
+  const stopCleanup = cleanupExpiredSessions(app.identity, options.sessionCleanupMs)
+  const stopServer = server.stop.bind(server)
+  return Object.assign(server, {
+    stop: (closeActiveConnections?: boolean) => {
+      stopCleanup()
+      return stopServer(closeActiveConnections)
+    },
   })
 }
