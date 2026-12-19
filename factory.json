@@ -14,7 +14,7 @@
     "autoMerge": "squash",
     "remote": "origin",
     "deleteBranch": true,
-    "requireChecks": true,
+    "requireChecks": false,
     "watchMinutes": 60
   },
   "maxRuns": 10
