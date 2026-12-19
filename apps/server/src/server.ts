@@ -35,6 +35,7 @@ import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
+import { usageHandlers } from "./handlers/usage"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { Unique } from "./unique"
@@ -176,6 +177,7 @@ export function create(
       .route("/", permissionHandlers(app))
       .route("/", registryHandlers(app))
       .route("/", settingsHandlers(app))
+      .route("/", usageHandlers(app))
       .route("/", toolboxHandlers(app, identity))
       .route("/", auditHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))

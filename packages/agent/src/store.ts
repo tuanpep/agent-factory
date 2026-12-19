@@ -50,6 +50,16 @@ export interface Outcome {
   messages: Model.Message[]
 }
 
+/** Which runs to sum cost over for quota checks. */
+export interface CostQuery {
+  /** ISO time; runs finished (or created) before it are excluded. */
+  since: string
+  userID?: string
+  agentID?: string
+  /** The run currently open, whose usage the caller adds itself. */
+  excludeRunID?: string
+}
+
 export interface ListSessionsQuery {
   /** Matches title or agent name, ignoring case. */
   q?: string
@@ -94,6 +104,10 @@ export interface Store {
   list(limit?: number): Promise<Run.Info[]>
   /** Every run started by this user, newest first, without the list page limit. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** Direct child runs this run delegated, oldest first. */
+  children(parentRunID: string): Promise<Run.Info[]>
+  /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
+  costSince(query: CostQuery): Promise<number>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -136,6 +150,20 @@ export interface Store {
   /** Returns false when no rule has that ID. */
   deleteRule(id: string): Promise<boolean>
   close(): Promise<void>
+}
+
+/**
+ * Each run's own usage: its recorded usage minus any direct child runs already folded into it. A parent records its
+ * children's totals, and each child also records its own, so aggregates must count every run's own share once.
+ * `runs` must include the direct children of every run whose own usage is read.
+ */
+export function ownUsage(runs: readonly Run.Info[]): Map<string, TokenUsage.Info> {
+  const folded = new Map<string, TokenUsage.Info>()
+  for (const run of runs) {
+    if (!run.parentRunID) continue
+    folded.set(run.parentRunID, TokenUsage.add(folded.get(run.parentRunID) ?? TokenUsage.empty(), run.usage))
+  }
+  return new Map(runs.map((run) => [run.id, TokenUsage.subtract(run.usage, folded.get(run.id) ?? TokenUsage.empty())]))
 }
 
 /** In-memory adapter: tests and evals, when nothing should be kept. */
@@ -205,6 +233,21 @@ export function memory(): Store {
         .filter((run) => run.info.userID === userID)
         .map((run) => run.info)
         .reverse(),
+    children: async (parentRunID) =>
+      [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
+    costSince: async (query) => {
+      const all = [...runs.values()].map((run) => run.info)
+      const own = ownUsage(all)
+      return all
+        .filter(
+          (info) =>
+            info.id !== query.excludeRunID &&
+            (query.userID === undefined || info.userID === query.userID) &&
+            (query.agentID === undefined || info.agentID === query.agentID) &&
+            (info.finishedAt ?? info.createdAt) >= query.since,
+        )
+        .reduce((sum, info) => sum + (own.get(info.id)?.cost ?? 0), 0)
+    },
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),

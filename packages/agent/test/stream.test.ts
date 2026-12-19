@@ -111,7 +111,7 @@ describe("OpenAIModel.stream", () => {
         ],
       },
       finishReason: "tool_calls",
-      usage: { input: 7, output: 3, total: 10 },
+      usage: { input: 7, output: 3, total: 10, cached: 0 },
     })
     expect(seen.body).toMatchObject({ stream: true, stream_options: { include_usage: true } })
   })
@@ -129,11 +129,7 @@ describe("OpenAIModel.stream", () => {
     ])
     await model("m").stream!(
       {
-        messages: [
-          user("go"),
-          response.message,
-          { role: "tool", callID: "call_1", content: "2" },
-        ],
+        messages: [user("go"), response.message, { role: "tool", callID: "call_1", content: "2" }],
       },
       () => {},
     )
@@ -318,8 +314,12 @@ describe("Loop", () => {
 
   test("checkpoint is called after the reply, before an unsafe call, after each result and after each step", async () => {
     const scripted = ScriptedModel.create([
-      { text: "a", calls: [{ name: "add", arguments: {} }], usage: { input: 1, output: 1, total: 2 } },
-      { text: "b", usage: { input: 2, output: 2, total: 4 } },
+      {
+        text: "a",
+        calls: [{ name: "add", arguments: {} }],
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+      },
+      { text: "b", usage: { input: 2, output: 2, total: 4, cached: 0, cost: 0 } },
     ])
     const snapshots: Loop.Checkpoint[] = []
     await run(scripted.model, { checkpoint: (snapshot) => snapshots.push(snapshot) }).outcome
@@ -359,7 +359,7 @@ describe("Loop", () => {
         steps: 2,
         toolCalls: 4,
         toolErrors: 1,
-        usage: { input: 10, output: 5, total: 15 },
+        usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0 },
       },
     })
     const outcome = await result.outcome
@@ -378,7 +378,7 @@ describe("Loop", () => {
       steps: 3,
       toolCalls: 5,
       toolErrors: 2,
-      usage: { input: 20, output: 10, total: 30 },
+      usage: { input: 20, output: 10, total: 30, cached: 0, cost: 0 },
     })
   })
 
@@ -394,7 +394,7 @@ describe("Loop", () => {
         steps: 2,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       },
     }).outcome
     expect(outcome.status).toBe("max_steps")

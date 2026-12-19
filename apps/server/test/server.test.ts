@@ -480,6 +480,94 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect((await ctx.client.run.download(a.run.id, a.artifact.id)).status).toBe(200)
 })
 
+test("usage groups runs by user, agent and model, and contributors see only their own", async () => {
+  const ctx = await setup([{ text: "one" }, { text: "two" }, { text: "three" }])
+  for (const task of ["one", "two"]) {
+    const run = await ctx.client.run.create({ task })
+    await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  }
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const aliceRun = await alice.client.run.create({ task: "three" })
+  await follow(alice.client, aliceRun.id, 0, (event) => event.type === "run.finished")
+
+  const byModel = await ctx.client.usage.get({ groupBy: "model" })
+  expect(byModel.groupBy).toBe("model")
+  expect(byModel.rows).toEqual([
+    expect.objectContaining({
+      key: "scripted",
+      runs: 3,
+      usage: expect.objectContaining({ input: 30, output: 15, total: 45 }),
+    }),
+  ])
+  expect(byModel.totals).toMatchObject({ input: 30, output: 15, total: 45 })
+
+  const byAgent = await ctx.client.usage.get({ groupBy: "agent" })
+  expect(byAgent.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, label: "assistant", runs: 3 })])
+  const byUser = await ctx.client.usage.get({ groupBy: "user" })
+  expect(byUser.rows.map((row) => [row.key, row.runs]).toSorted()).toEqual(
+    [
+      [(await ctx.client.auth.me()).id, 2],
+      [alice.account.id, 1],
+    ].toSorted(),
+  )
+
+  const own = await alice.client.usage.get({ groupBy: "agent" })
+  expect(own.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, runs: 1 })])
+  expect(own.totals.total).toBe(15)
+})
+
+test("usage counts delegated runs on the child agent and model once", async () => {
+  const ctx = await setup([])
+  const store = ctx.app.engine.store
+  const finish = (
+    id: string,
+    owner: string,
+    usage: { input: number; output: number; total: number; cached: number; cost: number },
+  ) =>
+    store.finish(id, owner, {
+      status: "completed",
+      answer: "ok",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage,
+      messages: [],
+    })
+  const owner = "proc_seed"
+  await store.create({ id: "run_lead", task: "t", agentID: "agent_lead", agent: "Lead", model: "model_lead", owner })
+  await store.create({
+    id: "run_child",
+    task: "t",
+    agentID: "agent_child",
+    agent: "Researcher",
+    model: "model_child",
+    owner,
+    parentRunID: "run_lead",
+  })
+  await finish("run_child", owner, { input: 10, output: 5, total: 15, cached: 2, cost: 0.5 })
+  // A parent's recorded usage already includes its child's.
+  await finish("run_lead", owner, { input: 30, output: 15, total: 45, cached: 2, cost: 1.5 })
+
+  const byAgent = await ctx.client.usage.get({ groupBy: "agent" })
+  expect(byAgent.groupBy).toBe("agent")
+  expect(byAgent.rows).toEqual([
+    { key: "agent_lead", label: "Lead", runs: 1, usage: { input: 20, output: 10, total: 30, cached: 0, cost: 1 } },
+    {
+      key: "agent_child",
+      label: "Researcher",
+      runs: 1,
+      usage: { input: 10, output: 5, total: 15, cached: 2, cost: 0.5 },
+    },
+  ])
+  expect(byAgent.totals).toEqual({ input: 30, output: 15, total: 45, cached: 2, cost: 1.5 })
+
+  const byModel = await ctx.client.usage.get({ groupBy: "model" })
+  expect(byModel.rows.map((row) => [row.key, row.usage])).toEqual([
+    ["model_lead", { input: 20, output: 10, total: 30, cached: 0, cost: 1 }],
+    ["model_child", { input: 10, output: 5, total: 15, cached: 2, cost: 0.5 }],
+  ])
+})
+
 test("legacy runs and sessions without an owner are admin-only", async () => {
   const ctx = await setup([])
   const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
@@ -505,7 +593,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
     steps: 1,
     toolCalls: 0,
     toolErrors: 0,
-    usage: { input: 0, output: 0, total: 0 },
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     messages: [],
   })
 

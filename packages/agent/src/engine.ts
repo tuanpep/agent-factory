@@ -6,6 +6,7 @@ import { Id } from "@xone/contracts/id"
 import type { Run } from "@xone/contracts/run"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import type { Session } from "@xone/contracts/session"
+import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
@@ -29,6 +30,7 @@ export interface Behavior {
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
+  quotas?: SettingsContract.Info["quotas"]
   leaseMs?: number
   maxResumes?: number
   titles?: boolean
@@ -52,6 +54,7 @@ export interface Options {
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
+  quotas?: SettingsContract.Info["quotas"]
   /** Live behavior provider; each new run and recovery snapshot current values for its agent. */
   settings?: (agent?: Agent.Info) => Behavior
   /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
@@ -103,6 +106,8 @@ type Launch = {
   history?: Model.Message[]
   attachments?: readonly string[]
   resume?: Loop.Checkpoint
+  /** Usage of direct children that finished before a crash, folded back into a resumed run, and the IDs it covers. */
+  delegated?: { usage: TokenUsage.Info; children: Set<string> }
   settings: Behavior
   recovery?: Recovery
 }
@@ -337,6 +342,7 @@ export function create(options: Options) {
     call: Model.ToolCall,
     step: number,
     recovery: Recovery | undefined,
+    seeded: ReadonlySet<string> | undefined,
   ): Promise<Tool.Outcome | undefined> {
     if (call.name !== TaskTool.NAME) return undefined
     const events = await options.store.events(runID)
@@ -354,7 +360,10 @@ export function create(options: Options) {
         event.callID === call.id &&
         event.childRunID === started.childRunID,
     )
-    childUsage.set(runID, TokenUsage.add(childUsage.get(runID) ?? TokenUsage.empty(), ending.usage))
+    // A child that already finished before the parent crashed was folded into its seeded delegated usage.
+    if (!seeded?.has(started.childRunID)) {
+      childUsage.set(runID, TokenUsage.add(childUsage.get(runID) ?? TokenUsage.empty(), ending.usage))
+    }
     if (!finished) {
       await publish(runID, {
         type: "subagent.finished",
@@ -583,7 +592,7 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     agent: Agent.Info,
-    { tools, parent, history, attachments, resume, settings, recovery }: Launch,
+    { tools, parent, history, attachments, resume, delegated, settings, recovery }: Launch,
   ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
@@ -591,6 +600,7 @@ export function create(options: Options) {
     rulesets.set(info.id, rules)
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
+    if (delegated) childUsage.set(info.id, delegated.usage)
     // A parent that ended meanwhile is not in `active`: `delegate` stops the child itself.
     if (parent && active.has(parent.runID)) {
       children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
@@ -633,8 +643,18 @@ export function create(options: Options) {
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
           repeatLimit: settings.repeatLimit,
+          quotas: settings.quotas,
+          quotaSpent: ({ scope, since }) => {
+            if (scope === "user" && info.userID === undefined) return Promise.resolve(0)
+            return options.store.costSince({
+              since,
+              excludeRunID: info.id,
+              ...(scope === "user" ? { userID: info.userID } : { agentID: info.agentID }),
+            })
+          },
           systemPrompt: prompt,
           budget: agent.budget,
+          delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
@@ -650,7 +670,9 @@ export function create(options: Options) {
             const chosen = options.agents.list().find((candidate) => candidate.name === input.agent)
             return chosen && isReadAgent(chosen) ? "read" : Tool.effectOf(prepared.tool)
           },
-          ...(resume ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery) } : {}),
+          ...(resume
+            ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery, delegated?.children) }
+            : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
           signal: controller.signal,
         }),
@@ -750,6 +772,18 @@ export function create(options: Options) {
     const parentID = info.parentRunID
     const parentActive = () => parentID !== null && active.has(parentID) && !active.get(parentID)?.finishing
     const linked = parentID === null || (parentActive() && (await parentAwaitsChild(parentID, runID)))
+    const resumable =
+      recovery.resume && !exhausted && checkpoint !== undefined && (parentID === null || (parentActive() && linked))
+    // A resumed parent's in-memory child totals are gone; recover the children that finished before the crash.
+    const finishedChildren = resumable
+      ? (await options.store.children(runID)).filter((child) => child.status !== "running")
+      : []
+    const delegated = resumable
+      ? {
+          usage: finishedChildren.reduce((sum, child) => TokenUsage.add(sum, child.usage), TokenUsage.empty()),
+          children: new Set(finishedChildren.map((child) => child.id)),
+        }
+      : undefined
     // Another process may have found the same orphan, and only one may continue or close it.
     if (!(await options.store.adopt(runID, stale, owner))) {
       const raced = active.get(runID)
@@ -764,8 +798,6 @@ export function create(options: Options) {
         : { kind: "skipped" }
     }
     recovery.seen.add(runID)
-    const resumable =
-      recovery.resume && !exhausted && checkpoint !== undefined && (parentID === null || (parentActive() && linked))
     if (resumable) {
       const resolved = options.agents.recover ? options.agents.recover(info) : options.agents.get(info.agentID)
       if (resolved && "errors" in resolved) {
@@ -800,6 +832,7 @@ export function create(options: Options) {
           tools: toolsFor(resolved),
           ...(parent ? { parent } : {}),
           resume: checkpoint,
+          ...(delegated ? { delegated } : {}),
           settings,
           recovery,
         })
@@ -985,6 +1018,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     compaction: options.compaction,
     toolOutputMaxChars: options.toolOutputMaxChars,
     repeatLimit: options.repeatLimit,
+    quotas: options.quotas,
     leaseMs: options.leaseMs,
     maxResumes: options.maxResumes,
     titles: options.titles,

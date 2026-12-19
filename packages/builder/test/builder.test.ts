@@ -611,7 +611,7 @@ test("recovery verifies native toolbox pins against the compiled definition", as
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
   }
   await orphan("run_pack_ok", pin.definitionHash)
@@ -661,7 +661,7 @@ test("recovery verifies MCP pins and refuses a changed accepted definition", asy
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
   }
   await orphan("run_mcp_ok")

@@ -64,6 +64,10 @@ export interface Usage {
   input: number
   output: number
   total: number
+  /** Prompt tokens served from the provider's cache; included in `input`. */
+  cached?: number
+  /** US-dollar cost when an adapter or wrapper knows it. */
+  cost?: number
 }
 
 /** One retry a retrying adapter is about to make, reported before it waits. */

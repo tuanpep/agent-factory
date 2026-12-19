@@ -27,8 +27,12 @@ export function memory(entries: readonly string[]) {
   )
 }
 
+/** Replaces an old tool result body before compaction summarizes, so the model knows the output was dropped. */
+export const CLEARED_TOOL_RESULT = "[Tool result cleared]"
+
 export const COMPACTION = `You compress the earlier steps of an agent run into a checkpoint the agent will continue from.
 The input is a JSON list of messages. It may start with an earlier "[Summary of earlier steps]" checkpoint: merge it into the new one, do not repeat it.
+A tool result whose content is "[Tool result cleared]" was dropped to save context; it did not fail.
 Write exactly these sections, as terse bullet points:
 ## Goal
 ## Facts found

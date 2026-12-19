@@ -27,7 +27,7 @@ describe("OpenAIModel", () => {
 
   test("returns the message and usage", async () => {
     const response = await model("m").generate({ messages: [{ role: "user", content: "hello" }] })
-    expect(response).toMatchObject({ finishReason: "stop", usage: { input: 3, output: 1, total: 4 } })
+    expect(response).toMatchObject({ finishReason: "stop", usage: { input: 3, output: 1, total: 4, cached: 0 } })
   })
 
   test("maps provider errors to Model.Error with a reason", async () => {

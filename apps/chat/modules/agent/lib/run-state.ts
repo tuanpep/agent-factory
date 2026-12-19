@@ -80,7 +80,7 @@ export type TraceItem =
   | {
       kind: "budget";
       step: number;
-      limit: "tokens";
+      limit: "tokens" | "cost" | "quota";
       used: number;
       max: number;
     };

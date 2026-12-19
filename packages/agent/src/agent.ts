@@ -10,6 +10,8 @@ import type { Tool } from "./tool"
 /** Limits for one run of the agent. A run that passes one ends as `budget_exceeded`. */
 export interface Budget {
   maxTokens?: number
+  /** US-dollar cost limit for the run. */
+  maxCost?: number
 }
 
 /** An agent is data: a prompt, the tools it may use, and limits. The engine runs any of them. */

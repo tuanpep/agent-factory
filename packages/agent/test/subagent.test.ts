@@ -28,9 +28,9 @@ const researcher: Template = {
 function setup(
   parentScript: ScriptedModel.Reply[],
   childScript: ScriptedModel.Reply[],
-  options: Partial<Engine.Options> & { child?: Template; tools?: Tool.Info[] } = {},
+  options: Partial<Engine.Options> & { parent?: Template; child?: Template; tools?: Tool.Info[] } = {},
 ) {
-  const { child: childAgent = researcher, tools: provided, ...engineOptions } = options
+  const { parent: parentTemplate, child: childAgent = researcher, tools: provided, ...engineOptions } = options
   const parent = ScriptedModel.create(parentScript)
   const child = ScriptedModel.create(childScript)
   // One model for the engine: the child's requests (its system prompt) go to the child's script.
@@ -38,7 +38,7 @@ function setup(
     id: "scripted",
     generate: (request) => (request.messages[0]?.content === "Research." ? child : parent).model.generate(request),
   }
-  const lead: Template = {
+  const lead: Template = parentTemplate ?? {
     name: "lead",
     description: "Delegates.",
     prompt: "Lead.",
@@ -64,7 +64,7 @@ describe("subagents", () => {
   test("delegates to a child run and returns its answer", async () => {
     const ctx = setup(
       [delegateCall("researcher"), { text: "Lead done." }],
-      [{ text: "Found it.", usage: { input: 100, output: 20, total: 120 } }],
+      [{ text: "Found it.", usage: { input: 100, output: 20, total: 120, cached: 0, cost: 0 } }],
     )
     const result = await ctx.engine.run({ task: "go" })
 
@@ -86,12 +86,302 @@ describe("subagents", () => {
   test("the child's usage is added to the parent's total", async () => {
     const ctx = setup(
       [delegateCall("researcher"), { text: "ok" }],
-      [{ text: "x", usage: { input: 100, output: 20, total: 120 } }],
+      [{ text: "x", usage: { input: 100, output: 20, total: 120, cached: 0, cost: 0 } }],
     )
     const result = await ctx.engine.run({ task: "go" })
     // Two parent steps at 15 tokens each, plus the child's 120.
-    expect(result.usage).toEqual({ input: 120, output: 30, total: 150 })
+    expect(result.usage).toEqual({ input: 120, output: 30, total: 150, cached: 0, cost: 0 })
     expect((await ctx.engine.store.get(result.runID))?.usage.total).toBe(150)
+  })
+
+  test("a parent's cost budget includes delegated child spend before more work", async () => {
+    const budgeted: Template = {
+      name: "lead",
+      description: "Delegates.",
+      prompt: "Lead.",
+      tools: ["list_files"],
+      subagents: ["researcher"],
+      budget: { maxCost: 0.5 },
+    }
+    const ctx = setup(
+      [
+        {
+          ...delegateCall("researcher"),
+          usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0.25 },
+        },
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+        },
+      ],
+      [{ text: "x", usage: { input: 100, output: 20, total: 120, cached: 0, cost: 0.5 } }],
+      { parent: budgeted },
+    )
+    const result = await ctx.engine.run({ task: "go" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(ctx.parent.requests).toHaveLength(2)
+    expect(ctx.events.some((event) => event.type === "tool.called" && event.tool === "list_files")).toBe(false)
+    expect(ctx.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      limit: "cost",
+      used: 0.75,
+      max: 0.5,
+    })
+  })
+
+  test("user quota stops a parent between steps when delegated spend exceeds it", async () => {
+    const ctx = setup(
+      [
+        {
+          ...delegateCall("researcher"),
+          usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0.1 },
+        },
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+        },
+      ],
+      [{ text: "x", usage: { input: 100, output: 20, total: 120, cached: 0, cost: 0.5 } }],
+      { quotas: { user: { daily: 0.5 }, agent: {} } },
+    )
+    const result = await ctx.engine.run({ task: "go", userID: "usr_alice" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(ctx.parent.requests).toHaveLength(1)
+    expect(ctx.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      limit: "quota",
+      max: 0.5,
+    })
+  })
+
+  test("a delegated run's spend counts once for user quota and only on its own agent", async () => {
+    const store = Store.memory()
+    const first = setup(
+      [
+        {
+          ...delegateCall("researcher"),
+          usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0.25 },
+        },
+        { text: "done", usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 } },
+      ],
+      [{ text: "x", usage: { input: 100, output: 20, total: 120, cached: 0, cost: 0.5 } }],
+      { store },
+    )
+    const result = await first.engine.run({ task: "go", userID: "usr_alice" })
+    expect(result.usage.cost).toBe(0.75)
+    const since = "1970-01-01T00:00:00.000Z"
+    const childID = first.events.find((event) => event.type === "subagent.started")!.childRunID
+    const parentInfo = await store.get(result.runID)
+    const childInfo = await store.get(childID)
+    expect(await store.costSince({ since, userID: "usr_alice" })).toBeCloseTo(0.75)
+    expect(await store.costSince({ since, agentID: parentInfo!.agentID })).toBeCloseTo(0.25)
+    expect(await store.costSince({ since, agentID: childInfo!.agentID })).toBeCloseTo(0.5)
+
+    const second = setup([{ text: "next", usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0.1 } }], [], {
+      store,
+      quotas: { user: { daily: 0.8 }, agent: {} },
+    })
+    expect((await second.engine.run({ task: "next", userID: "usr_alice" })).status).toBe("completed")
+  })
+
+  test("a resumed parent counts a child that finished before the crash once and budgets for it", async () => {
+    const store = Store.memory()
+    const parentID = "run_parent"
+    await store.create({
+      id: parentID,
+      task: "go",
+      agentID: "lead",
+      agent: "lead",
+      model: "scripted",
+      owner: "proc_dead",
+      userID: "usr_alice",
+    })
+    await store.create({
+      id: "run_child",
+      task: "work",
+      agentID: "researcher",
+      agent: "researcher",
+      model: "scripted",
+      owner: "proc_dead",
+      parentRunID: parentID,
+      userID: "usr_alice",
+    })
+    await store.finish("run_child", "proc_dead", {
+      status: "completed",
+      answer: "found",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 100, output: 20, total: 120, cached: 0, cost: 0.5 },
+      messages: [],
+    })
+    await store.checkpoint(parentID, {
+      messages: [
+        { role: "system", content: "Lead." },
+        { role: "user", content: "go" },
+      ],
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 20, output: 5, total: 25, cached: 0, cost: 0.25 },
+    })
+    const budgeted: Template = {
+      name: "lead",
+      description: "Delegates.",
+      prompt: "Lead.",
+      tools: ["list_files"],
+      subagents: ["researcher"],
+      budget: { maxCost: 0.6 },
+    }
+    const ctx = setup(
+      [
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0.1 },
+        },
+        { text: "should not run" },
+      ],
+      [],
+      { store, parent: budgeted },
+    )
+    const finished = new Promise<void>((resolve) =>
+      ctx.engine.subscribeAll((event) => {
+        if (event.type === "run.finished" && event.runID === parentID) resolve()
+      }),
+    )
+    expect(await ctx.engine.recover({ resume: true })).toEqual({ resumed: [parentID], interrupted: [] })
+    await finished
+
+    const exceeded = ctx.events.find((event) => event.type === "budget.exceeded")
+    if (!exceeded || exceeded.type !== "budget.exceeded") throw new Error("missing budget.exceeded event")
+    expect(exceeded).toMatchObject({ limit: "cost", max: 0.6 })
+    expect(exceeded.used).toBeCloseTo(0.85)
+    expect(ctx.events.some((event) => event.type === "tool.called" && event.tool === "list_files")).toBe(false)
+    const parent = await store.get(parentID)
+    expect(parent?.usage.total).toBe(160)
+    expect(parent?.usage.cost).toBeCloseTo(0.85)
+    const since = "1970-01-01T00:00:00.000Z"
+    expect(await store.costSince({ since, userID: "usr_alice" })).toBeCloseTo(0.85)
+    expect(await store.costSince({ since, agentID: "lead" })).toBeCloseTo(0.35)
+    expect(await store.costSince({ since, agentID: "researcher" })).toBeCloseTo(0.5)
+  })
+
+  test("a resumed parent's unanswered task call counts a completed child once", async () => {
+    const store = Store.memory()
+    const parentID = "run_parent"
+    const childID = "run_child"
+    const childUsage = { input: 100, output: 20, total: 120, cached: 0, cost: 0.5 }
+    await store.create({
+      id: parentID,
+      task: "go",
+      agentID: "lead",
+      agent: "lead",
+      model: "scripted",
+      owner: "proc_dead",
+      userID: "usr_alice",
+    })
+    await store.append(parentID, { type: "run.started", task: "go", agent: "lead", model: "scripted" })
+    await store.append(parentID, {
+      type: "subagent.started",
+      step: 1,
+      callID: "call_1_0",
+      childRunID: childID,
+      agent: "researcher",
+    })
+    await store.append(parentID, {
+      type: "subagent.finished",
+      step: 1,
+      callID: "call_1_0",
+      childRunID: childID,
+      status: "completed",
+      usage: childUsage,
+    })
+    await store.checkpoint(parentID, {
+      messages: [
+        { role: "system", content: "Lead." },
+        { role: "user", content: "go" },
+        {
+          role: "assistant",
+          content: null,
+          toolCalls: [
+            {
+              id: "call_1_0",
+              name: "task",
+              arguments: JSON.stringify({ agent: "researcher", description: "work", prompt: "Do the thing." }),
+            },
+          ],
+        },
+      ],
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 20, output: 5, total: 25, cached: 0, cost: 0.25 },
+    })
+    await store.create({
+      id: childID,
+      task: "Do the thing.",
+      agentID: "researcher",
+      agent: "researcher",
+      model: "scripted",
+      owner: "proc_dead",
+      parentRunID: parentID,
+      userID: "usr_alice",
+    })
+    await store.append(childID, {
+      type: "run.started",
+      task: "Do the thing.",
+      agent: "researcher",
+      model: "scripted",
+    })
+    await store.finish(childID, "proc_dead", {
+      status: "completed",
+      answer: "found",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: childUsage,
+      messages: [],
+    })
+    const budgeted: Template = {
+      name: "lead",
+      description: "Delegates.",
+      prompt: "Lead.",
+      tools: ["list_files"],
+      subagents: ["researcher"],
+      budget: { maxCost: 0.6 },
+    }
+    const ctx = setup(
+      [
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0.1 },
+        },
+        { text: "should not run" },
+      ],
+      [],
+      { store, parent: budgeted },
+    )
+    const finished = new Promise<void>((resolve) =>
+      ctx.engine.subscribeAll((event) => {
+        if (event.type === "run.finished" && event.runID === parentID) resolve()
+      }),
+    )
+    expect(await ctx.engine.recover({ resume: true })).toEqual({ resumed: [parentID], interrupted: [] })
+    await finished
+
+    expect(ctx.child.requests).toHaveLength(0)
+    expect(ctx.parent.requests).toHaveLength(1)
+    expect(ctx.parent.requests[0]!.messages.at(-1)).toMatchObject({ role: "tool", content: "found" })
+    const exceeded = ctx.events.find((event) => event.type === "budget.exceeded")
+    if (!exceeded || exceeded.type !== "budget.exceeded") throw new Error("missing budget.exceeded event")
+    expect(exceeded).toMatchObject({ limit: "cost", max: 0.6 })
+    expect(exceeded.used).toBeCloseTo(0.85)
+    expect(ctx.events.some((event) => event.type === "tool.called" && event.tool === "list_files")).toBe(false)
+    const parent = await store.get(parentID)
+    expect(parent?.usage.total).toBe(160)
+    expect(parent?.usage.cost).toBeCloseTo(0.85)
+    const since = "1970-01-01T00:00:00.000Z"
+    expect(await store.costSince({ since, userID: "usr_alice" })).toBeCloseTo(0.85)
+    expect(await store.costSince({ since, agentID: "lead" })).toBeCloseTo(0.35)
+    expect(await store.costSince({ since, agentID: "researcher" })).toBeCloseTo(0.5)
   })
 
   test("a child that does not complete comes back as a tool error with its status", async () => {
@@ -287,7 +577,7 @@ describe("subagents", () => {
 
   test("a parent resumes its child from the child's checkpoint after a crash", async () => {
     const store = Store.memory()
-    const usage = { input: 0, output: 0, total: 0 }
+    const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 }
     await store.create({
       id: "run_parent",
       task: "go",
@@ -494,7 +784,7 @@ describe("subagents", () => {
       execute: () => held,
     })
     const store = Store.memory()
-    const usage = { input: 0, output: 0, total: 0 }
+    const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 }
     await store.create({
       id: "run_parent",
       task: "go",
@@ -595,7 +885,7 @@ describe("subagents", () => {
 
   test("a resumed task call ignores an earlier step's child with the same call ID", async () => {
     const store = Store.memory()
-    const usage = { input: 0, output: 0, total: 0 }
+    const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 }
     await store.create({
       id: "run_parent",
       task: "go",
