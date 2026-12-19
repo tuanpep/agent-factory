@@ -58,7 +58,7 @@ export const routes = {
   },
   auth: {
     me: { method: "GET", path: "/api/auth/me", response: Auth.User },
-    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
+    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.LoginResult },
     logout: { method: "POST", path: "/api/auth/logout" },
     sessions: { method: "GET", path: "/api/auth/sessions", response: z.array(Auth.Session) },
     revokeSession: { method: "DELETE", path: "/api/auth/sessions/:sessionID" },
@@ -68,6 +68,93 @@ export const routes = {
       path: "/api/auth/password",
       body: Auth.PasswordInput,
       response: Auth.User,
+    },
+    /** Re-confirms the signed-in account so recent-only routes accept the session for another 10 minutes. */
+    reauth: {
+      method: "POST",
+      path: "/api/auth/reauth",
+      body: Auth.ReauthInput,
+      response: Auth.ReauthResult,
+    },
+    /** Starts MFA enrollment; returns the secret and otpauth URI once. */
+    mfaEnroll: { method: "POST", path: "/api/auth/mfa/enroll", response: Auth.MfaEnrollResult },
+    /** Confirms the pending TOTP secret and returns ten single-use recovery codes once. */
+    mfaConfirm: {
+      method: "POST",
+      path: "/api/auth/mfa/confirm",
+      body: Auth.MfaCodeInput,
+      response: Auth.MfaConfirmResult,
+    },
+    /** Disables MFA after a fresh TOTP code or an unused recovery code. */
+    mfaDisable: { method: "POST", path: "/api/auth/mfa/disable", body: Auth.MfaCodeInput },
+    /** Public; exchanges a pending MFA challenge and TOTP or recovery code for a session. */
+    mfaVerify: {
+      method: "POST",
+      path: "/api/auth/mfa/verify",
+      body: Auth.MfaVerifyInput,
+      response: Auth.MfaVerifyResult,
+    },
+    /** Passkey metadata for the signed-in account. */
+    passkeys: { method: "GET", path: "/api/auth/passkeys", response: z.array(Auth.Passkey) },
+    /** Starts passkey registration; the challenge is stored server-side and single-use. */
+    passkeyRegisterOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/register/options",
+      response: Auth.PasskeyRegistrationOptions,
+    },
+    /** Verifies the registration response and stores one named passkey. */
+    passkeyRegister: {
+      method: "POST",
+      path: "/api/auth/passkeys/register",
+      body: Auth.PasskeyRegistrationInput,
+      response: Auth.Passkey,
+    },
+    passkeyRemove: { method: "DELETE", path: "/api/auth/passkeys", body: Auth.PasskeyRemoveInput },
+    /** Public; starts passwordless passkey sign-in with a single-use server-side challenge. */
+    passkeySignInOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/signin/options",
+      body: Auth.PasskeySignInOptionsInput,
+      response: Auth.PasskeyAuthenticationOptions,
+    },
+    /** Public; verifies a passwordless passkey assertion and creates a session. */
+    passkeySignIn: {
+      method: "POST",
+      path: "/api/auth/passkeys/signin",
+      body: Auth.PasskeySignInInput,
+      response: Auth.PasskeySignInResult,
+    },
+    /** Public; starts a passkey assertion for a pending MFA challenge. */
+    passkeyMfaOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/mfa/options",
+      body: Auth.PasskeyMfaOptionsInput,
+      response: Auth.PasskeyAuthenticationOptions,
+    },
+    /** Public; satisfies a pending MFA challenge with a passkey assertion. */
+    passkeyMfaVerify: {
+      method: "POST",
+      path: "/api/auth/passkeys/mfa/verify",
+      body: Auth.PasskeyMfaVerifyInput,
+      response: Auth.MfaVerifyResult,
+    },
+    /** Public provider names only. */
+    ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
+    /** Public; requires an allowed Origin like login and builds the redirect URI from it. */
+    ssoStart: {
+      method: "POST",
+      path: "/api/auth/sso/start",
+      body: Auth.SsoStartInput,
+      response: Auth.SsoStartResult,
+    },
+    /** Public; a top-level GET redirect from the identity provider, protected by single-use server-side state. */
+    ssoCallback: { method: "GET", path: "/api/auth/sso/callback" },
+    identities: { method: "GET", path: "/api/auth/identities", response: z.array(Auth.LinkedIdentity) },
+    /** Refused when it would remove the account's last sign-in method. */
+    unlinkIdentity: {
+      method: "DELETE",
+      path: "/api/auth/identities",
+      body: Auth.UnlinkIdentityInput,
     },
     forgotPassword: {
       method: "POST",

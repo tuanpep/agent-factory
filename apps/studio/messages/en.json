@@ -10,11 +10,42 @@
     "password": "Password",
     "submit": "Sign in",
     "invalid": "Invalid email or password.",
+    "sso": {
+      "divider": "or",
+      "button": "Sign in with {name}",
+      "failed": "Couldn’t start single sign-on. Try again."
+    },
     "sessionFailed": "Could not check your session.",
     "retry": "Try again",
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
-    "backHome": "Go home"
+    "backHome": "Go home",
+    "required": "Required",
+    "mfa": {
+      "title": "Two-step verification",
+      "code": "Authentication code",
+      "verify": "Verify",
+      "invalid": "Invalid verification code. Try again.",
+      "back": "Back to sign in"
+    },
+    "passkey": {
+      "signIn": "Sign in with a passkey",
+      "use": "Use a passkey",
+      "unsupported": "This browser doesn’t support passkeys.",
+      "cancelled": "Passkey request was cancelled.",
+      "failed": "Couldn’t verify your passkey. Try again."
+    },
+    "reauth": {
+      "title": "Confirm your identity",
+      "password": "Password",
+      "code": "Authentication code",
+      "codeHint": "Required when two-step verification is on.",
+      "submit": "Confirm",
+      "cancel": "Cancel",
+      "close": "Close",
+      "required": "Required",
+      "invalid": "Couldn’t confirm your identity. Check your password and code."
+    }
   },
   "Shell": {
     "nav": {
@@ -28,9 +59,11 @@
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
+      "settings": "Settings",
       "secrets": "Secrets",
       "sessions": "Sessions",
-      "tokens": "Access tokens"
+      "tokens": "Access tokens",
+      "security": "Security"
     },
     "groups": {
       "overview": "Overview",
@@ -1713,6 +1746,37 @@
       "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead."
     }
   },
+  "Settings": {
+    "title": "Settings",
+    "sso": {
+      "title": "OIDC providers",
+      "empty": "No SSO providers configured.",
+      "provider": "Provider",
+      "add": "Add provider",
+      "remove": "Remove",
+      "removeLabel": "Remove {name}"
+    },
+    "fields": {
+      "id": "Provider ID",
+      "name": "Name",
+      "issuer": "Issuer URL",
+      "clientID": "Client ID",
+      "clientSecretRef": "Secret name",
+      "clientSecretRefHint": "Name of the admin secret that stores the client secret.",
+      "clientSecret": "Client secret",
+      "clientSecretHint": "Stored encrypted and never shown again. Leave blank to keep the stored secret.",
+      "allowedEmailDomains": "Allowed email domains",
+      "defaultRole": "Default role",
+      "autoProvision": "Create accounts on first sign-in"
+    },
+    "roles": {
+      "admin": "Admin",
+      "contributor": "Contributor"
+    },
+    "save": "Save settings",
+    "failed": "Could not save settings.",
+    "reload": "Reload settings"
+  },
   "Reviews": {
     "title": "Review queue",
     "filter": {
@@ -1796,5 +1860,40 @@
     "toolboxLoadFailed": "Could not load toolbox summaries",
     "toolboxLoadHint": "Showing toolbox IDs instead of names.",
     "toolboxRetry": "Reload toolboxes"
+  },
+  "Security": {
+    "title": "Security",
+    "loading": "Loading security settings",
+    "retry": "Try again",
+    "mfa": {
+      "title": "Authenticator app",
+      "start": "Set up authenticator app",
+      "scan": "Scan this QR code with your authenticator app.",
+      "qrLabel": "Authenticator setup QR code",
+      "secret": "Setup key",
+      "code": "Authentication code",
+      "confirm": "Confirm",
+      "invalid": "Invalid verification code. Try again.",
+      "failed": "Couldn’t set up the authenticator app."
+    },
+    "recovery": {
+      "title": "Recovery codes",
+      "once": "Save these codes now. They won’t be shown again.",
+      "download": "Download codes",
+      "done": "Done"
+    },
+    "passkeys": {
+      "title": "Passkeys",
+      "empty": "No passkeys yet.",
+      "name": "Passkey name",
+      "nameInvalid": "Enter a name up to 100 characters.",
+      "add": "Add passkey",
+      "remove": "Remove",
+      "removeLabel": "Remove {name}",
+      "created": "Added {date}",
+      "lastUsed": "Last used {date}",
+      "added": "Passkey added.",
+      "failed": "Couldn’t update passkeys."
+    }
   }
 }

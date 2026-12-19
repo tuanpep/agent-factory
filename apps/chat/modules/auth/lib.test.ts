@@ -3,14 +3,21 @@ import { describe, expect, it } from "vitest";
 
 import {
   captureLinkToken,
+  errorMessage,
   isAuthEndpoint,
   loginPath,
+  mfaChallengeOf,
+  recoveryCodesText,
+  responseErrorCode,
   safeNext,
   shouldRedirectToLogin,
   tokenFromLink,
   validateForgotPassword,
   validateLogin,
+  validateMfaCode,
+  validateMfaVerify,
   validatePasswordSetup,
+  validateReauth,
 } from "./lib";
 
 describe("safeNext", () => {
@@ -125,11 +132,87 @@ describe("shouldRedirectToLogin", () => {
     ).toBe(false);
   });
 
-  it("recognizes only login and session endpoints as auth endpoints", () => {
+  it("recognizes login, reauth and MFA endpoints as auth endpoints", () => {
     expect(isAuthEndpoint("/api/auth/login")).toBe(true);
     expect(isAuthEndpoint("/api/auth/me?next=1")).toBe(true);
     expect(isAuthEndpoint("http://localhost:3000/api/auth/me")).toBe(true);
+    expect(isAuthEndpoint("/api/auth/reauth")).toBe(true);
+    expect(isAuthEndpoint("/api/auth/mfa/confirm")).toBe(true);
+    expect(isAuthEndpoint("/api/auth/passkeys/mfa/verify")).toBe(true);
     expect(isAuthEndpoint("/api/agents")).toBe(false);
+  });
+});
+
+describe("responseErrorCode", () => {
+  it("reads the error code and leaves the body readable", async () => {
+    const response = new Response(
+      JSON.stringify({
+        error: { code: "reauth_required", message: "Confirm" },
+      }),
+      { status: 401 },
+    );
+    expect(await responseErrorCode(response)).toBe("reauth_required");
+    expect(await response.json()).toMatchObject({
+      error: { code: "reauth_required" },
+    });
+  });
+
+  it("ignores non-JSON and malformed bodies", async () => {
+    expect(await responseErrorCode(new Response("nope", { status: 500 }))).toBe(
+      undefined,
+    );
+    expect(
+      await responseErrorCode(
+        new Response(JSON.stringify({ error: { code: "nope" } }), {
+          status: 400,
+        }),
+      ),
+    ).toBe(undefined);
+  });
+});
+
+describe("MFA input validation", () => {
+  it("reads a query challenge and rejects blanks", () => {
+    expect(mfaChallengeOf(" abc ")).toBe("abc");
+    expect(mfaChallengeOf("   ")).toBe(undefined);
+    expect(mfaChallengeOf(null)).toBe(undefined);
+  });
+
+  it("trims codes and requires non-empty values", () => {
+    expect(validateMfaCode(" 123456 ")).toEqual({
+      input: { code: "123456" },
+    });
+    expect(validateMfaCode("   ")).toEqual({ issues: { code: "required" } });
+    expect(validateMfaVerify("challenge", " 654321 ")).toEqual({
+      input: { challenge: "challenge", code: "654321" },
+    });
+    expect(validateMfaVerify("challenge", "")).toEqual({
+      issues: { code: "required" },
+    });
+  });
+
+  it("validates re-authentication with an optional trimmed code", () => {
+    expect(validateReauth({ password: "secret", code: " 123456 " })).toEqual({
+      input: { password: "secret", code: "123456" },
+    });
+    expect(validateReauth({ password: "secret", code: "  " })).toEqual({
+      input: { password: "secret" },
+    });
+    expect(validateReauth({ password: "", code: "123456" })).toEqual({
+      issues: { password: "required" },
+    });
+  });
+
+  it("formats recovery codes one per line", () => {
+    expect(recoveryCodesText(["aaaa-bbbb", "cccc-dddd"])).toBe(
+      "aaaa-bbbb\ncccc-dddd\n",
+    );
+  });
+
+  it("extracts a readable message from unknown errors", () => {
+    expect(errorMessage(new Error("offline"))).toBe("offline");
+    expect(errorMessage({ message: "denied" })).toBe("denied");
+    expect(errorMessage("x")).toBe("x");
   });
 });
 

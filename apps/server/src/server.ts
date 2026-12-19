@@ -10,6 +10,8 @@ import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
+import { SecretBox } from "@xone/builder/secret-box"
+import { SecretStore } from "@xone/builder/secret-store"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
@@ -56,6 +58,8 @@ type Application = {
   builder: Builder.Info
   artifacts: Artifacts.Service
   identity: IdentityStore.Store
+  resolveSecret: (name: string) => Promise<string | undefined>
+  secretBox?: SecretBox.Box
   audit: AuditStore.Store
   rateLimit: RateLimit.Store
   mailer?: Mailer.Port
@@ -78,7 +82,7 @@ export async function compose(
   {
     artifacts,
     identity = IdentityStore.memory(),
-    secretStore,
+    secretStore: configuredSecretStore,
     secretKeyring,
     audit = AuditStore.memory(),
     rateLimit = RateLimit.memory(),
@@ -87,6 +91,19 @@ export async function compose(
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
+  const secretStore = configuredSecretStore ?? SecretStore.memory()
+  const secretBox = secretKeyring ? await SecretBox.create(secretKeyring) : undefined
+  // Server-level secret references (such as OIDC client secrets) resolve from an active admin's sealed secret.
+  const resolveSecret = async (name: string) => {
+    const admins = (await identity.listUsers()).filter((account) => account.role === "admin" && !account.disabled)
+    for (const admin of admins) {
+      const record = await secretStore.get(admin.id, name)
+      if (!record) continue
+      if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
+      return secretBox.open(admin.id, name, record.sealed)
+    }
+    return undefined
+  }
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
   const settings = () => holder.builder?.settings.current() ?? initial
@@ -127,6 +144,12 @@ export async function compose(
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
     deleteSessionForUser: (userID, tokenHash) => identity.deleteSessionForUser(userID, tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
+    identity: (provider, subject) => identity.identity(provider, subject),
+    identitiesForUser: (userID) => identity.identitiesForUser(userID),
+    createIdentity: (link) => identity.createIdentity(link),
+    deleteIdentity: (provider, subject, userID) => identity.deleteIdentity(provider, subject, userID),
+    recordAuthEvent: (event) => identity.recordAuthEvent(event),
+    authEvents: () => identity.authEvents(),
     createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
     personalAccessToken: (tokenHash) => identity.personalAccessToken(tokenHash),
     listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
@@ -151,7 +174,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity, audit, rateLimit, mailer, publicUrl }
+  return { builder, artifacts, identity: liveIdentity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl }
 }
 
 /**
@@ -159,7 +182,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, audit, rateLimit, mailer, publicUrl }: Application,
+  { builder: app, artifacts, identity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -194,6 +217,10 @@ export function create(
         "/",
         authHandlers(identity, {
           cookieSecure,
+          allowedHosts,
+          settings: () => app.settings.current(),
+          resolveSecret,
+          secretBox,
           session: sessionSettings,
           audit,
           rateLimit,

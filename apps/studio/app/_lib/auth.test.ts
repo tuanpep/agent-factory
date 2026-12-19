@@ -4,8 +4,12 @@ import {
   isAuthEndpoint,
   isUnauthorized,
   loginPath,
+  mfaChallengeOf,
+  responseErrorCode,
   safeNext,
   validateLogin,
+  validateMfaVerify,
+  validateReauth,
 } from "./auth";
 
 it("accepts only relative same-site next paths", () => {
@@ -34,11 +38,50 @@ it("recognizes auth endpoints and 401 failures", () => {
   expect(isAuthEndpoint("/api/auth/login")).toBe(true);
   expect(isAuthEndpoint("/api/auth/me?next=1")).toBe(true);
   expect(isAuthEndpoint("http://localhost:3002/api/auth/me")).toBe(true);
+  expect(isAuthEndpoint("/api/auth/reauth")).toBe(true);
+  expect(isAuthEndpoint("/api/auth/mfa/confirm")).toBe(true);
+  expect(isAuthEndpoint("/api/auth/passkeys/register")).toBe(true);
   expect(isAuthEndpoint("/api/toolboxes")).toBe(false);
   expect(isUnauthorized({ status: 401 })).toBe(true);
   expect(isUnauthorized({ status: 403 })).toBe(false);
   expect(isUnauthorized(new Error("network"))).toBe(false);
   expect(isUnauthorized(undefined)).toBe(false);
+});
+
+it("reads the error code from a failed response", async () => {
+  const response = new Response(
+    JSON.stringify({ error: { code: "reauth_required", message: "Confirm" } }),
+    { status: 401 },
+  );
+  expect(await responseErrorCode(response)).toBe("reauth_required");
+  expect(await response.json()).toMatchObject({
+    error: { code: "reauth_required" },
+  });
+  expect(await responseErrorCode(new Response("nope", { status: 500 }))).toBe(
+    undefined,
+  );
+});
+
+it("reads a challenge from the query string", () => {
+  expect(mfaChallengeOf(" abc ")).toBe("abc");
+  expect(mfaChallengeOf("   ")).toBe(undefined);
+  expect(mfaChallengeOf(null)).toBe(undefined);
+});
+
+it("validates MFA and re-authentication forms", () => {
+  expect(validateMfaVerify("challenge", " 123456 ")).toEqual({
+    input: { challenge: "challenge", code: "123456" },
+  });
+  expect(validateMfaVerify("challenge", "   ")).toHaveProperty("issues.code");
+  expect(validateReauth({ password: "secret", code: " 123456 " })).toEqual({
+    input: { password: "secret", code: "123456" },
+  });
+  expect(validateReauth({ password: "secret", code: "  " })).toEqual({
+    input: { password: "secret" },
+  });
+  expect(validateReauth({ password: "", code: "" })).toHaveProperty(
+    "issues.password",
+  );
 });
 
 it("validates login fields with the contracts schema", () => {

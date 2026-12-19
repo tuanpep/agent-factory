@@ -2,7 +2,25 @@ export * as Settings from "./settings"
 
 import { z } from "zod"
 
+import { Auth } from "./auth"
 import { Permission } from "./permission"
+import { Secret } from "./secret"
+
+/** One OIDC provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
+export const SsoProvider = z.object({
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
+  name: z.string().trim().min(1),
+  issuer: z
+    .string()
+    .url()
+    .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
+  clientID: z.string().min(1),
+  clientSecretRef: Secret.Name,
+  allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
+  defaultRole: Auth.Role.default("contributor"),
+  autoProvision: z.boolean().default(false),
+})
+export type SsoProvider = z.infer<typeof SsoProvider>
 
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
@@ -65,6 +83,23 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
+  sso: z
+    .object({
+      providers: z.array(SsoProvider).default([]),
+    })
+    .prefault({}),
+  /**
+   * MFA enrollment requirement. Accounts without MFA may sign in during `graceDays` after creation; once the grace
+   * period ends, their next sign-in can only enroll an MFA factor (or sign out) until enrollment is confirmed.
+   */
+  mfa: z
+    .object({
+      requireForAdmins: z.boolean().default(false),
+      requireForEveryone: z.boolean().default(false),
+      graceDays: z.number().int().nonnegative().default(7),
+    })
+    .prefault({}),
   /** Failed sign-in, password-reset and invite-acceptance attempts, counted per normalized email and per IP. */
   rateLimit: z
     .object({
