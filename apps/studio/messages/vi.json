@@ -28,7 +28,9 @@
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
-      "secrets": "Bí mật"
+      "secrets": "Bí mật",
+      "sessions": "Phiên đăng nhập",
+      "tokens": "Token truy cập"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -57,7 +59,9 @@
     "clearFilters": "Xóa bộ lọc",
     "filteredEmpty": "Không có kết quả khớp bộ lọc hiện tại.",
     "unsavedConfirm": "Bạn có thay đổi chưa lưu. Rời trang này?",
-    "confirm": "Xác nhận"
+    "confirm": "Xác nhận",
+    "copied": "Đã sao chép",
+    "copyFailed": "Không sao chép được. Hãy thử lại."
   },
   "Overview": {
     "title": "Tổng quan",
@@ -208,7 +212,8 @@
       "title": "Tạo người dùng",
       "submit": "Tạo người dùng",
       "failed": "Không tạo được người dùng",
-      "linkReady": "Liên kết mời cho {name} đã sẵn sàng. Hãy chia sẻ; liên kết hết hạn sau 48 giờ."
+      "linkReady": "Liên kết mời cho {name} đã sẵn sàng. Hãy chia sẻ; liên kết hết hạn sau 48 giờ.",
+      "copyLink": "Sao chép liên kết mời"
     },
     "fields": {
       "email": "Email",
@@ -240,7 +245,8 @@
       "resetPassword": "Đặt lại mật khẩu",
       "resetPasswordFor": "Đặt lại mật khẩu cho {name}",
       "saveUser": "Lưu {name}",
-      "cancelEdit": "Hủy sửa {name}"
+      "cancelEdit": "Hủy sửa {name}",
+      "copyResetLink": "Sao chép liên kết đặt lại"
     },
     "edit": {
       "name": "Tên cho {name}",
@@ -303,6 +309,90 @@
       "deleted": "Đã xóa bí mật {name}."
     }
   },
+  "Sessions": {
+    "title": "Phiên đăng nhập",
+    "current": "Phiên hiện tại",
+    "unknown": "Không rõ",
+    "table": {
+      "label": "Các phiên đang hoạt động",
+      "device": "Thiết bị",
+      "ip": "Địa chỉ IP",
+      "created": "Đăng nhập lúc",
+      "lastSeen": "Xem gần nhất",
+      "expires": "Hết hạn",
+      "actions": "Thao tác"
+    },
+    "revoke": {
+      "action": "Thu hồi",
+      "actionFor": "Thu hồi phiên của {name}",
+      "title": "Thu hồi phiên",
+      "message": "Thu hồi phiên này? Thiết bị đó sẽ bị đăng xuất.",
+      "confirm": "Thu hồi phiên",
+      "failed": "Không thu hồi được phiên"
+    },
+    "revokeOthers": {
+      "trigger": "Đăng xuất khỏi mọi nơi khác",
+      "title": "Đăng xuất khỏi mọi nơi khác?",
+      "message": "{count} phiên khác sẽ bị đăng xuất.",
+      "confirm": "Đăng xuất khỏi mọi nơi khác",
+      "failed": "Không đăng xuất được các phiên khác"
+    },
+    "notices": {
+      "revoked": "Đã thu hồi phiên.",
+      "revokedOthers": "Đã đăng xuất khỏi mọi phiên khác."
+    },
+    "empty": {
+      "title": "Không có phiên đang hoạt động",
+      "description": "Các phiên đang hoạt động của bạn sẽ xuất hiện ở đây."
+    }
+  },
+  "Tokens": {
+    "title": "Token truy cập",
+    "create": {
+      "title": "Tạo token",
+      "submit": "Tạo token",
+      "failed": "Không tạo được token",
+      "ready": "Token {name} đã sẵn sàng.",
+      "once": "Hãy sao chép ngay. Bạn sẽ không thể xem lại token này.",
+      "copy": "Sao chép token",
+      "back": "Quay lại token truy cập"
+    },
+    "fields": {
+      "name": "Tên",
+      "namePlaceholder": "Quy trình CI",
+      "scopes": "Phạm vi",
+      "expiresInDays": "Số ngày hết hạn",
+      "expiresHint": "Để trống để dùng mặc định 90 ngày; tối đa 365.",
+      "expiresPlaceholder": "90"
+    },
+    "scopes": {
+      "read": "Đọc",
+      "write": "Ghi",
+      "admin": "Quản trị"
+    },
+    "list": {
+      "label": "Token truy cập",
+      "name": "Tên",
+      "scopes": "Phạm vi",
+      "created": "Ngày tạo",
+      "expires": "Hết hạn",
+      "lastUsed": "Dùng gần nhất",
+      "never": "Chưa dùng",
+      "actions": "Thao tác",
+      "revokeLabel": "Thu hồi",
+      "revoke": "Thu hồi {name}",
+      "emptyTitle": "Chưa có token truy cập"
+    },
+    "revoke": {
+      "title": "Thu hồi token",
+      "message": "Thu hồi {name}? Các máy khách dùng token này sẽ ngừng hoạt động ngay lập tức.",
+      "confirm": "Thu hồi token",
+      "failed": "Không thu hồi được token"
+    },
+    "notices": {
+      "revoked": "Đã thu hồi token {name}."
+    }
+  },
   "Audit": {
     "title": "Xuất kiểm toán",
     "hint": "Các lần gọi công cụ hộp công cụ từ nhật ký kiểm toán, không gồm đối số hay đầu ra.",
@@ -355,6 +445,80 @@
     "outcome": {
       "ok": "Thành công",
       "error": "Lỗi"
+    },
+    "tabs": {
+      "toolbox": "Lần gọi hộp công cụ",
+      "auth": "Sự kiện xác thực"
+    },
+    "auth": {
+      "title": "Kiểm toán xác thực",
+      "hint": "Các sự kiện đăng nhập, tài khoản và token từ nhật ký kiểm toán xác thực.",
+      "none": "—",
+      "filters": {
+        "title": "Bộ lọc",
+        "user": "ID người dùng",
+        "userPlaceholder": "usr_...",
+        "type": "Loại sự kiện",
+        "allTypes": "Tất cả loại sự kiện",
+        "from": "Từ (thời gian ISO)",
+        "to": "Đến (thời gian ISO)",
+        "limit": "Giới hạn (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Tạo bản xuất",
+      "generating": "Đang tạo…",
+      "failed": "Không tạo được bản xuất kiểm toán xác thực",
+      "download": "Tải JSON",
+      "summary": {
+        "title": "Bản xuất đã sẵn sàng",
+        "items": "{count} sự kiện",
+        "generated": "Đã tạo {value}"
+      },
+      "truncated": "Bản xuất đã đạt giới hạn; các sự kiện cũ hơn bị bỏ qua.",
+      "empty": {
+        "title": "Chưa ghi nhận sự kiện xác thực nào",
+        "description": "Không có sự kiện xác thực nào khớp bộ lọc, hoặc chưa có gì được ghi nhận."
+      },
+      "table": {
+        "caption": "Các sự kiện kiểm toán xác thực"
+      },
+      "columns": {
+        "time": "Thời gian",
+        "type": "Sự kiện",
+        "actor": "Người thực hiện",
+        "subject": "Đối tượng",
+        "ip": "Địa chỉ IP",
+        "userAgent": "Tác nhân người dùng",
+        "outcome": "Kết quả",
+        "reason": "Lý do"
+      },
+      "outcome": {
+        "ok": "Thành công",
+        "error": "Lỗi"
+      },
+      "types": {
+        "auth": {
+          "signed_in": "Đăng nhập",
+          "sign_in_failed": "Đăng nhập thất bại",
+          "signed_out": "Đăng xuất",
+          "session_revoked": "Thu hồi phiên",
+          "password_changed": "Đổi mật khẩu",
+          "password_reset_requested": "Yêu cầu đặt lại mật khẩu",
+          "invite_created": "Tạo lời mời",
+          "invite_accepted": "Chấp nhận lời mời",
+          "rate_limited": "Bị giới hạn tần suất"
+        },
+        "user": {
+          "role_changed": "Đổi vai trò",
+          "disabled": "Vô hiệu hóa người dùng"
+        },
+        "token": {
+          "created": "Tạo token",
+          "revoked": "Thu hồi token"
+        }
+      }
     }
   },
   "Rules": {

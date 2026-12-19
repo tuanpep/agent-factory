@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 
+import { CopyButton } from "@/app/_components/copy-button";
 import { EditorPage } from "@/app/_components/editor-page";
 import { EmptyState } from "@/app/_components/empty-state";
 import {
@@ -128,6 +129,7 @@ function CreateUserForm() {
                   >
                     {issued.link}
                   </Text>
+                  <CopyButton text={issued.link} label={t("create.copyLink")} />
                 </Stack>
               </Alert>
             )}

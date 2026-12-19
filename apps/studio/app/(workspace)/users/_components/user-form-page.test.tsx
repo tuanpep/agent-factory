@@ -47,9 +47,17 @@ beforeEach(() => {
   mocks.push.mockReset();
 });
 
-afterEach(() => clearClientCache());
+afterEach(() => {
+  clearClientCache();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
 
-it("invites a user without a password and shows the copyable link", async () => {
+it("invites a user without a password and copies the link", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
   mocks.invite.mockResolvedValue({
     user: {
       ...alice,
@@ -83,6 +91,15 @@ it("invites a user without a password and shows the copyable link", async () => 
   );
   expect(
     screen.getByText("http://localhost/accept-invite?token=raw-token"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Copy invite link" }));
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      "http://localhost/accept-invite?token=raw-token",
+    ),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Copied" }),
   ).toBeInTheDocument();
   expect(mocks.push).not.toHaveBeenCalled();
 });
