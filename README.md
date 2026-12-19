@@ -379,8 +379,9 @@ Auth-relevant dependencies are pinned to exact versions with no `^` or `~` range
 `@simplewebauthn/server`, and any mailer or TOTP dependency added later (for example `nodemailer`, `resend`,
 `otplib` or `speakeasy`). `bunfig.toml` sets `[install] exact = true` for new installs, and `bun run check:auth-deps`
 (run by `bun run check` and CI) fails if a workspace manifest or the root catalog carries a range for one of these
-packages. Dependencies are installed from the committed `bun.lock`; CI uses `bun install --frozen-lockfile`, so a
-manifest change without a matching lockfile update fails before checks run.
+packages. Dependencies are installed from the committed `bun.lock`; CI uses `bun install --frozen-lockfile`, and
+`bun run check` starts with the same frozen install, so a manifest change without a matching lockfile update fails
+before checks run and a fresh worktree can run the check without a separate install step.
 
 CI scans `bun.lock` with OSV-Scanner on every push, pull request and merge group, plus a weekly schedule. Run the same
 scan locally with `bun run security:scan` after installing `osv-scanner` v2 (for example
@@ -441,20 +442,20 @@ The default platform settings allow every tool except `write_file`, which asks. 
 
 ## Scripts
 
-| Command                   | What it does                                              |
-| ------------------------- | --------------------------------------------------------- |
-| `bun run dev`             | Server (watch) and both sites, through turbo              |
-| `bun run dev:server`      | Server only, on `XONE_PORT` (default 3001)                |
-| `bun run dev:chat`        | Chat only                                                 |
-| `bun run dev:studio`      | Studio only                                               |
-| `bun run build`           | Build every workspace that has a build                    |
-| `bun run typecheck`       | Typecheck every workspace                                 |
-| `bun run lint`            | Lint every workspace                                      |
-| `bun run test`            | Tests in every workspace. Never `bun test` from the root. |
-| `bun run check`           | Typecheck, lint and check auth dependency pins            |
-| `bun run check:auth-deps` | Fail if an auth dependency is not pinned exactly          |
-| `bun run security:scan`   | Scan `bun.lock` with OSV-Scanner                          |
-| `bun run format`          | Prettier on packages, server and root files               |
+| Command                   | What it does                                                               |
+| ------------------------- | -------------------------------------------------------------------------- |
+| `bun run dev`             | Server (watch) and both sites, through turbo                               |
+| `bun run dev:server`      | Server only, on `XONE_PORT` (default 3001)                                 |
+| `bun run dev:chat`        | Chat only                                                                  |
+| `bun run dev:studio`      | Studio only                                                                |
+| `bun run build`           | Build every workspace that has a build                                     |
+| `bun run typecheck`       | Typecheck every workspace                                                  |
+| `bun run lint`            | Lint every workspace                                                       |
+| `bun run test`            | Tests in every workspace. Never `bun test` from the root.                  |
+| `bun run check`           | Install from the frozen lockfile, then typecheck, lint and check auth pins |
+| `bun run check:auth-deps` | Fail if an auth dependency is not pinned exactly                           |
+| `bun run security:scan`   | Scan `bun.lock` with OSV-Scanner                                           |
+| `bun run format`          | Prettier on packages, server and root files                                |
 
 ## Testing
 
