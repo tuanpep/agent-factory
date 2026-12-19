@@ -8,6 +8,7 @@ import type { Artifacts } from "@xone/builder/artifacts"
 import { AuditStore } from "@xone/builder/audit-store"
 import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
+import { RateLimit } from "@xone/builder/rate-limit"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
@@ -51,11 +52,13 @@ type Application = {
   artifacts: Artifacts.Service
   identity: IdentityStore.Store
   audit: AuditStore.Store
+  rateLimit: RateLimit.Store
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
   artifacts: Artifacts.Service
   identity?: IdentityStore.Store
+  rateLimit?: RateLimit.Store
 }
 
 type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
@@ -69,6 +72,7 @@ export async function compose(
     secretStore,
     secretKeyring,
     audit = AuditStore.memory(),
+    rateLimit = RateLimit.memory(),
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
@@ -126,7 +130,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity, audit }
+  return { builder, artifacts, identity: liveIdentity, audit, rateLimit }
 }
 
 /**
@@ -134,7 +138,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, audit }: Application,
+  { builder: app, artifacts, identity, audit, rateLimit }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -164,7 +168,16 @@ export function create(
       })
       .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings }))
       .route("/", healthHandlers(app))
-      .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure, session: sessionSettings, audit }))
+      .route(
+        "/",
+        authHandlers(identity, {
+          cookieSecure: options.cookieSecure,
+          session: sessionSettings,
+          audit,
+          rateLimit,
+          limits: () => app.settings.current().rateLimit,
+        }),
+      )
       .route("/", userHandlers(identity, { audit }))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))

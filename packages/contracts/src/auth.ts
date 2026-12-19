@@ -4,6 +4,9 @@ import { z } from "zod"
 
 import { Id } from "./id"
 
+/** Password inputs are capped so an attacker cannot send huge strings to argon2. */
+const PASSWORD_MAX_LENGTH = 256
+
 export const Role = z.enum(["admin", "contributor"])
 export type Role = z.infer<typeof Role>
 
@@ -28,7 +31,7 @@ export type Actor = z.infer<typeof Actor>
 
 export const LoginInput = z.object({
   email: z.string().min(1),
-  password: z.string().min(1),
+  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 })
 export type LoginInput = z.infer<typeof LoginInput>
 
@@ -36,7 +39,7 @@ export const CreateUserInput = z.object({
   email: z.string().min(1),
   name: z.string().min(1),
   role: Role,
-  password: z.string().min(12),
+  password: z.string().min(12).max(PASSWORD_MAX_LENGTH),
 })
 export type CreateUserInput = z.infer<typeof CreateUserInput>
 
@@ -48,13 +51,13 @@ export const UpdateUserInput = z.object({
 export type UpdateUserInput = z.infer<typeof UpdateUserInput>
 
 export const PasswordInput = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(12),
+  currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+  newPassword: z.string().min(12).max(PASSWORD_MAX_LENGTH),
 })
 export type PasswordInput = z.infer<typeof PasswordInput>
 
 export const ResetPasswordInput = z.object({
-  password: z.string().min(12),
+  password: z.string().min(12).max(PASSWORD_MAX_LENGTH),
 })
 export type ResetPasswordInput = z.infer<typeof ResetPasswordInput>
 
