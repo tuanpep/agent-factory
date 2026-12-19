@@ -33,6 +33,7 @@ export type AgentDraft = Omit<
   rules: RuleRow[];
   maxSteps: number | string;
   maxTokens: number | string;
+  maxCost: number | string;
 };
 
 export type RuleMessages = Record<RuleError, string>;
@@ -55,9 +56,11 @@ export const emptyDraft = (): AgentDraft => ({
   skills: [],
   subagents: [],
   policies: [],
+  memory: { scope: "user_agent" },
   rules: [],
   maxSteps: "",
   maxTokens: "",
+  maxCost: "",
 });
 
 const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
@@ -84,6 +87,7 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
     rules: toRows(permission),
     maxSteps: limits.maxSteps ?? "",
     maxTokens: limits.budget?.maxTokens ?? "",
+    maxCost: limits.budget?.maxCost ?? "",
   };
 }
 
@@ -103,6 +107,7 @@ export function toInput(
     rules,
     maxSteps,
     maxTokens,
+    maxCost,
     category,
     provider,
     model,
@@ -114,6 +119,11 @@ export function toInput(
 
   const maxStepsValue = optionalNumber(maxSteps);
   const maxTokensValue = optionalNumber(maxTokens);
+  const maxCostValue = optionalNumber(maxCost);
+  const budget = {
+    ...(maxTokensValue === undefined ? {} : { maxTokens: maxTokensValue }),
+    ...(maxCostValue === undefined ? {} : { maxCost: maxCostValue }),
+  };
 
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
@@ -136,9 +146,7 @@ export function toInput(
     permission: "rules" in ruleset ? ruleset.rules : {},
     limits: {
       ...(maxStepsValue === undefined ? {} : { maxSteps: maxStepsValue }),
-      ...(maxTokensValue === undefined
-        ? {}
-        : { budget: { maxTokens: maxTokensValue } }),
+      ...(Object.keys(budget).length === 0 ? {} : { budget }),
     },
   });
   if (parsed.success && Object.keys(local).length === 0) {

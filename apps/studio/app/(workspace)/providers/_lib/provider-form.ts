@@ -7,17 +7,34 @@ export type ProviderForm = {
   models: string[];
   baseUrl: string;
   apiKey: string;
+  /** Optional JSON object of per-model prices. */
+  pricing?: string;
 };
 
-/** Validates a new provider with the contracts schema; blank base URLs are omitted. */
+function parsePricing(
+  raw: string | undefined,
+): { value?: Provider.Input["pricing"] } | { issues: Issues } {
+  const text = raw?.trim();
+  if (!text) return {};
+  try {
+    return { value: JSON.parse(text) as Provider.Input["pricing"] };
+  } catch {
+    return { issues: { pricing: "Enter valid JSON." } };
+  }
+}
+
+/** Validates a new provider with the contracts schema; blank base URLs and prices are omitted. */
 export function createProviderInput(
   form: ProviderForm,
 ): { input: Provider.CreateInput } | { issues: Issues } {
   const baseUrl = form.baseUrl.trim();
+  const pricing = parsePricing(form.pricing);
+  if ("issues" in pricing) return pricing;
   const parsed = Provider.CreateInput.safeParse({
     name: form.name.trim(),
     models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
+    ...(pricing.value === undefined ? {} : { pricing: pricing.value }),
     apiKey: form.apiKey,
   });
   return parsed.success
@@ -31,10 +48,13 @@ export function updateProviderInput(
 ): { input: Provider.UpdateInput } | { issues: Issues } {
   const baseUrl = form.baseUrl.trim();
   const apiKey = form.apiKey.trim() ? form.apiKey : undefined;
+  const pricing = parsePricing(form.pricing);
+  if ("issues" in pricing) return pricing;
   const parsed = Provider.UpdateInput.safeParse({
     name: form.name.trim(),
     models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
+    ...(pricing.value === undefined ? {} : { pricing: pricing.value }),
     ...(apiKey === undefined ? {} : { apiKey }),
   });
   return parsed.success

@@ -27,6 +27,8 @@ export const CreateInput = z.object({
   agentID: z.string().min(1).optional(),
   /** Continue this session: the run starts from the session's history and uses the session's agent. */
   sessionID: z.string().min(1).optional(),
+  /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
+  attachments: z.array(z.string().trim().min(1)).max(20).optional(),
 })
 export type CreateInput = z.infer<typeof CreateInput>
 

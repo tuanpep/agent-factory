@@ -4,6 +4,9 @@ import { z } from "zod"
 
 import { Session } from "./session"
 
+/** Largest file a session workspace accepts as an attachment. */
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
 export const Info = z.object({
   id: z.string().min(1),
   filename: z.string().min(1),

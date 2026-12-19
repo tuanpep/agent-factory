@@ -231,6 +231,7 @@ test("every API route has an explicit access policy", () => {
     "auth.ssoProviders",
     "auth.ssoStart",
     "health.get",
+    "trigger.webhook",
   ])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()
   expect(Policy.match("HEAD", "/api/toolboxes")).toEqual({ key: "toolbox.list", policy: "authenticated" })

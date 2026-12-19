@@ -561,11 +561,11 @@ const scenarios: Scenario[] = [
   {
     name: "new native tool is a minor bump",
     before: (prefix) => nativeSpec(prefix, ["get_current_time"]),
-    after: (prefix) => nativeSpec(prefix, ["get_current_time", "save_note"]),
+    after: (prefix) => nativeSpec(prefix, ["get_current_time", "memory_save"]),
     check: (diff) =>
       expect(diff).toEqual({
         bump: "minor",
-        tools: [{ toolName: "save_note", change: "added", reasons: ["New tool"], bump: "minor" }],
+        tools: [{ toolName: "memory_save", change: "added", reasons: ["New tool"], bump: "minor" }],
       }),
   },
   {

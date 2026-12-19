@@ -299,6 +299,18 @@
   }
 }
 
+.dragging {
+  border-color: var(--chat-accent);
+  border-style: dashed;
+}
+
+.attachment-chip {
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-xl);
+  background: var(--chat-surface);
+}
+
 .agent-picker {
   font-weight: 500;
   cursor: pointer;

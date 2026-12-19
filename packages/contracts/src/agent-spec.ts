@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Agent } from "./agent"
 import { Id } from "./id"
+import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
 import { Toolbox } from "./toolbox"
@@ -32,7 +33,13 @@ export type ToolRef = z.infer<typeof ToolRef>
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
-  budget: z.object({ maxTokens: z.number().int().positive().optional() }).optional(),
+  budget: z
+    .object({
+      maxTokens: z.number().int().positive().optional(),
+      /** US-dollar cost limit for one run. */
+      maxCost: z.number().positive().optional(),
+    })
+    .optional(),
 })
 export type Limits = z.infer<typeof Limits>
 
@@ -55,6 +62,8 @@ export const Info = z.object({
   policies: z.array(Id.Policy).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
+  /** Long-term memory scope for this agent; default per-user and per-agent. */
+  memory: Memory.Settings.default({ scope: "user_agent" }),
   limits: Limits.default({}),
   mode: Agent.Mode.default("primary"),
   /** A Studio-managed model provider; unset uses the platform default model. */

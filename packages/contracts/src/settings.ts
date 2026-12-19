@@ -22,6 +22,22 @@ export const SsoProvider = z.object({
 })
 export type SsoProvider = z.infer<typeof SsoProvider>
 
+/** Optional US-dollar cost ceilings for one day and/or calendar month. */
+export const Quota = z.object({
+  daily: z.number().nonnegative().optional(),
+  monthly: z.number().nonnegative().optional(),
+})
+export type Quota = z.infer<typeof Quota>
+
+/** Cost quotas per signed-in user and per agent, checked at run start and between steps. */
+export const Quotas = z
+  .object({
+    user: Quota.prefault({}),
+    agent: Quota.prefault({}),
+  })
+  .prefault({})
+export type Quotas = z.infer<typeof Quotas>
+
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
@@ -48,7 +64,10 @@ export const Info = z.object({
       maxMs: z.number().int().positive().default(30000),
     })
     .prefault({}),
-  /** The only folder file tools may touch, relative to the server working directory. */
+  /**
+   * Optional operator-mounted read-only source folder, relative to the server working directory. File tools read
+   * local inputs from it; generated files stay per session in the artifact store and never write here.
+   */
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
@@ -83,6 +102,8 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
+  quotas: Quotas,
   /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
   sso: z
     .object({

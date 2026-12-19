@@ -358,10 +358,10 @@ describe("registry", () => {
     const strict = await created(ctx.builder, {
       kind: "policy",
       name: "strict",
-      spec: { rules: { "*": "ask", get_current_time: "allow" }, noRemember: ["save_note"] },
+      spec: { rules: { "*": "ask", get_current_time: "allow" }, noRemember: ["memory_save"] },
     })
     const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
-    const notes = await publishNative(ctx.builder, { name: "notes", tools: ["save_note", "read_notes"] })
+    const notes = await publishNative(ctx.builder, { name: "memory", tools: ["memory_save", "memory_search"] })
     const open = await agent(ctx.builder, {
       name: "open",
       tools: [
@@ -374,7 +374,7 @@ describe("registry", () => {
     expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id })
     const capped = ctx.builder.engine.agents.get(open.id)!
     expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow", write_file: "ask" })
-    expect(capped.noRemember).toEqual(["save_note"])
+    expect(capped.noRemember).toEqual(["memory_save"])
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "registry", name: "strict" })
     expect(ctx.builder.registry.usage(strict.id)?.ceiling).toBe(true)
     expect(await ctx.builder.registry.remove(strict.id)).toHaveProperty("errors")
@@ -631,7 +631,7 @@ test("recovery verifies native toolbox pins against the compiled definition", as
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
   }
   await orphan("run_pack_ok", pin.definitionHash)
@@ -681,7 +681,7 @@ test("recovery verifies MCP pins and refuses a changed accepted definition", asy
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
   }
   await orphan("run_mcp_ok")
@@ -832,7 +832,7 @@ test("resumed runs recompile parts from their pinned versions", async () => {
     steps: 0,
     toolCalls: 0,
     toolErrors: 0,
-    usage: { input: 0, output: 0, total: 0 },
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
   }
   await store.create({
     id: "run_pinned_parts",
@@ -872,7 +872,7 @@ test("recovery refuses part pins whose version or hash does not match", async ()
     steps: 0,
     toolCalls: 0,
     toolErrors: 0,
-    usage: { input: 0, output: 0, total: 0 },
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
   }
   const orphan = async (id: string, changed: typeof parts) => {
     await store.create({

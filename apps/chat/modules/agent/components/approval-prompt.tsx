@@ -8,10 +8,16 @@ import {
   Paper,
   Stack,
   Text,
+  Textarea,
   TextInput,
 } from "@mantine/core";
 import type { Permission } from "@xone/contracts/permission";
-import { IconCheck, IconChecks, IconX } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconChecks,
+  IconMessageCircle,
+  IconX,
+} from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -37,14 +43,28 @@ export function ApprovalPrompt({
   const [sending, setSending] = useState<Permission.Reply | null>(null);
   const [feedback, setFeedback] = useState("");
   const [remember, setRemember] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editedArguments, setEditedArguments] = useState(args);
   const [error, setError] = useState<string | null>(null);
   const hasWildcard = request.resources.some((resource) =>
     /[?*]/.test(resource),
   );
+  const changed = editedArguments.trim() !== args.trim();
 
   async function reply(value: Permission.Reply) {
     setSending(value);
     setError(null);
+    let edit: Permission.Edit | undefined;
+    if (value !== "reject" && changed) {
+      try {
+        JSON.parse(editedArguments);
+      } catch {
+        setError(t("invalidArguments"));
+        setSending(null);
+        return;
+      }
+      edit = { arguments: editedArguments };
+    }
     // On success the run's next event replaces this prompt.
     const message = value === "reject" ? feedback.trim() : "";
     await onReply(
@@ -52,6 +72,7 @@ export function ApprovalPrompt({
       value,
       message || undefined,
       value === "always" && remember && !hasWildcard ? true : undefined,
+      edit,
     ).catch((cause: unknown) => {
       setError(errorMessage(cause));
       setSending(null);
@@ -76,22 +97,47 @@ export function ApprovalPrompt({
             resources: request.resources.join(", ") || t("approvalNoResources"),
           })}
         </Text>
-        {args.trim() !== "{}" && (
-          <Stack gap={4}>
+        <Stack gap={4}>
+          <Group justify="space-between" gap="xs">
             <Text size="xs" fw={500}>
               {t("arguments")}
             </Text>
-            <Code
-              block
-              mah="9rem"
-              tabIndex={0}
-              aria-label={t("arguments")}
-              style={{ overflow: "auto" }}
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              disabled={sending !== null}
+              onClick={() => setEditing(!editing)}
             >
-              {prettyJson(args)}
-            </Code>
-          </Stack>
-        )}
+              {editing ? t("previewArguments") : t("editArguments")}
+            </Button>
+          </Group>
+          {editing ? (
+            <Textarea
+              size="xs"
+              aria-label={t("editArguments")}
+              autosize
+              minRows={3}
+              maxRows={10}
+              value={editedArguments}
+              onChange={(event) =>
+                setEditedArguments(event.currentTarget.value)
+              }
+              disabled={sending !== null}
+            />
+          ) : (
+            args.trim() !== "{}" && (
+              <Code
+                block
+                mah="9rem"
+                tabIndex={0}
+                aria-label={t("arguments")}
+                style={{ overflow: "auto" }}
+              >
+                {prettyJson(args)}
+              </Code>
+            )
+          )}
+        </Stack>
         <Group gap="sm">
           <Button
             variant="filled"
@@ -151,6 +197,99 @@ export function ApprovalPrompt({
             </Button>
           </Stack>
         </details>
+        {error && (
+          <Text size="xs" c="red" role="alert">
+            {error}
+          </Text>
+        )}
+      </Stack>
+    </Paper>
+  );
+}
+
+/** Asks the user a question from the built-in `ask_user` tool. The run waits for the answer. */
+export function QuestionPrompt({
+  agentName,
+  request,
+  onAnswer,
+}: {
+  agentName: string;
+  request: Permission.Question;
+  onAnswer: (requestID: string, answer: string) => Promise<void>;
+}) {
+  const t = useTranslations("Agent");
+  const [answer, setAnswer] = useState("");
+  const [sending, setSending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(value: string) {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    setSending(trimmed);
+    setError(null);
+    await onAnswer(request.id, trimmed).catch((cause: unknown) => {
+      setError(errorMessage(cause));
+      setSending(null);
+    });
+  }
+
+  return (
+    <Paper
+      p="md"
+      bg="var(--mantine-color-blue-light)"
+      withBorder={false}
+      role="group"
+      aria-label={t("questionTitle")}
+    >
+      <Stack gap="sm">
+        <Text size="sm" fw={600}>
+          <IconMessageCircle size={14} aria-hidden /> {t("questionTitle")} ·{" "}
+          {agentName}
+        </Text>
+        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+          {request.question}
+        </Text>
+        {request.choices && request.choices.length > 0 && (
+          <Group gap="sm">
+            {request.choices.map((choice) => (
+              <Button
+                key={choice}
+                size="xs"
+                variant="default"
+                loading={sending === choice}
+                disabled={sending !== null && sending !== choice}
+                onClick={() => void submit(choice)}
+              >
+                {choice}
+              </Button>
+            ))}
+          </Group>
+        )}
+        <Group gap="sm" align="end">
+          <TextInput
+            size="xs"
+            flex={1}
+            aria-label={t("answerPlaceholder")}
+            placeholder={t("answerPlaceholder")}
+            value={answer}
+            onChange={(event) => setAnswer(event.currentTarget.value)}
+            disabled={sending !== null}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void submit(answer);
+              }
+            }}
+          />
+          <Button
+            size="xs"
+            loading={sending === answer.trim() && answer.trim() !== ""}
+            disabled={!answer.trim() || sending !== null}
+            onClick={() => void submit(answer)}
+          >
+            {t("answer")}
+          </Button>
+        </Group>
         {error && (
           <Text size="xs" c="red" role="alert">
             {error}

@@ -54,6 +54,9 @@ export const MATRIX: Record<string, Policy> = {
   "secret.put": "recent",
   "secret.remove": "recent",
 
+  "memory.list": "authenticated",
+  "memory.remove": "authenticated",
+
   "agent.list": "authenticated",
   "agent.create": "admin",
   "agent.get": "authenticated",
@@ -63,6 +66,16 @@ export const MATRIX: Record<string, Policy> = {
   "agent.diff": "authenticated",
   "agent.remove": "admin",
   "agent.specs": "authenticated",
+
+  "trigger.list": "authenticated",
+  "trigger.create": "admin",
+  "trigger.update": "admin",
+  "trigger.remove": "admin",
+  "trigger.rotate": "admin",
+  "trigger.webhook": "public",
+  "agentKey.list": "authenticated",
+  "agentKey.create": "admin",
+  "agentKey.revoke": "admin",
 
   "provider.list": "authenticated",
   "provider.get": "authenticated",
@@ -131,6 +144,8 @@ export const MATRIX: Record<string, Policy> = {
   "registry.fileText": "authenticated",
   "registry.removeFile": "admin",
 
+  "usage.get": "authenticated",
+
   "settings.get": "authenticated",
   "settings.update": "admin-recent",
   "settings.ceiling": "authenticated",
@@ -147,6 +162,7 @@ export const MATRIX: Record<string, Policy> = {
   "run.download": "authenticated",
   "run.events": "authenticated",
   "run.cancel": "authenticated",
+  "run.input": "authenticated",
 
   "search.query": "authenticated",
 
@@ -155,6 +171,7 @@ export const MATRIX: Record<string, Policy> = {
   "session.get": "authenticated",
   "session.update": "authenticated",
   "session.remove": "authenticated",
+  "session.upload": "authenticated",
 
   "permission.list": "authenticated",
   "permission.reply": "authenticated",

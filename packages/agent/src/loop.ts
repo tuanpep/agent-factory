@@ -1,5 +1,7 @@
 export * as Loop from "./loop"
 
+import { z } from "zod"
+
 import type { Event } from "@xone/contracts/event"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -17,7 +19,17 @@ export interface Options {
   runID: string
   /** Name of the agent running, recorded on `run.started`. */
   agent: string
+  /** ID of the running agent, for tools that scope by agent. */
+  agentID?: string
+  /** Signed-in user who started the run, when there is one. */
+  userID?: string
+  /** Effective long-term memory settings for the running agent. */
+  memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
   task: string
+  /** Artifact IDs attached to the task, included in the first user message as content parts. */
+  attachmentIDs?: readonly string[]
+  /** Reads workspace attachments by artifact ID for content parts and adapters. */
+  attachments?: Model.AttachmentSource
   model: Model.Info
   tools: Tool.Registry
   permission: Permission.Gate
@@ -31,6 +43,23 @@ export interface Options {
   repeatLimit?: number
   systemPrompt?: string
   budget?: Agent.Budget
+  /**
+   * Usage of delegated child runs finished so far, which is folded into this run's recorded total. Budget checks add
+   * it to the open run's own usage. Defaults to zero.
+   */
+  delegatedUsage?: () => TokenUsage.Info
+  /** Platform cost quotas for this run's user and agent, checked at start and between steps. */
+  quotas?: {
+    user?: { daily?: number; monthly?: number }
+    agent?: { daily?: number; monthly?: number }
+  }
+  /**
+   * Recorded cost already spent for a scope since `since` (ISO), excluding the current run. The loop adds the open
+   * run's own cost. Defaults to zero when unset.
+   */
+  quotaSpent?: (input: { scope: "user" | "agent"; since: string }) => Promise<number>
+  /** Clock for quota day/month windows. Defaults to the current time. */
+  now?: () => Date
   /** Earlier conversation (a session's previous run), without its system prompt. Goes before the task. */
   history?: Model.Message[]
   /** Continue an interrupted run from its last checkpoint instead of starting from the task. */
@@ -41,7 +70,24 @@ export interface Options {
   publishEphemeral?: (input: Event.EphemeralInput) => void
   /** Awaited, so nothing happens before the record of what led to it is stored. */
   publish: (input: Event.Input) => unknown
+  /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
+  takeQueued?: () => string[]
+  /** Overrides a prepared tool's effect when the effect depends on the parsed input (such as `task`). */
+  effectOf?: (prepared: Tool.Prepared) => Tool.Effect
+  /** Continues an unanswered call from stored state on resume; undefined uses the default `INTERRUPTED` handling. */
+  resumeCall?: (call: Model.ToolCall, step: number) => Promise<Tool.Outcome | undefined>
+  /** The outcome of a tool call that handed the run off, ending the run after this reply's calls. */
+  handoff?: (callID: string) => Handoff | undefined
   signal?: AbortSignal
+}
+
+/** What a `handoff` call replaces its run with: the child run's final status and answer. */
+export type Handoff = { status: Run.Status; answer: string }
+
+/** An `unsafe` call whose execution began before its result reached a checkpoint. */
+export interface StartedCall {
+  step: number
+  callID: string
 }
 
 /** Everything needed to continue a run after its process died. */
@@ -52,6 +98,8 @@ export interface Checkpoint {
   toolErrors: number
   usage: TokenUsage.Info
   visual?: Visual
+  /** Unsafe calls whose side effect may already have happened without a recorded result. */
+  started?: StartedCall[]
 }
 
 /** A run may show a single result, never select an arbitrary winner among multiple results. */
@@ -63,6 +111,28 @@ export const INTERRUPTED =
 export const CANCELLED = "Cancelled: the run was cancelled before this call ran."
 export const NOT_RUN = "Not run: the previous run ended before this call was answered."
 
+export const ASK_USER = "ask_user"
+export const AskUserInput = z.object({
+  question: z.string().trim().min(1).max(2000).describe("The question to ask the person."),
+  choices: z
+    .array(z.string().trim().min(1))
+    .max(20)
+    .nullish()
+    .describe("Optional short list of answers to choose from."),
+})
+const askUserDefinition = Tool.definition(
+  Tool.define({
+    name: ASK_USER,
+    description:
+      "Ask the person a question and wait for their answer. Use it when you need a decision or information you cannot get another way. Give choices when the answer is one of a few options.",
+    input: AskUserInput,
+    effect: "read",
+    execute: async () => {
+      throw new globalThis.Error("ask_user is answered by the loop")
+    },
+  }),
+)
+
 /**
  * The agent loop. Each step is one model call; every tool call it asks for is answered, matched by ID,
  * before the next step. Ends when the model stops calling tools, the step limit is hit, the run is
@@ -70,13 +140,14 @@ export const NOT_RUN = "Not run: the previous run ended before this call was ans
  * and announces `run.finished`.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
-  const state: State = options.resume
-    ? await resume(options, options.resume)
+  const resumed = options.resume ? await resume(options, options.resume) : undefined
+  const state: State = resumed
+    ? resumed.state
     : {
         messages: [
           { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
           ...history(options.history ?? []),
-          { role: "user", content: options.task },
+          { role: "user", content: await taskContent(options) },
         ],
         usage: TokenUsage.empty(),
         steps: 0,
@@ -91,14 +162,24 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const { visual, ...record } = state
     return { status, answer, ...record, ...(presentation && { presentation }) }
   }
+  if (resumed?.handoff !== undefined) return end(resumed.handoff.status, resumed.handoff.answer)
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
+    // Also covers the start of the run (step 0): no model call starts once a quota is already over.
+    const quota = await overQuota(options, state)
+    if (quota) return end("budget_exceeded", quota.message)
+    await appendQueued(options, state)
     state.steps++
     const outcome = await step(options, state, memory)
     if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
-    if (outcome.kind === "done") return end("completed", lastText(state.messages), outcome.presentation)
+    if (outcome.kind === "done") {
+      // A message that arrived while the model was finishing still gets a next step.
+      if (await appendQueued(options, state)) continue
+      return end("completed", lastText(state.messages), outcome.presentation)
+    }
+    if (outcome.kind === "handoff") return end(outcome.status, outcome.answer)
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
     if (outcome.kind === "looped") {
@@ -115,6 +196,31 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     "max_steps",
     `Stopped after ${options.maxSteps} steps without a final answer. Try a narrower task or raise maxSteps.`,
   )
+}
+
+/** Appends follow-up messages queued since the last step and checkpoints them before the next model call. */
+async function appendQueued(options: Options, state: State): Promise<boolean> {
+  const queued = options.takeQueued?.() ?? []
+  if (!queued.length) return false
+  for (const content of queued) state.messages.push({ role: "user", content })
+  await options.checkpoint?.(snapshot(state))
+  return true
+}
+
+/** The task as plain text, or text followed by image and file parts when the run carries attachments. */
+async function taskContent(options: Options): Promise<Model.UserMessage["content"]> {
+  if (!options.attachmentIDs?.length) return options.task
+  const parts: Model.Part[] = [{ type: "text", text: options.task }]
+  for (const artifactID of options.attachmentIDs) {
+    const info = await options.attachments?.info(options.runID, artifactID)
+    if (!info) throw new Error(`Attachment '${artifactID}' was not found in this session workspace.`)
+    parts.push(
+      info.mediaType.startsWith("image/")
+        ? { type: "image", artifactID, filename: info.filename, mediaType: info.mediaType }
+        : { type: "file", artifactID, filename: info.filename, mediaType: info.mediaType },
+    )
+  }
+  return parts
 }
 
 /**
@@ -144,16 +250,38 @@ function unanswered(messages: Model.Message[]): Model.ToolCall[] {
 /**
  * The state to continue from after the process died. Checkpoints are taken after the model's reply and after each
  * tool result, so only the calls that were running or waiting for approval at the crash lack a result. Each one is
- * answered with `INTERRUPTED` and reported, so the trace does not show it running forever.
+ * answered with `INTERRUPTED` and reported, so the trace does not show it running forever, except an `unsafe` call
+ * with a started marker (its side effect may already have happened, so it asks permission again before running), a
+ * child run the engine can continue from its checkpoint, or a call whose output ended in a handoff.
  */
-async function resume(options: Options, checkpoint: Checkpoint): Promise<State> {
+async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state: State; handoff?: Handoff }> {
   const calls = unanswered(checkpoint.messages)
   await options.publish({
     type: "run.resumed",
     fromStep: checkpoint.steps,
     interruptedCalls: calls.map((call) => call.id),
   })
+  const state = structuredClone(checkpoint)
+  let handoff: Handoff | undefined
+  const mark = (callID: string) => {
+    const ended = options.handoff?.(callID)
+    if (ended !== undefined) handoff = ended
+  }
   for (const call of calls) {
+    if (call.name === ASK_USER) {
+      await finish(options, state, askUserRunning(options, checkpoint.steps, call))
+      continue
+    }
+    const continued = await options.resumeCall?.(call, checkpoint.steps)
+    if (continued) {
+      await finish(options, state, resumedRunning(options, call, continued))
+      mark(call.id)
+      continue
+    }
+    if (isStarted(state, checkpoint.steps, call.id) && (await retryUnsafe(options, state, checkpoint.steps, call))) {
+      mark(call.id)
+      continue
+    }
     await options.publish({
       type: "tool.finished",
       step: checkpoint.steps,
@@ -163,15 +291,94 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
       isError: true,
       durationMs: 0,
     })
+    state.toolCalls++
+    state.toolErrors++
+    selectVisual(state, call.name)
+    state.messages.push({ role: "tool", callID: call.id, content: INTERRUPTED })
+    clearStarted(state, checkpoint.steps, call.id)
   }
-  const state = structuredClone(checkpoint)
-  for (const call of calls) selectVisual(state, call.name)
-  return {
-    ...state,
-    messages: [...state.messages, ...interrupted(checkpoint.messages)],
-    toolCalls: checkpoint.toolCalls + calls.length,
-    toolErrors: checkpoint.toolErrors + calls.length,
+  return handoff === undefined ? { state } : { state, handoff }
+}
+
+/**
+ * Retries an unsafe call that may have run before the crash. It always asks a person, even when the policy or a
+ * saved approval would allow the tool, because repeating an effect is the decision being made. Returns false when
+ * the tool can no longer be prepared, so the caller falls back to `INTERRUPTED`.
+ */
+async function retryUnsafe(options: Options, state: State, step: number, call: Model.ToolCall): Promise<boolean> {
+  const prepared = options.tools.prepare(call.name, call.arguments)
+  if ("error" in prepared) return false
+  // A reconfirming gate asks even when the policy allows, keeps any deny in the governing ruleset, and ignores
+  // saved, remembered and `always` approvals.
+  const gate = options.permission.reconfirm(prepared.tool.name)
+  const decision = await gate.ask(
+    {
+      runID: options.runID,
+      callID: call.id,
+      tool: prepared.tool.name,
+      resources: prepared.resources,
+      arguments: call.arguments,
+    },
+    options.signal,
+  )
+  const approval: Approval = decision.allowed ? "allowed" : decision.reason === "denied" ? "denied" : "rejected"
+  const edited = decision.allowed ? withEdit(options, prepared, decision) : prepared
+  const invalid = "error" in edited
+  const audit: Audit = {
+    pin: invalid ? prepared.tool.pin : edited.tool.pin,
+    resources: invalid ? prepared.resources : edited.resources,
+    approval,
   }
+  const running: Running = {
+    call,
+    started: performance.now(),
+    parallel: false,
+    effect: invalid ? Tool.effectOf(prepared.tool) : (options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)),
+    audit,
+    outcome: decision.allowed
+      ? invalid
+        ? Promise.resolve(Tool.failure(`Edited arguments are invalid: ${edited.error}`))
+        : options.tools.execute(edited, {
+            runID: options.runID,
+            callID: call.id,
+            idempotencyKey: `${options.runID}:${call.id}`,
+            step,
+            signal: options.signal,
+          })
+      : Promise.resolve(
+          decision.reason === "denied"
+            ? Tool.failure(
+                `The permission policy does not allow ${prepared.tool.name} on ${prepared.resources.join(", ") || "this input"}.`,
+              )
+            : {
+                output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+                isError: false,
+              },
+        ),
+  }
+  await finish(options, state, running)
+  return true
+}
+
+/** Re-parses a call when the person edited its arguments before allowing it. */
+function withEdit(
+  options: Options,
+  prepared: Tool.Prepared,
+  decision: { allowed: true; arguments?: string },
+): Tool.Prepared | { error: string } {
+  if (decision.arguments === undefined) return prepared
+  return options.tools.prepare(prepared.tool.name, decision.arguments)
+}
+
+function isStarted(state: State, step: number, callID: string): boolean {
+  return (state.started ?? []).some((entry) => entry.step === step && entry.callID === callID)
+}
+
+function clearStarted(state: State, step: number, callID: string) {
+  if (!state.started?.length) return
+  const remaining = state.started.filter((entry) => entry.step !== step || entry.callID !== callID)
+  if (remaining.length) state.started = remaining
+  else delete state.started
 }
 
 function snapshot(state: State): Checkpoint {
@@ -187,6 +394,7 @@ type Memory = {
 }
 type StepOutcome =
   | { kind: "done"; presentation?: Presentation.Info }
+  | ({ kind: "handoff" } & Handoff)
   | { kind: "budget"; message: string }
   | { kind: "continue" }
   | { kind: "looped" }
@@ -206,9 +414,10 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   if (calls.length === 0) return { kind: "done", presentation }
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
-  const exceeded = await overBudget(options, state)
+  const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
   if (exceeded) return exceeded
-  await answerCalls(options, state, calls)
+  const handoff = await answerCalls(options, state, calls)
+  if (handoff !== undefined) return { kind: "handoff", ...handoff }
   return guard(options, state, memory, calls)
 }
 
@@ -216,7 +425,8 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
 async function overBudget(options: Options, state: State): Promise<StepOutcome | undefined> {
   const budget = options.budget
   if (!budget) return undefined
-  const tokens = state.usage.total
+  const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
+  const tokens = usage.total
   if (budget.maxTokens !== undefined && tokens > budget.maxTokens) {
     await options.publish({
       type: "budget.exceeded",
@@ -230,7 +440,59 @@ async function overBudget(options: Options, state: State): Promise<StepOutcome |
       message: `Stopped: the run used ${tokens} tokens, over its budget of ${budget.maxTokens}.`,
     }
   }
+  const cost = usage.cost
+  if (budget.maxCost !== undefined && cost > budget.maxCost) {
+    await options.publish({
+      type: "budget.exceeded",
+      step: state.steps,
+      limit: "cost",
+      used: cost,
+      max: budget.maxCost,
+    })
+    return {
+      kind: "budget",
+      message: `Stopped: the run cost $${cost.toFixed(4)}, over its budget of $${budget.maxCost}.`,
+    }
+  }
   return undefined
+}
+
+/** Ends the run when the user's or the agent's daily/monthly cost quota is passed. */
+async function overQuota(options: Options, state: State): Promise<{ kind: "budget"; message: string } | undefined> {
+  if (!options.quotas) return undefined
+  const now = options.now?.() ?? new Date()
+  for (const scope of ["user", "agent"] as const) {
+    if (scope === "user" && options.userID === undefined) continue
+    const limits = options.quotas[scope]
+    if (!limits) continue
+    for (const window of ["day", "month"] as const) {
+      const max = window === "day" ? limits.daily : limits.monthly
+      if (max === undefined) continue
+      const since = windowStart(window, now)
+      const prior = options.quotaSpent ? await options.quotaSpent({ scope, since }) : 0
+      const used = prior + state.usage.cost
+      if (used > max) {
+        await options.publish({
+          type: "budget.exceeded",
+          step: state.steps,
+          limit: "quota",
+          used,
+          max,
+        })
+        return {
+          kind: "budget",
+          message: `Stopped: the ${scope} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+function windowStart(window: "day" | "month", now: Date): string {
+  return window === "day"
+    ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
+    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
 }
 
 /**
@@ -253,6 +515,8 @@ async function generate(options: Options, state: State, memory: Memory) {
 
   const sent = state.messages.length
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
+  const definitions = options.tools.definitions()
+  if (!options.tools.lookup(ASK_USER)) definitions.push(askUserDefinition)
   const request: Model.Request = {
     messages: visual
       ? [
@@ -263,8 +527,15 @@ async function generate(options: Options, state: State, memory: Memory) {
           ...state.messages,
         ]
       : state.messages,
-    tools: options.tools.definitions(),
+    tools: definitions,
     signal: options.signal,
+    ...(options.attachments
+      ? {
+          attachments: {
+            read: (artifactID: string) => options.attachments!.read(options.runID, artifactID),
+          },
+        }
+      : {}),
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
   }
   const model = options.model
@@ -281,9 +552,10 @@ async function generate(options: Options, state: State, memory: Memory) {
           prefix = undefined
         })
       : await model.generate(request)
-  if (response.usage) {
-    state.usage = TokenUsage.add(state.usage, response.usage)
-    memory.measured = { tokens: response.usage.input, messageCount: sent }
+  const usage = response.usage ? TokenUsage.of(response.usage) : null
+  if (usage) {
+    state.usage = TokenUsage.add(state.usage, usage)
+    memory.measured = { tokens: usage.input, messageCount: sent }
   }
   const { message } = response
   const control = message.content === Presentation.USE
@@ -302,7 +574,7 @@ async function generate(options: Options, state: State, memory: Memory) {
     step: state.steps,
     text: content,
     finishReason: response.finishReason,
-    usage: response.usage,
+    usage,
   })
   return { response, presentation: selected?.presentation }
 }
@@ -311,10 +583,18 @@ async function generate(options: Options, state: State, memory: Memory) {
  * Permission is asked one call at a time, in the order the model asked. Consecutive approved read-only calls
  * run together; anything else waits for them first. Results always enter the history in call order.
  */
-async function answerCalls(options: Options, state: State, calls: Model.ToolCall[]) {
+async function answerCalls(options: Options, state: State, calls: Model.ToolCall[]): Promise<Handoff | undefined> {
   const batch: Running[] = []
+  let handoff: Handoff | undefined
+  const record = (running: Running) => {
+    const ended = options.handoff?.(running.call.id)
+    if (ended !== undefined) handoff = ended
+  }
   const flush = async () => {
-    for (const running of batch.splice(0)) await finish(options, state, running)
+    for (const running of batch.splice(0)) {
+      await finish(options, state, running)
+      record(running)
+    }
   }
 
   for (const call of calls) {
@@ -330,9 +610,16 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
-    await finish(options, state, start(approved))
+    if (approved.effect === "unsafe") {
+      state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
+      await options.checkpoint?.(snapshot(state))
+    }
+    const running = start(approved)
+    await finish(options, state, running)
+    record(running)
   }
   await flush()
+  return handoff
 }
 
 type Approval = "allowed" | "denied" | "rejected" | "none"
@@ -343,6 +630,8 @@ type Running = {
   started: number
   outcome: Promise<Tool.Outcome>
   parallel: boolean
+  /** Set only for a call that may execute; undefined for one refused before running. */
+  effect?: Tool.Effect
   audit: Audit
 }
 
@@ -369,6 +658,14 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     parallel: false,
     audit,
   })
+  if (call.name === ASK_USER) {
+    return {
+      call,
+      run: () => askUserOutcome(options, call),
+      parallel: false,
+      audit: { resources: [], approval: "none" },
+    }
+  }
   const prepared = options.tools.prepare(call.name, call.arguments)
   if ("error" in prepared) return refused(Tool.failure(prepared.error), lookedUpAudit(options, call, false))
   const audit = { pin: prepared.tool.pin, resources: prepared.resources, approval: "none" as Approval }
@@ -399,14 +696,79 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       { ...audit, approval: "rejected" },
     )
   }
+  const edited = withEdit(options, prepared, decision)
+  if ("error" in edited)
+    return refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" })
   const run = () =>
-    options.tools.execute(prepared, {
+    options.tools.execute(edited, {
       runID: options.runID,
       callID: call.id,
+      idempotencyKey: `${options.runID}:${call.id}`,
       step,
+      ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
+      ...(options.userID === undefined ? {} : { userID: options.userID }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
+      publish: (event) => options.publish(event),
       signal: options.signal,
     })
-  return { call, run, parallel: prepared.tool.readOnly === true, audit: { ...audit, approval: "allowed" } }
+  const effect = options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)
+  return {
+    call,
+    run,
+    parallel: effect === "read",
+    effect,
+    audit: { ...audit, resources: edited.resources, approval: "allowed" },
+  }
+}
+
+/** A built-in `ask_user` call: waits for the person's answer through the gate, with the gate's timeout. */
+function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Outcome> {
+  const parsed = AskUserInput.safeParse(parse(call.arguments))
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
+    return Promise.resolve(Tool.failure(`Invalid arguments for '${ASK_USER}': ${details.join("; ")}.`))
+  }
+  return options.permission
+    .askQuestion(
+      {
+        runID: options.runID,
+        callID: call.id,
+        question: parsed.data.question,
+        ...(parsed.data.choices?.length ? { choices: parsed.data.choices } : {}),
+      },
+      options.signal,
+    )
+    .then((result) => ({
+      output:
+        result.answer !== null
+          ? result.answer
+          : result.timedOut
+            ? "No answer: the user did not respond in time."
+            : "No answer: the question was cancelled.",
+      isError: false,
+    }))
+}
+
+/** Re-asks an unanswered `ask_user` call during resume instead of closing it as interrupted. */
+function askUserRunning(options: Options, step: number, call: Model.ToolCall): Running {
+  return {
+    call,
+    started: performance.now(),
+    outcome: askUserOutcome(options, call),
+    parallel: false,
+    audit: { resources: [], approval: "none" },
+  }
+}
+
+/** Finishes an unanswered call resumed from stored state, such as a child run continued from its checkpoint. */
+function resumedRunning(options: Options, call: Model.ToolCall, outcome: Tool.Outcome): Running {
+  return {
+    call,
+    started: performance.now(),
+    outcome: Promise.resolve(outcome),
+    parallel: false,
+    audit: lookedUpAudit(options, call, true),
+  }
 }
 
 async function cancelled(options: Options, step: number, call: Model.ToolCall): Promise<Running> {
@@ -429,8 +791,7 @@ async function cancelled(options: Options, step: number, call: Model.ToolCall): 
 function lookedUpAudit(options: Options, call: Model.ToolCall, includeResources: boolean): Audit {
   const tool = options.tools.lookup(call.name)
   if (!tool) return { resources: [], approval: "none" }
-  if (!includeResources)
-    return { ...(tool.pin ? { pin: tool.pin } : {}), resources: [], approval: "none" }
+  if (!includeResources) return { ...(tool.pin ? { pin: tool.pin } : {}), resources: [], approval: "none" }
   const parsed = tool.input.safeParse(parse(call.arguments))
   const resources = parsed.success ? (tool.resources?.(parsed.data) ?? []) : []
   return { ...(tool.pin ? { pin: tool.pin } : {}), resources, approval: "none" }
@@ -457,6 +818,7 @@ async function finish(options: Options, state: State, running: Running) {
   if (outcome.isError) state.toolErrors++
   selectVisual(state, running.call.name, outcome.visual)
   state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
+  clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
 }
@@ -517,5 +879,5 @@ function canonical(value: unknown): string {
 
 function lastText(messages: Model.Message[]) {
   const last = messages.at(-1)
-  return last?.content ?? ""
+  return last?.role === "assistant" ? (last.content ?? "") : ""
 }

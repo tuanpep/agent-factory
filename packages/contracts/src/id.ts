@@ -15,6 +15,7 @@ export const prefixes = {
   run: "run",
   session: "session",
   permission: "per",
+  input: "inp",
   rule: "rul",
   artifact: "art",
   process: "proc",
@@ -24,6 +25,9 @@ export const prefixes = {
   toolboxReview: "tbr",
   changeRequest: "crq",
   provider: "prv",
+  memory: "mem",
+  trigger: "trg",
+  agentKey: "aak",
   pat: "pat",
   authToken: "atk",
 } as const
@@ -48,6 +52,9 @@ export const User = schema(prefixes.user)
 export const ToolboxReview = schema(prefixes.toolboxReview)
 export const ChangeRequest = schema(prefixes.changeRequest)
 export const Provider = schema(prefixes.provider)
+export const Memory = schema(prefixes.memory)
+export const Trigger = schema(prefixes.trigger)
+export const AgentKey = schema(prefixes.agentKey)
 export const Token = schema(prefixes.pat)
 export const AuthToken = schema(prefixes.authToken)
 

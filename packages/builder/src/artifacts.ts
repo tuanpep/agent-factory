@@ -6,6 +6,7 @@ import { Id } from "@xone/contracts/id"
 import type { Files } from "@xone/tools/files"
 
 import type { ArtifactStore } from "./artifact-store"
+import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
 
 const MEDIA_TYPE = "text/plain; charset=utf-8"
@@ -26,11 +27,37 @@ type Diagnostic = Partial<Scope> & {
 }
 
 export interface Service extends Files.Artifacts {
+  listWorkspace(runID: string, signal?: AbortSignal): Promise<Artifact.Info[]>
+  readWorkspace(runID: string, filename: string, signal?: AbortSignal): Promise<string | undefined>
   download(runID: string, id: string, signal?: AbortSignal): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
+  /** Metadata of a workspace file by ID: a run artifact, a session upload or a session artifact. */
+  workspaceInfo(runID: string, id: string, signal?: AbortSignal): Promise<Artifact.Info | undefined>
+  /** Metadata of a session workspace file by ID, before a run exists. */
+  sessionInfo(sessionID: string, id: string): Promise<Artifact.Info | undefined>
+  /** Raw bytes and extracted text of a workspace file by ID, for model input. */
+  attachment(
+    runID: string,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<{ filename: string; mediaType: string; bytes: Uint8Array; text?: string } | undefined>
+  /** Raw bytes and extracted text of a session workspace file by ID, before a run exists. */
+  sessionAttachment(
+    sessionID: string,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<{ filename: string; mediaType: string; bytes: Uint8Array; text?: string } | undefined>
   search(query?: ArtifactStore.SearchQuery): Promise<ArtifactStore.SearchResult>
   sweep(): Promise<void>
-  /** Tombstones, deletes object bytes and removes index rows for every artifact of these runs. */
+  /** Tombstones, deletes object bytes and removes index rows for every artifact of these runs and session files. */
   deleteRuns(runIDs: string[]): Promise<void>
+  /** Uploads a file into a session's workspace so its runs can read it and a session delete cleans it up. */
+  upload(
+    sessionID: string,
+    input: { filename: string; content?: string; bytes?: Uint8Array<ArrayBuffer>; mediaType?: string },
+    signal?: AbortSignal,
+  ): Promise<Artifact.Info>
+  /** Removes uploaded session files and their object bytes for these sessions. */
+  deleteSessions(sessionIDs: string[]): Promise<void>
 }
 
 export class Unavailable extends Tool.Error {}
@@ -40,6 +67,8 @@ export function create(options: {
   files: FileStore.Store
   /** Live setting: a boolean or provider; an update applies to later writes without restart. */
   writes: boolean | (() => boolean)
+  /** Resolves the conversation a run belongs to; defaults to the store adapter when it can see runs. */
+  sessionOf?: (runID: string) => Promise<string | null | undefined> | string | null | undefined
   report?: (entry: Diagnostic) => void
   writeMs?: number
   graceMs?: number
@@ -50,6 +79,94 @@ export function create(options: {
   const writeMs = options.writeMs ?? WRITE_MS
   const list = (runID: string, signal?: AbortSignal) =>
     readWithin(signal, (budget) => readStorage(budget, () => store.list(runID), "index"))
+
+  function sessionResolver() {
+    if (options.sessionOf) return options.sessionOf
+    return store.sessionOf ? (runID: string) => store.sessionOf!(runID) : undefined
+  }
+
+  async function resolveSession(runID: string) {
+    const resolver = sessionResolver()
+    if (!resolver) return null
+    const found = await storage(async () => (await resolver(runID)) ?? null, "index")
+    return found ?? null
+  }
+
+  async function workspaceEntries(runID: string, sessionID: string | null): Promise<WorkspaceEntry[]> {
+    if (!sessionID) return (await store.list(runID)).map((info) => ({ info, key: key({ runID, id: info.id }) }))
+    const [uploads, artifacts] = await Promise.all([
+      store.listSessionFiles(sessionID),
+      store.listSessionArtifacts(sessionID),
+    ])
+    return [
+      ...uploads.map((info) => ({ info, key: sessionKey({ sessionID, id: info.id }) })),
+      ...artifacts.map(({ runID: owner, artifact }) => ({
+        info: artifact,
+        key: key({ runID: owner, id: artifact.id }),
+      })),
+    ]
+  }
+
+  async function loadBlob(entry: WorkspaceEntry, budget: AbortSignal) {
+    budget.throwIfAborted()
+    const blob = await readStorage(budget, () => files.get(entry.key), "object").catch((cause: unknown) => {
+      report?.({ event: "read_failed", runID: entry.reportRunID, id: entry.info.id, category: "object" })
+      throw cause
+    })
+    if (!blob || blob.size !== entry.info.sizeBytes) {
+      report?.({
+        event: "missing_object",
+        runID: entry.reportRunID,
+        id: entry.info.id,
+        category: blob ? "size_mismatch" : "missing",
+      })
+      throw new Unavailable("Artifact bytes are unavailable.")
+    }
+    return blob
+  }
+
+  async function findArtifact(runID: string, id: string, budget: AbortSignal): Promise<WorkspaceEntry | undefined> {
+    const own = await readStorage(budget, () => store.get(runID, id), "index")
+    if (own) return { info: own, key: key({ runID, id }), reportRunID: runID }
+    budget.throwIfAborted()
+    const sessionID = await resolveSession(runID)
+    budget.throwIfAborted()
+    if (!sessionID) return undefined
+    const upload = await readStorage(budget, () => store.getSessionFile(sessionID, id), "index")
+    if (upload) return { info: upload, key: sessionKey({ sessionID, id }), reportRunID: runID }
+    const artifacts = await readStorage(budget, () => store.listSessionArtifacts(sessionID), "index")
+    const match = artifacts.find(({ artifact }) => artifact.id === id)
+    return match ? { info: match.artifact, key: key({ runID: match.runID, id }), reportRunID: runID } : undefined
+  }
+
+  async function readAttachment(entry: WorkspaceEntry, budget: AbortSignal, runID?: string) {
+    const blob = await loadBlob({ ...entry, reportRunID: runID }, budget)
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const text = entry.info.mediaType.startsWith("image/")
+      ? undefined
+      : await Extract.text(bytes, entry.info.filename).catch(() => undefined)
+    return {
+      filename: entry.info.filename,
+      mediaType: entry.info.mediaType,
+      bytes,
+      ...(text === undefined ? {} : { text }),
+    }
+  }
+
+  async function removeSessions(sessionIDs: string[]) {
+    if (!sessionIDs.length) return
+    const scopes = await storage(() => store.sessionFileScopes(sessionIDs), "index")
+    if (!scopes.length) return
+    try {
+      await until(AbortSignal.timeout(WRITE_MS), files.remove(scopes.map((scope) => sessionKey(scope))))
+    } catch {
+      report?.({ event: "cleanup_failed", category: "delete" })
+      return
+    }
+    await store.removeSessionFiles(scopes).catch(() => {
+      report?.({ event: "cleanup_failed", category: "index" })
+    })
+  }
 
   async function load(runID: string, id: string, budget: AbortSignal) {
     const scope = { runID, id }
@@ -71,8 +188,83 @@ export function create(options: {
   return {
     list,
     search: (query) => readWithin(undefined, (budget) => readStorage(budget, () => store.search(query), "index")),
+    listWorkspace: (runID, signal) =>
+      readWithin(signal, async (budget) => {
+        const sessionID = await resolveSession(runID)
+        budget.throwIfAborted()
+        const entries = await readStorage(budget, () => workspaceEntries(runID, sessionID), "index")
+        return latestByName(entries)
+          .sort((a, b) => a.info.filename.localeCompare(b.info.filename))
+          .map((entry) => entry.info)
+      }),
+    readWorkspace: (runID, filename, signal) =>
+      readWithin(signal, async (budget) => {
+        const sessionID = await resolveSession(runID)
+        budget.throwIfAborted()
+        const entries = await readStorage(budget, () => workspaceEntries(runID, sessionID), "index")
+        const entry = latestByName(entries).find((candidate) => candidate.info.filename === filename)
+        if (!entry) return undefined
+        return (await loadBlob({ ...entry, reportRunID: runID }, budget)).text()
+      }),
     download: (runID, id, signal) => readWithin(signal, (budget) => load(runID, id, budget)),
-    read: (runID, id, signal) => readWithin(signal, async (budget) => (await load(runID, id, budget))?.blob.text()),
+    workspaceInfo: (runID, id, signal) =>
+      readWithin(signal, async (budget) => {
+        const entry = await findArtifact(runID, id, budget)
+        return entry?.info
+      }),
+    sessionInfo: (sessionID, id) =>
+      readWithin(undefined, async (budget) => {
+        const upload = await readStorage(budget, () => store.getSessionFile(sessionID, id), "index")
+        if (upload) return upload
+        const artifacts = await readStorage(budget, () => store.listSessionArtifacts(sessionID), "index")
+        return artifacts.find(({ artifact }) => artifact.id === id)?.artifact
+      }),
+    attachment: (runID, id, signal) =>
+      readWithin(signal, async (budget) => {
+        const entry = await findArtifact(runID, id, budget)
+        if (!entry) return undefined
+        return readAttachment(entry, budget, runID)
+      }),
+    sessionAttachment: (sessionID, id, signal) =>
+      readWithin(signal, async (budget) => {
+        const entries = await readStorage(budget, () => workspaceEntries("", sessionID), "index")
+        const entry = entries.find((candidate) => candidate.info.id === id)
+        return entry ? readAttachment(entry, budget) : undefined
+      }),
+    read: (runID, id, signal) =>
+      readWithin(signal, async (budget) => {
+        const entry = await findArtifact(runID, id, budget)
+        if (!entry) return undefined
+        return (await loadBlob(entry, budget)).text()
+      }),
+    async upload(sessionID, input, signal) {
+      if (signal?.aborted) throw new Tool.Error("Session file upload was cancelled.")
+      if (
+        !input.filename ||
+        input.filename === "." ||
+        input.filename === ".." ||
+        /[\\/\p{Cc}\p{Cf}\p{Cs}]/u.test(input.filename)
+      )
+        throw new Tool.Error("Use a plain filename without separators or control characters.")
+      const bytes = input.bytes ?? new TextEncoder().encode(input.content ?? "")
+      const mediaType = input.mediaType ?? MEDIA_TYPE
+      const reservation: ArtifactStore.SessionFileReservation = {
+        id: Id.create("artifact"),
+        sessionID,
+        filename: input.filename,
+        mediaType,
+        sizeBytes: bytes.length,
+        digest: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"),
+      }
+      const info = await storage(() => store.saveSessionFile(reservation), "index")
+      try {
+        await storage(() => files.put(sessionKey({ sessionID, id: info.id }), bytes, mediaType), "object")
+      } catch (cause) {
+        await store.removeSessionFiles([{ sessionID, id: info.id }]).catch(() => undefined)
+        throw cause
+      }
+      return info
+    },
     async write({ filename, content }, { runID, step, callID, signal }) {
       const allowed = typeof options.writes === "function" ? options.writes() : options.writes
       if (!allowed) throw new Tool.Error("Artifact writes are disabled; no file was saved.")
@@ -80,10 +272,22 @@ export function create(options: {
       const monotonicEnd = performance.now() + writeMs
       const timeout = AbortSignal.timeout(writeMs)
       const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
+      let sessionID: string | null = null
+      try {
+        sessionID = await until(deadline, resolveSession(runID))
+      } catch (cause) {
+        report?.({
+          event: "write_failed",
+          runID,
+          category: deadline.aborted ? "deadline_or_cancel" : "session",
+        })
+        throw cause
+      }
       const bytes = new TextEncoder().encode(content)
       const request = {
         id: Id.create("artifact"),
         runID,
+        sessionID,
         step,
         callID,
         filename,
@@ -170,17 +374,25 @@ export function create(options: {
     async deleteRuns(runIDs) {
       if (!runIDs.length) return
       const scopes = await store.tombstone(runIDs)
-      if (!scopes.length) return
-      try {
-        await until(AbortSignal.timeout(WRITE_MS), files.remove(scopes.map(key)))
-      } catch {
-        report?.({ event: "cleanup_failed", category: "delete" })
-        return
+      const sessionIDs = [
+        ...new Set(
+          scopes.map((scope) => scope.sessionID).filter((id): id is string => typeof id === "string" && id.length > 0),
+        ),
+      ]
+      if (scopes.length) {
+        try {
+          await until(AbortSignal.timeout(WRITE_MS), files.remove(scopes.map(key)))
+        } catch {
+          report?.({ event: "cleanup_failed", category: "delete" })
+          return
+        }
+        await store.remove(scopes).catch(() => {
+          report?.({ event: "cleanup_failed", category: "index" })
+        })
       }
-      await store.remove(scopes).catch(() => {
-        report?.({ event: "cleanup_failed", category: "index" })
-      })
+      await removeSessions(sessionIDs)
     },
+    deleteSessions: removeSessions,
   }
 
   async function sweep() {
@@ -204,6 +416,21 @@ export function create(options: {
   }
 }
 
+interface WorkspaceEntry {
+  info: Artifact.Info
+  key: string
+  reportRunID?: string
+}
+
+function latestByName(entries: WorkspaceEntry[]) {
+  const byName = new Map<string, WorkspaceEntry>()
+  const sorted = entries.toSorted(
+    (a, b) => b.info.createdAt.localeCompare(a.info.createdAt) || b.info.id.localeCompare(a.info.id),
+  )
+  for (const entry of sorted) if (!byName.has(entry.info.filename)) byName.set(entry.info.filename, entry)
+  return [...byName.values()]
+}
+
 function readWithin<T>(signal: AbortSignal | undefined, operation: (budget: AbortSignal) => Promise<T>) {
   const timeout = AbortSignal.timeout(READ_MS)
   const budget = signal ? AbortSignal.any([signal, timeout]) : timeout
@@ -224,6 +451,10 @@ function readStorage<T>(budget: AbortSignal, operation: () => Promise<T>, catego
 
 function key({ runID, id }: Scope) {
   return `artifacts/${runID}/${id}`
+}
+
+function sessionKey({ sessionID, id }: { sessionID: string; id: string }) {
+  return `sessions/${sessionID}/${id}`
 }
 
 function storage<T>(operation: () => Promise<T>, category: "index" | "object") {

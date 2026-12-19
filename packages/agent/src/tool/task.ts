@@ -6,6 +6,9 @@ import { Tool } from "../tool"
 
 export const NAME = "task"
 
+export const Mode = z.enum(["delegate", "handoff"])
+export type Mode = z.infer<typeof Mode>
+
 /** What the engine needs to start a child run for one `task` call. */
 export interface Call {
   /** The delegating run. */
@@ -15,6 +18,8 @@ export interface Call {
   /** The chosen agent's ID. The model picks by name. */
   agentID: string
   prompt: string
+  /** `delegate` starts a fresh child run; `handoff` lets the child continue the parent's session. */
+  mode: Mode
   signal?: AbortSignal
 }
 
@@ -34,6 +39,7 @@ export function create(options: Options): Tool.Info {
     description: [
       "Delegate a self-contained task to another agent and get its final answer back.",
       "The agent starts with no memory of this conversation, so the prompt must hold everything it needs.",
+      "With mode 'handoff', the agent continues this session in your place and your run ends with its answer.",
       "Use it for work that is separate from your own steps; do small things yourself.",
       "Agents you may use:",
       roster,
@@ -42,6 +48,7 @@ export function create(options: Options): Tool.Info {
       agent: z.enum(names, { error: `must be one of: ${names.join(", ")}` }),
       description: z.string().describe("A few words naming the task, for people watching."),
       prompt: z.string().describe("The full task for the agent."),
+      mode: Mode.nullish().describe("'handoff' continues this session with the agent; defaults to 'delegate'."),
     }),
     resources: (input) => [input.agent],
     execute: (input, context) =>
@@ -51,6 +58,7 @@ export function create(options: Options): Tool.Info {
         step: context.step,
         agentID: options.agents.find((agent) => agent.name === input.agent)!.id,
         prompt: input.prompt,
+        mode: input.mode ?? "delegate",
         signal: context.signal,
       }),
   })

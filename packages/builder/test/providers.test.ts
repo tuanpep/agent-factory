@@ -370,6 +370,35 @@ describe("managed model providers", () => {
     expect(ctx.builder.providers.get(provider.id)).toBeUndefined()
   })
 
+  test("provider model prices record cached-aware cost in run usage", async () => {
+    const apiKey = "sk-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = openAIStub(apiKey, seen)
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Priced provider",
+          models: ["provider-model"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+          pricing: { "provider-model": { inputPerMTok: 2_000_000, outputPerMTok: 4_000_000 } },
+        }),
+      )
+      expect(provider.pricing).toEqual({
+        "provider-model": { inputPerMTok: 2_000_000, outputPerMTok: 4_000_000 },
+      })
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(run.usage).toMatchObject({ input: 3, output: 2, total: 5, cached: 0, cost: 14 })
+      expect((await ctx.builder.engine.store.get(run.runID))?.usage.cost).toBe(14)
+    } finally {
+      await server.stop(true)
+    }
+  })
+
   test("an agent selects a provider and its model and key reach the OpenAI-compatible endpoint", async () => {
     const apiKey = "sk-provider-secret"
     const seen: { model?: string; authorization: string | null; path: string }[] = []
