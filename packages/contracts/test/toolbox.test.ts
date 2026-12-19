@@ -293,6 +293,124 @@ describe("Toolbox contracts", () => {
     ).toBe(3)
   })
 
+  test("semver is exact and version ranges accept exact semver, tilde, caret and channel names", () => {
+    for (const valid of ["0.0.0", "1.4.2", "12.0.3"]) {
+      expect(Toolbox.SemVer.safeParse(valid).success).toBe(true)
+    }
+    for (const invalid of ["1.4", "01.4.0", "^1.4", "~1.4", "stable", ">=1.0.0", "1.4.2-beta"]) {
+      expect(Toolbox.SemVer.safeParse(invalid).success).toBe(false)
+    }
+    for (const valid of ["1.4.2", "0.1.0", "~1.4", "^1.4", "~0.0", "^10.20", "stable", "beta", "next-2"]) {
+      expect(Toolbox.VersionRange.safeParse(valid).success).toBe(true)
+    }
+    for (const invalid of ["1.4", "~1.4.0", "^1.4.0", "~1", "^1", ">=1.4.0", "*", "", "Beta", "1.x"]) {
+      expect(Toolbox.VersionRange.safeParse(invalid).success).toBe(false)
+    }
+  })
+
+  test("stored version shapes carry exact semver, integer build and lifecycle timestamps", () => {
+    const version = {
+      id: "tbx_00000000-0000-7000-8000-000000000001",
+      version: 2,
+      semver: "1.1.0",
+      build: 2,
+      status: "published",
+      hash: "a".repeat(64),
+      note: null,
+      revertedFrom: null,
+      deprecatedAt: "2026-01-02T00:00:00.000Z",
+      yankedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      publishedAt: "2026-01-01T00:00:00.000Z",
+    }
+    expect(Toolbox.VersionSummary.parse(version)).toMatchObject({
+      semver: "1.1.0",
+      build: 2,
+      deprecatedAt: "2026-01-02T00:00:00.000Z",
+      yankedAt: null,
+    })
+    expect(Toolbox.VersionSummary.safeParse({ ...version, semver: "^1.1" }).success).toBe(false)
+    const detail = {
+      ...version,
+      spec: { name: "orders", description: "", category: "common", prefix: "orders", enabled: true, sources: [] },
+      tools: [],
+      tests: [],
+    }
+    expect(Toolbox.VersionDetail.parse(detail)).toMatchObject({ semver: "1.1.0", build: 2, yankedAt: null })
+    expect(Toolbox.VersionDetail.safeParse({ ...detail, semver: "~1.1" }).success).toBe(false)
+
+    const summary = Toolbox.Summary.parse({
+      id: "tbx_00000000-0000-7000-8000-000000000001",
+      name: "orders",
+      description: "",
+      category: "common",
+      prefix: "orders",
+      enabled: true,
+      draftVersion: 3,
+      publishedVersion: 2,
+      semver: "1.1.0",
+      build: 2,
+      deprecatedAt: null,
+      yankedAt: "2026-01-03T00:00:00.000Z",
+      ownerID: null,
+      ownerName: null,
+      reviewState: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    expect(summary).toMatchObject({
+      semver: "1.1.0",
+      build: 2,
+      deprecatedAt: null,
+      yankedAt: "2026-01-03T00:00:00.000Z",
+    })
+    expect(Toolbox.Summary.safeParse({ ...summary, semver: "^1.1" }).success).toBe(false)
+    expect(
+      Toolbox.Summary.parse({
+        id: "tbx_00000000-0000-7000-8000-000000000001",
+        name: "orders",
+        description: "",
+        category: "common",
+        prefix: "orders",
+        enabled: true,
+        draftVersion: 1,
+        publishedVersion: null,
+        ownerID: null,
+        ownerName: null,
+        reviewState: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toMatchObject({ semver: null, build: null, deprecatedAt: null, yankedAt: null })
+  })
+
+  test("bump and diff describe per-tool changes, reasons and computed bump", () => {
+    for (const bump of ["major", "minor", "patch"]) {
+      expect(Toolbox.Bump.safeParse(bump).success).toBe(true)
+    }
+    expect(Toolbox.Bump.safeParse("huge").success).toBe(false)
+    const diff = Toolbox.Diff.parse({
+      bump: "major",
+      tools: [
+        { toolName: "orders_get_order", change: "added", reasons: ["New tool"], bump: "minor" },
+        { toolName: "orders_cancel", change: "removed", reasons: ["Tool removed"], bump: "major" },
+        { toolName: "orders_list", change: "changed", reasons: ["Description changed"], bump: "patch" },
+      ],
+    })
+    expect(diff.bump).toBe("major")
+    expect(diff.tools.map((tool) => tool.change)).toEqual(["added", "removed", "changed"])
+    expect(Toolbox.Diff.safeParse({ bump: "huge", tools: [] }).success).toBe(false)
+    expect(
+      Toolbox.Diff.safeParse({
+        bump: "patch",
+        tools: [{ toolName: "orders_list", change: "renamed", reasons: [], bump: "patch" }],
+      }).success,
+    ).toBe(false)
+  })
+
+  test("publish input accepts an optional bump and rejects unknown bumps", () => {
+    expect(Toolbox.PublishInput.parse({ bump: "minor" })).toEqual({ bump: "minor" })
+    expect(Toolbox.PublishInput.safeParse({ bump: "huge" }).success).toBe(false)
+  })
+
   test("routes cover the phase 1 toolbox surface", () => {
     expect(Api.routes.toolbox.list).toMatchObject({ method: "GET", path: "/api/toolboxes" })
     expect(Api.routes.toolbox.create).toMatchObject({ method: "POST", path: "/api/toolboxes" })
@@ -315,6 +433,22 @@ describe("Toolbox contracts", () => {
     expect(Api.routes.toolbox.version).toMatchObject({
       method: "GET",
       path: "/api/toolboxes/:toolboxID/versions/:version",
+    })
+    expect(Api.routes.toolbox.diff).toMatchObject({
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions/:from/diff/:to",
+    })
+    expect(Api.routes.toolbox.deprecate).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/deprecate",
+    })
+    expect(Api.routes.toolbox.yank).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/yank",
+    })
+    expect(Api.routes.toolbox.undeprecate).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/undeprecate",
     })
     expect(Api.routes.toolbox.rollback).toMatchObject({
       method: "POST",
