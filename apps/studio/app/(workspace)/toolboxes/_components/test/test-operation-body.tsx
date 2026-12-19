@@ -5,10 +5,10 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import { issueRows, type Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
+import { testToolbox } from "../../_lib/queries";
 import {
   argumentsFromForm,
   flatParameters,
@@ -119,7 +119,7 @@ export function TestOperationBody({
     setPreview(undefined);
     const fingerprint = testFingerprint(draft, effectiveName, form);
     const done = await action.runDetailed(() =>
-      client.toolbox.test(toolboxID, {
+      testToolbox(toolboxID, {
         operation: effectiveName,
         arguments: args,
       }),
@@ -146,7 +146,7 @@ export function TestOperationBody({
     const token = preview.result.confirmationToken;
     if (!token) return;
     const done = await action.runDetailed(() =>
-      client.toolbox.test(toolboxID, {
+      testToolbox(toolboxID, {
         operation: preview.operation,
         arguments: preview.arguments,
         confirm: true,

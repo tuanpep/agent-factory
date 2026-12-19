@@ -5,34 +5,36 @@ import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { invalidateEvent, Keys } from "@/app/_lib/keys";
-import { useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
 import {
   indexToolboxes,
   isReviewFilter,
   joinReviewQueue,
   parseReviewFilter,
   queueDecisionInput,
-  reviewQueueQuery,
   reviewToolbox,
   REVIEW_STATES,
   toReviewSearch,
   type ReviewFilter,
 } from "../_lib/queue";
 import {
+  approveReview,
+  invalidateReviewDecision,
+  rejectReview,
+  useReviewQueue,
+  useReviewToolboxes,
+} from "../_lib/queries";
+import {
   ReviewDecisionModal,
   type Decision,
   type DecisionKind,
 } from "./review-decision-modal";
 import { ReviewQueueTable } from "./review-queue-table";
-
-const loadToolboxes = () => client.toolbox.list();
 
 /** Admin P1 queue: filter reviews by state, join toolbox summaries and decide pending ones. */
 export function ReviewQueue() {
@@ -46,12 +48,8 @@ export function ReviewQueue() {
     [searchString],
   );
 
-  const loadQueue = useCallback(
-    () => client.review.queue(reviewQueueQuery(filter)),
-    [filter],
-  );
-  const queue = useResource(Keys.review.queue(filter), loadQueue);
-  const toolboxes = useResource(Keys.toolbox.list, loadToolboxes);
+  const queue = useReviewQueue(filter);
+  const toolboxes = useReviewToolboxes();
 
   const [notice, setNotice] = useState<string>();
   const [decision, setDecision] = useState<Decision>();
@@ -86,7 +84,7 @@ export function ReviewQueue() {
   }
 
   function reloadData() {
-    invalidateEvent("toolbox.reviewDecided");
+    invalidateReviewDecision();
     queue.reload();
     toolboxes.reload();
   }
@@ -120,21 +118,16 @@ export function ReviewQueue() {
       const { kind, review } = decision;
       const done = await runDetailed(async () => {
         if (kind === "approve") {
-          await client.toolbox.approve(
-            review.toolboxID,
-            review.id,
-            found.input,
-          );
+          await approveReview(review.toolboxID, review.id, found.input);
           return;
         }
-        await client.toolbox.reject(review.toolboxID, review.id, found.input);
+        await rejectReview(review.toolboxID, review.id, found.input);
       });
       if ("failure" in done) {
         setDecisionError(mapError(done.failure));
         return false;
       }
       setDecisionNote("");
-      invalidateEvent("toolbox.reviewDecided");
       const toolboxName = reviewToolbox(index, review.toolboxID).name;
       setNotice(
         t(kind === "approve" ? "notices.approved" : "notices.rejected", {

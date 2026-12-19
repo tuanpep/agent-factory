@@ -19,10 +19,10 @@ import {
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
+import { createUser } from "../_lib/queries";
 import { validateCreateUser } from "../_lib/user-forms";
 
 export function CreateUserCard({
@@ -65,7 +65,7 @@ export function CreateUserCard({
       return;
     }
     setIssues({});
-    const result = await runDetailed(() => client.user.create(found.input));
+    const result = await runDetailed(() => createUser(found.input));
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);

@@ -17,18 +17,15 @@ import { useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
-import { Keys } from "@/app/_lib/keys";
-import { useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import { updateUser, useUsers } from "../_lib/queries";
 import {
   updateUserChanged,
   validateUpdateUser,
   type UpdateUserForm,
 } from "../_lib/user-forms";
-
-const loadUsers = () => client.user.list();
 
 export function UsersTable({
   onStart,
@@ -41,7 +38,7 @@ export function UsersTable({
 }) {
   const t = useTranslations("Users");
   const tCommon = useTranslations("Common");
-  const resource = useResource<Auth.User[]>(Keys.user.list, loadUsers);
+  const resource = useUsers();
   const [editingID, setEditingID] = useState<string>();
   const [draft, setDraft] = useState<UpdateUserForm>();
   const [issues, setIssues] = useState<Issues>({});
@@ -77,9 +74,7 @@ export function UsersTable({
       return;
     }
     setIssues({});
-    const result = await runDetailed(() =>
-      client.user.update(user.id, found.input),
-    );
+    const result = await runDetailed(() => updateUser(user.id, found.input));
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);

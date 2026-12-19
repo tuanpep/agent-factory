@@ -5,24 +5,22 @@ import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
-import { useCallback } from "react";
 
 import { AdminOnly } from "@/app/_components/auth/admin-only";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { EmptyState } from "@/app/_components/empty-state";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage, isNotFound } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
-import { Keys } from "@/app/_lib/keys";
-import { useResource } from "@/app/_lib/use-request";
+import {
+  useAgent,
+  useAgentSpecs,
+  useProviderList,
+  useRegistryList,
+  useToolboxList,
+} from "../_lib/queries";
 import { AgentEditor } from "./agent-editor";
-
-const loadAgentSpecs = () => client.agent.specs();
-const loadRegistry = () => client.registry.list();
-const loadToolboxes = () => client.toolbox.list();
-const loadProviders = () => client.provider.list();
 
 type EditorOptions = {
   items: Registry.Summary[];
@@ -36,10 +34,10 @@ function useEditorOptions(): {
   error?: string;
   onRetry: () => void;
 } {
-  const specs = useResource(Keys.agent.specs, loadAgentSpecs);
-  const registry = useResource(Keys.registry.list(), loadRegistry);
-  const toolboxes = useResource(Keys.toolbox.list, loadToolboxes);
-  const providers = useResource(Keys.provider.list, loadProviders);
+  const specs = useAgentSpecs();
+  const registry = useRegistryList();
+  const toolboxes = useToolboxList();
+  const providers = useProviderList();
   const resources = [specs, registry, toolboxes, providers];
   const failed = resources.find(
     (resource) => resource.data === undefined && resource.error !== undefined,
@@ -89,8 +87,7 @@ function ExistingAgent({
   readOnly: boolean;
 }) {
   const t = useTranslations("Agents");
-  const loadDetail = useCallback(() => client.agent.get(id), [id]);
-  const detail = useResource(Keys.agent.detail(id), loadDetail);
+  const detail = useAgent(id);
 
   if (!detail.data) {
     if (detail.error && isNotFound(detail.error)) {
