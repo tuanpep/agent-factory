@@ -1,12 +1,12 @@
 "use client";
 
-import { Anchor, Badge, Button, Select, Text } from "@mantine/core";
-import { IconPlus } from "@tabler/icons-react";
+import { Anchor, Badge, Button, Group, Select, Text } from "@mantine/core";
+import { IconPlus, IconUpload } from "@tabler/icons-react";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { ListPage } from "@/app/_components/list-page";
@@ -15,7 +15,7 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { useResource } from "@/app/_lib/use-request";
+import { invalidate, useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   EMPTY_TOOLBOX_LIST_QUERY,
@@ -25,6 +25,7 @@ import {
   toToolboxListSearch,
   type ToolboxListQuery,
 } from "../_lib/list-query";
+import { ManifestImportModal } from "./manifest-import";
 
 const loadToolboxes = () => client.toolbox.list();
 
@@ -49,6 +50,7 @@ export function ToolboxList() {
     [searchString],
   );
   const resource = useResource("toolbox.list", loadToolboxes);
+  const [importOpened, setImportOpened] = useState(false);
   const data = resource.data;
 
   function update(patch: Partial<ToolboxListQuery>) {
@@ -212,130 +214,150 @@ export function ToolboxList() {
     : undefined;
 
   return (
-    <ListPage
-      title={t("title")}
-      actions={
-        <Button
-          component={Link}
-          href="/toolboxes/new"
-          leftSection={<IconPlus size={16} aria-hidden />}
-        >
-          {t("new")}
-        </Button>
-      }
-      toolbar={
-        <ListToolbar
-          searchLabel={t("list.searchLabel")}
-          searchPlaceholder={t("list.searchPlaceholder")}
-          searchValue={query.q}
-          onSearchChange={(value) => update({ q: value })}
-          activeCount={active}
-          onClear={clearAll}
-          filters={
-            <>
-              <Select
-                aria-label={t("list.filters.owner")}
-                placeholder={t("list.filters.owner")}
-                data={ownerOptions}
-                value={query.owner ?? null}
-                onChange={(value) => update({ owner: value ?? undefined })}
-                clearable
-                w={170}
-                comboboxProps={{ withinPortal: true }}
-              />
-              <Select
-                aria-label={t("list.filters.published")}
-                placeholder={t("list.filters.published")}
-                data={[
-                  {
-                    value: "published",
-                    label: t("list.publication.published"),
-                  },
-                  {
-                    value: "unpublished",
-                    label: t("list.publication.unpublished"),
-                  },
-                ]}
-                value={query.published ?? null}
-                onChange={(value) =>
-                  update({
-                    published:
-                      value === "published" || value === "unpublished"
-                        ? value
-                        : undefined,
-                  })
-                }
-                clearable
-                w={170}
-                comboboxProps={{ withinPortal: true }}
-              />
-              <Select
-                aria-label={t("list.filters.review")}
-                placeholder={t("list.filters.review")}
-                data={[
-                  { value: "pending", label: t("list.review.pending") },
-                  { value: "approved", label: t("list.review.approved") },
-                  { value: "rejected", label: t("list.review.rejected") },
-                  { value: "superseded", label: t("list.review.superseded") },
-                  { value: "none", label: t("list.review.none") },
-                ]}
-                value={query.review ?? null}
-                onChange={(value) =>
-                  update({
-                    review:
-                      value === "pending" ||
-                      value === "approved" ||
-                      value === "rejected" ||
-                      value === "superseded" ||
-                      value === "none"
-                        ? value
-                        : undefined,
-                  })
-                }
-                clearable
-                w={170}
-                comboboxProps={{ withinPortal: true }}
-              />
-              <Select
-                aria-label={t("list.filters.enabled")}
-                placeholder={t("list.filters.enabled")}
-                data={[
-                  { value: "enabled", label: t("list.status.enabled") },
-                  { value: "disabled", label: t("list.status.disabled") },
-                ]}
-                value={query.enabled ?? null}
-                onChange={(value) =>
-                  update({
-                    enabled:
-                      value === "enabled" || value === "disabled"
-                        ? value
-                        : undefined,
-                  })
-                }
-                clearable
-                w={150}
-                comboboxProps={{ withinPortal: true }}
-              />
-            </>
-          }
+    <>
+      <ListPage
+        title={t("title")}
+        actions={
+          <Group gap="sm">
+            <Button
+              type="button"
+              variant="default"
+              leftSection={<IconUpload size={16} aria-hidden />}
+              onClick={() => setImportOpened(true)}
+            >
+              {t("manifestImport.open")}
+            </Button>
+            <Button
+              component={Link}
+              href="/toolboxes/new"
+              leftSection={<IconPlus size={16} aria-hidden />}
+            >
+              {t("new")}
+            </Button>
+          </Group>
+        }
+        toolbar={
+          <ListToolbar
+            searchLabel={t("list.searchLabel")}
+            searchPlaceholder={t("list.searchPlaceholder")}
+            searchValue={query.q}
+            onSearchChange={(value) => update({ q: value })}
+            activeCount={active}
+            onClear={clearAll}
+            filters={
+              <>
+                <Select
+                  aria-label={t("list.filters.owner")}
+                  placeholder={t("list.filters.owner")}
+                  data={ownerOptions}
+                  value={query.owner ?? null}
+                  onChange={(value) => update({ owner: value ?? undefined })}
+                  clearable
+                  w={170}
+                  comboboxProps={{ withinPortal: true }}
+                />
+                <Select
+                  aria-label={t("list.filters.published")}
+                  placeholder={t("list.filters.published")}
+                  data={[
+                    {
+                      value: "published",
+                      label: t("list.publication.published"),
+                    },
+                    {
+                      value: "unpublished",
+                      label: t("list.publication.unpublished"),
+                    },
+                  ]}
+                  value={query.published ?? null}
+                  onChange={(value) =>
+                    update({
+                      published:
+                        value === "published" || value === "unpublished"
+                          ? value
+                          : undefined,
+                    })
+                  }
+                  clearable
+                  w={170}
+                  comboboxProps={{ withinPortal: true }}
+                />
+                <Select
+                  aria-label={t("list.filters.review")}
+                  placeholder={t("list.filters.review")}
+                  data={[
+                    { value: "pending", label: t("list.review.pending") },
+                    { value: "approved", label: t("list.review.approved") },
+                    { value: "rejected", label: t("list.review.rejected") },
+                    { value: "superseded", label: t("list.review.superseded") },
+                    { value: "none", label: t("list.review.none") },
+                  ]}
+                  value={query.review ?? null}
+                  onChange={(value) =>
+                    update({
+                      review:
+                        value === "pending" ||
+                        value === "approved" ||
+                        value === "rejected" ||
+                        value === "superseded" ||
+                        value === "none"
+                          ? value
+                          : undefined,
+                    })
+                  }
+                  clearable
+                  w={170}
+                  comboboxProps={{ withinPortal: true }}
+                />
+                <Select
+                  aria-label={t("list.filters.enabled")}
+                  placeholder={t("list.filters.enabled")}
+                  data={[
+                    { value: "enabled", label: t("list.status.enabled") },
+                    { value: "disabled", label: t("list.status.disabled") },
+                  ]}
+                  value={query.enabled ?? null}
+                  onChange={(value) =>
+                    update({
+                      enabled:
+                        value === "enabled" || value === "disabled"
+                          ? value
+                          : undefined,
+                    })
+                  }
+                  clearable
+                  w={150}
+                  comboboxProps={{ withinPortal: true }}
+                />
+              </>
+            }
+          />
+        }
+        loading={!loaded}
+        error={
+          !loaded && resource.error !== undefined
+            ? errorMessage(resource.error)
+            : undefined
+        }
+        onRetry={resource.reload}
+        empty={empty}
+      >
+        <DataTable
+          ariaLabel={t("list.caption")}
+          columns={columns}
+          rows={filtered}
+          getRowKey={(row) => row.id}
+          minWidth={960}
         />
-      }
-      loading={!loaded}
-      error={
-        !loaded && resource.error !== undefined
-          ? errorMessage(resource.error)
-          : undefined
-      }
-      onRetry={resource.reload}
-      empty={empty}
-    >
-      <DataTable
-        ariaLabel={t("list.caption")}
-        columns={columns}
-        rows={filtered}
-        getRowKey={(row) => row.id}
-        minWidth={960}
+      </ListPage>
+      <ManifestImportModal
+        opened={importOpened}
+        onClose={() => setImportOpened(false)}
+        onImported={(detail) => {
+          invalidate("toolbox.list");
+          router.push(`/toolboxes/${detail.id}`);
+        }}
       />
-    </ListPage>
+    </>
   );
 }
