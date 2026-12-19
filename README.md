@@ -11,8 +11,8 @@ bun run dev                                                     # server :3001, 
 ```
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
-step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist,
-egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
+step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, MCP environment allowlist
+(`registry.allowEnv`), egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
 (`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user toolbox
 credentials and provider API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
 [Authentication, roles and secrets](#authentication-roles-and-secrets)).
@@ -70,8 +70,23 @@ The server does not import SQLite run history. Keep any old SQLite files if you 
 
 This version removes code-defined tool packs. Stored agents that reference a `{ "pack": ... }` entry are no longer
 valid. Before starting the new server, create and publish a Studio toolbox with the tools those agents took (a `native`
-source for the core built-in tools, or an `api` source for an HTTP integration), then update each agent's `tools` entry
-to select the published toolbox version. Keep a backup of the database until every agent has been updated.
+source for the core built-in tools, an `api` source for an HTTP integration, or an `mcp` source for an HTTP MCP server),
+then update each agent's `tools` entry to select the published toolbox version. Keep a backup of the database until
+every agent has been updated.
+
+### Migrate registry MCP servers to toolbox MCP sources
+
+This version retires MCP servers as registry items and `{ "mcp": ... }` agent references. Legacy registry `kind: "mcp"`
+items stay readable and stored agents that reference them keep running, but they are read-only: the Studio screens show
+a migration notice, legacy stdio servers are never started, and new or updated agents cannot save a `{ "mcp": ... }`
+reference. Define new MCP servers as a toolbox `mcp` source instead.
+
+To migrate a legacy server, create and publish a toolbox with one MCP source using the same prefix, URL, headers and
+optional tool allowlist, then replace each agent's `{ "mcp": "<mcpID>", "tools": [...] }` entry with
+`{ "toolbox": "<toolboxID>", "version": <published version>, "tools": [...] }`. Publishing snapshots the server's
+current tools, so review the new toolbox version before updating agents. Keep the old registry item until every agent
+that references it has moved, since deleting it is refused while an agent uses it, and keep a backup of the database
+until the migration is complete.
 
 ### Review stored permission order
 
@@ -89,10 +104,11 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   store an optimistic revision. Each server's builder compares-and-swaps against the revision it loaded. A concurrent
   change from another server makes the write fail with the typed `409 conflict` body (`fields` with path `["revision"]`
   and the latest `current` state); the losing builder reloads that value into memory before returning, so a retry uses
-  the reloaded state. Deletes remain last-writer-wins. MCP server connections, MCP review definitions and in-process
-  write serialization are still per-process: a concurrent registry change from another server is picked up when a
-  conflict reloads that item, but live MCP connections are not hot-reloaded across processes, so restart or re-save
-  after concurrent MCP registry changes. Model provider names are checked in the builder rather than by a database
+  the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review definitions and
+  in-process write serialization are still per-process: a concurrent legacy registry change from another server is
+  picked up when a conflict reloads that item, but live MCP connections are not hot-reloaded across processes, so
+  restart or re-save the toolbox (or legacy registry item) after concurrent MCP changes. Model provider names are
+  checked in the builder rather than by a database
   unique index, so simultaneous creates of the same name on two servers can still both succeed.
 - PostgreSQL unique-constraint races (SQLSTATE `23505`) on account email, agent name, registry item name and toolbox
   name map to the typed 409 conflict envelope through one server helper; the ordinary duplicate checks stay friendly.
@@ -180,10 +196,12 @@ curl -X POST localhost:3001/api/agents -H "Authorization: Bearer $TOKEN" -H 'con
 }'
 ```
 
-Agents select tools only from published Studio toolboxes and registry MCP servers (`{ "mcp": "<mcpID>" }`). Studio
-owns all toolboxes: a `native` source selects the core built-in tools (`list_files`, `read_file`, `write_file`,
-`save_note`, `read_notes`, `get_current_time`, `http_fetch`), and an `api` source defines restricted HTTP operations
-(including those imported from OpenAPI). Product and service integrations belong in Studio toolboxes rather than code.
+Agents select tools only from published Studio toolboxes (`{ "toolbox": "<toolboxID>", "version": 2 }`). Studio owns
+all toolboxes: a `native` source selects the core built-in tools (`list_files`, `read_file`, `write_file`, `save_note`,
+`read_notes`, `get_current_time`, `http_fetch`), an `api` source defines restricted HTTP operations (including those
+imported from OpenAPI), and an `mcp` source connects one HTTP MCP server and snapshots its tools when published. A
+stored agent with a legacy `{ "mcp": "<mcpID>" }` reference still reads it, but new and updated agents must reference
+a toolbox. Product and service integrations belong in Studio toolboxes rather than code.
 
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
@@ -288,6 +306,8 @@ field is the agent's name at the time, for display.
 | `DELETE /api/toolboxes/:toolboxID`                         | Remove a toolbox. Refused while an agent pins it.                                                                                                                   |
 | `POST /api/toolboxes/:toolboxID/validate`                  | Validate the current draft.                                                                                                                                         |
 | `POST /api/toolboxes/:toolboxID/test`                      | Preview or run an operation test. Writes and destructive tests require confirmation.                                                                                |
+| `POST /api/toolboxes/:toolboxID/sources/test`              | Open a fresh MCP connection to the saved source and list its live tools without changing the draft.                                                                 |
+| `POST /api/toolboxes/:toolboxID/sync`                      | Re-read an MCP source into a new draft and return the tool-definition diff against the published version.                                                           |
 | `POST /api/toolboxes/:toolboxID/publish`                   | Admin: publish an own/legacy toolbox as an immutable version; contributor-owned toolboxes go through review.                                                        |
 | `GET /api/toolboxes/:toolboxID/versions`                   | List versions with notes and agent references.                                                                                                                      |
 | `GET /api/toolboxes/:toolboxID/versions/:version`          | Version detail with tools, tests and references.                                                                                                                    |
@@ -310,15 +330,15 @@ field is the agent's name at the time, for display.
 | `GET /api/search`                                          | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                |
 | `POST /api/sessions`                                       | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                        |
 | `GET /api/sessions/:sessionID`                             | `{ session, runs }`.                                                                                                                                                |
-| `GET /api/registry`                                        | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                                                                            |
-| `POST /api/registry`                                       | Create an item. Body `Registry.Input`. An MCP server must connect first, and only `http` ones are accepted.                                                         |
+| `GET /api/registry`                                        | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                           |
+| `POST /api/registry`                                       | Create an item. Body `Registry.Input`. MCP servers are defined as toolbox `mcp` sources instead.                                                                    |
 | `GET /api/registry/:itemID`                                | One item.                                                                                                                                                           |
-| `PUT /api/registry/:itemID`                                | Replace an item. `kind` and an MCP server's `prefix` cannot change.                                                                                                 |
+| `PUT /api/registry/:itemID`                                | Replace an item. `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.                                                         |
 | `DELETE /api/registry/:itemID`                             | Remove an item. Refused while an agent uses it or it is the ceiling.                                                                                                |
 | `GET /api/registry/:itemID/usage`                          | Agents that use the item, and whether it is the ceiling.                                                                                                            |
-| `POST /api/registry/:itemID/test`                          | MCP servers: connect and list the tools, changing nothing.                                                                                                          |
-| `GET /api/registry/:itemID/reviews`                        | MCP servers: discovered definitions, approved baselines and review state.                                                                                           |
-| `POST /api/registry/:itemID/reviews/:toolName/accept`      | MCP servers: accept a changed definition as the new selection baseline.                                                                                             |
+| `POST /api/registry/:itemID/test`                          | Legacy MCP servers: connect and list the tools, changing nothing.                                                                                                   |
+| `GET /api/registry/:itemID/reviews`                        | Legacy MCP servers: discovered definitions, approved baselines and review state.                                                                                    |
+| `POST /api/registry/:itemID/reviews/:toolName/accept`      | Legacy MCP servers: accept a changed definition as the new selection baseline.                                                                                      |
 | `GET /api/categories`                                      | Categories with how many items of each kind they hold.                                                                                                              |
 | `POST /api/registry/:itemID/files`                         | Skills: upload a document (raw body, `X-File-Name` header). Its text is extracted first.                                                                            |
 | `GET /api/registry/:itemID/files/:fileID`                  | Download the original file.                                                                                                                                         |
@@ -370,21 +390,52 @@ holds the admin role may fall back to environment names, so contributors can nev
 naming it. Redaction is scoped to the referenced credentials: toolbox reads/tests/versions use that owner/spec's resolved
 credentials, runs use the credentials of the toolbox versions pinned by that run, sessions use environment fallback values,
 and audit export uses each call's pinned version, without rewriting object keys. Encryption protects database files and
-backups without the keyring, not a compromised server process. Environment references remain for MCP `${env:NAME}` values
-allowed by `registry.allowEnv`.
+backups without the keyring, not a compromised server process. Environment references remain for MCP source header
+`${env:NAME}` values allowed by `registry.allowEnv`.
 
-## MCP servers and secrets
+## MCP servers as toolbox sources
 
-MCP servers join the tool pool through the registry (Studio, `POST /api/registry`). Only URL servers (`type: "http"`)
-are accepted: the registry never starts a command. A stdio server stored by an older version is not started and its
-agents report why.
+MCP servers join the tool pool as a toolbox source (`type: "mcp"`) in Studio or through `POST /api/toolboxes`. A toolbox
+with an MCP source has exactly one source. Only HTTP servers (`transport.type: "http"`) are accepted; stdio servers
+are refused, and a legacy registry stdio server is never started. The source takes the endpoint `url`, `headers` and an
+optional `tools` allowlist; leave `tools` unset to offer every tool the server lists. The toolbox prefix names its
+tools `<prefix>_<tool>`.
 
-A registry server's header values may contain `${env:NAME}`, filled from the server's environment, but only for names
-listed in `registry.allowEnv` in platform settings (default none). A URL never takes `${env:NAME}`.
+```json
+{
+  "name": "flights",
+  "prefix": "flights",
+  "sources": [
+    {
+      "type": "mcp",
+      "transport": {
+        "type": "http",
+        "url": "https://mcp.example.com/rpc",
+        "headers": { "Authorization": "Bearer ${env:FLIGHTS_API_TOKEN}" }
+      },
+      "tools": ["search_flights"]
+    }
+  ]
+}
+```
+
+A header value may contain `${env:NAME}`, filled from the server's environment only for names listed in
+`registry.allowEnv` in platform settings (default none). A URL never takes `${env:NAME}`.
 
 ```json
 { "registry": { "allowEnv": ["FLIGHTS_API_TOKEN"] } }
 ```
+
+Publishing a toolbox snapshots the discovered tool definitions and hashes them. Runs compile from those snapshots and
+record the toolbox version and definition pins. If a tool definition changes or disappears on the server, the toolbox
+refuses to compile and agents report the drift until you re-read the source into a new draft with
+`POST /api/toolboxes/:toolboxID/sync` (which returns the tool diff) and publish the new version.
+`POST /api/toolboxes/:toolboxID/sources/test` opens a fresh connection and lists the live server's tools without
+changing the draft. Studio exposes both from the MCP source editor. Known secret values and allowed environment values
+are redacted from discovered definitions, snapshots, catalog entries and errors.
+
+Legacy registry MCP servers (`kind: "mcp"`) and stored agents with `{ "mcp": ... }` refs remain readable and
+read-only; see [Migrate registry MCP servers to toolbox MCP sources](#migrate-registry-mcp-servers-to-toolbox-mcp-sources).
 
 ## Network access
 
