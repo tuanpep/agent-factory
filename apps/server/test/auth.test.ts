@@ -15,12 +15,13 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
+import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Policy } from "../src/auth/policy"
 import { Session } from "../src/auth/session"
-import { Throttle } from "../src/auth/throttle"
 import { Server } from "../src/server"
 import { ADMIN, adminSession, cookieJar, tokenFor, userSession } from "./lib/client"
 
@@ -28,6 +29,12 @@ const cleanup: (() => unknown)[] = []
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
+
+function tokenFromLink(link: string) {
+  const token = new URL(link).searchParams.get("token")
+  if (!token) throw new Error("The link has no token")
+  return token
+}
 
 const KEY = Buffer.alloc(32, 7).toString("base64")
 const KEYRING = { active: "k1", keys: { k1: KEY } }
@@ -37,6 +44,7 @@ async function setup(
     keyring?: { active: string; keys: Record<string, string> }
     env?: Record<string, string | undefined>
     cookieSecure?: boolean
+    sessionCleanupMs?: number
     script?: ScriptedModel.Reply[]
     model?: Model.Info
   } = {},
@@ -65,7 +73,11 @@ async function setup(
     permission: { "*": "allow" },
     egress: { approvedInternalHosts: ["127.0.0.1"] },
   })
-  const server = Server.listen(application, { port: 0, cookieSecure: options.cookieSecure })
+  const server = Server.listen(application, {
+    port: 0,
+    cookieSecure: options.cookieSecure,
+    sessionCleanupMs: options.sessionCleanupMs,
+  })
   cleanup.push(
     () => server.stop(true),
     () => app.close(),
@@ -205,7 +217,7 @@ test("every API route has an explicit access policy", () => {
       .filter(([, policy]) => policy === "public")
       .map(([key]) => key)
       .toSorted(),
-  ).toEqual(["auth.login", "auth.token", "health.get"])
+  ).toEqual(["auth.acceptInvite", "auth.acceptReset", "auth.forgotPassword", "auth.login", "health.get"])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()
   expect(Policy.match("HEAD", "/api/toolboxes")).toEqual({ key: "toolbox.list", policy: "authenticated" })
   expect(Policy.match("head", "/api/audit/toolbox-calls")).toEqual({ key: "audit.toolboxCalls", policy: "admin" })
@@ -245,7 +257,7 @@ test("HEAD requests take the GET route's policy", async () => {
   expect((await fetch(`${ctx.url}/api/not-a-route`, { method: "HEAD" })).status).toBe(404)
 })
 
-test("auth: public health, protected routes, token, cookie login/origin/rotation, logout and password change", async () => {
+test("auth: public health, protected routes, removed password grant, cookie login/origin/rotation, logout and password change", async () => {
   const ctx = await setup()
   expect((await fetch(`${ctx.url}/api/health`)).status).toBe(200)
   const unauth = await fetch(`${ctx.url}/api/auth/me`)
@@ -256,17 +268,12 @@ test("auth: public health, protected routes, token, cookie login/origin/rotation
   expect(me).toMatchObject({ id: ctx.admin.account.id, email: ADMIN.email, name: ADMIN.name, role: "admin" })
   expect(JSON.stringify(me)).not.toContain("passwordHash")
 
-  const tokenResponse = await fetch(`${ctx.url}/api/auth/token`, {
+  const removedGrant = await fetch(`${ctx.url}/api/auth/token`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: ADMIN.email.toUpperCase(), password: ADMIN.password }),
   })
-  expect(tokenResponse.status).toBe(200)
-  expect(tokenResponse.headers.get("set-cookie")).toBeNull()
-  const tokenBody = (await tokenResponse.json()) as { token: string; expiresAt: string; user: { email: string } }
-  expect(tokenBody.token).toBeTruthy()
-  expect(tokenBody.expiresAt).toBeTruthy()
-  expect(tokenBody.user.email).toBe(ADMIN.email)
+  expect(removedGrant.status).toBe(404)
 
   const jar = cookieJar(ctx.url)
   expect(
@@ -352,6 +359,100 @@ test("auth: public health, protected routes, token, cookie login/origin/rotation
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${newToken}` } })).status).toBe(200)
 })
 
+test("personal access tokens: raw token shown once, digest stored, scopes enforced, last use tracked and revoked", async () => {
+  const ctx = await setup()
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const created = await ctx.admin.client.token.create({ name: "ci read", scopes: ["read"] })
+  expect(created.token).toMatch(/^xone_pat_[A-Za-z0-9_-]{43}$/)
+  expect(created).toMatchObject({ name: "ci read", scopes: ["read"], lastUsedAt: null })
+  expect(Date.parse(created.expiresAt) - Date.parse(created.createdAt)).toBe(90 * DAY_MS)
+
+  const hash = Session.hashToken(created.token)
+  const stored = await ctx.identity.personalAccessToken(hash)
+  expect(stored).toMatchObject({ id: created.id, userID: ctx.admin.account.id, tokenHash: hash, lastUsedAt: null })
+  expect(JSON.stringify(stored)).not.toContain(created.token)
+  const listed = await ctx.admin.client.token.list()
+  expect(listed).toContainEqual({
+    id: created.id,
+    name: "ci read",
+    scopes: ["read"],
+    expiresAt: created.expiresAt,
+    createdAt: created.createdAt,
+    lastUsedAt: null,
+  })
+  const serialized = JSON.stringify(listed)
+  expect(serialized).not.toContain(created.token)
+  expect(serialized).not.toContain(hash)
+
+  const readClient = Client.create({ baseUrl: ctx.url, token: created.token })
+  expect((await readClient.auth.me()).email).toBe(ADMIN.email)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/auth/me`, {
+        method: "HEAD",
+        headers: { authorization: `Bearer ${created.token}` },
+      })
+    ).status,
+  ).toBe(200)
+  const used = await ctx.identity.personalAccessToken(hash)
+  expect(used?.lastUsedAt).not.toBeNull()
+  expect(Date.parse(used!.lastUsedAt!)).toBeGreaterThanOrEqual(Date.parse(created.createdAt))
+  await expect(readClient.token.create({ name: "not allowed", scopes: ["read"] })).rejects.toMatchObject({
+    status: 403,
+  })
+  expect((await fetch(`${ctx.url}/api/users`, { headers: { authorization: `Bearer ${created.token}` } })).status).toBe(
+    403,
+  )
+
+  const writeRaw = await tokenFor(ctx.url, ADMIN.email, ADMIN.password, ["write"])
+  const writeClient = Client.create({ baseUrl: ctx.url, token: writeRaw })
+  expect((await writeClient.token.create({ name: "via write", scopes: ["read"] })).name).toBe("via write")
+  expect((await fetch(`${ctx.url}/api/users`, { headers: { authorization: `Bearer ${writeRaw}` } })).status).toBe(403)
+  await expect(writeClient.token.create({ name: "escalate", scopes: ["admin"] })).rejects.toMatchObject({
+    status: 403,
+  })
+
+  const adminToken = await ctx.admin.client.token.create({ name: "admin", scopes: ["admin"], expiresInDays: 2 })
+  expect(Date.parse(adminToken.expiresAt) - Date.parse(adminToken.createdAt)).toBe(2 * DAY_MS)
+  const adminClient = Client.create({ baseUrl: ctx.url, token: adminToken.token })
+  expect(await adminClient.user.list()).toHaveLength(1)
+
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test", name: "Alice" })
+  await expect(alice.client.token.create({ name: "elevated", scopes: ["admin"] })).rejects.toMatchObject({
+    status: 403,
+  })
+  const aliceTokens = await alice.client.token.list()
+  expect(aliceTokens).toHaveLength(1)
+  await expect(ctx.admin.client.token.revoke(aliceTokens[0]!.id)).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.token.revoke(created.id)).rejects.toMatchObject({ status: 404 })
+
+  await ctx.admin.client.token.revoke(created.id)
+  expect((await ctx.admin.client.token.list()).map((token) => token.id)).not.toContain(created.id)
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${created.token}` } })).status,
+  ).toBe(401)
+  await expect(ctx.admin.client.token.revoke(created.id)).rejects.toMatchObject({ status: 404 })
+
+  const expiredRaw = "xone_pat_expired"
+  const expiredHash = Session.hashToken(expiredRaw)
+  const expiredID = Id.create("pat")
+  await ctx.identity.createPersonalAccessToken({
+    id: expiredID,
+    userID: ctx.admin.account.id,
+    name: "expired",
+    tokenHash: expiredHash,
+    scopes: ["read"],
+    expiresAt: new Date(Date.now() - 1000).toISOString(),
+    createdAt: new Date(Date.now() - 60 * 1000).toISOString(),
+    lastUsedAt: null,
+  })
+  expect((await ctx.admin.client.token.list()).map((token) => token.id)).not.toContain(expiredID)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${expiredRaw}` } })).status).toBe(
+    401,
+  )
+  expect(await ctx.identity.personalAccessToken(expiredHash)).toBeUndefined()
+})
+
 test("cookie writes require an allowed Origin; bearer is exempt; Secure flag follows configuration", async () => {
   const ctx = await setup({ cookieSecure: true })
   const jar = cookieJar(ctx.url)
@@ -360,8 +461,24 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     origin: ctx.url,
   })
   expect(login.status).toBe(200)
-  expect(login.headers.get("set-cookie")).toContain("Secure")
+  const secureCookie = login.headers.get("set-cookie") ?? ""
+  expect(secureCookie).toContain("__Host-xone_session=")
+  expect(secureCookie).toContain("HttpOnly")
+  expect(secureCookie).toContain("Path=/")
+  expect(secureCookie).toContain("SameSite=Lax")
+  expect(secureCookie).toContain("Secure")
+  expect(secureCookie).not.toContain("Domain")
+  expect(jar.cookie("__Host-xone_session")).toBeTruthy()
   expect((await jar.request("/api/settings/preferences")).status).toBe(200)
+  const token = jar.cookie("__Host-xone_session")!
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${token}` } })).status).toBe(200)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/auth/me`, {
+        headers: { cookie: `xone_session=stale; __Host-xone_session=${token}` },
+      })
+    ).status,
+  ).toBe(200)
   expect(
     (
       await jar.request("/api/settings/preferences", {
@@ -389,6 +506,28 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     ).status,
   ).toBe(200)
   expect((await ctx.admin.client.settings.updatePreferences({ pinnedAgentIDs: [] })).pinnedAgentIDs).toEqual([])
+  const logoutResponse = await fetch(`${ctx.url}/api/auth/logout`, {
+    method: "POST",
+    headers: { cookie: `__Host-xone_session=${token}`, origin: ctx.url },
+  })
+  expect(logoutResponse.status).toBe(204)
+  const cleared = logoutResponse.headers.getSetCookie?.() ?? [logoutResponse.headers.get("set-cookie") ?? ""]
+  expect(cleared.some((value) => value.startsWith("__Host-xone_session=;"))).toBe(true)
+  expect(cleared.some((value) => value.startsWith("xone_session=;"))).toBe(true)
+})
+
+test("the server app removes expired sessions now and on a timer", async () => {
+  const ctx = await setup({ sessionCleanupMs: 5 })
+  const token = "hourly-cleanup-token"
+  const hash = Session.hashToken(token)
+  await ctx.identity.createSession({
+    tokenHash: hash,
+    userID: ctx.admin.account.id,
+    expiresAt: new Date(Date.now() - 1000).toISOString(),
+    createdAt: new Date().toISOString(),
+  })
+  await Bun.sleep(50)
+  expect(await ctx.identity.session(hash)).toBeUndefined()
 })
 
 test("expired sessions are rejected and removed", async () => {
@@ -423,10 +562,21 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
   await expect(tokenFor(ctx.url, "dev@example.test", "dev-password-123")).rejects.toThrow()
 
   await ctx.admin.client.user.update(contributor.account.id, { disabled: false })
-  const reset = await ctx.admin.client.user.resetPassword(contributor.account.id, {
+  const enabledToken = await tokenFor(ctx.url, "dev@example.test", "dev-password-123")
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${enabledToken}` } })).status).toBe(
+    200,
+  )
+
+  const issued = await ctx.admin.client.user.resetLink(contributor.account.id)
+  expect(issued.link).toContain(ctx.url)
+  const reset = await Client.create({ baseUrl: ctx.url }).auth.acceptReset({
+    token: tokenFromLink(issued.link),
     password: "reset-password-456",
   })
   expect(reset.email).toBe("dev@example.test")
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${enabledToken}` } })).status).toBe(
+    401,
+  )
   await expect(tokenFor(ctx.url, "dev@example.test", "dev-password-123")).rejects.toThrow()
   const newToken = await tokenFor(ctx.url, "dev@example.test", "reset-password-456")
   expect(newToken).toBeTruthy()
@@ -444,6 +594,8 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
     origin: ctx.url,
   })
   expect(limited.status).toBe(429)
+  expect(limited.headers.get("retry-after")).toMatch(/^\d+$/)
+  expect(await limited.json()).toMatchObject({ error: { code: "rate_limited" } })
   const other = await cookieJar(ctx.url).request("/api/auth/login", {
     body: { email: "dev@example.test", password: "reset-password-456" },
     origin: ctx.url,
@@ -452,47 +604,32 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
   expect(other.status).toBe(429)
 })
 
-test("sign-in throttle prunes expired entries and caps its map", () => {
-  const limiter = Throttle.create({ maxAttempts: 2, windowMs: 1000, blockMs: 2000, maxEntries: 2 })
-  limiter.fail("a@example.test", 0)
-  limiter.fail("a@example.test", 500)
-  expect(limiter.blocked("a@example.test", 1000)).toBe(true)
-  expect(limiter.blocked("b@example.test", 1000)).toBe(false)
-  limiter.fail("c@example.test", 1000)
-  expect(limiter.size(1000)).toBe(2)
-  limiter.fail("b@example.test", 1100)
-  expect(limiter.size(1100)).toBe(2)
-  expect(limiter.blocked("a@example.test", 3000)).toBe(false)
-  expect(limiter.size(3000)).toBe(0)
-})
-
 test("admin users: create/list/update/reset, unique email, no hashes and self-lockout protection", async () => {
   const ctx = await setup()
   const list = await ctx.admin.client.user.list()
   expect(list).toHaveLength(1)
   expect(JSON.stringify(list)).not.toContain("passwordHash")
-  const created = await ctx.admin.client.user.create({
+  const invited = await ctx.admin.client.user.invite({
     email: "New.User@Example.test",
     name: "New User",
     role: "contributor",
-    password: "contributor-password-123",
   })
+  const created = invited.user
   expect(created).toMatchObject({ email: "new.user@example.test", role: "contributor", disabled: false })
-  expect(JSON.stringify(created)).not.toContain("passwordHash")
+  expect(JSON.stringify(invited)).not.toContain("passwordHash")
+  expect(invited.link).toContain(ctx.url)
   await expect(
-    ctx.admin.client.user.create({
+    ctx.admin.client.user.invite({
       email: "new.user@example.test",
       name: "Duplicate",
       role: "contributor",
-      password: "contributor-password-123",
     }),
   ).rejects.toMatchObject({ status: 409 })
   await expect(
-    ctx.admin.client.user.create({
+    ctx.admin.client.user.invite({
       email: "short@example.test",
-      name: "Short",
+      name: "",
       role: "contributor",
-      password: "short",
     }),
   ).rejects.toMatchObject({ status: 400 })
   const renamed = await ctx.admin.client.user.update(created.id, { name: "Renamed", role: "admin" })
@@ -506,11 +643,10 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
   const dev = await userSession(ctx.url, ctx.identity, { email: "dev@example.test" })
   await expect(dev.client.user.list()).rejects.toMatchObject({ status: 403 })
   await expect(
-    dev.client.user.create({
+    dev.client.user.invite({
       email: "x@example.test",
       name: "X",
       role: "contributor",
-      password: "valid-password-123",
     }),
   ).rejects.toMatchObject({ status: 403 })
   await expect(
@@ -521,10 +657,14 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
 test("demoting an admin disables environment secret fallback for toolboxes they own", async () => {
   const api = capture()
   const ctx = await setup({ keyring: KEYRING, env: { ENV_DEMOTION_TOKEN: "env-demotion-secret" } })
-  const promoted = await ctx.admin.client.user.create({
+  const invitation = await ctx.admin.client.user.invite({
     email: "second.admin@example.test",
     name: "Second Admin",
     role: "admin",
+  })
+  const promoted = invitation.user
+  await Client.create({ baseUrl: ctx.url }).auth.acceptInvite({
+    token: tokenFromLink(invitation.link),
     password: "second-admin-password-123",
   })
   const token = await tokenFor(ctx.url, "second.admin@example.test", "second-admin-password-123")
@@ -937,4 +1077,257 @@ test("audit export is admin-only, has document headers and never leaks secrets",
     headers: { authorization: `Bearer ${ctx.admin.token}` },
   })
   expect(bad.status).toBe(400)
+})
+
+test("sessions use Settings.Info lifetimes, slide idle expiry at most every five minutes, and reject expired sessions", async () => {
+  const ctx = await setup()
+  const defaults = await ctx.admin.client.settings.get()
+  expect(defaults.session).toEqual({ idleTimeoutSeconds: 24 * 60 * 60, absoluteTimeoutSeconds: 7 * 24 * 60 * 60 })
+
+  const loginJar = cookieJar(ctx.url)
+  expect(
+    (
+      await loginJar.request("/api/auth/login", {
+        body: { email: ADMIN.email, password: ADMIN.password },
+        origin: ctx.url,
+      })
+    ).status,
+  ).toBe(200)
+  const stored = (await ctx.identity.session(Session.hashToken(loginJar.cookie("xone_session")!)))!
+  expect(Date.parse(stored.expiresAt) - Date.parse(stored.createdAt)).toBe(7 * 24 * 60 * 60 * 1000)
+  expect(Date.parse(stored.idleExpiresAt) - Date.parse(stored.createdAt)).toBe(24 * 60 * 60 * 1000)
+
+  const now = Date.now()
+  const slidingToken = "sliding-refresh-token"
+  const slidingHash = Session.hashToken(slidingToken)
+  await ctx.identity.createSession({
+    tokenHash: slidingHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(now - 10 * 60 * 1000).toISOString(),
+    lastSeenAt: new Date(now - 6 * 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(now + 10 * 60 * 1000).toISOString(),
+    expiresAt: new Date(now + 6 * 24 * 60 * 60 * 1000).toISOString(),
+    ip: "127.0.0.1",
+    userAgent: "TestAgent/1",
+  })
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${slidingToken}` } })).status).toBe(
+    200,
+  )
+  const touched = (await ctx.identity.session(slidingHash))!
+  expect(touched.userAgent).toBe("TestAgent/1")
+  expect(Date.parse(touched.lastSeenAt)).toBeGreaterThan(Date.parse(new Date(now - 6 * 60 * 1000).toISOString()))
+  expect(Date.parse(touched.idleExpiresAt) - Date.parse(touched.lastSeenAt)).toBe(24 * 60 * 60 * 1000)
+
+  // A second request inside the five-minute window must not write the session again.
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${slidingToken}` } })).status).toBe(
+    200,
+  )
+  expect(await ctx.identity.session(slidingHash)).toEqual(touched)
+
+  const recentToken = "recent-active-token"
+  const recentHash = Session.hashToken(recentToken)
+  await ctx.identity.createSession({
+    tokenHash: recentHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(now - 60 * 1000).toISOString(),
+    lastSeenAt: new Date(now - 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(now + 60 * 1000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+  })
+  const recentBefore = await ctx.identity.session(recentHash)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${recentToken}` } })).status).toBe(
+    200,
+  )
+  expect(await ctx.identity.session(recentHash)).toEqual(recentBefore)
+
+  const idleExpiredToken = "idle-expired-token"
+  const idleExpiredHash = Session.hashToken(idleExpiredToken)
+  await ctx.identity.createSession({
+    tokenHash: idleExpiredHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(now - 60 * 60 * 1000).toISOString(),
+    lastSeenAt: new Date(now - 60 * 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+  })
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${idleExpiredToken}` } })).status,
+  ).toBe(401)
+  expect(await ctx.identity.session(idleExpiredHash)).toBeUndefined()
+
+  // Admin-editable settings apply to new sessions, sliding refresh and the absolute cap.
+  const current = await ctx.admin.client.settings.get()
+  const saved = await ctx.admin.client.settings.update({
+    ...current,
+    session: { idleTimeoutSeconds: 120, absoluteTimeoutSeconds: 3600 },
+  })
+  expect(saved.session).toEqual({ idleTimeoutSeconds: 120, absoluteTimeoutSeconds: 3600 })
+  const customJar = cookieJar(ctx.url)
+  expect(
+    (
+      await customJar.request("/api/auth/login", {
+        body: { email: ADMIN.email, password: ADMIN.password },
+        origin: ctx.url,
+      })
+    ).status,
+  ).toBe(200)
+  const customStored = (await ctx.identity.session(Session.hashToken(customJar.cookie("xone_session")!)))!
+  expect(Date.parse(customStored.idleExpiresAt) - Date.parse(customStored.createdAt)).toBe(120 * 1000)
+  expect(Date.parse(customStored.expiresAt) - Date.parse(customStored.createdAt)).toBe(3600 * 1000)
+
+  const customSlidingToken = "custom-sliding-token"
+  const customSlidingHash = Session.hashToken(customSlidingToken)
+  const customNow = Date.now()
+  await ctx.identity.createSession({
+    tokenHash: customSlidingHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(customNow - 10 * 60 * 1000).toISOString(),
+    lastSeenAt: new Date(customNow - 6 * 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(customNow + 10 * 60 * 1000).toISOString(),
+    expiresAt: new Date(customNow + 60 * 60 * 1000).toISOString(),
+  })
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${customSlidingToken}` } })).status,
+  ).toBe(200)
+  const customTouched = (await ctx.identity.session(customSlidingHash))!
+  expect(Date.parse(customTouched.idleExpiresAt) - Date.parse(customTouched.lastSeenAt)).toBe(120 * 1000)
+
+  const absoluteToken = "absolute-expired-token"
+  const absoluteHash = Session.hashToken(absoluteToken)
+  await ctx.identity.createSession({
+    tokenHash: absoluteHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(customNow - 3601 * 1000).toISOString(),
+    lastSeenAt: new Date(customNow).toISOString(),
+    idleExpiresAt: new Date(customNow + 60 * 1000).toISOString(),
+    expiresAt: new Date(customNow + 60 * 60 * 1000).toISOString(),
+  })
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${absoluteToken}` } })).status,
+  ).toBe(401)
+  expect(await ctx.identity.session(absoluteHash)).toBeUndefined()
+})
+
+test("session management lists own sessions without tokens, revokes by opaque ID, and revokes other sessions", async () => {
+  const ctx = await setup()
+  expect((await fetch(`${ctx.url}/api/auth/sessions`)).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/sessions/sid_x`, { method: "DELETE" })).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/sessions/revoke-others`, { method: "POST" })).status).toBe(401)
+
+  const secondToken = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test", name: "Alice" })
+
+  // Each helper sign-in created one cookie session and minted one PAT.
+  const listed = await ctx.admin.client.auth.sessions()
+  expect(listed).toHaveLength(2)
+  for (const session of listed) {
+    expect(Object.keys(session).toSorted()).toEqual([
+      "createdAt",
+      "current",
+      "expiresAt",
+      "id",
+      "idleExpiresAt",
+      "ip",
+      "lastSeenAt",
+      "userAgent",
+    ])
+  }
+  const serialized = JSON.stringify(listed)
+  for (const secret of [
+    ctx.admin.token,
+    secondToken,
+    Session.hashToken(ctx.admin.token),
+    Session.hashToken(secondToken),
+  ]) {
+    expect(serialized).not.toContain(secret)
+  }
+  expect(listed.some((session) => session.current)).toBe(false)
+  const currentId = listed[0]!.id
+  expect(currentId).not.toBe(Session.hashToken(ctx.admin.token))
+
+  // A real cookie session marks itself current; a session bearer token does the same.
+  const jar = cookieJar(ctx.url)
+  expect(
+    (
+      await jar.request("/api/auth/login", {
+        body: { email: ADMIN.email, password: ADMIN.password },
+        origin: ctx.url,
+      })
+    ).status,
+  ).toBe(200)
+  const cookie = jar.cookie("xone_session")!
+  const withCookie = (await (await jar.request("/api/auth/sessions")).json()) as Auth.Session[]
+  expect(withCookie).toHaveLength(3)
+  const current = withCookie.find((session) => session.current)!
+  expect(current.id).not.toBe(Session.hashToken(cookie))
+  const bySessionBearer = (await (
+    await fetch(`${ctx.url}/api/auth/sessions`, { headers: { authorization: `Bearer ${cookie}` } })
+  ).json()) as Auth.Session[]
+  expect(bySessionBearer.filter((session) => session.current).map((session) => session.id)).toEqual([current.id])
+  const other = withCookie.find((session) => !session.current)!
+
+  const aliceList = await alice.client.auth.sessions()
+  expect(aliceList).toHaveLength(1)
+  expect(aliceList[0]!.current).toBe(false)
+  expect(aliceList.map((session) => session.id)).not.toContain(current.id)
+  expect(aliceList.map((session) => session.id)).not.toContain(other.id)
+
+  const foreign = await fetch(`${ctx.url}/api/auth/sessions/${current.id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${alice.token}` },
+  })
+  expect(foreign.status).toBe(404)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${secondToken}` } })).status).toBe(
+    200,
+  )
+
+  const byHash = await fetch(`${ctx.url}/api/auth/sessions/${Session.hashToken(secondToken)}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${ctx.admin.token}` },
+  })
+  expect(byHash.status).toBe(404)
+
+  // Revoking a cookie session ends that cookie, while PATs stay usable on their own.
+  const otherJar = cookieJar(ctx.url)
+  await otherJar.request("/api/auth/login", {
+    body: { email: ADMIN.email, password: ADMIN.password },
+    origin: ctx.url,
+  })
+  const otherSession = ((await (await otherJar.request("/api/auth/sessions")).json()) as Auth.Session[]).find(
+    (session) => session.current,
+  )!
+  const revoke = await fetch(`${ctx.url}/api/auth/sessions/${otherSession.id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${ctx.admin.token}` },
+  })
+  expect(revoke.status).toBe(204)
+  expect((await otherJar.request("/api/auth/me")).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${secondToken}` } })).status).toBe(
+    200,
+  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${ctx.admin.token}` } })).status,
+  ).toBe(200)
+  expect((await ctx.admin.client.auth.sessions()).some((session) => session.current)).toBe(false)
+
+  const thirdJar = cookieJar(ctx.url)
+  await thirdJar.request("/api/auth/login", {
+    body: { email: ADMIN.email, password: ADMIN.password },
+    origin: ctx.url,
+  })
+  const revokedOthers = await jar.request("/api/auth/sessions/revoke-others", {
+    method: "POST",
+    origin: ctx.url,
+  })
+  expect(revokedOthers.status).toBe(204)
+  expect((await jar.request("/api/auth/me")).status).toBe(200)
+  expect((await thirdJar.request("/api/auth/me")).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${secondToken}` } })).status).toBe(
+    200,
+  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${ctx.admin.token}` } })).status,
+  ).toBe(200)
+  expect((await alice.client.auth.me()).email).toBe("alice@example.test")
+  expect((await alice.client.auth.sessions()).map((session) => session.current)).toEqual([false])
 })

@@ -9,6 +9,11 @@ export const Info = z.object({
   agentID: z.string(),
   /** The agent's name when the session started, for display. */
   agent: z.string(),
+  /**
+   * The signed-in user who created it; only that user or an admin may see, change, continue or delete it. Absent on
+   * sessions stored before this was recorded, which only admins may use.
+   */
+  userID: z.string().optional(),
   title: z.string(),
   pinned: z.boolean().default(false),
   archived: z.boolean().default(false),

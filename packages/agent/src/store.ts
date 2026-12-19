@@ -57,6 +57,8 @@ export interface ListSessionsQuery {
   archived?: boolean
   /** ISO time; sessions updated before it are left out. */
   since?: string
+  /** Only sessions created by this user. Absent lists every session, legacy unowned ones included. */
+  userID?: string
   limit?: number
   offset?: number
 }
@@ -90,6 +92,8 @@ export interface Store {
   getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
+  /** Every run started by this user, newest first, without the list page limit. */
+  listByUser(userID: string): Promise<Run.Info[]>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -104,7 +108,13 @@ export interface Store {
    * processes find the same orphan only one wins. Returns whether this call took it.
    */
   adopt(runID: string, from: string, to: string): Promise<boolean>
-  createSession(input: { id: string; agentID: string; agent: string; title: string }): Promise<Session.Info>
+  createSession(input: {
+    id: string
+    agentID: string
+    agent: string
+    title: string
+    userID?: string
+  }): Promise<Session.Info>
   getSession(sessionID: string): Promise<Session.Info | undefined>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<Session.Info | undefined>
   deleteSession(sessionID: string): Promise<boolean>
@@ -190,6 +200,11 @@ export function memory(): Store {
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
+    listByUser: async (userID) =>
+      [...runs.values()]
+        .filter((run) => run.info.userID === userID)
+        .map((run) => run.info)
+        .reverse(),
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),
@@ -205,7 +220,14 @@ export function memory(): Store {
     },
     async createSession(input) {
       const now = new Date().toISOString()
-      const info = { ...input, pinned: false, archived: false, createdAt: now, updatedAt: now, lastRunID: null }
+      const info: Session.Info = {
+        ...input,
+        pinned: false,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        lastRunID: null,
+      }
       sessions.set(input.id, info)
       return info
     },
@@ -235,7 +257,9 @@ export function memory(): Store {
       return true
     },
     async listSessions(query = {}) {
-      const all = [...sessions.values()]
+      const all = [...sessions.values()].filter(
+        (session) => query.userID === undefined || session.userID === query.userID,
+      )
       const counts = { active: 0, archived: 0 }
       all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))
       const term = query.q?.trim().toLowerCase()
