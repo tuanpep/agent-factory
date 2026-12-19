@@ -606,12 +606,12 @@ describe("Deferred toolbox discovery end to end", () => {
       expect(run.answer).toBe("Done.")
       const definitions = (index: number) =>
         (ctx.scripted.requests[index]?.tools ?? []).map((definition) => definition.name)
-      expect(definitions(0)).toEqual(["tool_search"])
-      expect(definitions(1)).toEqual(["tool_search"])
-      expect(definitions(2)).toEqual(["tool_search", "box_read_0_orders"])
+      expect(definitions(0)).toEqual(["tool_search", "ask_user"])
+      expect(definitions(1)).toEqual(["tool_search", "ask_user"])
+      expect(definitions(2)).toEqual(["tool_search", "box_read_0_orders", "ask_user"])
       expect(definitions(2)).not.toContain("box_create_order")
-      expect(definitions(3)).toEqual(["tool_search", "box_read_0_orders"])
-      expect(definitions(4)).toEqual(["tool_search", "box_read_0_orders", "box_create_order"])
+      expect(definitions(3)).toEqual(["tool_search", "box_read_0_orders", "ask_user"])
+      expect(definitions(4)).toEqual(["tool_search", "box_read_0_orders", "box_create_order", "ask_user"])
 
       expect(ctx.scripted.requests[1]?.messages.at(-1)).toMatchObject({
         role: "tool",

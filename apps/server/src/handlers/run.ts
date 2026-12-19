@@ -112,6 +112,22 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           return Http.error("not_found", "No running run with that ID")
         return Http.empty()
       })
+      /** Answers a pending `ask_user` question, or queues a message for the run's next step. */
+      .post(Api.routes.run.input.path, async (c) => {
+        const run = await engine.store.get(c.req.param("runID"))
+        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        const input = await Http.body(c.req.raw, Api.routes.run.input.body)
+        if ("response" in input) return input.response
+        const data = input.data
+        if ("message" in data)
+          return engine.send(run.id, data.message)
+            ? Http.empty()
+            : Http.error("not_found", "No running run with that ID")
+        const request = engine.permission.questions(run.id).find((candidate) => candidate.id === data.requestID)
+        if (!request || !engine.permission.answerQuestion(request.id, data.answer))
+          return Http.error("not_found", "No pending question with that ID in this run")
+        return Http.empty()
+      })
   )
 
   async function follow(

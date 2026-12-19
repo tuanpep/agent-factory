@@ -310,6 +310,8 @@ export const routes = {
      */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
+    /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
+    input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },

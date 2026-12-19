@@ -1,5 +1,7 @@
 export * as Loop from "./loop"
 
+import { z } from "zod"
+
 import type { Event } from "@xone/contracts/event"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -51,6 +53,8 @@ export interface Options {
   publishEphemeral?: (input: Event.EphemeralInput) => void
   /** Awaited, so nothing happens before the record of what led to it is stored. */
   publish: (input: Event.Input) => unknown
+  /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
+  takeQueued?: () => string[]
   signal?: AbortSignal
 }
 
@@ -80,6 +84,28 @@ export const INTERRUPTED =
   "Interrupted: the process restarted before this call finished. Call it again if it is still needed."
 export const CANCELLED = "Cancelled: the run was cancelled before this call ran."
 export const NOT_RUN = "Not run: the previous run ended before this call was answered."
+
+export const ASK_USER = "ask_user"
+export const AskUserInput = z.object({
+  question: z.string().trim().min(1).max(2000).describe("The question to ask the person."),
+  choices: z
+    .array(z.string().trim().min(1))
+    .max(20)
+    .nullish()
+    .describe("Optional short list of answers to choose from."),
+})
+const askUserDefinition = Tool.definition(
+  Tool.define({
+    name: ASK_USER,
+    description:
+      "Ask the person a question and wait for their answer. Use it when you need a decision or information you cannot get another way. Give choices when the answer is one of a few options.",
+    input: AskUserInput,
+    effect: "read",
+    execute: async () => {
+      throw new globalThis.Error("ask_user is answered by the loop")
+    },
+  }),
+)
 
 /**
  * The agent loop. Each step is one model call; every tool call it asks for is answered, matched by ID,
@@ -112,11 +138,16 @@ export async function execute(options: Options): Promise<Store.Outcome> {
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
+    await appendQueued(options, state)
     state.steps++
     const outcome = await step(options, state, memory)
     if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
-    if (outcome.kind === "done") return end("completed", lastText(state.messages), outcome.presentation)
+    if (outcome.kind === "done") {
+      // A message that arrived while the model was finishing still gets a next step.
+      if (await appendQueued(options, state)) continue
+      return end("completed", lastText(state.messages), outcome.presentation)
+    }
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
     if (outcome.kind === "looped") {
@@ -133,6 +164,15 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     "max_steps",
     `Stopped after ${options.maxSteps} steps without a final answer. Try a narrower task or raise maxSteps.`,
   )
+}
+
+/** Appends follow-up messages queued since the last step and checkpoints them before the next model call. */
+async function appendQueued(options: Options, state: State): Promise<boolean> {
+  const queued = options.takeQueued?.() ?? []
+  if (!queued.length) return false
+  for (const content of queued) state.messages.push({ role: "user", content })
+  await options.checkpoint?.(snapshot(state))
+  return true
 }
 
 /** The task as plain text, or text followed by image and file parts when the run carries attachments. */
@@ -190,6 +230,10 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
   })
   const state = structuredClone(checkpoint)
   for (const call of calls) {
+    if (call.name === ASK_USER) {
+      await finish(options, state, askUserRunning(options, checkpoint.steps, call))
+      continue
+    }
     if (isStarted(state, checkpoint.steps, call.id) && (await retryUnsafe(options, state, checkpoint.steps, call)))
       continue
     await options.publish({
@@ -232,21 +276,29 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
     options.signal,
   )
   const approval: Approval = decision.allowed ? "allowed" : decision.reason === "denied" ? "denied" : "rejected"
-  const audit: Audit = { pin: prepared.tool.pin, resources: prepared.resources, approval }
+  const edited = decision.allowed ? withEdit(options, prepared, decision) : prepared
+  const invalid = "error" in edited
+  const audit: Audit = {
+    pin: invalid ? prepared.tool.pin : edited.tool.pin,
+    resources: invalid ? prepared.resources : edited.resources,
+    approval,
+  }
   const running: Running = {
     call,
     started: performance.now(),
     parallel: false,
-    effect: Tool.effectOf(prepared.tool),
+    effect: Tool.effectOf(invalid ? prepared.tool : edited.tool),
     audit,
     outcome: decision.allowed
-      ? options.tools.execute(prepared, {
-          runID: options.runID,
-          callID: call.id,
-          idempotencyKey: `${options.runID}:${call.id}`,
-          step,
-          signal: options.signal,
-        })
+      ? invalid
+        ? Promise.resolve(Tool.failure(`Edited arguments are invalid: ${edited.error}`))
+        : options.tools.execute(edited, {
+            runID: options.runID,
+            callID: call.id,
+            idempotencyKey: `${options.runID}:${call.id}`,
+            step,
+            signal: options.signal,
+          })
       : Promise.resolve(
           decision.reason === "denied"
             ? Tool.failure(
@@ -260,6 +312,16 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
   }
   await finish(options, state, running)
   return true
+}
+
+/** Re-parses a call when the person edited its arguments before allowing it. */
+function withEdit(
+  options: Options,
+  prepared: Tool.Prepared,
+  decision: { allowed: true; arguments?: string },
+): Tool.Prepared | { error: string } {
+  if (decision.arguments === undefined) return prepared
+  return options.tools.prepare(prepared.tool.name, decision.arguments)
 }
 
 function isStarted(state: State, step: number, callID: string): boolean {
@@ -352,6 +414,8 @@ async function generate(options: Options, state: State, memory: Memory) {
 
   const sent = state.messages.length
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
+  const definitions = options.tools.definitions()
+  if (!options.tools.lookup(ASK_USER)) definitions.push(askUserDefinition)
   const request: Model.Request = {
     messages: visual
       ? [
@@ -362,7 +426,7 @@ async function generate(options: Options, state: State, memory: Memory) {
           ...state.messages,
         ]
       : state.messages,
-    tools: options.tools.definitions(),
+    tools: definitions,
     signal: options.signal,
     ...(options.attachments
       ? {
@@ -481,6 +545,14 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     parallel: false,
     audit,
   })
+  if (call.name === ASK_USER) {
+    return {
+      call,
+      run: () => askUserOutcome(options, call),
+      parallel: false,
+      audit: { resources: [], approval: "none" },
+    }
+  }
   const prepared = options.tools.prepare(call.name, call.arguments)
   if ("error" in prepared) return refused(Tool.failure(prepared.error), lookedUpAudit(options, call, false))
   const audit = { pin: prepared.tool.pin, resources: prepared.resources, approval: "none" as Approval }
@@ -511,8 +583,11 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       { ...audit, approval: "rejected" },
     )
   }
+  const edited = withEdit(options, prepared, decision)
+  if ("error" in edited)
+    return refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" })
   const run = () =>
-    options.tools.execute(prepared, {
+    options.tools.execute(edited, {
       runID: options.runID,
       callID: call.id,
       idempotencyKey: `${options.runID}:${call.id}`,
@@ -523,13 +598,52 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       publish: (event) => options.publish(event),
       signal: options.signal,
     })
-  const effect = Tool.effectOf(prepared.tool)
+  const effect = Tool.effectOf(edited.tool)
   return {
     call,
     run,
     parallel: effect === "read",
     effect,
-    audit: { ...audit, approval: "allowed" },
+    audit: { ...audit, resources: edited.resources, approval: "allowed" },
+  }
+}
+
+/** A built-in `ask_user` call: waits for the person's answer through the gate, with the gate's timeout. */
+function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Outcome> {
+  const parsed = AskUserInput.safeParse(parse(call.arguments))
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
+    return Promise.resolve(Tool.failure(`Invalid arguments for '${ASK_USER}': ${details.join("; ")}.`))
+  }
+  return options.permission
+    .askQuestion(
+      {
+        runID: options.runID,
+        callID: call.id,
+        question: parsed.data.question,
+        ...(parsed.data.choices?.length ? { choices: parsed.data.choices } : {}),
+      },
+      options.signal,
+    )
+    .then((result) => ({
+      output:
+        result.answer !== null
+          ? result.answer
+          : result.timedOut
+            ? "No answer: the user did not respond in time."
+            : "No answer: the question was cancelled.",
+      isError: false,
+    }))
+}
+
+/** Re-asks an unanswered `ask_user` call during resume instead of closing it as interrupted. */
+function askUserRunning(options: Options, step: number, call: Model.ToolCall): Running {
+  return {
+    call,
+    started: performance.now(),
+    outcome: askUserOutcome(options, call),
+    parallel: false,
+    audit: { resources: [], approval: "none" },
   }
 }
 

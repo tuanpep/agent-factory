@@ -15,6 +15,7 @@ export const prefixes = {
   run: "run",
   session: "session",
   permission: "per",
+  input: "inp",
   rule: "rul",
   artifact: "art",
   process: "proc",
