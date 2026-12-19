@@ -4,6 +4,34 @@ import { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { type Issues, toIssues } from "@/app/_lib/issues";
 
 export { conflictFromFailure } from "./toolbox-form";
+export {
+  canApprove,
+  canDirectPublish,
+  canManageToolbox,
+  canRollback,
+  canSubmit,
+  isAdmin,
+  ownsToolbox,
+  type RoleUser,
+  type ToolboxOwner,
+  type ToolboxReviewState,
+} from "@/app/_lib/roles";
+
+/** Badge colour for a toolbox review state, mirroring the shared status palette. */
+export function reviewStateColor(
+  state: ToolboxReview.State | null | undefined,
+): "green" | "red" | "yellow" | "gray" {
+  switch (state) {
+    case "approved":
+      return "green";
+    case "rejected":
+      return "red";
+    case "pending":
+      return "yellow";
+    default:
+      return "gray";
+  }
+}
 
 export type ReviewExpectation = {
   draftVersion?: number;

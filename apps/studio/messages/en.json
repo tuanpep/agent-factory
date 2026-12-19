@@ -626,7 +626,8 @@
         "review": "Review state",
         "enabled": "Enabled",
         "owner": "Owner",
-        "updatedAt": "Updated"
+        "updatedAt": "Updated",
+        "actions": "Actions"
       },
       "emptyTitle": "No toolboxes yet",
       "emptyDescription": "Create a toolbox draft to group API operations or core tools.",
@@ -753,7 +754,8 @@
     "delete": {
       "title": "Delete toolbox",
       "body": "Delete {name}? This cannot be undone.",
-      "confirm": "Delete"
+      "confirm": "Delete",
+      "failed": "Could not delete the toolbox"
     },
     "validation": {
       "ok": "Validation passed",
