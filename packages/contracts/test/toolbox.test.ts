@@ -85,11 +85,61 @@ describe("Toolbox contracts", () => {
       tools: ["read_file", "http_fetch"],
       allowHosts: ["api.example.com"],
     })
+    expect(Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success).toBe(false)
+    expect(Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success).toBe(false)
+  })
+
+  test("fills mcp source defaults and accepts an optional tool allowlist", () => {
+    const spec = Toolbox.Spec.parse({
+      name: "flights",
+      prefix: "flights",
+      sources: [{ type: "mcp", transport: { type: "http", url: "https://flights.example/mcp" } }],
+    })
+    expect(spec.sources[0]).toEqual({
+      type: "mcp",
+      id: "mcp",
+      name: "MCP",
+      transport: { type: "http", url: "https://flights.example/mcp", headers: {} },
+    })
+    const selected = Toolbox.Spec.parse({
+      name: "flights",
+      prefix: "flights",
+      sources: [
+        {
+          type: "mcp",
+          id: "flights-mcp",
+          name: "Flights",
+          transport: {
+            type: "http",
+            url: "https://flights.example/mcp",
+            headers: { authorization: "Bearer ${env:FLIGHTS_TOKEN}" },
+          },
+          tools: ["search_flights"],
+        },
+      ],
+    })
+    expect(selected.sources[0]).toMatchObject({
+      type: "mcp",
+      id: "flights-mcp",
+      name: "Flights",
+      tools: ["search_flights"],
+      transport: { headers: { authorization: "Bearer ${env:FLIGHTS_TOKEN}" } },
+    })
+    expect(Toolbox.McpSource.safeParse({ type: "mcp", transport: { type: "stdio", command: "bun" } }).success).toBe(
+      false,
+    )
     expect(
-      Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success,
+      Toolbox.McpSource.safeParse({
+        type: "mcp",
+        transport: { type: "http", url: "https://flights.example/${env:FLIGHTS_TOKEN}" },
+      }).success,
     ).toBe(false)
     expect(
-      Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success,
+      Toolbox.McpSource.safeParse({
+        type: "mcp",
+        transport: { type: "http", url: "https://flights.example/mcp" },
+        code: "return 1",
+      }).success,
     ).toBe(false)
   })
 

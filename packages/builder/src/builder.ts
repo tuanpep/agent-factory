@@ -1371,7 +1371,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function publishedOperations(spec: Toolbox.Spec): string[] {
     const source = spec.sources[0]
     if (!source) return []
-    return source.type === "native" ? [...source.tools] : source.operations.map((operation) => operation.name)
+    if (source.type === "native") return [...source.tools]
+    if (source.type === "mcp") return source.tools ?? []
+    return source.operations.map((operation) => operation.name)
   }
 
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
@@ -1628,6 +1630,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source,
         category: safe.category,
       })
+    if (source.type === "mcp") throw new Error("MCP toolbox sources are not supported by the builder yet")
     return HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
@@ -2286,7 +2289,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         tools.map((tool) => {
           const first = safe.sources[0]
           if (first?.type === "native") return [tool.name, tool.name]
-          const operation = first?.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
+          if (first?.type !== "api") return [tool.name, ""]
+          const operation = first.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
           return [tool.name, operation?.name ?? ""]
         }),
       )
@@ -2471,6 +2475,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = spec.sources[0]
     if (!source) return undefined
     if (source.type === "native") return source.tools.some((entry) => entry === toolName) ? toolName : undefined
+    if (source.type === "mcp") return undefined
     return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === toolName)?.name
   }
 

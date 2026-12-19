@@ -107,6 +107,25 @@ describe("AgentSpec.Info", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, limits: { maxSteps: 0 } }).success).toBe(false)
   })
 
+  test("stored specs still parse an MCP ref, but the input refuses it with a clear message", () => {
+    const mcpRef = { mcp: "mcp_00000000-0000-7000-8000-000000000001", tools: ["search_flights"] }
+    expect(AgentSpec.Info.parse({ ...minimal, tools: [mcpRef] }).tools).toEqual([mcpRef])
+    const refused = AgentSpec.Input.safeParse({ name: "researcher", tools: [mcpRef] })
+    expect(refused.success).toBe(false)
+    expect(!refused.success && refused.error.issues).toEqual([
+      expect.objectContaining({
+        path: ["tools", 0],
+        message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
+      }),
+    ])
+    expect(
+      AgentSpec.Input.safeParse({
+        name: "researcher",
+        tools: [{ toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 1 }],
+      }).success,
+    ).toBe(true)
+  })
+
   test("the input has no ID", () => {
     expect(AgentSpec.Input.safeParse({ name: "a" }).success).toBe(true)
   })

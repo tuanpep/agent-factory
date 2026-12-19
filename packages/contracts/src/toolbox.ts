@@ -132,7 +132,10 @@ export type NativeTool = z.infer<typeof NativeTool>
 /** A toolbox source backed by built-in core tools from @xone/tools. No agent-supplied code or URLs. */
 export const NativeSource = z.strictObject({
   type: z.literal("native"),
-  id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -").default("core"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("core"),
   name: z.string().min(1).max(80).default("Core tools"),
   tools: z.array(NativeTool).default([]),
   /** Author restriction for `http_fetch`; never approves internal destinations. */
@@ -140,8 +143,29 @@ export const NativeSource = z.strictObject({
 })
 export type NativeSource = z.infer<typeof NativeSource>
 
+/** The HTTP transport of an MCP server source. `${env:NAME}` may appear in header values, never in the URL. */
+export const Http = z.object({
+  type: z.literal("http"),
+  url: z.url().refine((url) => !url.includes("${env:"), "The URL cannot use ${env:NAME}; put secrets in headers"),
+  headers: z.record(z.string(), z.string()).default({}),
+})
+export type Http = z.infer<typeof Http>
+
+/** An MCP server reached over HTTP, offering all of its tools when `tools` is unset. */
+export const McpSource = z.strictObject({
+  type: z.literal("mcp"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("mcp"),
+  name: z.string().min(1).max(80).default("MCP"),
+  transport: Http,
+  tools: z.array(z.string().min(1)).optional(),
+})
+export type McpSource = z.infer<typeof McpSource>
+
 /** Every toolbox source kind the builder can compile. */
-export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource])
+export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource, McpSource])
 export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 
 export const Spec = z.object({
