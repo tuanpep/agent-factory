@@ -397,6 +397,12 @@ export function create(options: Options = {}) {
           Api.routes.session.update.response,
         ),
       remove: async (sessionID: string) => void (await send(Api.routes.session.remove, { params: { sessionID } })),
+      /** Uploads a file into the session workspace; use the returned artifact ID as a run attachment. */
+      upload: async (sessionID: string, file: Blob, name: string) =>
+        read(
+          await send(Api.routes.session.upload, { params: { sessionID }, file, fileName: name }),
+          Api.routes.session.upload.response,
+        ),
     },
 
     permission: {

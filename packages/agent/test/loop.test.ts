@@ -145,6 +145,35 @@ describe("Loop", () => {
     expect(end?.type === "run.finished" && end.presentation).toBeUndefined()
   })
 
+  test("run attachments become content parts and assistant extraContent survives steps", async () => {
+    const attachments = {
+      info: async (_runID: string, id: string) =>
+        id === "art_image"
+          ? { filename: "pixel.png", mediaType: "image/png" }
+          : id === "art_file"
+            ? { filename: "notes.txt", mediaType: "text/plain" }
+            : undefined,
+      read: async () => undefined,
+    }
+    const ctx = setup(
+      [{ calls: [call("ping")], extraContent: { reasoning_content: "plan" } }, { text: "done" }],
+      [tool("ping", async () => "pong")],
+      { attachments },
+    )
+    const result = await ctx.engine.run({ task: "look", attachments: ["art_file", "art_image"] })
+    expect(result.status).toBe("completed")
+    expect(ctx.scripted.requests[0]!.messages.at(-1)).toMatchObject({
+      role: "user",
+      content: [
+        { type: "text", text: "look" },
+        { type: "file", artifactID: "art_file", filename: "notes.txt", mediaType: "text/plain" },
+        { type: "image", artifactID: "art_image", filename: "pixel.png", mediaType: "image/png" },
+      ],
+    })
+    const retained = ctx.scripted.requests[1]!.messages.find((message) => message.role === "assistant")
+    expect(retained).toMatchObject({ extraContent: { reasoning_content: "plan" } })
+  })
+
   test("caps tool output in the event and in the history", async () => {
     const ctx = setup([{ calls: [call("big")] }, { text: "ok" }], [tool("big", async () => "x".repeat(1000))], {
       toolOutputMaxChars: 100,
@@ -344,10 +373,7 @@ describe("Loop", () => {
       pin,
       resources: (input) => [`host:${(input as { id: string }).id}`],
     }
-    const ctx = setup(
-      [{ calls: [{ name: "lookup_order", arguments: { id: 5 } }] }, { text: "done" }],
-      [pinned],
-    )
+    const ctx = setup([{ calls: [{ name: "lookup_order", arguments: { id: 5 } }] }, { text: "done" }], [pinned])
     await ctx.engine.run({ task: "t" })
     const finished = ctx.events.find((event) => event.type === "tool.finished")
     expect(finished).toMatchObject({
@@ -387,22 +413,15 @@ describe("Loop", () => {
           signal?.aborted ? resolve("stopped") : signal?.addEventListener("abort", () => resolve("stopped")),
         ),
     )
-    const ctx = setup(
-      [{ calls: [call("hang"), { name: "lookup_order", arguments: { id: "7" } }] }],
-      [hang, pinned],
-    )
+    const ctx = setup([{ calls: [call("hang"), { name: "lookup_order", arguments: { id: "7" } }] }], [hang, pinned])
     const info = await ctx.engine.start({ task: "t" })
     ctx.engine.subscribe(
       info.id,
       0,
       (event) =>
-        event.type === "tool.called" &&
-        event.tool === "hang" &&
-        queueMicrotask(() => ctx.engine.cancel(info.id)),
+        event.type === "tool.called" && event.tool === "hang" && queueMicrotask(() => ctx.engine.cancel(info.id)),
     )
-    await new Promise<void>((resolve) =>
-      ctx.engine.subscribeAll((event) => event.type === "run.finished" && resolve()),
-    )
+    await new Promise<void>((resolve) => ctx.engine.subscribeAll((event) => event.type === "run.finished" && resolve()))
     const finished = ctx.events.find((event) => event.type === "tool.finished" && event.tool === "lookup_order")
     expect(finished).toMatchObject({
       type: "tool.finished",

@@ -3,10 +3,12 @@ export * as Server from "./server"
 import path from "node:path"
 
 import type { Config } from "@xone/agent/config"
+import type { Model } from "@xone/agent/model"
 import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
+import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
@@ -39,13 +41,13 @@ import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
 const MAX_BODY_BYTES = 1024 * 1024
-/** File uploads, the one route whose body is not JSON. */
-const UPLOAD = /^\/api\/registry\/[^/]+\/files$/
+/** File uploads, the routes whose body is not JSON. */
+const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files)$/
 
 const limit = (maxSize: number) =>
   bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
 const jsonLimit = limit(MAX_BODY_BYTES)
-const uploadLimit = limit(Registry.MAX_FILE_BYTES)
+const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES))
 
 type Application = { builder: Builder.Info; artifacts: Artifacts.Service; identity: IdentityStore.Store }
 
@@ -97,12 +99,24 @@ export async function compose(
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
   const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  const runSession = async (runID: string) => (await holder.builder?.engine.store.get(runID))?.sessionID ?? null
+  const attachments: Model.AttachmentSource = {
+    info: async (runID, artifactID) => {
+      const sessionID = await runSession(runID)
+      return sessionID ? artifacts.sessionInfo(sessionID, artifactID) : artifacts.workspaceInfo(runID, artifactID)
+    },
+    read: async (runID, artifactID) => {
+      const sessionID = await runSession(runID)
+      return sessionID ? artifacts.sessionAttachment(sessionID, artifactID) : artifacts.attachment(runID, artifactID)
+    },
+  }
   const builderOptions: BuilderOptions = {
     ...options,
     secretStore,
     secretKeyring,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
+    attachments,
     native: {
       workspaceDir: () => path.resolve(config.directory, settings().workspace),
       artifacts,

@@ -1160,6 +1160,42 @@ test("deleting a session removes uploaded session files even when its runs produ
   expect(await ctx.files.get(`sessions/${session.id}/${uploaded.id}`)).toBeUndefined()
 })
 
+test("session files upload to the workspace and become run attachment content parts", async () => {
+  const scripted = ScriptedModel.create([{ text: "Seen." }])
+  const ctx = await setup([], scripted.model)
+  const session = await ctx.client.session.create({})
+  const notes = await ctx.client.session.upload(session.id, new Blob(["hello"], { type: "text/plain" }), "notes.txt")
+  expect(notes).toMatchObject({ filename: "notes.txt", mediaType: expect.stringContaining("text/plain"), sizeBytes: 5 })
+  const image = await ctx.client.session.upload(
+    session.id,
+    new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
+    "pixel.png",
+  )
+  const run = await ctx.client.run.create({
+    task: "look",
+    sessionID: session.id,
+    attachments: [notes.id, image.id],
+  })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect(scripted.requests[0]!.messages.at(-1)).toMatchObject({
+    role: "user",
+    content: [
+      { type: "text", text: "look" },
+      { type: "file", artifactID: notes.id, filename: "notes.txt", mediaType: expect.stringContaining("text/plain") },
+      { type: "image", artifactID: image.id, filename: "pixel.png", mediaType: "image/png" },
+    ],
+  })
+
+  await expect(
+    ctx.client.run.create({ task: "missing", sessionID: session.id, attachments: ["art_missing"] }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not in this session workspace") })
+  await expect(ctx.client.run.create({ task: "no session", attachments: [notes.id] })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("session workspace"),
+  })
+  await expect(ctx.client.session.upload(session.id, new Blob([]), "empty.txt")).rejects.toMatchObject({ status: 400 })
+})
+
 test("invalid SSE after cursors are refused with 400 before replaying events", async () => {
   const ctx = await setup([{ text: "Done." }])
   const run = await ctx.client.run.create({ task: "hi" })

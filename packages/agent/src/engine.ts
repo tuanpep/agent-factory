@@ -44,6 +44,8 @@ export interface Options {
   store: Store.Store
   /** Long-term memory entries to inject into a run's system prompt. Absent: no injection. */
   memory?: MemorySource
+  /** Reads workspace attachments referenced by run input and later messages. */
+  attachments?: Model.AttachmentSource
   /** The base rules. An agent's own rules are layered over them. */
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
@@ -88,6 +90,8 @@ export interface StartInput {
   parentRunID?: string
   /** The signed-in user starting it. Ignored for a subagent run, which carries its parent's. */
   userID?: string
+  /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
+  attachments?: readonly string[]
 }
 
 /** What a child inherits from the run that started it. */
@@ -97,6 +101,7 @@ type Launch = {
   tools: Tool.Registry
   parent?: Parent
   history?: Model.Message[]
+  attachments?: readonly string[]
   resume?: Loop.Checkpoint
   settings: Behavior
 }
@@ -352,7 +357,16 @@ export function create(options: Options) {
     if (!info) throw stillRunning()
     if (session && fallback && settings.titles)
       void nameSession(session.id, fallback, info.task, settings.model).catch((cause: unknown) => console.error(cause))
-    return { info, done: launch(info, agent, { tools, parent, history, settings }) }
+    return {
+      info,
+      done: launch(info, agent, {
+        tools,
+        parent,
+        history,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        settings,
+      }),
+    }
   }
 
   /** Replaces the fallback title with the model's. Best effort: any failure, or a title set meanwhile, keeps what is there. */
@@ -388,7 +402,11 @@ export function create(options: Options) {
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */
-  function launch(info: Run.Info, agent: Agent.Info, { tools, parent, history, resume, settings }: Launch) {
+  function launch(
+    info: Run.Info,
+    agent: Agent.Info,
+    { tools, parent, history, attachments, resume, settings }: Launch,
+  ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
@@ -439,6 +457,8 @@ export function create(options: Options) {
           systemPrompt: prompt,
           budget: agent.budget,
           history,
+          ...(attachments ? { attachmentIDs: attachments } : {}),
+          ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
           checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),
           publishEphemeral: (event) => publishEphemeral(info.id, event),

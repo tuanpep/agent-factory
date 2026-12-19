@@ -40,6 +40,14 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const start = key
           ? { ...input.data, agentID: key.agentID, userID: actor.id }
           : { ...input.data, userID: actor.id }
+        if (start.attachments?.length) {
+          if (start.sessionID === undefined)
+            return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")
+          for (const artifactID of start.attachments) {
+            if (!(await artifacts.sessionInfo(start.sessionID, artifactID)))
+              return Http.error("bad_request", `Attachment '${artifactID}' is not in this session workspace`)
+          }
+        }
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.
         try {
           return Http.json(await engine.start(start), 201)
