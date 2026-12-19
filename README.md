@@ -12,7 +12,8 @@ bun run dev                                                     # server :3001, 
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
 step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist,
-egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
+egress approvals, recovery, session lifetimes, rate limits, SSO providers and MFA enforcement. Model providers and their
+write-only API keys are managed in Studio
 (`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user toolbox
 credentials and provider API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
 [Authentication, roles and secrets](#authentication-roles-and-secrets)).
@@ -101,8 +102,8 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   `lock_timeout = 3s`, `idle_in_transaction_session_timeout = 10s`). Multi-write transactions use
   `Database.transaction` with explicit local limits; artifact store transactions keep tighter limits (`3s`, `1s`,
   `5s`). Migrations intentionally use a larger budget (`5min`, `1min`, `1min`) because they may wait for another
-  process migrating the same database. Password changes/resets and user disable revoke sessions in the same
-  identity-store transaction.
+  process migrating the same database. Password changes/resets and user disable revoke sessions, personal access
+  tokens and link tokens in the same identity-store transaction.
 - HTTP query parsing is centralized in `Http.query`. SSE `after` and `Last-Event-ID` must be non-negative integers or
   the server answers `400 bad_request`; it never silently coerces an invalid cursor. Authenticated API responses
   default to `Cache-Control: no-store`, while SSE keeps `no-cache, no-transform` and attachments keep their own
@@ -145,14 +146,18 @@ Agents are configured in Studio, or through the API, and stored in PostgreSQL. N
 fresh install has none.
 
 > The API requires a signed-in session. Studio and Chat sign in through `/login` (Chat redirects API 401s to its login page);
-> non-browser clients use `POST /api/auth/token` and send `Authorization: Bearer <token>`. Creating agents, registry items and publishing toolboxes requires an `admin`
-> account; contributors can edit and test their own toolbox drafts and submit them for review. Chat forwards only the
+> non-browser clients create a personal access token at `POST /api/tokens` and send `Authorization: Bearer xone_pat_…`.
+> Creating agents, registry items and publishing toolboxes requires an `admin` account; contributors can edit and test their own toolbox drafts and submit them for review. Chat forwards only the
 > calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run, or an admin, may answer or cancel it;
 > run and session history is still visible to every signed-in user in this version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
-TOKEN=$(curl -s localhost:3001/api/auth/token -H 'content-type: application/json' \
-  -d '{"email":"admin@example.com","password":"change-this-password"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+# Sign in with an allowed Origin, then mint a personal access token (returned once).
+curl -s -c xone.cookies localhost:3001/api/auth/login -H 'Origin: http://localhost:3001' -H 'content-type: application/json' \
+  -d '{"email":"admin@example.com","password":"change-this-password"}' > /dev/null
+TOKEN=$(curl -s -b xone.cookies localhost:3001/api/tokens -H 'Origin: http://localhost:3001' -H 'content-type: application/json' \
+  -d '{"name":"cli","scopes":["read","write","admin"]}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+rm xone.cookies
 # Create a toolbox draft from the core built-in tools, then publish it (version 2).
 curl -X POST localhost:3001/api/toolboxes -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
   "name": "core",
@@ -257,14 +262,40 @@ field is the agent's name at the time, for display.
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                                          | `{ ok, model }`                                                                                                                                                     |
 | `GET /api/auth/me`                                         | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                     |
-| `POST /api/auth/login`                                     | Browser sign-in (allowed `Origin` required); sets the HttpOnly `xone_session` cookie.                                                                               |
-| `POST /api/auth/token`                                     | Create a bearer session for non-browser clients: `{ token, expiresAt, user }`.                                                                                      |
+| `POST /api/auth/login`                                     | Browser sign-in (allowed `Origin` required); sets the session cookie, or returns `Auth.MfaChallenge` when MFA is enrolled.                                          |
 | `POST /api/auth/logout`                                    | Revoke the current session and clear the cookie.                                                                                                                    |
-| `POST /api/auth/password`                                  | Change own password (`Auth.PasswordInput`); revokes all sessions.                                                                                                   |
+| `GET /api/auth/sessions`                                   | Signed-in user's active sessions (`Auth.Session`, with metadata and `current`).                                                                                     |
+| `DELETE /api/auth/sessions/:sessionID`                     | Revoke one of the signed-in user's sessions.                                                                                                                        |
+| `POST /api/auth/sessions/revoke-others`                    | Revoke all of the signed-in user's other sessions.                                                                                                                  |
+| `POST /api/auth/password`                                  | Change own password (`Auth.PasswordInput`); revokes all sessions, personal access tokens and link tokens. Requires recent authentication.                           |
+| `POST /api/auth/reauth`                                    | Confirm identity with the current password and, when TOTP is enrolled, a fresh code (`Auth.ReauthInput`); refreshes the session's `recent` window.                  |
+| `POST /api/auth/forgot-password`                           | Request a reset link (`Auth.ForgotPasswordInput`); always answers `200`; mails only when configured.                                                                |
+| `POST /api/auth/invite/accept`                             | Accept an invite link (`Auth.AcceptInviteInput`); sets a 12–256 char password and revokes sessions/tokens.                                                          |
+| `POST /api/auth/reset/accept`                              | Accept a reset link (`Auth.AcceptResetInput`); same password rule and revocation.                                                                                   |
+| `POST /api/auth/mfa/enroll`                                | Start TOTP enrollment; returns the secret and `otpauth` URI once. Requires recent authentication and a secret keyring.                                              |
+| `POST /api/auth/mfa/confirm`                               | Confirm the pending TOTP secret and return ten single-use recovery codes once.                                                                                      |
+| `POST /api/auth/mfa/disable`                               | Disable TOTP after a fresh code or unused recovery code.                                                                                                            |
+| `POST /api/auth/mfa/verify`                                | Public: exchange a pending MFA challenge and TOTP or recovery code for a session.                                                                                   |
+| `GET /api/auth/passkeys`                                   | Signed-in account's passkey metadata (`Auth.Passkey`).                                                                                                              |
+| `POST /api/auth/passkeys/register/options`                 | Start passkey registration; the challenge is stored server-side and single-use.                                                                                     |
+| `POST /api/auth/passkeys/register`                         | Verify the registration response and store one named passkey.                                                                                                       |
+| `DELETE /api/auth/passkeys`                                | Remove one of the signed-in account's passkeys.                                                                                                                     |
+| `POST /api/auth/passkeys/signin/options`                   | Public: start passwordless passkey sign-in for cookie or token sessions.                                                                                            |
+| `POST /api/auth/passkeys/signin`                           | Public: verify a passkey assertion and create a session.                                                                                                            |
+| `POST /api/auth/passkeys/mfa/options`                      | Public: start a passkey assertion for a pending MFA challenge.                                                                                                      |
+| `POST /api/auth/passkeys/mfa/verify`                       | Public: satisfy a pending MFA challenge with a passkey assertion.                                                                                                   |
+| `GET /api/auth/sso/providers`                              | Public: configured SSO provider names and IDs only.                                                                                                                 |
+| `POST /api/auth/sso/start`                                 | Public; allowed `Origin` required; starts OIDC authorization code + PKCE and returns the authorization URL.                                                         |
+| `GET /api/auth/sso/callback`                               | Public; identity-provider redirect; validates state/nonce, links the account and sets the session or an MFA challenge.                                              |
+| `GET /api/auth/identities`                                 | External identities linked to the signed-in account.                                                                                                                |
+| `DELETE /api/auth/identities`                              | Unlink an external identity; refused when it would remove the last sign-in method.                                                                                  |
+| `GET /api/tokens`                                          | Own personal access token metadata (`Auth.Token`, never raw tokens or digests).                                                                                     |
+| `POST /api/tokens`                                         | Create a personal access token (`Auth.CreateTokenInput`); returns the raw `token` (`xone_pat_…`) once. Answers `201`.                                               |
+| `DELETE /api/tokens/:tokenID`                              | Revoke an own personal access token.                                                                                                                                |
 | `GET /api/users`                                           | Admin: list users (`Auth.User`, never password hashes).                                                                                                             |
-| `POST /api/users`                                          | Admin: create an account (`Auth.CreateUserInput`, password at least 12 characters).                                                                                 |
-| `PATCH /api/users/:userID`                                 | Admin: update name, role or disabled; disabling revokes sessions.                                                                                                   |
-| `POST /api/users/:userID/password`                         | Admin: reset a user's password; revokes sessions.                                                                                                                   |
+| `POST /api/users/invite`                                   | Admin: create a passwordless account and return a one-time 48h invite link (`Auth.IssuedLink`). Answers `201`.                                                      |
+| `PATCH /api/users/:userID`                                 | Admin: update name, role or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                           |
+| `POST /api/users/:userID/reset-link`                       | Admin: issue a one-time 48h password-reset link (`Auth.IssuedLink`).                                                                                                |
 | `GET /api/secrets`                                         | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                   |
 | `PUT /api/secrets/:name`                                   | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                            |
 | `DELETE /api/secrets/:name`                                | Remove an own secret.                                                                                                                                               |
@@ -299,6 +330,7 @@ field is the agent's name at the time, for display.
 | `POST /api/toolboxes/:toolboxID/reviews/:reviewID/reject`  | Admin: reject a pending review without changing drafts or published versions.                                                                                       |
 | `GET /api/toolbox-reviews`                                 | Admin: review queue, optionally filtered by `state`.                                                                                                                |
 | `GET /api/audit/toolbox-calls`                             | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                  |
+| `GET /api/audit/auth`                                      | Admin: JSON attachment of append-only auth audit records with filters `user`, `type`, `from`, `to`, `limit`.                                                        |
 | `GET /api/runs`                                            | Runs, newest first.                                                                                                                                                 |
 | `POST /api/runs`                                           | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                                                                          |
 | `GET /api/runs/:runID`                                     | One run.                                                                                                                                                            |
@@ -337,13 +369,141 @@ field is the agent's name at the time, for display.
 
 ## Authentication, roles and secrets
 
-The server keeps local accounts (`admin` and `contributor`) in PostgreSQL and requires a session for every `/api/*` route
-except `GET /api/health`, `POST /api/auth/login` and `POST /api/auth/token`. Passwords are hashed with argon2id; session
-tokens are opaque, stored only as SHA-256 digests, and expire after seven days. Browser sign-in at Studio or Chat `/login`
-sets the `HttpOnly`, `SameSite=Lax` `xone_session` cookie (add `Secure` with `XONE_COOKIE_SECURE=1` over HTTPS). Non-browser
-clients get a bearer token from `/api/auth/token`. The server enforces an allowed `Origin` on cookie-authenticated unsafe
-methods and on login, in addition to the `Host` check described under [Network access](#network-access). Login failures
-are throttled per normalized email in the server process.
+The server keeps local accounts (`admin` and `contributor`) in PostgreSQL and requires a session for every `/api/*`
+route except the public routes: `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/forgot-password`,
+`POST /api/auth/invite/accept`, `POST /api/auth/reset/accept`, the public MFA, passkey and SSO routes listed in the
+API table. Passwords are hashed with argon2id and must be 12–256 characters. Accounts are created by an admin invite,
+by SSO auto-provisioning (when enabled), or by the bootstrap admin; admins do not choose user passwords. Non-browser
+clients use personal access tokens rather than exchanging a password for a bearer session.
+
+### Sessions and cookies
+
+Browser sign-in at Studio or Chat `/login` creates an opaque 32-byte session token. Only its SHA-256 digest is stored;
+the raw token travels only in the session cookie. Sessions have an idle timeout (default 24 hours, slid forward on use
+and written at most every five minutes) and an absolute lifetime (default 7 days); expired sessions are rejected and
+deleted, and a sweep removes expired rows hourly. Each session records creation, last-seen and expiry times, IP address
+and a truncated user agent. `GET /api/auth/sessions` lists a user's active sessions, `DELETE
+/api/auth/sessions/:sessionID` revokes one and `POST /api/auth/sessions/revoke-others` revokes the rest; logout revokes
+the current session. A new browser sign-in rotates any session cookie the request already carried. Changing or resetting
+a password or disabling an account revokes all of that user's sessions, personal access tokens and link tokens in one
+transaction.
+
+The browser cookie is `HttpOnly`, `Path=/` and `SameSite=Lax`. It is `Secure` by default unless every
+`XONE_ALLOWED_HOSTS` entry is `localhost`, `127.0.0.1` or `[::1]`; set `XONE_COOKIE_SECURE=0`/`false` to opt out or
+`1`/`true` to force it. While `Secure` the cookie is named `__Host-xone_session` (no `Domain`), and the legacy
+`xone_session` name is still read for one release; without `Secure` it is `xone_session`. The server requires an
+allowed `Origin` on cookie-authenticated unsafe methods, on login, and on browser SSO, passkey and MFA verification
+starts; personal access token requests are exempt. It also enforces the `Host` check described under
+[Network access](#network-access).
+
+### Personal access tokens
+
+Non-browser clients create a personal access token at `POST /api/tokens` and send `Authorization: Bearer xone_pat_…`.
+The raw token is returned once and stored only as a SHA-256 digest. A token has a name, one or more scopes (`read`,
+`write`, `admin`), an optional expiry in days (default 90, maximum 365) and a `lastUsedAt` timestamp. Only an admin may
+grant the `admin` scope, and an admin-scoped token is required to grant it from an existing token. Scopes are enforced
+per route: `GET`/`HEAD` need `read`, unsafe methods need `write`, and `admin`-level routes need `admin`; a higher scope
+covers lower ones. `GET /api/tokens` lists metadata only, and `DELETE /api/tokens/:tokenID` revokes a token. A bearer
+token takes precedence over a cookie. Password changes, resets and user disable revoke personal access tokens.
+
+### Invites, reset links and mail
+
+`POST /api/users/invite` (admin) creates an account without a password and returns a copyable, single-use 48-hour
+invite link (`Auth.IssuedLink`); `POST /api/users/:userID/reset-link` issues the same kind of link for an existing
+account. The raw link token appears only in the link (`/accept-invite?token=…`, `/reset-password?token=…`); identity
+storage keeps its SHA-256 digest and record ID, and issuing a new link of the same kind invalidates the previous one.
+Accepting at `POST /api/auth/invite/accept` or `POST /api/auth/reset/accept` sets a 12–256 character password, consumes
+the link atomically and revokes all sessions, personal access tokens and remaining link tokens. `POST
+/api/auth/forgot-password` always answers `200`; it processes lookup and mail asynchronously and only mails an existing
+active account when a mailer is configured.
+
+Mail is configured only through the environment: `XONE_MAILER=console` logs only that a mail was sent (never
+addresses, subject, body or links), and `XONE_MAILER=smtp` uses `XONE_SMTP_HOST`, `XONE_SMTP_PORT` (default 465 with
+`XONE_SMTP_SECURE=1`, otherwise 587 with STARTTLS when offered), `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`,
+`XONE_SMTP_SECURE` and `XONE_MAIL_FROM`. With `XONE_MAILER` unset the server sends no mail and admin invite/reset-link
+routes still return the copyable link. `XONE_PUBLIC_URL` sets the link origin; otherwise the request origin is used.
+
+### Single sign-on (OIDC)
+
+OIDC providers are configured in platform settings under `sso.providers`; each provider has an `id`, `name`, `issuer`,
+`clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). The client secret
+is not stored in settings: `clientSecretRef` names an admin-owned encrypted secret resolved through the
+`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names only.
+`POST /api/auth/sso/start` requires an allowed `Origin`, derives the callback URI from it
+(`${origin}/api/auth/sso/callback`), discovers the issuer, and starts authorization code + PKCE (S256) with state and
+nonce. The pending transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
+`SameSite=Lax` `xone_sso` cookie scoped to `/api/auth/sso`. `GET /api/auth/sso/callback` is a top-level redirect from
+the identity provider, so it needs no `Origin`; it verifies the state, correlation cookie, code, issuer, audience and
+nonce, then links the account. External identities are unique on provider + subject. Linking to an existing email
+requires `email_verified: true` and an email domain allowed by the provider; unknown verified emails are provisioned
+only when `autoProvision` is on, with `defaultRole`. Disabled accounts are refused. Accounts with MFA enrolled receive
+a pending MFA challenge instead of a session. Linked identities are listed at `GET /api/auth/identities` and removed at
+`DELETE /api/auth/identities`, which is refused when it would remove the account's last sign-in method.
+
+### MFA and passkeys
+
+Accounts can enroll TOTP (`POST /api/auth/mfa/enroll`, then `/confirm`) or passkeys. TOTP is RFC 6238 SHA-1, six
+digits, 30-second steps with ±1 step tolerance and replay protection; the secret is sealed with the server keyring and
+the last accepted step is stored with the account. Enrollment returns the secret and `otpauth` URI once and requires
+the keyring; confirming a code returns ten single-use recovery codes once (stored only as SHA-256 hashes). Disabling
+MFA requires a fresh TOTP or unused recovery code. Passkeys are WebAuthn credentials with single-use server-side
+challenges that last five minutes; the RP name is `Xone`, user verification is required, and the RP ID and expected
+origins come from `XONE_ALLOWED_HOSTS` through app config (never from the request). Loopback hosts use `http`, other
+hosts must use `https`, and each allowed host alias gets its own RP ID. Public key material and counters stay on the
+server; metadata is listed and removed through `/api/auth/passkeys`. A passkey is both a passwordless sign-in method
+(cookie or token result) and a phishing-resistant second factor for an MFA challenge, and it satisfies MFA enrollment.
+
+When an account has TOTP or a passkey, `POST /api/auth/login` returns `Auth.MfaChallenge` (`mfaRequired`, `challenge`,
+`expiresAt`) instead of a session. `POST /api/auth/mfa/verify` exchanges the challenge (five-minute lifetime) and a TOTP
+or recovery code, or `/api/auth/passkeys/mfa/*` satisfies it with a passkey, for a session.
+
+MFA enforcement and step-up use route policy levels and platform settings. With `mfa.requireForAdmins` or
+`mfa.requireForEveryone`, accounts past `mfa.graceDays` (default 7 days after creation) that have neither TOTP nor a
+passkey receive `403 mfa_enrollment_required` on protected routes until they enroll; only `GET /api/auth/me`, logout
+and enrollment routes remain available. Routes marked `recent` require the session to have authenticated within the
+last 10 minutes; `admin-recent` also requires the admin role. Sensitive routes (password, MFA and passkey management,
+identity unlink, secret changes, user management and settings updates) are `recent` or `admin-recent` and answer `401
+reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
+TOTP or recovery code, refreshing the session's recent window; passkey and SSO accounts confirm by signing in again.
+
+### Rate limits
+
+Failed sign-in, forgot-password, invite-acceptance and reset-acceptance attempts are counted per normalized email and
+per client IP in a persisted rate-limit store (`Settings.Info.rateLimit`). Defaults are five failures per 10-minute
+window and a 10-minute block per email, and twenty failures per 10-minute window and a 10-minute block per IP. A
+successful attempt clears that email's counter; IP failures keep counting across accounts. Blocked requests answer
+`429 rate_limited` with a `Retry-After` header. `POST /api/auth/forgot-password` still answers `200` when throttled. MFA
+code attempts are throttled per account too, and blocked sign-ins are recorded in the auth audit.
+
+### Auth audit
+
+Auth and account-security facts are appended to an append-only audit store: sign-in, failed sign-in, sign-out, session
+revocation, rate limiting, password changes and reset requests, invite creation and acceptance, user role and disable
+changes, and token creation and revocation (`Audit.AuthType`). Each record has a sequence, time, type, actor and
+subject user IDs, IP address, user agent, outcome and reason; passwords, tokens and digests never enter it. MFA and
+passkey security events (`mfa.enrolled`, `mfa.verify_failed`, `mfa.recovery_code_used`, `passkey.registered`,
+`passkey.removed`, `passkey.used`) are recorded with the account. Admins export auth audit records as a JSON
+attachment at `GET /api/audit/auth`, newest first, filtered by `user` (actor or subject ID), `type`, `from`, `to` and
+`limit` (default 1000, maximum 10000), with `Cache-Control: no-store`; the response reports `truncated`. The
+toolbox-call audit export is separate (`GET /api/audit/toolbox-calls`).
+
+### Operator settings and environment
+
+Auth behavior lives in persisted platform settings managed through admin `GET/PUT /api/settings` (updates require
+recent admin authentication), never files:
+
+- `session`: `idleTimeoutSeconds` (default 86400) and `absoluteTimeoutSeconds` (default 604800).
+- `rateLimit`: `email` and `ip` each with `maxFailures`, `windowSeconds` and `blockSeconds` (defaults 5/600/600 and
+  20/600/600).
+- `sso.providers`: the OIDC provider list described above; secrets stay in admin-owned encrypted secrets, referenced by
+  name.
+- `mfa`: `requireForAdmins` (false), `requireForEveryone` (false) and `graceDays` (7).
+
+Bootstrap and deployment settings live in `.env`: `XONE_COOKIE_SECURE`, `XONE_ALLOWED_HOSTS` (also derives WebAuthn RP
+IDs and origins), `XONE_PUBLIC_URL`, `XONE_MAILER`, `XONE_MAIL_FROM`, `XONE_SMTP_HOST`, `XONE_SMTP_PORT`,
+`XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`, `XONE_SMTP_SECURE`, `XONE_SECRET_KEYS`, `XONE_SECRET_KEY_ACTIVE` and
+`XONE_BOOTSTRAP_ADMIN_*`. The secret keyring is also required to seal TOTP secrets, resolve SSO provider client secrets
+and store model provider API keys.
 
 Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
 approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them
