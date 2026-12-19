@@ -2,6 +2,8 @@ export * as Tool from "./tool"
 
 import type { z } from "zod"
 
+import type { Event } from "@xone/contracts/event"
+import type { Memory } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
@@ -14,6 +16,14 @@ export interface Context {
   callID: string
   /** Model reply number; a provider can reuse a call ID in a later reply. */
   step: number
+  /** Signed-in user who started the run, when there is one. */
+  userID?: string
+  /** ID of the agent running the call. */
+  agentID?: string
+  /** Effective long-term memory settings for this run. */
+  memory?: Memory.Settings
+  /** Stores an event on this run and resolves once it is recorded. */
+  publish?: (input: Event.Input) => unknown
   signal?: AbortSignal
 }
 

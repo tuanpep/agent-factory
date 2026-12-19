@@ -17,6 +17,7 @@ import type { Catalog } from "@xone/contracts/catalog"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import type { McpReview } from "@xone/contracts/mcp-review"
+import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
@@ -38,6 +39,7 @@ import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
+import { MemoryStore } from "./memory-store"
 import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { Revision } from "./revision"
@@ -73,6 +75,8 @@ export interface Options {
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
   secretStore?: SecretStore.Store
+  /** Scoped long-term memory. Defaults to memory. */
+  memoryStore?: MemoryStore.Store
   /** Keyring for per-user secrets. Without it, writes are refused; env-backed secrets keep working. */
   secretKeyring?: SecretBox.Keyring
   /** Display name lookup for a toolbox owner; `null` for legacy ownerless toolboxes. */
@@ -224,6 +228,11 @@ export interface Info extends Host.Info {
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
   }
+  /** Own long-term memories across the user's user and user-agent namespaces. */
+  memory: {
+    listOwned(userID: string): Promise<Memory.Info[]>
+    removeOwned(userID: string, memoryID: string): Promise<boolean>
+  }
   /** Per-user write-only secrets. Values are sealed before storage and never returned. */
   secrets: {
     list(ownerID: string): Promise<Secret.Metadata[]>
@@ -354,6 +363,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       .flatMap((source) => (source.type === "api" ? source.credentials.map((credential) => credential.secret) : [])),
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
+  const memoryStore = options.memoryStore ?? MemoryStore.memory()
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
@@ -508,6 +518,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
+    memory: async ({ agent, userID, limit }) => {
+      const namespace = Memory.namespace(agent.memory ?? Memory.DEFAULT_SETTINGS, {
+        ...(userID === undefined ? {} : { userID }),
+        agentID: agent.id,
+      })
+      if (!namespace) return []
+      return (await memoryStore.list(namespace, { limit })).map((entry) => entry.text)
+    },
     settings: (agent?: Agent.Info): Host.Settings => {
       const base = state.settings
       if (!agent?.provider) return base
@@ -530,6 +548,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   return {
     ...host,
+    memory: {
+      listOwned: (userID) => memoryStore.listOwned(userID),
+      removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
+    },
     agents: {
       get(id) {
         const spec = specs.get(id)
@@ -1438,15 +1460,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function ceiling(): { policy: Permission.Ruleset; noRemember: string[]; source: AgentContract.Effective["ceiling"] } {
     const chosen = state.ceiling ? items.get(state.ceiling) : undefined
     if (chosen?.kind !== "policy")
-      return { policy: state.settings.permission, noRemember: [], source: { source: "server" } }
-    const rules = chosen.spec.rules
+      return {
+        policy: AgentSpec.normalizeRules(state.settings.permission),
+        noRemember: [],
+        source: { source: "server" },
+      }
+    const rules = AgentSpec.normalizeRules(chosen.spec.rules)
+    const settings = AgentSpec.normalizeRules(state.settings.permission)
     const fallback = rules["*"] ?? "ask"
-    const covered = Object.fromEntries(
-      Object.keys(state.settings.permission).map((key) => [key, rules[key] ?? fallback]),
-    )
+    const covered = Object.fromEntries(Object.keys(settings).map((key) => [key, rules[key] ?? fallback]))
     return {
       policy: { ...covered, ...rules, "*": fallback },
-      noRemember: chosen.spec.noRemember,
+      noRemember: AgentSpec.normalizeNoRemember(chosen.spec.noRemember),
       source: { source: "registry", name: chosen.name },
     }
   }
@@ -1862,6 +1887,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (source.type === "native")
       return Native.tools({
         ...options.native,
+        memory: memoryStore,
         ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
         ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
         source,

@@ -22,6 +22,7 @@ import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
 import { authHandlers } from "./handlers/auth"
 import { healthHandlers } from "./handlers/health"
+import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
@@ -150,6 +151,7 @@ export function create(
       .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure }))
       .route("/", userHandlers(identity))
       .route("/", secretHandlers(app))
+      .route("/", memoryHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", triggerHandlers(app, identity))
       .route("/", providerHandlers(app))

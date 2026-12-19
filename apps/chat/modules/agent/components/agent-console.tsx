@@ -32,6 +32,7 @@ import { ChatFooter } from "./chat-footer";
 import { ConversationHistory } from "./conversation-history";
 import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
+import { MemoryPanel } from "./memory-panel";
 import { ChatThread, delegatedRuns } from "./chat-thread";
 import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
@@ -39,7 +40,13 @@ import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
 import classes from "./workspace.module.css";
 
-type Overlay = "history" | "search" | "settings" | "permissions" | null;
+type Overlay =
+  | "history"
+  | "search"
+  | "settings"
+  | "permissions"
+  | "memory"
+  | null;
 type StopAttempt = { resumedAtSeq: number; error?: string };
 
 export function AgentConsole() {
@@ -203,6 +210,7 @@ export function AgentConsole() {
       onSearch={() => setOverlay("search")}
       onSettings={() => setOverlay("settings")}
       onPermissions={() => setOverlay("permissions")}
+      onMemory={() => setOverlay("memory")}
       onFilterChange={state.setSessionFilter}
       onShowArchivedChange={state.setShowArchived}
       onLoadMore={state.loadMoreSessions}
@@ -442,6 +450,14 @@ export function AgentConsole() {
             onForget={state.forget}
           />
         )}
+      </Modal>
+      <Modal
+        opened={overlay === "memory"}
+        onClose={() => setOverlay(null)}
+        title={t("memory")}
+        centered
+      >
+        {overlay === "memory" && <MemoryPanel agents={state.agents} />}
       </Modal>
     </Box>
   );

@@ -2,8 +2,10 @@ export * as AgentSpec from "./agent-spec"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Registry } from "@xone/contracts/registry"
+import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Agent } from "./agent"
 import { PermissionPolicy } from "./permission/policy"
@@ -47,9 +49,26 @@ export type Compiled = { agent: Agent.Info; sources: Sources } | { errors: Agent
 type Path = AgentSpecContract.FieldError["path"]
 type PromptPart = { text: string; label: Sources["promptComponents"][number] }
 
+/** Maps legacy notes tool names in a ruleset's keys to the scoped memory tools that replaced them. */
+export function normalizeRules(rules: Permission.Ruleset): Permission.Ruleset {
+  return Object.fromEntries(Object.entries(rules).map(([tool, rule]) => [Toolbox.canonicalToolName(tool), rule]))
+}
+
+/** Maps legacy notes tool names in a `noRemember` list, keeping one entry per tool. */
+export function normalizeNoRemember(names: readonly string[]): string[] {
+  return [...new Set(names.map((name) => Toolbox.canonicalToolName(name)))]
+}
+
 /** Turns a stored agent definition into an engine agent, or says which fields are wrong. */
 export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults: Defaults): Compiled {
   const errors: AgentSpecContract.FieldError[] = []
+  const memory = spec.memory ?? Memory.DEFAULT_SETTINGS
+  const memoryAllowed = (name: string) => {
+    if (name === Memory.TOOL_NAMES.search) return memory.scope !== "none"
+    if (name === Memory.TOOL_NAMES.save || name === Memory.TOOL_NAMES.forget)
+      return memory.scope !== "none" && !memory.readOnly
+    return true
+  }
   const resolve = <K extends Registry.Kind>(kind: K, id: string, path: Path): Registry.Of<K>[] => {
     const item = catalog.item(id)
     if (item?.kind === kind) return [item as Registry.Of<K>]
@@ -91,17 +110,25 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       const found = catalog.toolbox(ref.toolbox, ref.version)
       if ("error" in found) return fail(found.error, "toolbox")
       const operationNames = new Set(Object.values(found.operations))
-      const missing = (ref.tools ?? []).filter((name) => !operationNames.has(name))
+      const select = (name: string) => {
+        if (operationNames.has(name)) return name
+        const canonical = Toolbox.canonicalToolName(name)
+        return operationNames.has(canonical) ? canonical : name
+      }
+      const selected = ref.tools?.map(select)
+      const missing = (selected ?? []).filter((name) => !operationNames.has(name))
       if (missing.length) return fail(`Toolbox '${found.name}' has no operation ${missing.join(", ")}`, "tools")
       const wanted =
-        ref.tools === undefined
+        selected === undefined
           ? undefined
           : new Set(
               Object.entries(found.operations)
-                .filter(([, operation]) => ref.tools!.includes(operation))
+                .filter(([, operation]) => selected.includes(operation))
                 .map(([toolName]) => toolName),
             )
-      const offered = wanted ? found.tools.filter((tool) => wanted.has(tool.name)) : found.tools
+      const offered = (wanted ? found.tools.filter((tool) => wanted.has(tool.name)) : found.tools).filter((tool) =>
+        memoryAllowed(tool.name),
+      )
       const pinned = offered.map((tool) => pinTool(tool, { sourceID: `toolbox:${ref.toolbox}` }))
       if (ref.discover) {
         deferred.push(...pinned)
@@ -157,13 +184,17 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   )
   const toolboxNoRemember = all.filter((tool) => tool.risk === "destructive").map((tool) => tool.name)
   // Toolbox defaults, then policies in order, then the agent's own rules: later keys replace earlier ones.
-  const own = [toolboxRules, ...policies.map((policy) => policy.spec.rules), spec.permission].reduce(
-    (merged, rules) => PermissionPolicy.merge(merged, rules),
-    {},
-  )
-  const noRemember = [
-    ...new Set([...defaults.noRemember, ...toolboxNoRemember, ...policies.flatMap((policy) => policy.spec.noRemember)]),
-  ]
+  const own = [
+    toolboxRules,
+    ...policies.map((policy) => normalizeRules(policy.spec.rules)),
+    normalizeRules(spec.permission),
+  ].reduce((merged, rules) => PermissionPolicy.merge(merged, rules), {})
+  const noRemember = normalizeNoRemember([
+    ...defaults.noRemember,
+    ...toolboxNoRemember,
+    ...policies.flatMap((policy) => policy.spec.noRemember),
+  ])
+  const base = normalizeRules(defaults.policy)
   const parts: PromptPart[] = [
     ...prompts.map((block): PromptPart => ({
       text: block.spec.body,
@@ -194,8 +225,9 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       tools: visible,
       ...(deferred.length ? { deferred } : {}),
       // With no rules of its own the agent gets the policy as is.
-      permission: PermissionPolicy.strictest(defaults.policy, PermissionPolicy.merge(defaults.policy, own)),
+      permission: PermissionPolicy.strictest(base, PermissionPolicy.merge(base, own)),
       ...(noRemember.length ? { noRemember } : {}),
+      memory,
       maxSteps,
       budget: spec.limits.budget,
       mode: spec.mode,

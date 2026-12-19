@@ -72,6 +72,8 @@ export const Info = z.discriminatedUnion("type", [
     /** Outcome of the permission gate for this call. */
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
   }),
+  z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
+  z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
   z.object({
     ...base,

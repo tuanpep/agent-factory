@@ -2803,3 +2803,68 @@ adapters.forEach(([name, skip, open]) => {
     })
   })
 })
+
+test.skipIf(!databaseURL)(
+  "PostgreSQL: a stored native toolbox version naming legacy notes tools loads and boots Builder",
+  async () => {
+    await using database = await tmpDatabase()
+    const store = await PostgresToolboxStore.open(database.url)
+    try {
+      const id = Id.create("toolbox")
+      const now = new Date().toISOString()
+      // A pre-memory database row, written exactly as the old schema stored it.
+      const legacySpec = {
+        name: "core",
+        description: "",
+        category: "common",
+        prefix: "core",
+        enabled: true,
+        sources: [
+          { type: "native", id: "core", name: "Core tools", tools: ["save_note", "read_notes"], allowHosts: [] },
+        ],
+      } as unknown as Toolbox.Spec
+      await store.create(
+        {
+          id,
+          name: "core",
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: 1,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        },
+        {
+          id,
+          version: 1,
+          spec: legacySpec,
+          hash: "a".repeat(64),
+          status: "published",
+          note: null,
+          revertedFrom: null,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          publishedAt: now,
+        },
+      )
+      const loaded = await store.load()
+      expect(loaded.versions.find((entry) => entry.id === id)?.spec.sources[0]).toMatchObject({
+        type: "native",
+        tools: ["memory_save", "memory_search"],
+      })
+      await using ctx = await setup({ toolboxes: store })
+      expect(ctx.builder.toolboxes.get(id)?.spec.sources[0]).toMatchObject({
+        type: "native",
+        tools: ["memory_save", "memory_search"],
+      })
+      expect(ctx.builder.catalogTools().map((tool) => tool.name)).toEqual(
+        expect.arrayContaining(["memory_save", "memory_search"]),
+      )
+    } finally {
+      await store.close()
+    }
+  },
+)

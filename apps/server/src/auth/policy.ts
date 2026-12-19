@@ -23,6 +23,9 @@ export const MATRIX: Record<string, Policy> = {
   "secret.put": "authenticated",
   "secret.remove": "authenticated",
 
+  "memory.list": "authenticated",
+  "memory.remove": "authenticated",
+
   "agent.list": "authenticated",
   "agent.create": "admin",
   "agent.get": "authenticated",

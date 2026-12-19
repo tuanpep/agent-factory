@@ -23,6 +23,7 @@ export const prefixes = {
   user: "usr",
   toolboxReview: "tbr",
   provider: "prv",
+  memory: "mem",
   trigger: "trg",
   agentKey: "aak",
 } as const
@@ -46,6 +47,7 @@ export const ToolboxTest = schema(prefixes.toolboxTest)
 export const User = schema(prefixes.user)
 export const ToolboxReview = schema(prefixes.toolboxReview)
 export const Provider = schema(prefixes.provider)
+export const Memory = schema(prefixes.memory)
 export const Trigger = schema(prefixes.trigger)
 export const AgentKey = schema(prefixes.agentKey)
 

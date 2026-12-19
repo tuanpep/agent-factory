@@ -13,6 +13,8 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("GET", "/api/settings/preferences")).toBe(true);
   expect(isAllowed("PATCH", "/api/settings/preferences")).toBe(true);
   expect(isAllowed("POST", "/api/permissions/per_1/reply")).toBe(true);
+  expect(isAllowed("GET", "/api/memory")).toBe(true);
+  expect(isAllowed("DELETE", "/api/memory/mem_1-a")).toBe(true);
 });
 
 it("keeps agent building out", () => {

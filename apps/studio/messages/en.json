@@ -687,8 +687,9 @@
       "list_files": "List workspace files",
       "read_file": "Read a workspace file",
       "write_file": "Write a workspace file",
-      "save_note": "Save a note",
-      "read_notes": "Read saved notes",
+      "memory_save": "Save a memory",
+      "memory_search": "Search saved memories",
+      "memory_forget": "Delete a saved memory",
       "get_current_time": "Get current time",
       "http_fetch": "Fetch an HTTP URL"
     },

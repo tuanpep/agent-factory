@@ -60,6 +60,13 @@ export type TraceItem =
       action: "nudged" | "stopped";
     }
   | {
+      kind: "memory";
+      action: "saved" | "forgotten";
+      id: string;
+      namespace: string;
+      text?: string;
+    }
+  | {
       kind: "budget";
       step: number;
       limit: "tokens";
@@ -329,6 +336,33 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         trace,
       };
     }
+    case "memory.saved":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "memory",
+            action: "saved",
+            id: event.id,
+            namespace: event.namespace,
+            text: event.text,
+          },
+        ],
+      };
+    case "memory.forgotten":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "memory",
+            action: "forgotten",
+            id: event.id,
+            namespace: event.namespace,
+          },
+        ],
+      };
     case "context.compacted":
       return {
         ...next,
