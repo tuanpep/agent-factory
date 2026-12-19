@@ -30,7 +30,10 @@ export const Info = z.object({
       maxMs: z.number().int().positive().default(30000),
     })
     .prefault({}),
-  /** The only folder file tools may touch, relative to the server working directory. */
+  /**
+   * Optional operator-mounted read-only source folder, relative to the server working directory. File tools read
+   * local inputs from it; generated files stay per session in the artifact store and never write here.
+   */
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
