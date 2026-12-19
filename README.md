@@ -145,10 +145,13 @@ Agents are configured in Studio, or through the API, and stored in PostgreSQL. N
 fresh install has none.
 
 > The API requires a signed-in session. Studio and Chat sign in through `/login` (Chat redirects API 401s to its login page);
-> non-browser clients use `POST /api/auth/token` and send `Authorization: Bearer <token>`. Creating agents, registry items and publishing toolboxes requires an `admin`
-> account; contributors can edit and test their own toolbox drafts and submit them for review. Chat forwards only the
-> calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run, or an admin, may answer or cancel it;
-> run and session history is still visible to every signed-in user in this version. Create the first admin at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
+> non-browser clients use `POST /api/auth/token` and send `Authorization: Bearer <token>`. Creating agents and registry
+> items, and publishing or rolling back toolboxes directly, requires an `admin` account; maintainers can edit, test and
+> decide changes to the toolboxes they maintain, and other contributors can propose changes to visible toolboxes as change
+> requests or fork them (see [Authentication, roles and secrets](#authentication-roles-and-secrets)). Chat forwards only
+> the calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run, or an admin, may answer or cancel
+> it; run and session history is still visible to every signed-in user in this version. Create the first admin at startup
+> with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
 TOKEN=$(curl -s localhost:3001/api/auth/token -H 'content-type: application/json' \
@@ -281,22 +284,33 @@ field is the agent's name at the time, for display.
 | `DELETE /api/providers/:providerID`                        | Admin: remove a model provider. Refused while an agent selects it.                                                                                                  |
 | `GET /api/catalog/tools`                                   | Compiled model-facing tools with source, risk, review state and permission patterns. Query `q`, `category`.                                                         |
 | `GET /api/catalog/categories`                              | Catalog tool counts by category.                                                                                                                                    |
-| `GET /api/toolboxes`                                       | Toolbox summaries.                                                                                                                                                  |
-| `POST /api/toolboxes`                                      | Create a toolbox draft. Answers `201`.                                                                                                                              |
+| `GET /api/toolboxes`                                       | Toolbox summaries visible to the caller.                                                                                                                            |
+| `POST /api/toolboxes`                                      | Create a private toolbox draft; the creator becomes its first maintainer. Answers `201`.                                                                            |
 | `GET /api/toolboxes/:toolboxID`                            | One toolbox draft and its last test.                                                                                                                                |
-| `PUT /api/toolboxes/:toolboxID`                            | Update a toolbox draft, optionally with expected version checks.                                                                                                    |
-| `DELETE /api/toolboxes/:toolboxID`                         | Remove a toolbox. Refused while an agent pins it.                                                                                                                   |
+| `PUT /api/toolboxes/:toolboxID`                            | Maintainer or admin: update a toolbox draft, optionally with expected version checks.                                                                               |
+| `DELETE /api/toolboxes/:toolboxID`                         | Maintainer or admin: remove a toolbox. Refused while an agent pins it.                                                                                              |
 | `POST /api/toolboxes/:toolboxID/validate`                  | Validate the current draft.                                                                                                                                         |
 | `POST /api/toolboxes/:toolboxID/test`                      | Preview or run an operation test. Writes and destructive tests require confirmation.                                                                                |
-| `POST /api/toolboxes/:toolboxID/publish`                   | Admin: publish an own/legacy toolbox as an immutable version; contributor-owned toolboxes go through review.                                                        |
+| `POST /api/toolboxes/:toolboxID/publish`                   | Admin: directly publish an own or legacy ownerless toolbox as an immutable version; other toolboxes go through review.                                              |
 | `GET /api/toolboxes/:toolboxID/versions`                   | List versions with notes and agent references.                                                                                                                      |
 | `GET /api/toolboxes/:toolboxID/versions/:version`          | Version detail with tools, tests and references.                                                                                                                    |
-| `POST /api/toolboxes/:toolboxID/rollback`                  | Admin: roll back by publishing a new version pointing at prior content.                                                                                             |
-| `POST /api/toolboxes/:toolboxID/import`                    | Inspect or import selected OpenAPI operations into the draft. Never publishes.                                                                                      |
-| `POST /api/toolboxes/:toolboxID/submit`                    | Owner or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                                                                                  |
+| `POST /api/toolboxes/:toolboxID/rollback`                  | Admin: roll back an own or legacy ownerless toolbox by publishing a new version pointing at prior content.                                                          |
+| `POST /api/toolboxes/:toolboxID/import`                    | Maintainer or admin: inspect or import selected OpenAPI operations into the draft. Never publishes.                                                                 |
+| `POST /api/toolboxes/:toolboxID/submit`                    | Maintainer or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                                                                             |
 | `GET /api/toolboxes/:toolboxID/reviews`                    | Review history for a toolbox.                                                                                                                                       |
 | `POST /api/toolboxes/:toolboxID/reviews/:reviewID/approve` | Admin: validate and publish the reviewed draft as a new immutable version.                                                                                          |
 | `POST /api/toolboxes/:toolboxID/reviews/:reviewID/reject`  | Admin: reject a pending review without changing drafts or published versions.                                                                                       |
+| `GET /api/toolboxes/:toolboxID/changes`                    | Change requests for a toolbox, optionally filtered by `state`.                                                                                                      |
+| `POST /api/toolboxes/:toolboxID/changes`                   | Open a change request against a published `baseVersion`. Answers `201`.                                                                                             |
+| `GET /api/toolboxes/:toolboxID/changes/:changeID`          | One change request with its spec, revision and latest review.                                                                                                       |
+| `PUT /api/toolboxes/:toolboxID/changes/:changeID`          | Author: edit the change request draft with `expectedRevision`.                                                                                                      |
+| `POST /api/toolboxes/:toolboxID/changes/:changeID/checks`  | Run validation, lint and saved tests for the current revision; write tests need maintainer confirmation.                                                            |
+| `POST /api/toolboxes/:toolboxID/changes/:changeID/submit`  | Author: submit the current revision for review (`ToolboxReview.ChangeSubmitInput`).                                                                                 |
+| `POST /api/toolboxes/:toolboxID/changes/:changeID/approve` | Maintainer other than the author, or admin: publish the reviewed revision as a new immutable version.                                                               |
+| `POST /api/toolboxes/:toolboxID/changes/:changeID/reject`  | Maintainer or admin: reject a submitted change request without publishing.                                                                                          |
+| `POST /api/toolboxes/:toolboxID/changes/:changeID/rebase`  | Merge the change request onto the latest published version and report conflicts per field.                                                                          |
+| `PUT /api/toolboxes/:toolboxID/maintainers`                | Maintainer or admin: replace a toolbox's maintainers and visibility (`Toolbox.MaintainersInput`).                                                                   |
+| `POST /api/toolboxes/:toolboxID/fork`                      | Copy a readable version into a new private toolbox owned and maintained by the caller. Answers `201`.                                                               |
 | `GET /api/toolbox-reviews`                                 | Admin: review queue, optionally filtered by `state`.                                                                                                                |
 | `GET /api/audit/toolbox-calls`                             | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                  |
 | `GET /api/runs`                                            | Runs, newest first.                                                                                                                                                 |
@@ -346,15 +360,38 @@ methods and on login, in addition to the `Host` check described under [Network a
 are throttled per normalized email in the server process.
 
 Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
-approval/rejection and audit export; contributors can create and edit their own toolbox drafts, test them and submit them
-for review, but cannot publish, roll back or approve. A contributor-owned toolbox is published only when an admin approves
-its pending review, bound to the draft version and hash; any later draft save supersedes the pending review. Each run
-records the user who started it (`Run.Info.userID`; a subagent run carries its parent's). Only that user or an admin may
-list, answer or cancel its approvals, and a remembered approval (`SavedRule.userID`) covers only its user's later runs
-and is listed and forgotten only by them or an admin; anyone else gets `404`. Runs and approvals stored before this
-have no user: only admins may act on them, and their saved approvals still cover everyone. Run and session history,
-events and artifacts are still readable by every signed-in user in this version, not per-user isolated. The full
-model and threat notes are in [docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
+approval/rejection and audit export. Toolboxes have maintainers and a visibility: `private` toolboxes are readable only
+by their maintainers and admins, while `org` toolboxes are readable and usable by every signed-in user. Creating a
+toolbox makes its creator the first maintainer; a toolbox that predates maintainers keeps its owner as first maintainer,
+and admins maintain every toolbox. Maintainers can update, test, import, submit, delete, set maintainers and visibility,
+and decide change requests, and only an author may edit or submit their own change request. Touching a toolbox without
+maintaining it is refused with `403`; reading a private toolbox without maintaining it answers `404` and omits it from
+lists.
+
+Contribution uses change requests. Anyone who can read a toolbox can open a change request against one of its published
+versions and list or read its change requests; the change request is a draft of the toolbox spec with a `baseVersion`
+and an increasing `revision`. Only its author can edit or submit it, and every edit takes `expectedRevision`
+compare-and-set (`409` on a stale revision).
+Checks run validation, lint and the version's saved test cases for the current revision: read-only cases call the base
+published version's origin, write and destructive cases preview first and run only after a maintainer or admin confirms
+the token, and known secret values are redacted from requests, results, notes and stored changes. Submitting binds a
+pending review to the current revision; later edits leave it marked as changed since review until the author resubmits,
+which supersedes the older review. A maintainer other than the author, or an admin, approves a submitted change
+request; any maintainer or admin may reject it. Approval publishes the change request as a new immutable version, so it must be based on the latest
+published version with no unresolved conflicts; a stale change request is rebased first, merging non-conflicting edits
+and reporting conflicts per field. A rejected change request reopens when its author edits it. Any readable version, or
+the current draft when unpublished, can be forked into a new private toolbox owned and maintained by the forker under a
+new name and prefix.
+
+Maintainers may also submit the toolbox draft itself for admin review (bound to the draft version and hash, and
+superseded by a later draft save), but direct publish and rollback remain limited to admins on their own or legacy
+ownerless toolboxes; every other toolbox publishes only through an approved review or change request. Each run records
+the user who started it (`Run.Info.userID`; a subagent run carries its parent's). Only that user or an admin may list,
+answer or cancel its approvals, and a remembered approval (`SavedRule.userID`) covers only its user's later runs and is
+listed and forgotten only by them or an admin; anyone else gets `404`. Runs and approvals stored before this have no
+user: only admins may act on them, and their saved approvals still cover everyone. Run and session history, events and
+artifacts are still readable by every signed-in user in this version, not per-user isolated. The full model and threat
+notes are in [docs/proposals/phase4-auth-security.md](docs/proposals/phase4-auth-security.md).
 
 The first admin is created at startup only when no accounts exist, from `XONE_BOOTSTRAP_ADMIN_EMAIL`,
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) and optional `XONE_BOOTSTRAP_ADMIN_NAME`. Without accounts and those
