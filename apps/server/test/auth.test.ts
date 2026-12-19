@@ -129,7 +129,7 @@ function toolboxInput(
   })
 }
 
-function openToolboxInput(overrides: object = {}): Toolbox.Input {
+function openToolboxInput(overrides: object = {}, operations: object[] = [orderOperation()]): Toolbox.Input {
   return Toolbox.Input.parse({
     name: "orders",
     description: "Read orders.",
@@ -152,11 +152,19 @@ function openToolboxInput(overrides: object = {}): Toolbox.Input {
           retries: 0,
           rateLimitPerMinute: 0,
         },
-        operations: [orderOperation()],
+        operations,
       },
     ],
     ...overrides,
   })
+}
+
+async function httpJson(url: string, token?: string, method = "GET") {
+  const response = await fetch(url, {
+    method,
+    headers: token ? { authorization: `Bearer ${token}` } : undefined,
+  })
+  return { status: response.status, body: (await response.json()) as unknown }
 }
 
 function capture() {
@@ -206,6 +214,10 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["audit.toolboxCalls"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
+  expect(Policy.MATRIX["toolbox.diff"]).toBe("authenticated")
+  expect(Policy.MATRIX["toolbox.deprecate"]).toBe("authenticated")
+  expect(Policy.MATRIX["toolbox.yank"]).toBe("authenticated")
+  expect(Policy.MATRIX["toolbox.undeprecate"]).toBe("authenticated")
 })
 
 test("HEAD requests take the GET route's policy", async () => {
@@ -632,6 +644,120 @@ test("contributors manage their own toolboxes and submit reviews; admins approve
     note: "no",
   })
   expect(rejected).toMatchObject({ state: "rejected", reviewerID: ctx.admin.account.id, decisionNote: "no" })
+})
+
+test("toolbox diff and lifecycle routes serve admins, owners and other contributors", async () => {
+  const ctx = await setup()
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test", name: "Alice" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test", name: "Bob" })
+
+  const draft = await alice.client.toolbox.create(openToolboxInput())
+  const firstReview = await alice.client.toolbox.submit(draft.id, { expectedDraftVersion: draft.draftVersion })
+  const first = await ctx.admin.client.toolbox.approve(draft.id, firstReview.id, {
+    expectedDraftVersion: draft.draftVersion,
+  })
+  expect(first.publishedVersion).toBe(2)
+
+  const listOrders = { ...orderOperation(), name: "list_orders", description: "List orders.", path: "/orders" }
+  const changed = await alice.client.toolbox.update(draft.id, openToolboxInput({}, [orderOperation(), listOrders]))
+  expect(changed.draftVersion).toBe(3)
+  const secondReview = await alice.client.toolbox.submit(draft.id, { expectedDraftVersion: changed.draftVersion })
+  const second = await ctx.admin.client.toolbox.approve(draft.id, secondReview.id, {
+    expectedDraftVersion: changed.draftVersion,
+  })
+  expect(second.publishedVersion).toBe(4)
+  expect((await alice.client.toolbox.version(draft.id, 4)).semver).toBe("0.2.0")
+
+  const diffPath = `/api/toolboxes/${draft.id}/versions/2/diff/4`
+  const adminDiff = await httpJson(`${ctx.url}${diffPath}`, ctx.admin.token)
+  const ownerDiff = await httpJson(`${ctx.url}${diffPath}`, alice.token)
+  const contributorDiff = await httpJson(`${ctx.url}${diffPath}`, bob.token)
+  for (const response of [adminDiff, ownerDiff, contributorDiff]) {
+    expect(response.status).toBe(200)
+    expect(Toolbox.Diff.parse(response.body)).toEqual({
+      bump: "minor",
+      tools: [{ toolName: "orders_list_orders", change: "added", reasons: ["New tool"], bump: "minor" }],
+    })
+  }
+  expect((await httpJson(`${ctx.url}${diffPath}`)).status).toBe(401)
+  expect((await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/0/diff/4`, alice.token)).status).toBe(400)
+  expect((await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/2/diff/99`, alice.token)).status).toBe(404)
+
+  for (const action of ["deprecate", "yank", "undeprecate"]) {
+    const path = `${ctx.url}/api/toolboxes/${draft.id}/versions/2/${action}`
+    expect((await httpJson(path, bob.token, "POST")).status).toBe(403)
+    expect((await httpJson(path, undefined, "POST")).status).toBe(401)
+  }
+
+  const deprecated = await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/2/deprecate`, alice.token, "POST")
+  expect(deprecated.status).toBe(200)
+  expect(Toolbox.VersionDetail.parse(deprecated.body)).toMatchObject({
+    version: 2,
+    semver: "0.1.0",
+    deprecatedAt: expect.any(String),
+    yankedAt: null,
+  })
+  expect((await alice.client.toolbox.version(draft.id, 2)).deprecatedAt).toEqual(expect.any(String))
+
+  const undeprecated = await httpJson(
+    `${ctx.url}/api/toolboxes/${draft.id}/versions/2/undeprecate`,
+    alice.token,
+    "POST",
+  )
+  expect(undeprecated.status).toBe(200)
+  expect(Toolbox.VersionDetail.parse(undeprecated.body).deprecatedAt).toBeNull()
+
+  const yanked = await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/4/yank`, alice.token, "POST")
+  expect(yanked.status).toBe(200)
+  expect(Toolbox.VersionDetail.parse(yanked.body)).toMatchObject({
+    version: 4,
+    semver: "0.2.0",
+    deprecatedAt: null,
+    yankedAt: expect.any(String),
+  })
+
+  const adminDeprecated = await httpJson(
+    `${ctx.url}/api/toolboxes/${draft.id}/versions/4/deprecate`,
+    ctx.admin.token,
+    "POST",
+  )
+  expect(adminDeprecated.status).toBe(200)
+  expect(Toolbox.VersionDetail.parse(adminDeprecated.body).deprecatedAt).toEqual(expect.any(String))
+  const adminUndeprecated = await httpJson(
+    `${ctx.url}/api/toolboxes/${draft.id}/versions/4/undeprecate`,
+    ctx.admin.token,
+    "POST",
+  )
+  expect(adminUndeprecated.status).toBe(200)
+  expect(Toolbox.VersionDetail.parse(adminUndeprecated.body).deprecatedAt).toBeNull()
+  const adminYanked = await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/2/yank`, ctx.admin.token, "POST")
+  expect(adminYanked.status).toBe(200)
+  expect(Toolbox.VersionDetail.parse(adminYanked.body).yankedAt).toEqual(expect.any(String))
+
+  const draftLifecycle = await httpJson(
+    `${ctx.url}/api/toolboxes/${draft.id}/versions/1/deprecate`,
+    alice.token,
+    "POST",
+  )
+  expect(draftLifecycle.status).toBe(400)
+  expect(draftLifecycle.body).toMatchObject({
+    error: { code: "bad_request", message: expect.stringContaining("not a published version") },
+  })
+  expect((await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/99/yank`, alice.token, "POST")).status).toBe(
+    404,
+  )
+  expect(
+    (await httpJson(`${ctx.url}/api/toolboxes/${draft.id}/versions/nope/deprecate`, alice.token, "POST")).status,
+  ).toBe(400)
+  expect(
+    (
+      await httpJson(
+        `${ctx.url}/api/toolboxes/tbx_00000000-0000-7000-8000-000000000099/versions/2/yank`,
+        alice.token,
+        "POST",
+      )
+    ).status,
+  ).toBe(404)
 })
 
 test("per-user secrets are write-only, isolated, keyring-gated and redacted", async () => {
