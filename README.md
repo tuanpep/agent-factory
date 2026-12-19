@@ -11,8 +11,8 @@ bun run dev                                                     # server :3001, 
 ```
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
-step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist,
-egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
+step limit, compaction, tool output cap, loop guard, retries, workspace, permission rules, registry env allowlist and
+autoPromote, egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
 (`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user toolbox
 credentials and provider API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
 [Authentication, roles and secrets](#authentication-roles-and-secrets)).
@@ -342,6 +342,32 @@ agent can be stricter, never looser. A spec also takes `permission`, `subagents`
 `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
 its first model) and `mode`. One provider and API key can serve many models.
 
+## Versions and history
+
+Skill, prompt and policy registry items and agents keep immutable integer versions starting at 1. Creating or replacing
+one through the API, or uploading or removing a skill file, stores the change and publishes the next version when the
+canonical content hash differs from the latest version; saving identical content is a no-op and publishes nothing. An
+optional `changelog` on `Registry.Input` and `AgentSpec.Input` (up to 500 characters) is recorded on the published
+version, along with its author and creation time, and is not stored on the item or agent spec. Each version keeps its
+snapshot and a SHA-256 `hash`: canonical JSON with sorted keys, covering the spec for prompts, policies and agents as
+written (part references unresolved), and for skills the description, body and each file's name and file hash. Skill
+file blobs are content-addressed, so an older version keeps its files when a later version removes them.
+
+Version history lists are oldest first, a version read returns the snapshot and hash, and a diff compares two versions
+field by field at dotted/bracketed paths (with skill files listed separately by name and hash on each side). Invalid
+version numbers answer `400 bad_request`; a missing item, agent or version answers `404`. MCP servers are never
+versioned or hashed: their save path, test/review routes and MCP review baselines are unchanged, their versions list
+is empty, and their version and diff routes answer `404`. The `registry.autoPromote` platform setting (default on)
+matches the pre-versioning behavior: a changed save is live for every agent on its next run without a separate
+promotion step.
+
+Every new run records part pins in `Run.Info.parts`: one `{ kind, id, version, label?, hash }` entry for the agent,
+each distinct prompt, skill and policy in its spec, and the policy ceiling when one is set. The optional `label` names
+the label a pin was resolved through when there is one. Runs stored before part pins have no `parts`. Resuming an
+interrupted run that has part pins recompiles from the pinned agent and item versions, checking each content hash, so
+edits or later published versions during the pause cannot change what the resumed run loads; a missing version or
+mismatched hash refuses recovery.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version
@@ -459,9 +485,12 @@ field is the agent's name at the time, for display.
 | `DELETE /api/secrets/:name`                                    | Remove an own secret.                                                                                                                                                                                    |
 | `GET /api/agents`                                              | What clients may know about each runnable agent.                                                                                                                                                         |
 | `GET /api/agent-specs`                                         | Every stored agent with its errors, those that cannot run included.                                                                                                                                      |
-| `POST /api/agents`                                             | Create an agent. Body `AgentSpec.Input`. Answers `201`.                                                                                                                                                  |
+| `POST /api/agents`                                             | Create an agent and publish version 1. Body `AgentSpec.Input`. Answers `201`.                                                                                                                            |
 | `GET /api/agents/:agentID`                                     | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.                                                                                               |
-| `PUT /api/agents/:agentID`                                     | Replace an agent.                                                                                                                                                                                        |
+| `PUT /api/agents/:agentID`                                     | Replace an agent; changed content publishes an immutable version (optional `changelog`).                                                                                                                 |
+| `GET /api/agents/:agentID/versions`                            | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                       |
+| `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                             |
+| `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                          |
 | `DELETE /api/agents/:agentID`                                  | Remove an agent. Refused while another delegates to it.                                                                                                                                                  |
 | `GET /api/providers`                                           | Model provider settings (`name`, `model`, optional `baseUrl`); API keys are never returned.                                                                                                              |
 | `POST /api/providers`                                          | Admin: create a model provider with its write-only API key (`Provider.CreateInput`). Answers `201`.                                                                                                      |
@@ -507,19 +536,22 @@ field is the agent's name at the time, for display.
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                             |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                     |
 | `GET /api/registry`                                            | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                                                                                                                 |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. An MCP server must connect first, and only `http` ones are accepted.                                                                                              |
+| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; an MCP server must connect first, and only `http` ones are accepted.                                              |
 | `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                |
-| `PUT /api/registry/:itemID`                                    | Replace an item. `kind` and an MCP server's `prefix` cannot change.                                                                                                                                      |
+| `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and an MCP server's `prefix` cannot change.                                       |
+| `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                         |
+| `GET /api/registry/:itemID/versions/:version`                  | One immutable version with its spec snapshot and hash; `404` for MCP servers.                                                                                                                            |
+| `GET /api/registry/:itemID/versions/:from/diff/:to`            | Field-level changes between two versions, plus skill files by name and hash; `404` for MCP servers.                                                                                                      |
 | `DELETE /api/registry/:itemID`                                 | Remove an item. Refused while an agent uses it or it is the ceiling.                                                                                                                                     |
 | `GET /api/registry/:itemID/usage`                              | Agents that use the item, and whether it is the ceiling.                                                                                                                                                 |
 | `POST /api/registry/:itemID/test`                              | MCP servers: connect and list the tools, changing nothing.                                                                                                                                               |
 | `GET /api/registry/:itemID/reviews`                            | MCP servers: discovered definitions, approved baselines and review state.                                                                                                                                |
 | `POST /api/registry/:itemID/reviews/:toolName/accept`          | MCP servers: accept a changed definition as the new selection baseline.                                                                                                                                  |
 | `GET /api/categories`                                          | Categories with how many items of each kind they hold.                                                                                                                                                   |
-| `POST /api/registry/:itemID/files`                             | Skills: upload a document (raw body, `X-File-Name` header). Its text is extracted first.                                                                                                                 |
+| `POST /api/registry/:itemID/files`                             | Skills: upload a document (raw body, `X-File-Name` header). Its text is extracted first and the change publishes a new skill version.                                                                    |
 | `GET /api/registry/:itemID/files/:fileID`                      | Download the original file.                                                                                                                                                                              |
 | `GET /api/registry/:itemID/files/:fileID/text`                 | The extracted text the model reads.                                                                                                                                                                      |
-| `DELETE /api/registry/:itemID/files/:fileID`                   | Remove a file from a skill.                                                                                                                                                                              |
+| `DELETE /api/registry/:itemID/files/:fileID`                   | Remove a file from a skill and publish a new skill version.                                                                                                                                              |
 | `GET /api/settings`                                            | Persisted platform behavior settings (`Settings.Info`).                                                                                                                                                  |
 | `PUT /api/settings`                                            | Replace platform settings. Applies to later compiles, runs and live tool behavior without restart.                                                                                                       |
 | `GET /api/settings/ceiling`                                    | The policy that caps every agent's permissions (`{ policyID }`, null: the platform settings `permission`).                                                                                               |

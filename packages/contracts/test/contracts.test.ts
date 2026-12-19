@@ -53,7 +53,47 @@ test("Run.CreateInput rejects an empty task", () => {
   expect(Run.CreateInput.safeParse({ task: "  " }).success).toBe(false)
 })
 
+describe("Run.PartPin", () => {
+  const pin = {
+    kind: "skill" as const,
+    id: "skl_00000000-0000-7000-8000-000000000001",
+    version: 3,
+    hash: "sha256:abc",
+  }
 
+  test("accepts agent, skill, prompt and policy kinds with an optional label", () => {
+    for (const kind of ["agent", "skill", "prompt", "policy"]) {
+      expect(Run.PartPin.safeParse({ ...pin, kind }).success).toBe(true)
+    }
+    expect(Run.PartPin.parse({ ...pin, kind: "policy", label: "production" }).label).toBe("production")
+    expect(Run.PartPin.parse(pin)).not.toHaveProperty("label")
+    expect(Run.PartPin.safeParse({ ...pin, kind: "mcp" }).success).toBe(false)
+    expect(Run.PartPin.safeParse({ ...pin, kind: "skill", version: 0 }).success).toBe(false)
+  })
+
+  test("Run.Info carries optional parts next to pins", () => {
+    const info = {
+      id: "run_1",
+      task: "Check the policy",
+      agentID: "agt_1",
+      agent: "researcher",
+      model: "gpt-4.1-mini",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: "2026-12-14T00:00:00.000Z",
+      finishedAt: "2026-12-14T00:00:01.000Z",
+      answer: "Okay",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2 },
+    }
+    expect(Run.Info.parse(info)).not.toHaveProperty("parts")
+    expect(Run.Info.parse({ ...info, parts: [pin] }).parts).toEqual([pin])
+    expect(Run.Info.safeParse({ ...info, parts: [{ ...pin, hash: 1 }] }).success).toBe(false)
+  })
+})
 
 describe("Api", () => {
   test("every route lives under /api", () => {

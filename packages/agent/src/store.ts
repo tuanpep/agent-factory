@@ -36,6 +36,8 @@ export interface CreateInput {
   userID?: string
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
+  /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
+  parts?: Run.PartPin[]
 }
 
 export interface Outcome {
@@ -301,6 +303,7 @@ export function initial(input: CreateInput): Run.Info {
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
+    ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",
     createdAt: new Date().toISOString(),
     finishedAt: null,

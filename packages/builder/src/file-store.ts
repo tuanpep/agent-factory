@@ -12,6 +12,16 @@ export interface Store {
   remove(keys: string[]): Promise<void>
 }
 
+/** Content-addressed keys for a skill file's original and its extracted text. */
+export function contentKeys(hash: string): [string, string] {
+  return [`skills/${hash}/original`, `skills/${hash}/text.txt`]
+}
+
+/** The skill-scoped keys used before content addressing; startup migrates them to `contentKeys`. */
+export function legacyKeys(skillID: string, fileID: string): [string, string] {
+  return [`skills/${skillID}/${fileID}/original`, `skills/${skillID}/${fileID}/text.txt`]
+}
+
 /** In-memory adapter: tests, when nothing should be kept. */
 export function memory(): Store {
   const blobs = new Map<string, Blob>()
