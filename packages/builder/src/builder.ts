@@ -1629,7 +1629,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         category: safe.category,
       })
     const apiSource: Toolbox.ApiSource = source.type === "openapi" ? { ...source, type: "api" } : source
-    return HttpOperation.tools({
+    const tools = HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
       prefix: safe.prefix,
@@ -1638,6 +1638,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
       approvedInternalHosts: approvedInternalHosts(),
       knownSecrets: knownSecrets(spec, ownerID, envFallback),
+    })
+    const operations = new Map<string, Toolbox.HttpOperation>(
+      source.operations.map((operation) => [`${safe.prefix}_${operation.name}`, operation]),
+    )
+    return tools.map((tool) => {
+      const operation = operations.get(tool.name)
+      if (!operation) return tool
+      const annotated: Tool.Info = {
+        ...tool,
+        annotations: annotationsFor(operation),
+        ...(operation.output?.schema === undefined ? {} : { outputSchema: operation.output.schema }),
+      }
+      return tool.pin ? { ...annotated, pin: { ...tool.pin, definitionHash: Tool.hash(annotated) } } : annotated
     })
   }
 
@@ -2494,11 +2507,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const resource = source.type === "api" ? new URL(source.baseUrl).hostname : tool.name
         const pin = tool.pin
         if (!pin) continue
-        tools.push({
+        const entry: Catalog.Tool & Pick<Tool.Info, "annotations" | "outputSchema"> = {
           name: tool.name,
           description: tool.description,
           parameters: tool.parameters,
           strict: tool.strict ?? true,
+          ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+          ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
           source: {
             type: "toolbox",
             toolboxID: head.id,
@@ -2520,7 +2535,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
             default: risk === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
           },
-        })
+        }
+        tools.push(entry)
       }
     }
     for (const item of mcpItems()) {
@@ -2839,6 +2855,16 @@ function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
     const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   })
+}
+
+function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknown> {
+  return {
+    ...(operation.title === undefined ? {} : { title: operation.title }),
+    readOnlyHint: operation.risk === "read",
+    destructiveHint: operation.risk === "destructive",
+    idempotentHint: operation.idempotent === true,
+    openWorldHint: true,
+  }
 }
 
 function redactText(text: string, secrets: readonly string[]) {
