@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
 import { SQL } from "bun"
 
-import type { Account, AuthEvent, Identity, Session } from "../identity-store"
+import type { Account, AuthEvent, Identity, Passkey, Session } from "../identity-store"
 import type { Store } from "../identity-store"
 
 const STEPS = [
@@ -51,6 +51,7 @@ const STEPS = [
       created_at TIMESTAMPTZ NOT NULL
     );
     CREATE INDEX auth_event_user ON auth_event (user_id);`,
+  `ALTER TABLE account ADD COLUMN passkeys JSONB;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -77,6 +78,7 @@ interface AccountRow {
   mfa_pending_secret: string | null
   mfa_recovery_codes: unknown
   mfa_last_used_step: number | null
+  passkeys: unknown
 }
 
 interface EventRow {
@@ -103,7 +105,49 @@ function iso(value: Date | string) {
   return new Date(value).toISOString()
 }
 
+function readPasskeys(raw: unknown): Passkey[] | undefined {
+  const parsed =
+    typeof raw === "string"
+      ? (() => {
+          try {
+            return JSON.parse(raw)
+          } catch {
+            return undefined
+          }
+        })()
+      : raw
+  if (!Array.isArray(parsed)) return undefined
+  const passkeys = parsed.flatMap((item): Passkey[] => {
+    if (!item || typeof item !== "object") return []
+    const record = item as Record<string, unknown>
+    const transports = Array.isArray(record.transports)
+      ? record.transports.filter((transport): transport is string => typeof transport === "string")
+      : undefined
+    if (
+      typeof record.credentialID !== "string" ||
+      typeof record.name !== "string" ||
+      typeof record.publicKey !== "string" ||
+      typeof record.counter !== "number" ||
+      typeof record.createdAt !== "string"
+    )
+      return []
+    return [
+      {
+        name: record.name,
+        credentialID: record.credentialID,
+        publicKey: record.publicKey,
+        counter: record.counter,
+        ...(transports && transports.length > 0 ? { transports } : {}),
+        createdAt: record.createdAt,
+        ...(typeof record.lastUsedAt === "string" ? { lastUsedAt: record.lastUsedAt } : {}),
+      },
+    ]
+  })
+  return passkeys.length > 0 ? passkeys : undefined
+}
+
 function readAccount(row: AccountRow): Account {
+  const passkeys = readPasskeys(row.passkeys)
   const rawRecovery =
     typeof row.mfa_recovery_codes === "string"
       ? (() => {
@@ -139,6 +183,7 @@ function readAccount(row: AccountRow): Account {
           },
         }
       : {}),
+    ...(passkeys ? { passkeys } : {}),
   }
 }
 
@@ -159,6 +204,10 @@ function mfaValues(account: Account) {
     recovery: mfa?.recoveryCodes && mfa.recoveryCodes.length > 0 ? JSON.stringify(mfa.recoveryCodes) : null,
     lastStep: mfa?.lastUsedStep ?? null,
   }
+}
+
+function passkeyValues(account: Account) {
+  return account.passkeys && account.passkeys.length > 0 ? JSON.stringify(account.passkeys) : null
 }
 
 function readSession(row: SessionRow): Session {
@@ -190,31 +239,37 @@ export function connect(sql: SQL): Store {
     },
     async createUser(account) {
       const mfa = mfaValues(account)
+      const passkeys = passkeyValues(account)
       await sql`INSERT INTO account
         (id, email, name, role, password_hash, disabled, created_at, updated_at,
-          mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step)
+          mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys)
         VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
           ${account.disabled}, ${account.createdAt}::timestamptz, ${account.updatedAt}::timestamptz,
-          ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep})`
+          ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep},
+          ${passkeys}::text::jsonb)`
     },
     async updateUser(account) {
       const mfa = mfaValues(account)
+      const passkeys = passkeyValues(account)
       await sql`UPDATE account SET
         email = ${account.email}, name = ${account.name}, role = ${account.role},
         password_hash = ${account.passwordHash}, disabled = ${account.disabled},
         mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
         mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
+        passkeys = ${passkeys}::text::jsonb,
         updated_at = ${account.updatedAt}::timestamptz
         WHERE id = ${account.id}`
     },
     async updateUserAndRevokeSessions(account) {
       const mfa = mfaValues(account)
+      const passkeys = passkeyValues(account)
       await Database.transaction(sql, async (tx) => {
         await tx`UPDATE account SET
           email = ${account.email}, name = ${account.name}, role = ${account.role},
           password_hash = ${account.passwordHash}, disabled = ${account.disabled},
           mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
           mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
+          passkeys = ${passkeys}::text::jsonb,
           updated_at = ${account.updatedAt}::timestamptz
           WHERE id = ${account.id}`
         await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`

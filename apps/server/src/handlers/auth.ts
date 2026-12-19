@@ -17,6 +17,7 @@ import { Password } from "../auth/password"
 import { Session } from "../auth/session"
 import { Throttle } from "../auth/throttle"
 import { Totp } from "../auth/totp"
+import { Webauthn } from "../auth/webauthn"
 import { Http } from "../http"
 
 interface Pending {
@@ -35,6 +36,11 @@ interface MfaPending {
   method: "cookie" | "token" | "sso"
   expiresAt: number
 }
+
+type PasskeyPending =
+  | { kind: "registration"; userID: string; expiresAt: number }
+  | { kind: "signin"; method: "cookie" | "token"; expiresAt: number }
+  | { kind: "mfa"; userID: string; mfaChallenge: string; expiresAt: number }
 
 type FactorCheck = { ok: true; kind: "totp" | "recovery"; mfa: IdentityStore.Mfa } | { ok: false; reason: string }
 
@@ -95,6 +101,8 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   const mfaThrottle = Throttle.create()
   const pending = new Map<string, Pending>()
   const mfaChallenges = new Map<string, MfaPending>()
+  const passkeyChallenges = new Map<string, PasskeyPending>()
+  const webauthn = Webauthn.fromHosts(allowedHosts)
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
   const tooMany = () => Http.error("unauthorized", "Too many sign-in attempts. Try again later.", 429)
@@ -156,7 +164,51 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   }
 
   function hasMfa(account: IdentityStore.Account) {
-    return Boolean(account.mfa?.secret)
+    return Boolean(account.mfa?.secret) || (account.passkeys?.length ?? 0) > 0
+  }
+
+  function prunePasskeyChallenges(now = Date.now()) {
+    for (const [challenge, entry] of passkeyChallenges) if (entry.expiresAt <= now) passkeyChallenges.delete(challenge)
+  }
+
+  function rememberPasskeyChallenge(challenge: string, entry: PasskeyPending) {
+    prunePasskeyChallenges()
+    while (passkeyChallenges.size >= MAX_PENDING) {
+      const oldest = passkeyChallenges.keys().next().value
+      if (oldest === undefined) break
+      passkeyChallenges.delete(oldest)
+    }
+    passkeyChallenges.set(challenge, entry)
+  }
+
+  /** Consumes a passkey challenge once, whether verification succeeds or fails. */
+  function consumePasskeyChallenge(challenge: string, now = Date.now()) {
+    const entry = passkeyChallenges.get(challenge)
+    if (!entry) return undefined
+    passkeyChallenges.delete(challenge)
+    return entry.expiresAt <= now ? undefined : entry
+  }
+
+  const publicPasskey = (passkey: IdentityStore.Passkey): Auth.Passkey => ({
+    credentialID: passkey.credentialID,
+    name: passkey.name,
+    ...(passkey.transports ? { transports: passkey.transports } : {}),
+    createdAt: passkey.createdAt,
+    ...(passkey.lastUsedAt ? { lastUsedAt: passkey.lastUsedAt } : {}),
+  })
+
+  async function accountByPasskey(credentialID: string) {
+    for (const account of await identity.listUsers()) {
+      const passkey = account.passkeys?.find((candidate) => candidate.credentialID === credentialID)
+      if (passkey) return { account, passkey }
+    }
+    return undefined
+  }
+
+  async function failMfaPasskey(userID: string, reason: string) {
+    mfaThrottle.fail(userID)
+    await recordAuthEvent("mfa.verify_failed", userID, `verify:${reason}`)
+    return Http.error("unauthorized", "Passkey verification failed")
   }
 
   function decodeSealed(value: string | undefined): SecretBox.Sealed | undefined {
@@ -490,6 +542,242 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       mfaChallenges.delete(input.data.challenge)
       if (challenge.method === "token") {
         const session = await Session.create(identity, account.id)
+        const result: Auth.TokenResult = {
+          token: session.token,
+          expiresAt: session.expiresAt,
+          user: Account.publicUser(updated),
+        }
+        return Http.json(result)
+      }
+      const cookie = await browserSession(c, updated)
+      return Http.json(Account.publicUser(updated), 200, { "Set-Cookie": cookie })
+    })
+    .get(Api.routes.auth.passkeys.path, async (c) => {
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      return Http.json((account.passkeys ?? []).map(publicPasskey))
+    })
+    .post(Api.routes.auth.passkeyRegisterOptions.path, async (c) => {
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      const relying = Webauthn.relyingParty(webauthn, c.req.header("origin"))
+      if (!relying) return Http.error("forbidden", "Origin is required and must be allowed")
+      const options = await Webauthn.registrationOptions({
+        config: webauthn,
+        rpID: relying.rpID,
+        userID: account.id,
+        userName: account.email,
+        displayName: account.name,
+        excludeCredentials: (account.passkeys ?? []).map((passkey) => ({
+          id: passkey.credentialID,
+          ...(passkey.transports ? { transports: passkey.transports } : {}),
+        })),
+      })
+      rememberPasskeyChallenge(options.challenge, {
+        kind: "registration",
+        userID: account.id,
+        expiresAt: Date.now() + Webauthn.CHALLENGE_TTL_MS,
+      })
+      return Http.json(options)
+    })
+    .post(Api.routes.auth.passkeyRegister.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.passkeyRegister.body)
+      if ("response" in input) return input.response
+      if (!Webauthn.relyingParty(webauthn, c.req.header("origin")))
+        return Http.error("forbidden", "Origin is required and must be allowed")
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      const challenge = Webauthn.challengeOf(input.data.response)
+      if (!challenge) return Http.error("bad_request", "Passkey response is missing its challenge")
+      const pending = consumePasskeyChallenge(challenge)
+      if (!pending || pending.kind !== "registration" || pending.userID !== account.id)
+        return Http.error("unauthorized", "Passkey registration challenge is invalid or expired")
+      const verified = await Webauthn.verifyRegistration({
+        config: webauthn,
+        response: input.data.response,
+        expectedChallenge: challenge,
+      })
+      if (!verified) return Http.error("unauthorized", "Passkey registration could not be verified")
+      const duplicate = (await identity.listUsers()).some((user) =>
+        user.passkeys?.some((passkey) => passkey.credentialID === verified.credentialID),
+      )
+      if (duplicate) return Http.error("conflict", "That passkey is already registered")
+      const now = new Date().toISOString()
+      const passkey: IdentityStore.Passkey = {
+        name: input.data.name,
+        credentialID: verified.credentialID,
+        publicKey: verified.publicKey,
+        counter: verified.counter,
+        ...(verified.transports ? { transports: verified.transports } : {}),
+        createdAt: now,
+      }
+      await identity.updateUser({
+        ...account,
+        passkeys: [...(account.passkeys ?? []), passkey],
+        updatedAt: now,
+      })
+      await recordAuthEvent("passkey.registered", account.id, passkey.name)
+      return Http.json(publicPasskey(passkey), 201)
+    })
+    .delete(Api.routes.auth.passkeyRemove.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.passkeyRemove.body)
+      if ("response" in input) return input.response
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      const passkeys = account.passkeys ?? []
+      const found = passkeys.find((passkey) => passkey.credentialID === input.data.credentialID)
+      if (!found) return Http.error("not_found", "No passkey with that credential ID")
+      const remaining = passkeys.filter((passkey) => passkey.credentialID !== found.credentialID)
+      const updated: IdentityStore.Account = { ...account, updatedAt: new Date().toISOString() }
+      if (remaining.length > 0) updated.passkeys = remaining
+      else delete updated.passkeys
+      await identity.updateUser(updated)
+      await recordAuthEvent("passkey.removed", account.id, found.name)
+      return Http.empty()
+    })
+    .post(Api.routes.auth.passkeySignInOptions.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.passkeySignInOptions.body)
+      if ("response" in input) return input.response
+      const relying = Webauthn.relyingParty(webauthn, c.req.header("origin"))
+      if (!relying) return Http.error("forbidden", "Origin is required and must be allowed")
+      const options = await Webauthn.authenticationOptions({ rpID: relying.rpID })
+      rememberPasskeyChallenge(options.challenge, {
+        kind: "signin",
+        method: input.data.method,
+        expiresAt: Date.now() + Webauthn.CHALLENGE_TTL_MS,
+      })
+      return Http.json(options)
+    })
+    .post(Api.routes.auth.passkeySignIn.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.passkeySignIn.body)
+      if ("response" in input) return input.response
+      const challenge = Webauthn.challengeOf(input.data.response)
+      if (!challenge) return Http.error("bad_request", "Passkey response is missing its challenge")
+      const pending = consumePasskeyChallenge(challenge)
+      if (!pending || pending.kind !== "signin")
+        return Http.error("unauthorized", "Passkey sign-in challenge is invalid or expired")
+      if (!Webauthn.relyingParty(webauthn, c.req.header("origin")))
+        return Http.error("forbidden", "Origin is required and must be allowed")
+      const match = await accountByPasskey(input.data.response.id)
+      if (!match || match.account.disabled) return Http.error("unauthorized", "Passkey sign-in failed")
+      const { account, passkey } = match
+      const verified = await Webauthn.verifyAuthentication({
+        config: webauthn,
+        response: input.data.response,
+        expectedChallenge: challenge,
+        credential: passkey,
+      })
+      if (!verified) return Http.error("unauthorized", "Passkey sign-in failed")
+      const now = new Date().toISOString()
+      const updated: IdentityStore.Account = {
+        ...account,
+        passkeys: (account.passkeys ?? []).map((candidate) =>
+          candidate.credentialID === passkey.credentialID
+            ? { ...candidate, counter: verified.newCounter, lastUsedAt: now }
+            : candidate,
+        ),
+        updatedAt: now,
+      }
+      await identity.updateUser(updated)
+      await recordAuthEvent("passkey.used", updated.id, passkey.name)
+      if (pending.method === "token") {
+        const session = await Session.create(identity, updated.id)
+        const result: Auth.TokenResult = {
+          token: session.token,
+          expiresAt: session.expiresAt,
+          user: Account.publicUser(updated),
+        }
+        return Http.json(result)
+      }
+      const cookie = await browserSession(c, updated)
+      return Http.json(Account.publicUser(updated), 200, { "Set-Cookie": cookie })
+    })
+    .post(Api.routes.auth.passkeyMfaOptions.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.passkeyMfaOptions.body)
+      if ("response" in input) return input.response
+      const now = Date.now()
+      pruneMfaChallenges(now)
+      const challenge = mfaChallenges.get(input.data.challenge)
+      if (!challenge || challenge.expiresAt <= now) {
+        if (challenge) mfaChallenges.delete(input.data.challenge)
+        return Http.error("unauthorized", "MFA challenge is invalid or expired")
+      }
+      const relying = Webauthn.relyingParty(webauthn, c.req.header("origin"))
+      if (!relying) return Http.error("forbidden", "Origin is required and must be allowed")
+      const account = await identity.user(challenge.userID)
+      if (!account || account.disabled) return Http.error("unauthorized", "MFA challenge is invalid or expired")
+      const passkeys = account.passkeys ?? []
+      if (passkeys.length === 0) return Http.error("bad_request", "No passkeys are registered for this account")
+      const options = await Webauthn.authenticationOptions({
+        rpID: relying.rpID,
+        allowCredentials: passkeys.map((passkey) => ({
+          id: passkey.credentialID,
+          ...(passkey.transports ? { transports: passkey.transports } : {}),
+        })),
+      })
+      rememberPasskeyChallenge(options.challenge, {
+        kind: "mfa",
+        userID: account.id,
+        mfaChallenge: input.data.challenge,
+        expiresAt: now + Webauthn.CHALLENGE_TTL_MS,
+      })
+      return Http.json(options)
+    })
+    .post(Api.routes.auth.passkeyMfaVerify.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.passkeyMfaVerify.body)
+      if ("response" in input) return input.response
+      const now = Date.now()
+      pruneMfaChallenges(now)
+      const challenge = mfaChallenges.get(input.data.challenge)
+      if (!challenge || challenge.expiresAt <= now) {
+        if (challenge) mfaChallenges.delete(input.data.challenge)
+        return Http.error("unauthorized", "MFA challenge is invalid or expired")
+      }
+      if (!Webauthn.relyingParty(webauthn, c.req.header("origin")))
+        return Http.error("forbidden", "Origin is required and must be allowed")
+      const account = await identity.user(challenge.userID)
+      if (!account || account.disabled) return Http.error("unauthorized", "MFA challenge is invalid or expired")
+      const webauthnChallenge = Webauthn.challengeOf(input.data.response)
+      if (!webauthnChallenge) {
+        if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+        return failMfaPasskey(account.id, "passkey_challenge")
+      }
+      const pending = consumePasskeyChallenge(webauthnChallenge)
+      if (
+        !pending ||
+        pending.kind !== "mfa" ||
+        pending.userID !== account.id ||
+        pending.mfaChallenge !== input.data.challenge
+      ) {
+        if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+        return failMfaPasskey(account.id, "passkey_challenge")
+      }
+      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const passkey = (account.passkeys ?? []).find((candidate) => candidate.credentialID === input.data.response.id)
+      if (!passkey) return failMfaPasskey(account.id, "passkey_unknown")
+      const verified = await Webauthn.verifyAuthentication({
+        config: webauthn,
+        response: input.data.response,
+        expectedChallenge: webauthnChallenge,
+        credential: passkey,
+      })
+      if (!verified) return failMfaPasskey(account.id, "passkey_invalid")
+      mfaThrottle.reset(account.id)
+      const usedAt = new Date().toISOString()
+      const updated: IdentityStore.Account = {
+        ...account,
+        passkeys: (account.passkeys ?? []).map((candidate) =>
+          candidate.credentialID === passkey.credentialID
+            ? { ...candidate, counter: verified.newCounter, lastUsedAt: usedAt }
+            : candidate,
+        ),
+        updatedAt: usedAt,
+      }
+      await identity.updateUser(updated)
+      await recordAuthEvent("passkey.used", account.id, passkey.name)
+      mfaChallenges.delete(input.data.challenge)
+      if (challenge.method === "token") {
+        const session = await Session.create(identity, updated.id)
         const result: Auth.TokenResult = {
           token: session.token,
           expiresAt: session.expiresAt,

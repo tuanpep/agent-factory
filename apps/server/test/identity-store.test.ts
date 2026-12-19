@@ -111,6 +111,7 @@ adapters.forEach(([name, skip, open]) => {
         expect(await store.user(account.id)).toEqual(cleared)
 
         await store.recordAuthEvent({ userID: account.id, type: "mfa.enrolled", time: now })
+        await store.recordAuthEvent({ userID: account.id, type: "passkey.registered", time: now, detail: "Laptop" })
         await store.recordAuthEvent({
           userID: account.id,
           type: "mfa.verify_failed",
@@ -119,6 +120,7 @@ adapters.forEach(([name, skip, open]) => {
         })
         expect(await store.authEvents()).toEqual([
           { userID: account.id, type: "mfa.enrolled", time: now },
+          { userID: account.id, type: "passkey.registered", time: now, detail: "Laptop" },
           {
             userID: account.id,
             type: "mfa.verify_failed",
@@ -126,6 +128,62 @@ adapters.forEach(([name, skip, open]) => {
             detail: "verify:invalid_code",
           },
         ])
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("stores multiple passkeys with their metadata and round-trips counter and lastUsedAt", async () => {
+      const { store, dispose } = await open()
+      try {
+        const now = "2026-01-01T00:00:00.000Z"
+        const account = {
+          id: Id.create("user"),
+          email: "passkeys@example.test",
+          name: "Passkeys",
+          role: "contributor" as const,
+          passwordHash: "",
+          disabled: false,
+          createdAt: now,
+          updatedAt: now,
+        }
+        await store.createUser(account)
+        const first = {
+          name: "Laptop",
+          credentialID: "credential-one",
+          publicKey: "public-key-one",
+          counter: 0,
+          transports: ["internal"],
+          createdAt: now,
+        }
+        const second = {
+          name: "Phone",
+          credentialID: "credential-two",
+          publicKey: "public-key-two",
+          counter: 3,
+          transports: ["hybrid", "usb"],
+          createdAt: "2026-01-02T00:00:00.000Z",
+          lastUsedAt: "2026-01-03T00:00:00.000Z",
+        }
+        const withPasskeys = {
+          ...account,
+          passkeys: [first, second],
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        }
+        await store.updateUser(withPasskeys)
+        expect(await store.user(account.id)).toEqual(withPasskeys)
+
+        const updated = {
+          ...withPasskeys,
+          passkeys: [{ ...first, counter: 1, lastUsedAt: "2026-01-04T00:00:00.000Z" }, second],
+          updatedAt: "2026-01-04T00:00:00.000Z",
+        }
+        await store.updateUser(updated)
+        expect(await store.user(account.id)).toEqual(updated)
+
+        const cleared = { ...account, updatedAt: "2026-01-05T00:00:00.000Z" }
+        await store.updateUser(cleared)
+        expect(await store.user(account.id)).toEqual(cleared)
       } finally {
         await dispose()
       }

@@ -13,6 +13,7 @@
     "typecheck:tsc": "tsc --noEmit"
   },
   "dependencies": {
+    "@simplewebauthn/server": "14.2.1",
     "@xone/agent": "workspace:*",
     "@xone/builder": "workspace:*",
     "@xone/contracts": "workspace:*",

@@ -200,6 +200,10 @@ test("every API route has an explicit access policy", () => {
   ).toEqual([
     "auth.login",
     "auth.mfaVerify",
+    "auth.passkeyMfaOptions",
+    "auth.passkeyMfaVerify",
+    "auth.passkeySignIn",
+    "auth.passkeySignInOptions",
     "auth.ssoCallback",
     "auth.ssoProviders",
     "auth.ssoStart",

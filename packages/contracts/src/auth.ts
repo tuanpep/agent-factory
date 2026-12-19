@@ -136,3 +136,101 @@ export const UnlinkIdentityInput = z.object({
   subject: z.string().min(1),
 })
 export type UnlinkIdentityInput = z.infer<typeof UnlinkIdentityInput>
+
+const Base64URL = z.string().min(1)
+
+/** Browser WebAuthn registration response, validated once at the HTTP boundary. */
+export const RegistrationResponse = z.object({
+  id: Base64URL,
+  rawId: Base64URL,
+  response: z.object({
+    clientDataJSON: Base64URL,
+    attestationObject: Base64URL,
+    authenticatorData: Base64URL.optional(),
+    transports: z.array(z.string()).optional(),
+    publicKeyAlgorithm: z.number().optional(),
+    publicKey: Base64URL.optional(),
+  }),
+  authenticatorAttachment: z.enum(["platform", "cross-platform"]).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
+  type: z.literal("public-key"),
+})
+export type RegistrationResponse = z.infer<typeof RegistrationResponse>
+
+/** Browser WebAuthn authentication response, validated once at the HTTP boundary. */
+export const AuthenticationResponse = z.object({
+  id: Base64URL,
+  rawId: Base64URL,
+  response: z.object({
+    clientDataJSON: Base64URL,
+    authenticatorData: Base64URL,
+    signature: Base64URL,
+    userHandle: z.string().optional(),
+  }),
+  authenticatorAttachment: z.enum(["platform", "cross-platform"]).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
+  type: z.literal("public-key"),
+})
+export type AuthenticationResponse = z.infer<typeof AuthenticationResponse>
+
+export const PasskeyRegistrationOptions = z.looseObject({
+  challenge: z.string().min(1),
+  rp: z.object({ id: z.string().min(1), name: z.string().min(1) }),
+  user: z.object({ id: z.string(), name: z.string(), displayName: z.string() }),
+  pubKeyCredParams: z.array(z.unknown()),
+  excludeCredentials: z.array(z.unknown()).optional(),
+})
+export type PasskeyRegistrationOptions = z.infer<typeof PasskeyRegistrationOptions>
+
+export const PasskeyAuthenticationOptions = z.looseObject({
+  challenge: z.string().min(1),
+  rpId: z.string().min(1).optional(),
+  allowCredentials: z.array(z.unknown()).optional(),
+  userVerification: z.string().optional(),
+})
+export type PasskeyAuthenticationOptions = z.infer<typeof PasskeyAuthenticationOptions>
+
+/** Public metadata for one registered passkey. The public key and counter never leave the server. */
+export const Passkey = z.object({
+  credentialID: z.string().min(1),
+  name: z.string().min(1),
+  transports: z.array(z.string()).optional(),
+  createdAt: z.string(),
+  lastUsedAt: z.string().optional(),
+})
+export type Passkey = z.infer<typeof Passkey>
+
+export const PasskeyRegistrationInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  response: RegistrationResponse,
+})
+export type PasskeyRegistrationInput = z.infer<typeof PasskeyRegistrationInput>
+
+export const PasskeyRemoveInput = z.object({
+  credentialID: z.string().min(1),
+})
+export type PasskeyRemoveInput = z.infer<typeof PasskeyRemoveInput>
+
+export const PasskeySignInOptionsInput = z.object({
+  method: z.enum(["cookie", "token"]).default("cookie"),
+})
+export type PasskeySignInOptionsInput = z.infer<typeof PasskeySignInOptionsInput>
+
+export const PasskeySignInInput = z.object({
+  response: AuthenticationResponse,
+})
+export type PasskeySignInInput = z.infer<typeof PasskeySignInInput>
+
+export const PasskeyMfaOptionsInput = z.object({
+  challenge: z.string().min(1),
+})
+export type PasskeyMfaOptionsInput = z.infer<typeof PasskeyMfaOptionsInput>
+
+export const PasskeyMfaVerifyInput = z.object({
+  challenge: z.string().min(1),
+  response: AuthenticationResponse,
+})
+export type PasskeyMfaVerifyInput = z.infer<typeof PasskeyMfaVerifyInput>
+
+export const PasskeySignInResult = z.union([User, TokenResult])
+export type PasskeySignInResult = z.infer<typeof PasskeySignInResult>

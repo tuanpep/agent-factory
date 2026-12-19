@@ -63,6 +63,50 @@ export const routes = {
       body: Auth.MfaVerifyInput,
       response: Auth.MfaVerifyResult,
     },
+    /** Passkey metadata for the signed-in account. */
+    passkeys: { method: "GET", path: "/api/auth/passkeys", response: z.array(Auth.Passkey) },
+    /** Starts passkey registration; the challenge is stored server-side and single-use. */
+    passkeyRegisterOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/register/options",
+      response: Auth.PasskeyRegistrationOptions,
+    },
+    /** Verifies the registration response and stores one named passkey. */
+    passkeyRegister: {
+      method: "POST",
+      path: "/api/auth/passkeys/register",
+      body: Auth.PasskeyRegistrationInput,
+      response: Auth.Passkey,
+    },
+    passkeyRemove: { method: "DELETE", path: "/api/auth/passkeys", body: Auth.PasskeyRemoveInput },
+    /** Public; starts passwordless passkey sign-in with a single-use server-side challenge. */
+    passkeySignInOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/signin/options",
+      body: Auth.PasskeySignInOptionsInput,
+      response: Auth.PasskeyAuthenticationOptions,
+    },
+    /** Public; verifies a passwordless passkey assertion and creates a session. */
+    passkeySignIn: {
+      method: "POST",
+      path: "/api/auth/passkeys/signin",
+      body: Auth.PasskeySignInInput,
+      response: Auth.PasskeySignInResult,
+    },
+    /** Public; starts a passkey assertion for a pending MFA challenge. */
+    passkeyMfaOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/mfa/options",
+      body: Auth.PasskeyMfaOptionsInput,
+      response: Auth.PasskeyAuthenticationOptions,
+    },
+    /** Public; satisfies a pending MFA challenge with a passkey assertion. */
+    passkeyMfaVerify: {
+      method: "POST",
+      path: "/api/auth/passkeys/mfa/verify",
+      body: Auth.PasskeyMfaVerifyInput,
+      response: Auth.PasskeySignInResult,
+    },
     /** Public provider names only. */
     ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
     /** Public; requires an allowed Origin like login and builds the redirect URI from it. */

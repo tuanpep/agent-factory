@@ -14,7 +14,24 @@ export interface Mfa {
   lastUsedStep?: number
 }
 
-export type AuthEventType = "mfa.enrolled" | "mfa.verify_failed" | "mfa.recovery_code_used"
+/** One registered WebAuthn passkey. The public key and transports stay on the server. */
+export interface Passkey {
+  name: string
+  credentialID: string
+  publicKey: string
+  counter: number
+  transports?: string[]
+  createdAt: string
+  lastUsedAt?: string
+}
+
+export type AuthEventType =
+  | "mfa.enrolled"
+  | "mfa.verify_failed"
+  | "mfa.recovery_code_used"
+  | "passkey.registered"
+  | "passkey.removed"
+  | "passkey.used"
 
 /** Audit trail entry for identity security events. Never carries secrets or codes. */
 export interface AuthEvent {
@@ -35,6 +52,7 @@ export interface Account {
   createdAt: string
   updatedAt: string
   mfa?: Mfa
+  passkeys?: Passkey[]
 }
 
 export interface Session {
