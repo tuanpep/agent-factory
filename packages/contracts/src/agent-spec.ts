@@ -62,8 +62,20 @@ export const Info = z.object({
 })
 export type Info = z.infer<typeof Info>
 
-/** Create or replace an agent. The ID comes from the server or the path. */
-export const Input = Info.omit({ id: true })
+/**
+ * Create or replace an agent. The ID comes from the server or the path. A legacy registry `McpRef` is still read from
+ * stored specs, but refused here so new and updated agents reference toolboxes instead.
+ */
+export const Input = Info.omit({ id: true }).superRefine((input, ctx) => {
+  input.tools.forEach((tool, index) => {
+    if ("mcp" in tool)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tools", index],
+        message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
+      })
+  })
+})
 export type Input = z.infer<typeof Input>
 
 /** One problem in a spec, at a path such as `["tools", 0, "mcp"]`. */
