@@ -1,0 +1,554 @@
+export * as Telemetry from "./telemetry"
+
+import { createHash } from "node:crypto"
+
+import type { Event } from "@xone/contracts/event"
+
+/**
+ * Optional OTLP/HTTP (JSON) exporter for run events. A run is one trace, each model step is a `chat` child span and
+ * each tool call is an `execute_tool` child span under an `invoke_agent` run span. Spans carry `gen_ai.*` attributes
+ * from the OpenTelemetry GenAI semantic conventions. Events arrive from the engine after the builder has redacted
+ * known secrets; `redact` is applied again at this boundary before anything leaves the process.
+ */
+
+export interface Source {
+  subscribeAll(listener: (event: Event.Streamed) => void): () => void
+  /** Optional run lookup so a run resumed without `run.started` can still name its agent and model. */
+  store?: { get(runID: string): Promise<{ agent: string; model: string } | undefined> }
+}
+
+export interface Options {
+  /** Full OTLP/HTTP traces URL, for example `http://collector:4318/v1/traces`. */
+  endpoint: string
+  /** Extra request headers, for example an `Authorization` header. */
+  headers?: Record<string, string>
+  /** OTel resource `service.name`. Defaults to `xone-server`. */
+  serviceName?: string
+  /** Applied to every exported attribute, span name and status message. */
+  redact?: (text: string) => string
+  /** In place of global fetch, for tests. */
+  fetch?: typeof fetch
+  /** Export request timeout in milliseconds. Defaults to 5000. */
+  timeoutMs?: number
+}
+
+export interface Control {
+  /** False when no endpoint was configured, so nothing is subscribed or exported. */
+  readonly enabled: boolean
+  /** Waits for every scheduled export to settle. Never rejects. */
+  flush(): Promise<void>
+  /** Unsubscribes and waits for in-flight exports. Never rejects. */
+  close(): Promise<void>
+}
+
+/**
+ * Reads the bootstrap environment. `XONE_OTEL_ENDPOINT` (or the standard `OTEL_EXPORTER_OTLP_ENDPOINT`) is the base
+ * URL and `/v1/traces` is appended; `*_TRACES_ENDPOINT` is used as the full URL. Returns undefined when no endpoint
+ * is set, making the exporter optional.
+ */
+export function fromEnv(env: Record<string, string | undefined>): Options | undefined {
+  const traces = first(env.XONE_OTEL_TRACES_ENDPOINT, env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)
+  const base = first(env.XONE_OTEL_ENDPOINT, env.OTEL_EXPORTER_OTLP_ENDPOINT)
+  const endpoint = traces ?? (base ? tracesEndpoint(base) : undefined)
+  if (!endpoint) return undefined
+  const headers = parseHeaders(first(env.XONE_OTEL_HEADERS, env.OTEL_EXPORTER_OTLP_HEADERS))
+  const serviceName = first(env.XONE_OTEL_SERVICE_NAME, env.OTEL_SERVICE_NAME) ?? "xone-server"
+  return {
+    endpoint,
+    ...(Object.keys(headers).length ? { headers } : {}),
+    serviceName,
+    redact: createRedactor(env),
+  }
+}
+
+export function start(source: Source, options?: Options): Control {
+  const endpoint = options?.endpoint.trim()
+  if (!options || !endpoint) return disabled()
+
+  const headers = options.headers ?? {}
+  const serviceName = options.serviceName?.trim() || "xone-server"
+  const redact = options.redact ?? ((text: string) => text)
+  const fetcher = options.fetch ?? globalThis.fetch
+  const timeoutMs = options.timeoutMs ?? 5_000
+  const runs = new Map<string, RunState>()
+  const inFlight = new Set<Promise<void>>()
+
+  const deliver = async (payload: OtlpPayload) => {
+    const response = await fetcher(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(payload),
+      ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    }).catch((cause: unknown) => {
+      console.error("Telemetry export failed:", messageOf(cause))
+      return undefined
+    })
+    if (!response) return
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "")
+      console.error(`Telemetry export failed: ${response.status}${detail ? ` ${detail.slice(0, 200)}` : ""}`)
+      return
+    }
+    await response.text().catch(() => "")
+  }
+
+  const track = (task: Promise<void>) => {
+    const tracked = task.catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause)))
+    inFlight.add(tracked)
+    void tracked.finally(() => void inFlight.delete(tracked))
+  }
+
+  const listener = (event: Event.Streamed) => {
+    if (!("seq" in event)) return
+    switch (event.type) {
+      case "run.started":
+        return startRun(event)
+      case "run.resumed":
+        return resumeRun(event)
+      case "step.finished":
+        return stepFinished(event)
+      case "tool.called":
+        return toolCalled(event)
+      case "tool.finished":
+        return toolFinished(event)
+      case "run.failed":
+        return runFailed(event)
+      case "run.finished":
+        return runFinished(event)
+      default:
+        return
+    }
+  }
+
+  const ensureState = (event: Event.Info) => {
+    const existing = runs.get(event.runID)
+    if (existing) return existing
+    const at = eventTime(event)
+    const traceId = traceIdFor(event.runID)
+    const root: Span = {
+      traceId,
+      spanId: newSpanId(),
+      name: "invoke_agent",
+      kind: KIND_INTERNAL,
+      start: at,
+      attributes: new Map<string, AttributeValue>([
+        ["gen_ai.operation.name", "invoke_agent"],
+        ["gen_ai.system", "openai"],
+      ]),
+      status: { code: STATUS_UNSET },
+    }
+    const state: RunState = {
+      runID: event.runID,
+      traceId,
+      root,
+      spans: [root],
+      tools: new Map(),
+      stepStart: at,
+      info: undefined,
+    }
+    runs.set(event.runID, state)
+    // A resumed or recovered run may not have a run.started event in this process.
+    if (event.type !== "run.started") rememberRunInfo(state)
+    return state
+  }
+
+  const rememberRunInfo = (state: RunState) => {
+    if (state.info || (state.agent !== undefined && state.model !== undefined)) return
+    const store = source.store
+    if (!store) return
+    const lookup = store
+      .get(state.runID)
+      .then((info) => {
+        if (!info) return
+        state.agent = info.agent
+        state.model = info.model
+        setAttribute(state.root, "gen_ai.agent.name", info.agent)
+        setAttribute(state.root, "gen_ai.request.model", info.model)
+        for (const span of state.spans) {
+          if (span.name === "chat") setAttribute(span, "gen_ai.request.model", info.model)
+        }
+      })
+      .catch(() => undefined)
+    state.info = lookup.then(() => undefined)
+  }
+
+  const startRun = (event: Event.Of<"run.started">) => {
+    const state = ensureState(event)
+    const at = eventTime(event)
+    state.agent = event.agent
+    state.model = event.model
+    state.stepStart = at
+    setAttribute(state.root, "gen_ai.agent.name", event.agent)
+    setAttribute(state.root, "gen_ai.request.model", event.model)
+    setAttribute(state.root, "gen_ai.prompt", JSON.stringify([{ role: "user", content: event.task }]))
+  }
+
+  const resumeRun = (event: Event.Of<"run.resumed">) => {
+    const state = ensureState(event)
+    state.stepStart = eventTime(event)
+    rememberRunInfo(state)
+  }
+
+  const stepFinished = (event: Event.Of<"step.finished">) => {
+    const state = ensureState(event)
+    const end = eventTime(event)
+    const start = Math.min(state.stepStart, end)
+    const span: Span = {
+      traceId: state.traceId,
+      spanId: newSpanId(),
+      parentSpanId: state.root.spanId,
+      name: "chat",
+      kind: KIND_CLIENT,
+      start,
+      end,
+      attributes: new Map<string, AttributeValue>([
+        ["gen_ai.operation.name", "chat"],
+        ["gen_ai.system", "openai"],
+      ]),
+      status: { code: STATUS_OK },
+    }
+    if (state.model !== undefined) setAttribute(span, "gen_ai.request.model", state.model)
+    if (event.finishReason !== null) setAttribute(span, "gen_ai.response.finish_reasons", [event.finishReason])
+    if (event.usage) {
+      setAttribute(span, "gen_ai.usage.input_tokens", event.usage.input)
+      setAttribute(span, "gen_ai.usage.output_tokens", event.usage.output)
+    }
+    if (event.text !== null) {
+      setAttribute(span, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.text }]))
+    }
+    state.spans.push(span)
+    state.stepStart = end
+  }
+
+  const toolCalled = (event: Event.Of<"tool.called">) => {
+    const state = ensureState(event)
+    const key = toolKey(event)
+    if (state.tools.has(key)) return
+    const span: Span = {
+      traceId: state.traceId,
+      spanId: newSpanId(),
+      parentSpanId: state.root.spanId,
+      name: "execute_tool",
+      kind: KIND_INTERNAL,
+      start: eventTime(event),
+      attributes: new Map<string, AttributeValue>([
+        ["gen_ai.operation.name", "execute_tool"],
+        ["gen_ai.tool.name", event.tool],
+        ["gen_ai.tool.call.id", event.callID],
+        ["gen_ai.tool.call.arguments", event.arguments],
+      ]),
+      status: { code: STATUS_UNSET },
+    }
+    state.tools.set(key, span)
+    state.spans.push(span)
+  }
+
+  const toolFinished = (event: Event.Of<"tool.finished">) => {
+    const state = ensureState(event)
+    const key = toolKey(event)
+    const end = eventTime(event)
+    const found = state.tools.get(key)
+    const span: Span =
+      found ??
+      (() => {
+        const duration = Number.isFinite(event.durationMs) && event.durationMs > 0 ? event.durationMs : 0
+        const created: Span = {
+          traceId: state.traceId,
+          spanId: newSpanId(),
+          parentSpanId: state.root.spanId,
+          name: "execute_tool",
+          kind: KIND_INTERNAL,
+          start: Math.max(0, end - duration),
+          attributes: new Map<string, AttributeValue>(),
+          status: { code: STATUS_UNSET },
+        }
+        state.tools.set(key, created)
+        state.spans.push(created)
+        return created
+      })()
+    span.end = end
+    setAttribute(span, "gen_ai.operation.name", "execute_tool")
+    setAttribute(span, "gen_ai.tool.name", event.tool)
+    setAttribute(span, "gen_ai.tool.call.id", event.callID)
+    setAttribute(span, "gen_ai.tool.call.result", event.output)
+    span.status = event.isError ? { code: STATUS_ERROR, message: event.output } : { code: STATUS_OK }
+    state.stepStart = end
+  }
+
+  const runFailed = (event: Event.Of<"run.failed">) => {
+    const state = ensureState(event)
+    state.failed = event.message
+  }
+
+  const runFinished = (event: Event.Of<"run.finished">) => {
+    const state = ensureState(event)
+    const end = eventTime(event)
+    const root = state.root
+    root.end = end
+    if (root.start > end) root.start = end
+    setAttribute(root, "xone.run.status", event.status)
+    setAttribute(root, "gen_ai.usage.input_tokens", event.usage.input)
+    setAttribute(root, "gen_ai.usage.output_tokens", event.usage.output)
+    setAttribute(root, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.answer }]))
+    root.status = runStatus(event.status, state.failed ?? event.answer)
+    for (const span of state.spans) if (span.end === undefined) span.end = end
+    runs.delete(event.runID)
+    const ready = state.info ?? Promise.resolve()
+    track(
+      ready
+        .then(() => deliver(buildPayload(state, serviceName, redact)))
+        .catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause))),
+    )
+  }
+
+  const unsubscribe = source.subscribeAll(listener)
+
+  const flush = async () => {
+    while (inFlight.size) await Promise.all([...inFlight])
+  }
+
+  return {
+    enabled: true,
+    flush,
+    async close() {
+      unsubscribe()
+      runs.clear()
+      await flush()
+    },
+  }
+}
+
+type Redactor = (text: string) => string
+type AttributeValue = string | number | boolean | readonly AttributeValue[]
+type Status = { code: typeof STATUS_UNSET | typeof STATUS_OK | typeof STATUS_ERROR; message?: string }
+
+interface Span {
+  traceId: string
+  spanId: string
+  parentSpanId?: string
+  name: string
+  kind: typeof KIND_INTERNAL | typeof KIND_CLIENT
+  start: number
+  end?: number
+  attributes: Map<string, AttributeValue>
+  status: Status
+}
+
+interface RunState {
+  runID: string
+  traceId: string
+  root: Span
+  spans: Span[]
+  tools: Map<string, Span>
+  stepStart: number
+  agent?: string
+  model?: string
+  failed?: string
+  info: Promise<void> | undefined
+}
+
+interface OtlpValue {
+  stringValue?: string
+  boolValue?: boolean
+  intValue?: string
+  doubleValue?: number
+  arrayValue?: { values: OtlpValue[] }
+}
+
+interface OtlpAttribute {
+  key: string
+  value: OtlpValue
+}
+
+interface OtlpSpan {
+  traceId: string
+  spanId: string
+  parentSpanId?: string
+  name: string
+  kind: number
+  startTimeUnixNano: string
+  endTimeUnixNano: string
+  attributes: OtlpAttribute[]
+  status?: { code: number; message?: string }
+}
+
+interface OtlpPayload {
+  resourceSpans: {
+    resource: { attributes: OtlpAttribute[] }
+    scopeSpans: {
+      scope: { name: string; version: string }
+      spans: OtlpSpan[]
+    }[]
+  }[]
+}
+
+const KIND_INTERNAL = 1
+const KIND_CLIENT = 3
+const STATUS_UNSET = 0
+const STATUS_OK = 1
+const STATUS_ERROR = 2
+
+function disabled(): Control {
+  return {
+    enabled: false,
+    flush: async () => undefined,
+    close: async () => undefined,
+  }
+}
+
+function buildPayload(state: RunState, serviceName: string, redact: Redactor): OtlpPayload {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [otlpAttribute("service.name", serviceName, redact)] },
+        scopeSpans: [
+          {
+            scope: { name: "@xone/server", version: "0.1.0" },
+            spans: state.spans.map((span) => otlpSpan(span, redact)),
+          },
+        ],
+      },
+    ],
+  }
+}
+
+function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
+  return {
+    traceId: span.traceId,
+    spanId: span.spanId,
+    ...(span.parentSpanId ? { parentSpanId: span.parentSpanId } : {}),
+    name: redact(span.name),
+    kind: span.kind,
+    startTimeUnixNano: nano(span.start),
+    endTimeUnixNano: nano(span.end ?? span.start),
+    attributes: [...span.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+    status: {
+      code: span.status.code,
+      ...(span.status.message ? { message: truncate(redact(span.status.message), 1024) } : {}),
+    },
+  }
+}
+
+function otlpAttribute(key: string, value: AttributeValue, redact: Redactor): OtlpAttribute {
+  return { key, value: otlpValue(value, redact) }
+}
+
+function otlpValue(value: AttributeValue, redact: Redactor): OtlpValue {
+  if (typeof value === "string") return { stringValue: redact(value) }
+  if (typeof value === "boolean") return { boolValue: value }
+  if (typeof value === "number") {
+    return Number.isInteger(value) ? { intValue: String(value) } : { doubleValue: value }
+  }
+  return { arrayValue: { values: value.map((item) => otlpValue(item, redact)) } }
+}
+
+function runStatus(status: Event.Of<"run.finished">["status"], message: string): Status {
+  if (status === "completed") return { code: STATUS_OK }
+  if (status === "failed" || status === "aborted" || status === "interrupted") return { code: STATUS_ERROR, message }
+  return { code: STATUS_UNSET }
+}
+
+function setAttribute(span: Span, key: string, value: AttributeValue | undefined) {
+  if (value === undefined) return
+  span.attributes.set(key, value)
+}
+
+function toolKey(event: { step: number; callID: string }) {
+  return `${event.step}:${event.callID}`
+}
+
+function eventTime(event: Event.Info) {
+  const parsed = Date.parse(event.time)
+  return Number.isFinite(parsed) ? parsed : Date.now()
+}
+
+function nano(ms: number) {
+  return String(BigInt(Math.max(0, Math.trunc(ms))) * 1_000_000n)
+}
+
+function newSpanId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(8))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
+function traceIdFor(runID: string) {
+  const match = /^run_([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$/.exec(runID)
+  if (match) return `${match[1]}${match[2]}${match[3]}${match[4]}${match[5]}`
+  return createHash("sha256").update(runID).digest("hex").slice(0, 32)
+}
+
+function first(...values: (string | undefined)[]) {
+  for (const value of values) {
+    const trimmed = value?.trim()
+    if (trimmed) return trimmed
+  }
+  return undefined
+}
+
+function tracesEndpoint(base: string) {
+  const trimmed = base.replace(/\/+$/, "")
+  return /\/v1\/traces$/.test(trimmed) ? trimmed : `${trimmed}/v1/traces`
+}
+
+function parseHeaders(raw: string | undefined) {
+  const headers: Record<string, string> = {}
+  for (const pair of raw?.split(",") ?? []) {
+    const entry = pair.trim()
+    if (!entry) continue
+    const index = entry.indexOf("=")
+    if (index <= 0) continue
+    const key = entry.slice(0, index).trim()
+    if (!key) continue
+    const encoded = entry.slice(index + 1).trim()
+    try {
+      headers[key] = decodeURIComponent(encoded)
+    } catch {
+      headers[key] = encoded
+    }
+  }
+  return headers
+}
+
+/** Bootstrap values that hold secrets, so they are scrubbed even if an event carried one. */
+function createRedactor(env: Record<string, string | undefined>): Redactor {
+  const secrets = new Set<string>()
+  for (const [key, value] of Object.entries(env)) {
+    if (!value || !value.trim()) continue
+    if (key === "XONE_SECRET_KEY_ACTIVE") continue
+    if (key === "XONE_SECRET_KEYS") {
+      for (const entry of value.split(",")) {
+        const trimmed = entry.trim()
+        const index = trimmed.indexOf(":")
+        const material = (index >= 0 ? trimmed.slice(index + 1) : trimmed).trim()
+        if (material.length >= 4) secrets.add(material)
+      }
+      continue
+    }
+    if (
+      value.length >= 4 &&
+      /(^|_)(SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL)(_|$)/i.test(key)
+    ) {
+      secrets.add(value)
+    }
+  }
+  const database = env.XONE_DATABASE_URL?.trim()
+  if (database) {
+    try {
+      const password = new URL(database).password
+      if (password.length >= 4) secrets.add(decodeURIComponent(password))
+    } catch {
+      // A URL without a parseable password has nothing extra to redact.
+    }
+  }
+  const ordered = [...secrets].toSorted((left, right) => right.length - left.length)
+  if (!ordered.length) return (text: string) => text
+  return (text: string) => ordered.reduce((result, secret) => result.replaceAll(secret, "***"), text)
+}
+
+function truncate(text: string, max: number) {
+  return text.length <= max ? text : `${text.slice(0, max)}…`
+}
+
+function messageOf(cause: unknown) {
+  return cause instanceof Error ? cause.message : String(cause)
+}
