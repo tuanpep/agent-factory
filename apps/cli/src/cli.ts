@@ -35,7 +35,7 @@ Options:
 
 Environment:
   XONE_TOKEN                         Bearer token for API calls
-  XONE_EMAIL, XONE_PASSWORD          Obtain a bearer token from /api/auth/token when XONE_TOKEN is unset
+  XONE_EMAIL, XONE_PASSWORD          Obtain a bearer token by signing in when XONE_TOKEN is unset
   XONE_SERVER_URL                    Server origin
 `
 

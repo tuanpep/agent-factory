@@ -63,10 +63,12 @@ export function queueDecisionInput(
 export function publishInput(
   note: string,
   expected: ReviewExpectation,
+  bump?: Toolbox.Bump,
 ): { input: Toolbox.PublishInput } | { issues: Issues } {
   const parsed = Toolbox.PublishInput.safeParse({
     ...noteField(note),
     ...expectationFields(expected),
+    ...(bump === undefined ? {} : { bump }),
   });
   return parsed.success
     ? { input: parsed.data }

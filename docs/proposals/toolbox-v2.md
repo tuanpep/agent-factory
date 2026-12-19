@@ -325,6 +325,9 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 | **6. MCP as a source** | `mcp` source, snapshots and drift as drafts, migrate registry MCP items and `McpRef` | Unifies the model; depends on 1 and 3 |
 | **7. Later** | Composite tools, toolboxes served over MCP with Server Cards | Only with a named use case |
 
+**Phase 1 decisions** (so later children follow them): new agents default to the caret range `^x.y`; raising an
+operation's `risk` is always a major bump, so no version range ever crosses a risk increase.
+
 ## 9. Alternatives considered
 
 - **Keep integer versions and add "update all agents" in Studio.** Cheaper, but still edits every agent spec and still
@@ -343,9 +346,10 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 
 ## 10. Open questions
 
-1. Default range for new agents: `^` (more automatic) or `~` (safer)? Proposal: `^`, since a major bump is computed,
-   not guessed.
-2. Should a range ever cross a `risk` increase, which counts as major? Proposal: no; that is why it is major.
+1. **Decided:** the default range for new agents is `^x.y` (more automatic), since a major bump is computed, not
+   guessed.
+2. **Decided:** no range ever crosses a `risk` increase. Raising `risk` is always a major bump, so a compatible range
+   never includes it.
 3. Per-user OAuth for background or scheduled runs with no interactive user: fail, or fall back to shared? Proposal:
    fail with a clear error unless the agent allows the shared connection explicitly.
 4. Who may approve a change request: any maintainer, or a maintainer other than the author? Proposal: another

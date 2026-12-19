@@ -3,6 +3,7 @@ export * as Bootstrap from "./bootstrap"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { SecretBox } from "@xone/builder/secret-box"
 import { Auth } from "@xone/contracts/auth"
+import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
 
 import { Account } from "./auth/account"
@@ -21,18 +22,22 @@ export async function admin(identity: IdentityStore.Store, env: Record<string, s
     throw new Error(
       "No accounts exist yet. Set XONE_BOOTSTRAP_ADMIN_EMAIL and XONE_BOOTSTRAP_ADMIN_PASSWORD (12+ characters) to create the first admin.",
     )
-  const parsed = Auth.CreateUserInput.safeParse({ email, name, role: "admin", password })
-  if (!parsed.success)
-    throw new Error(
-      `Invalid bootstrap admin configuration: ${parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`,
-    )
+  const parsed = Auth.InviteUserInput.safeParse({ email, name, role: "admin" })
+  const passwordCheck = Auth.NewPassword.safeParse(password)
+  if (!parsed.success || !passwordCheck.success) {
+    const issues = [
+      ...(parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`)),
+      ...(passwordCheck.success ? [] : passwordCheck.error.issues.map((issue) => `password: ${issue.message}`)),
+    ]
+    throw new Error(`Invalid bootstrap admin configuration: ${issues.join("; ")}`)
+  }
   const now = new Date().toISOString()
   await identity.createUser({
     id: Id.create("user"),
     email: parsed.data.email,
     name: parsed.data.name,
     role: parsed.data.role,
-    passwordHash: await Password.hash(parsed.data.password),
+    passwordHash: await Password.hash(passwordCheck.data),
     disabled: false,
     createdAt: now,
     updatedAt: now,
@@ -68,8 +73,26 @@ export async function secretKeyring(env: Record<string, string | undefined>): Pr
   return keyring
 }
 
-/** `XONE_COOKIE_SECURE=1` or `true` adds `Secure` to session cookies. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
+
+function hostName(entry: string) {
+  const value = entry.trim().toLowerCase()
+  const end = value.startsWith("[") ? value.indexOf("]") + 1 : value.lastIndexOf(":")
+  return end > 0 ? value.slice(0, end) : value
+}
+
+/** Secure is the default unless every allowed host is localhost, 127.0.0.1 or [::1]. */
+export function defaultCookieSecure(allowedHosts: readonly string[]) {
+  return !allowedHosts.every((host) => LOCAL_HOSTS.has(hostName(host)))
+}
+
+/**
+ * `XONE_COOKIE_SECURE=0` opts out and `1`/`true` forces Secure. Otherwise Secure is the default unless every allowed
+ * host (`XONE_ALLOWED_HOSTS`) is local.
+ */
 export function cookieSecure(env: Record<string, string | undefined>) {
   const value = env.XONE_COOKIE_SECURE?.trim().toLowerCase()
-  return value === "1" || value === "true"
+  if (value === "0" || value === "false") return false
+  if (value === "1" || value === "true") return true
+  return defaultCookieSecure(Hosts.parse(env.XONE_ALLOWED_HOSTS))
 }

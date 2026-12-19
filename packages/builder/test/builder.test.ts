@@ -29,7 +29,7 @@ import { PostgresRegistryStore } from "../src/registry-store/postgres"
 import { SecretBox } from "../src/secret-box"
 import { document } from "./lib/documents"
 import { httpMcp } from "./lib/http-mcp"
-import { publishNative } from "./lib/native"
+import { adminActor, publishNative } from "./lib/native"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
 
@@ -584,6 +584,22 @@ describe("registry", () => {
       "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
     )
   })
+})
+
+test("a deprecated toolbox match compiles with a warning and stays runnable", async () => {
+  await using ctx = await setup()
+  const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+  const saved = await agent(ctx.builder, {
+    name: "clock-user",
+    tools: [{ toolbox: clock.id, version: clock.version }],
+  })
+  const deprecated = await ctx.builder.toolboxes.deprecate(clock.id, clock.version, adminActor)
+  if (!deprecated || !("version" in deprecated)) throw new Error(JSON.stringify(deprecated))
+  expect(ctx.builder.agents.get(saved.id)).toMatchObject({
+    errors: [],
+    warnings: [{ path: ["tools", 0, "version"], message: expect.stringContaining("deprecated") }],
+  })
+  expect(ctx.builder.engine.agents.get(saved.id)?.tools.map((tool) => tool.name)).toEqual(["get_current_time"])
 })
 
 test("recovery verifies native toolbox pins against the compiled definition", async () => {

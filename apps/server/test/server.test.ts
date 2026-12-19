@@ -340,6 +340,132 @@ test("only the run's user or an admin may see, answer or cancel its approvals an
   expect(await ctx.client.permission.rules()).toEqual([])
 })
 
+test("only the run's user or an admin may read its run, session, events, artifacts and search hits", async () => {
+  const ctx = await setup([...writeScript(), ...writeScript()])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test" })
+  const start = async (client: Client.Client, title: string, task: string) => {
+    const session = await client.session.create({ title })
+    const run = await client.run.create({ task, sessionID: session.id })
+    await client.run.events(run.id, {
+      onEvent(event) {
+        if (event.type === "permission.asked") void client.permission.reply(event.request.id, "once")
+      },
+    })
+    const [artifact] = await client.run.artifacts(run.id)
+    if (!artifact) throw new Error("The run did not save an artifact")
+    return { session, run, artifact }
+  }
+  const a = await start(alice.client, "Alice report", "write alice report")
+  const b = await start(bob.client, "Bob report", "write bob report")
+  expect(a.session.userID).toBe(alice.account.id)
+  expect(a.run.userID).toBe(alice.account.id)
+
+  expect((await alice.client.run.list()).map((run) => run.id)).toEqual([a.run.id])
+  expect((await alice.client.session.list()).items.map((session) => session.id)).toEqual([a.session.id])
+  expect((await alice.client.artifact.list()).items.map((item) => item.id)).toEqual([a.artifact.id])
+  expect((await alice.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([a.artifact.id])
+  expect((await alice.client.search.query({ q: "Alice report" })).conversations.map((session) => session.id)).toEqual([
+    a.session.id,
+  ])
+  expect((await alice.client.run.get(a.run.id)).id).toBe(a.run.id)
+  expect((await alice.client.session.get(a.session.id)).runs.map((run) => run.id)).toEqual([a.run.id])
+  const events: Event.Streamed[] = []
+  await alice.client.run.events(a.run.id, { onEvent: (event) => events.push(event) })
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
+  expect(await (await alice.client.run.download(a.run.id, a.artifact.id)).text()).toBe("# hi")
+
+  expect((await bob.client.run.list()).map((run) => run.id)).toEqual([b.run.id])
+  await expect(bob.client.run.get(a.run.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.events(a.run.id, { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.artifacts(a.run.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.download(a.run.id, a.artifact.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.create({ task: "continue", sessionID: a.session.id })).rejects.toMatchObject({
+    status: 404,
+  })
+  expect((await bob.client.session.list()).items.map((session) => session.id)).toEqual([b.session.id])
+  await expect(bob.client.session.get(a.session.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.session.update(a.session.id, { title: "stolen" })).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.session.remove(a.session.id)).rejects.toMatchObject({ status: 404 })
+  expect((await bob.client.artifact.list()).items.map((item) => item.id)).toEqual([b.artifact.id])
+  expect((await bob.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([b.artifact.id])
+  expect((await bob.client.search.query({ q: "Alice report" })).conversations).toEqual([])
+
+  expect((await ctx.client.run.list()).map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  expect((await ctx.client.session.list()).items.map((session) => session.id).sort()).toEqual(
+    [a.session.id, b.session.id].sort(),
+  )
+  expect((await ctx.client.run.get(a.run.id)).id).toBe(a.run.id)
+  expect((await ctx.client.session.get(a.session.id)).session.id).toBe(a.session.id)
+  expect((await ctx.client.artifact.list()).total).toBe(2)
+  expect((await ctx.client.search.query({ q: "r.md" })).files.map((item) => item.id).sort()).toEqual(
+    [a.artifact.id, b.artifact.id].sort(),
+  )
+  expect((await ctx.client.run.download(a.run.id, a.artifact.id)).status).toBe(200)
+})
+
+test("legacy runs and sessions without an owner are admin-only", async () => {
+  const ctx = await setup([])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const store = ctx.app.engine.store
+  await store.createSession({
+    id: "session_legacy",
+    agentID: ctx.assistantID,
+    agent: "assistant",
+    title: "Legacy session",
+  })
+  await store.create({
+    id: "run_legacy",
+    task: "legacy task",
+    agentID: ctx.assistantID,
+    agent: "assistant",
+    model: "scripted",
+    owner: "proc_legacy",
+    sessionID: "session_legacy",
+  })
+  await store.finish("run_legacy", "proc_legacy", {
+    status: "completed",
+    answer: "done",
+    steps: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0 },
+    messages: [],
+  })
+
+  expect(await alice.client.run.list()).toEqual([])
+  await expect(alice.client.run.get("run_legacy")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.events("run_legacy", { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.artifacts("run_legacy")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.download("run_legacy", "art_missing")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.create({ task: "continue", sessionID: "session_legacy" })).rejects.toMatchObject({
+    status: 404,
+  })
+  expect(await alice.client.session.list()).toEqual({
+    items: [],
+    total: 0,
+    counts: { active: 0, archived: 0 },
+  })
+  await expect(alice.client.session.get("session_legacy")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.session.update("session_legacy", { title: "stolen" })).rejects.toMatchObject({
+    status: 404,
+  })
+  await expect(alice.client.session.remove("session_legacy")).rejects.toMatchObject({ status: 404 })
+  expect((await alice.client.search.query({ q: "legacy" })).conversations).toEqual([])
+  expect((await alice.client.artifact.list()).total).toBe(0)
+
+  expect((await ctx.client.run.list()).map((run) => run.id)).toEqual(["run_legacy"])
+  expect((await ctx.client.run.get("run_legacy")).id).toBe("run_legacy")
+  expect((await ctx.client.session.list()).items.map((session) => session.id)).toEqual(["session_legacy"])
+  expect((await ctx.client.session.get("session_legacy")).session.id).toBe("session_legacy")
+  expect((await ctx.client.search.query({ q: "legacy" })).conversations.map((session) => session.id)).toEqual([
+    "session_legacy",
+  ])
+  await ctx.client.session.update("session_legacy", { title: "Admin renamed" })
+  await ctx.client.session.remove("session_legacy")
+  await expect(ctx.client.session.get("session_legacy")).rejects.toMatchObject({ status: 404 })
+})
+
 test("a rejection with a message reaches the permission.replied event", async () => {
   const ctx = await setup(writeScript())
   const run = await ctx.client.run.create({ task: "write a report" })

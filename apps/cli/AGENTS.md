@@ -9,7 +9,7 @@ thin wiring over `@xone/contracts`: `Client` handles every typed route, and `src
 - Depends only on `@xone/contracts` and `@xone/builder` (local manifest validation uses the same conversion as server
   import). Never import from another app outside tests.
 - Reads the environment at run time in `Connection.connect`; never at import time and never starts a server.
-- A bearer token comes from `XONE_TOKEN`, or by exchanging `XONE_EMAIL` + `XONE_PASSWORD` at `/api/auth/token`.
+- A bearer token comes from `XONE_TOKEN`, or by signing in with `XONE_EMAIL` + `XONE_PASSWORD` and creating a personal access token.
   `--url` overrides `XONE_SERVER_URL`, which defaults to `http://localhost:${XONE_PORT || 3001}`. Never print tokens.
 - `push` imports as a draft and never publishes; `--submit` submits that exact returned draft version for review.
   The target toolbox is `--id`, or the unique server toolbox with the manifest's `name`.
@@ -30,7 +30,7 @@ thin wiring over `@xone/contracts`: `Client` handles every typed route, and `src
 | --------------- | ------------------------------------------------------------------------------------------------ |
 | `main.ts`       | Entrypoint: passes `process.argv.slice(2)` to `Cli.run` and sets the exit code.                  |
 | `cli.ts`        | Argument parsing, command handlers, output formatting, `USAGE`.                                  |
-| `connection.ts` | Server origin, bearer token from env or `/api/auth/token`, and the typed `Client`.               |
+| `connection.ts` | Server origin, bearer token from env or sign-in with a token, and the typed `Client`.             |
 | `transport.ts`  | Manifest import/export through the contracts route table and typed error bodies.                 |
 | `manifest.ts`   | Reads YAML/JSON manifests and adjacent OpenAPI documents; schema parse and raw name lookup.      |
 | `validate.ts`   | Local validation with `@xone/builder/toolbox-manifest` and error formatting.                     |
