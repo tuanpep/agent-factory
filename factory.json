@@ -6,7 +6,7 @@
   "maxAttempts": 2,
   "phaseTimeoutSeconds": 3600,
   "integrate": ["bun", "run", "check"],
-  "autoConcurrency": 3,
+  "autoConcurrency": 4,
   "maxMergeAttempts": 2,
   "autoApprove": true,
   "ship": {
@@ -17,5 +17,5 @@
     "requireChecks": true,
     "watchMinutes": 60
   },
-  "maxRuns": 5
+  "maxRuns": 10
 }
