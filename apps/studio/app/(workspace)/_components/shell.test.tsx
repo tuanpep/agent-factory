@@ -106,7 +106,13 @@ it("renders grouped role-aware navigation for contributors", () => {
     "href",
     "/ceiling",
   );
-  for (const hidden of ["Providers", "Reviews", "Users", "Audit"]) {
+  for (const hidden of [
+    "Platform settings",
+    "Providers",
+    "Reviews",
+    "Users",
+    "Audit",
+  ]) {
     expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
 });
@@ -215,6 +221,10 @@ it("changes the account password from the popover and routes to sign in", async 
     within(dialog).getByRole("button", { name: "Change password" }),
   );
   await waitFor(() => expect(next).toHaveAttribute("data-invalid", "true"));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Fix these issues",
+  );
+  await waitFor(() => expect(next).toHaveFocus());
   expect(mocks.password).not.toHaveBeenCalled();
 
   fireEvent.change(next, { target: { value: "new-password-123" } });
@@ -293,4 +303,44 @@ it("focuses main content and announces the page title after a route change", asy
     "aria-current",
     "page",
   );
+});
+
+it("opens the mobile navigation drawer and closes it with Escape", async () => {
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+  const drawer = await screen.findByRole("dialog");
+  expect(within(drawer).getByRole("link", { name: "Agents" })).toHaveAttribute(
+    "href",
+    "/agents",
+  );
+  expect(
+    within(drawer).getByRole("link", { name: "Overview" }),
+  ).toHaveAttribute("aria-current", "page");
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("closes the account popover with Escape from the trigger or menu", async () => {
+  render(shellTree(contributor));
+
+  const trigger = screen.getByRole("button", { name: "Account menu" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger);
+  const popover = await screen.findByRole("dialog");
+  const settings = within(popover).getByRole("button", { name: "Settings" });
+  settings.focus();
+  fireEvent.keyDown(settings, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(trigger).toHaveFocus());
 });

@@ -14,12 +14,13 @@ import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
 import {
   FieldIssueSummary,
   fieldAnchorId,
+  focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
@@ -61,6 +62,7 @@ export function CeilingPage() {
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
   const [justSaved, setJustSaved] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const { pending, runDetailed } = useAction();
 
   const data = resource.data;
@@ -99,6 +101,9 @@ export function CeilingPage() {
     const parsed = validateCeilingValue(value);
     if ("issues" in parsed) {
       setIssues(parsed.issues);
+      if (formRef.current) {
+        focusFirstInvalid(parsed.issues, formRef.current);
+      }
       return;
     }
     const result = await runDetailed(() =>
@@ -108,6 +113,9 @@ export function CeilingPage() {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
       setError(mapped);
+      if (formRef.current && Object.keys(mapped.issues).length > 0) {
+        focusFirstInvalid(mapped.issues, formRef.current);
+      }
       return;
     }
     setBaseline(result.value);
@@ -139,7 +147,7 @@ export function CeilingPage() {
               onRetry={reload}
             />
           ) : (
-            <form onSubmit={submit} noValidate>
+            <form ref={formRef} onSubmit={submit} noValidate>
               <FormSection id="ceiling-form" title={t("cardTitle")}>
                 <FieldIssueSummary issues={issues} id="ceiling-issues" />
                 {error && (

@@ -262,6 +262,33 @@ it("edits name, role and disabled in place and enables Save when changed", async
   ).toBeInTheDocument();
 });
 
+it("validates an in-place edit and focuses the first invalid field", async () => {
+  mocks.list.mockResolvedValue([alice]);
+  render(<UsersPage />);
+  await screen.findByRole("cell", { name: "Alice" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Alice" }));
+  fireEvent.change(screen.getByLabelText("Name for Alice"), {
+    target: { value: " " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save Alice" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Fix these issues",
+  );
+  const name = screen.getByLabelText("Name for Alice");
+  await waitFor(() => expect(name).toHaveFocus());
+  const describedBy = name.getAttribute("aria-describedby");
+  expect(describedBy).toBeTruthy();
+  expect(
+    describedBy
+      ?.split(" ")
+      .map((id) => document.getElementById(id)?.textContent?.trim())
+      .filter(Boolean).length,
+  ).toBeGreaterThan(0);
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
 it("keeps the reset modal open when the server rejects the new password", async () => {
   mocks.list.mockResolvedValue([admin, alice]);
   mocks.resetPassword.mockRejectedValueOnce(
@@ -342,6 +369,10 @@ it("resets a password in the modal, clears state on cancel and never shows the v
   await waitFor(() =>
     expect(invalidInput).toHaveAttribute("data-invalid", "true"),
   );
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Fix these issues",
+  );
+  await waitFor(() => expect(invalidInput).toHaveFocus());
   expect(mocks.resetPassword).not.toHaveBeenCalled();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

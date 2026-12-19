@@ -1,14 +1,38 @@
 # @xone/studio
 
 Xone Studio: the site where people build agents. Next.js 16 + Mantine UI; depends only on `@xone/contracts` and
-`@xone/ui`.
+`@xone/ui`. All console features are implemented on the current server APIs: overview workbench, agents, toolboxes
+(draft, test, OpenAPI import, versions and review), registry (policies, skills with files, prompts and MCP servers),
+catalog, ceiling, providers, platform settings, reviews, users, secrets, audit, account settings and password change.
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.
 
-| Path     | What it is                                                                |
-| -------- | ------------------------------------------------------------------------- |
-| `/login` | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*` |
-| `/`      | Overview workbench: counts, broken agents, drafts, reviews, MCP attention |
+| Path              | What it is                                                                  | Access                                   |
+| ----------------- | --------------------------------------------------------------------------- | ---------------------------------------- |
+| `/login`          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`   | Public                                   |
+| `/`               | Overview workbench: counts, broken agents, drafts, reviews, MCP attention   | Signed in                                |
+| `/agents`         | Agent catalog with URL-backed search, filters and sorting                   | Signed in; admins edit or delete         |
+| `/agents/new`     | New agent editor                                                            | Admin (`AdminOnly`)                      |
+| `/agents/[id]`    | Agent editor with prompts, tools, references, permissions, model and limits | Signed in; admins edit, others read-only |
+| `/toolboxes`      | Toolbox list with filters, publication/review state and delete              | Signed in; owners/admins manage          |
+| `/toolboxes/new`  | New toolbox draft                                                           | Signed in                                |
+| `/toolboxes/[id]` | Toolbox editor: general, sources, operations/import, test, versions/reviews | Owner or admin edits; others read-only   |
+| `/registry`       | Registry list with kind tabs, category filter and search                    | Signed in                                |
+| `/registry/new`   | New policy, skill, prompt block or MCP server                               | Admin (`AdminOnly`)                      |
+| `/registry/[id]`  | Registry editor, skill files, MCP test/reviews and usage                    | Signed in; admins edit                   |
+| `/catalog`        | Compiled tool catalog with filters and a detail drawer                      | Signed in                                |
+| `/ceiling`        | Permission ceiling policy selector                                          | Signed in views; admins save             |
+| `/providers`      | Model provider CRUD with write-only API keys                                | Admin (`AdminOnly`)                      |
+| `/settings`       | Persisted platform behavior settings and default permission rules           | Admin (`AdminOnly`)                      |
+| `/reviews`        | Admin toolbox review queue with approve/reject decisions                    | Admin (`AdminOnly`)                      |
+| `/users`          | Account creation, in-place edit and password reset                          | Admin (`AdminOnly`)                      |
+| `/audit`          | Toolbox call audit filters and redacted JSON export                         | Admin (`AdminOnly`)                      |
+| `/secrets`        | Write-only per-user secret metadata: create, list and delete                | Signed in (own secrets)                  |
+
+Shell chrome (`app/(workspace)/_components/`) provides grouped role-aware navigation, the mobile drawer, the account
+popover with settings/password/logout, the skip link target (`#main-content`), route-change focus and live title
+announcement, and the 401 redirect to `/login?next=…`. Role checks in Studio only shape navigation and controls;
+the server enforces route policy, ownership and admin checks.
 
 The server requires a signed-in session; the first admin is created at startup from `XONE_BOOTSTRAP_ADMIN_EMAIL` and
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` when no accounts exist. The site still binds to localhost by default. `/api/*` is

@@ -12,6 +12,7 @@ export function OrderedList<T>({
   getLabel,
   onMove,
   label,
+  describedBy,
   children,
   disabled,
 }: {
@@ -20,6 +21,7 @@ export function OrderedList<T>({
   getLabel: (item: T, index: number) => string;
   onMove: (from: number, to: number) => void;
   label: string;
+  describedBy?: string;
   children: (item: T, index: number) => ReactNode;
   disabled?: boolean;
 }) {
@@ -30,6 +32,7 @@ export function OrderedList<T>({
       component="ol"
       gap="xs"
       aria-label={label}
+      aria-describedby={describedBy}
       style={{ margin: 0, padding: 0, listStyle: "none" }}
     >
       {items.map((item, index) => {

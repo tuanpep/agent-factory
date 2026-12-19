@@ -237,7 +237,9 @@
     "pairs": {
       "add": "Add row",
       "key": "Key {count}",
+      "keyPlaceholder": "key",
       "value": "Value {count}",
+      "valuePlaceholder": "value",
       "remove": "Remove row {count}"
     },
     "schema": {

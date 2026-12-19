@@ -8,36 +8,36 @@ Do not apply this binding to `apps/chat`, `apps/server`, or `packages/*`.
 
 The binding wins over generic kit defaults. These deviations are intentional (see `docs/proposals/studio-console.md`):
 
-| Topic         | Kit default                             | Studio decision                                                                                                                                          |
-| ------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Feature paths | `modules/<feature>/components` + `lib/` | Flat `modules/<feature>/` UI, `modules/<feature>/lib.ts` or `*-form.ts`; shared chrome in `modules/components/`; feature-agnostic code in `modules/lib/` |
-| Server state  | TanStack Query                          | Custom keyed cache in `modules/lib/use-request.ts` (`useLoad`, `useAction`); no TanStack Query                                                           |
-| Forms         | `@mantine/form` when Mantine            | Controlled React state validated by contracts schemas in `modules/*/lib.ts` / `*-form.ts`; no `@mantine/form`                                            |
-| URL state     | `nuqs` when installed                   | `useSearchParams` / `useRouter().replace` from `next/navigation`; parsers in feature libs; no `nuqs`                                                     |
-| Tests         | Vitest + Playwright                     | Vitest with jsdom + Testing Library component tests mirroring `@xone/ui`; no Playwright                                                                  |
-| Writes        | feature `actions.ts`                    | Browser `client.*` via the single `modules/lib/client.ts`; no feature `actions.ts` for now                                                               |
+| Topic         | Kit default                             | Studio decision                                                                                                                                                                                          |
+| ------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Feature paths | `modules/<feature>/components` + `lib/` | Route-colocated `app/(workspace)/<feature>/`: thin `page.tsx` routes, UI in `_components/`, logic in `_lib/lib.ts` or `*-form.ts`; shared UI in `app/_components/`; feature-agnostic code in `app/_lib/` |
+| Server state  | TanStack Query                          | Custom keyed cache in `app/_lib/use-request.ts` (`useResource`, `useAction`); no TanStack Query                                                                                                          |
+| Forms         | `@mantine/form` when Mantine            | Controlled React state validated by contracts schemas in `_lib/lib.ts` / `*-form.ts`; no `@mantine/form`                                                                                                 |
+| URL state     | `nuqs` when installed                   | `useSearchParams` / `useRouter().replace` from `next/navigation`; parsers in feature libs; no `nuqs`                                                                                                     |
+| Tests         | Vitest + Playwright                     | Vitest with jsdom + Testing Library component tests mirroring `@xone/ui`; no Playwright                                                                                                                  |
+| Writes        | feature `actions.ts`                    | Browser `client.*` via the single `app/_lib/client.ts`; no feature `actions.ts` for now                                                                                                                  |
 
 ## Layout (`fe-next`)
 
-| Field                    | Value                                                                                                                                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Profile                  | `next-app`                                                                                                                                                                                                                |
-| App routes               | `app/`                                                                                                                                                                                                                    |
-| Feature modules          | `modules/<feature>/`                                                                                                                                                                                                      |
-| Feature UI               | colocated under `modules/<feature>/` (pages, editors, lists)                                                                                                                                                              |
-| Feature logic            | `modules/<feature>/lib.ts` or `modules/<feature>/*-form.ts`                                                                                                                                                               |
-| Feature writes           | browser `client.*` via `modules/lib/client.ts` (no feature `actions.ts` yet)                                                                                                                                              |
-| Shared presentational UI | `modules/components/`; cross-app shared UI in `@xone/ui`                                                                                                                                                                  |
-| Feature-agnostic code    | `modules/lib/` (API client, issues, request hooks); i18n request in `i18n/`                                                                                                                                               |
-| Copy                     | `messages/<locale>.json`                                                                                                                                                                                                  |
-| Unit tests               | colocated `*.test.ts(x)`                                                                                                                                                                                                  |
-| E2E                      | none                                                                                                                                                                                                                      |
-| Test setup               | `test/setup.ts` (jsdom stubs, jest-dom, cleanup)                                                                                                                                                                          |
-| Test wrapper             | `test/render.tsx` (`NextIntlClientProvider` with merged `@xone/ui` + Studio messages, `BaseProviders`)                                                                                                                    |
-| Env module               | `app/env.ts` (reads repo-root `.env`)                                                                                                                                                                                     |
-| Import alias             | `@/`                                                                                                                                                                                                                      |
-| Do not add               | `src/`, `pages/`, root `components/`, `hooks/`, `services/`, `middleware.ts` on Next.js 16+ (proxy lives in `proxy.ts`), enterprise `api/`/`data/`/`domain/`/`ui` slice folders                                           |
-| Product                  | Xone Studio configuration/admin console, rebuilt per `docs/proposals/studio-console.md` on `fe-next` placement. Current shell: auth, shell, client, i18n, shared components; feature screens land per the proposal phases |
+| Field                    | Value                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Profile                  | `next-app`                                                                                                                                                                                                                                                                                                                                                  |
+| App routes               | `app/` (`app/(workspace)/<feature>/page.tsx` plus `/login`)                                                                                                                                                                                                                                                                                                 |
+| Feature modules          | `app/(workspace)/<feature>/`                                                                                                                                                                                                                                                                                                                                |
+| Feature UI               | colocated under `app/(workspace)/<feature>/_components/` (screens, editors, lists, hooks)                                                                                                                                                                                                                                                                   |
+| Feature logic            | `app/(workspace)/<feature>/_lib/lib.ts` or `_lib/*-form.ts`                                                                                                                                                                                                                                                                                                 |
+| Feature writes           | browser `client.*` via `app/_lib/client.ts` (no feature `actions.ts` yet)                                                                                                                                                                                                                                                                                   |
+| Shared presentational UI | `app/_components/`; cross-app shared UI in `@xone/ui`                                                                                                                                                                                                                                                                                                       |
+| Feature-agnostic code    | `app/_lib/` (API client, errors, issues, request hooks, roles, list search); i18n request in `i18n/`                                                                                                                                                                                                                                                        |
+| Copy                     | `messages/<locale>.json`                                                                                                                                                                                                                                                                                                                                    |
+| Unit tests               | colocated `*.test.ts(x)`                                                                                                                                                                                                                                                                                                                                    |
+| E2E                      | none                                                                                                                                                                                                                                                                                                                                                        |
+| Test setup               | `test/setup.ts` (jsdom stubs, jest-dom, cleanup)                                                                                                                                                                                                                                                                                                            |
+| Test wrapper             | `test/render.tsx` (`NextIntlClientProvider` with merged `@xone/ui` + Studio messages, `BaseProviders`)                                                                                                                                                                                                                                                      |
+| Env module               | `app/env.ts` (reads repo-root `.env`)                                                                                                                                                                                                                                                                                                                       |
+| Import alias             | `@/`                                                                                                                                                                                                                                                                                                                                                        |
+| Do not add               | `src/`, `pages/`, root `components/`, `hooks/`, `services/`, `middleware.ts` on Next.js 16+ (proxy lives in `proxy.ts`), enterprise `api/`/`data/`/`domain/`/`ui` slice folders                                                                                                                                                                             |
+| Product                  | Xone Studio configuration/admin console, rebuilt per `docs/proposals/studio-console.md` on `fe-next` placement. All feature screens are implemented (overview, agents, toolboxes, registry, catalog, ceiling, providers, settings, reviews, users, audit, secrets) as route-colocated `app/(workspace)/<feature>/` modules; see `README.md` and `AGENTS.md` |
 
 ## Commands
 
@@ -78,8 +78,8 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 
 | Field             | Value                                                                                                                                    |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Server state      | custom keyed cache/hooks in `modules/lib/use-request.ts` (`useLoad`, `useAction`); not TanStack Query                                    |
-| API client        | `modules/lib/client.ts` (`@xone/contracts/client`, cookie session via `/api` rewrite)                                                    |
+| Server state      | custom keyed cache/hooks in `app/_lib/use-request.ts` (`useResource`, `useAction`); not TanStack Query                                   |
+| API client        | `app/_lib/client.ts` (`@xone/contracts/client`, cookie session via `/api` rewrite)                                                       |
 | Providers         | `app/layout.tsx` → `@xone/ui` `RootDocument`                                                                                             |
 | Router            | `next-app`                                                                                                                               |
 | Search update API | `useSearchParams` / `useRouter` from `next/navigation` (no `nuqs`)                                                                       |
@@ -90,13 +90,13 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 
 ## Forms (`fe-forms`)
 
-| Field           | Value                                                                      |
-| --------------- | -------------------------------------------------------------------------- |
-| Form library    | controlled React state (`useState`); not `@mantine/form`                   |
-| Schema          | contracts schemas (`@xone/contracts/*`) + feature `*-form.ts` / `lib.ts`   |
-| Schema path     | `modules/<feature>/lib.ts` or `modules/<feature>/*-form.ts`                |
-| Client resolver | none                                                                       |
-| Server          | agent server validates; Studio maps API errors via `modules/lib/issues.ts` |
+| Field           | Value                                                                    |
+| --------------- | ------------------------------------------------------------------------ |
+| Form library    | controlled React state (`useState`); not `@mantine/form`                 |
+| Schema          | contracts schemas (`@xone/contracts/*`) + feature `*-form.ts` / `lib.ts` |
+| Schema path     | `app/(workspace)/<feature>/_lib/lib.ts` or `*-form.ts`                   |
+| Client resolver | none                                                                     |
+| Server          | agent server validates; Studio maps API errors via `app/_lib/issues.ts`  |
 
 ## i18n (`fe-i18n`)
 
@@ -120,14 +120,14 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 | E2E            | none (no Playwright)                                                                                                                |
 | Component test | Testing Library via `test/render.tsx` wrapper; `node` must be on PATH (jsdom does not start under Bun; see `packages/ui/AGENTS.md`) |
 | Queries        | prefer `getByRole` when adding component tests                                                                                      |
-| Mock boundary  | `modules/lib/client.ts` / contracts `Client`, not UI hooks                                                                          |
+| Mock boundary  | `app/_lib/client.ts` / contracts `Client`, not UI hooks                                                                             |
 | Colocated spec | yes for lib and form modules                                                                                                        |
 
 ## Security (`fe-security`)
 
-| Field           | Value                                                                               |
-| --------------- | ----------------------------------------------------------------------------------- |
-| Auth            | HttpOnly `xone_session` cookie; `AuthGate` + `modules/lib/client.ts` 401 → `/login` |
-| Redirect params | same-origin relative `next` only                                                    |
-| Env             | `app/env.ts`; no browser secrets; `/secrets` is write-only metadata                 |
-| Host checks     | `proxy.ts` + `XONE_ALLOWED_HOSTS` / `@xone/contracts/hosts`                         |
+| Field           | Value                                                                            |
+| --------------- | -------------------------------------------------------------------------------- |
+| Auth            | HttpOnly `xone_session` cookie; `AuthGate` + `app/_lib/client.ts` 401 → `/login` |
+| Redirect params | same-origin relative `next` only                                                 |
+| Env             | `app/env.ts`; no browser secrets; `/secrets` is write-only metadata              |
+| Host checks     | `proxy.ts` + `XONE_ALLOWED_HOSTS` / `@xone/contracts/hosts`                      |

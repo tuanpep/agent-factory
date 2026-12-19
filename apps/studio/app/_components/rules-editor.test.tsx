@@ -97,7 +97,9 @@ describe("RulesEditor", () => {
     expect(
       screen.getByText("No rules yet. Add one below."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Every rule needs a tool.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Every rule needs a tool.",
+    );
     expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
   });
 

@@ -237,7 +237,9 @@
     "pairs": {
       "add": "Thêm dòng",
       "key": "Khóa {count}",
+      "keyPlaceholder": "khóa",
       "value": "Giá trị {count}",
+      "valuePlaceholder": "giá trị",
       "remove": "Xóa dòng {count}"
     },
     "schema": {
