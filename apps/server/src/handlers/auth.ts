@@ -232,6 +232,32 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       response.headers.append("Set-Cookie", clearSsoCookieHeader(cookieSecure))
       return response
     })
+    .get(Api.routes.auth.identities.path, async (c) => {
+      const links = await identity.identitiesForUser(Middleware.actorOf(c).id)
+      const names = new Map(providers().map((provider) => [provider.id, provider.name]))
+      return Http.json(
+        links.map((link) => ({
+          provider: link.provider,
+          name: names.get(link.provider) ?? link.provider,
+          subject: link.subject,
+        })),
+      )
+    })
+    .delete(Api.routes.auth.unlinkIdentity.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.unlinkIdentity.body)
+      if ("response" in input) return input.response
+      const actor = Middleware.actorOf(c)
+      const account = await identity.user(actor.id)
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      const { provider, subject } = input.data
+      const links = await identity.identitiesForUser(actor.id)
+      if (!links.some((link) => link.provider === provider && link.subject === subject))
+        return Http.error("not_found", "No linked identity with that provider")
+      if (!account.passwordHash && links.length <= 1)
+        return Http.error("conflict", "Cannot unlink the last sign-in method")
+      await identity.deleteIdentity(provider, subject, actor.id)
+      return Http.empty()
+    })
     .post(Api.routes.auth.logout.path, async (c) => {
       await identity.deleteSession(Middleware.sessionHashOf(c))
       return Http.empty({ "Set-Cookie": Session.clearCookieHeader(cookieSecure) })

@@ -15,6 +15,8 @@ import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
+import { SsoProviders } from "@/app/login/_components/sso-providers";
+
 import { client } from "./client";
 import { safeNext, validateLogin, type LoginIssues } from "./lib";
 
@@ -98,6 +100,7 @@ export function LoginPage() {
             <Button type="submit" loading={pending}>
               {t("submit")}
             </Button>
+            <SsoProviders />
           </Stack>
         </form>
       </Card>

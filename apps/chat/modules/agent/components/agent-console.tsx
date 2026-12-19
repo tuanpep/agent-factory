@@ -25,6 +25,8 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 
+import { accountSettings } from "@/app/_components/account-source";
+
 import { errorMessage } from "../lib/format";
 import { pendingApprovals } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
@@ -427,6 +429,7 @@ export function AgentConsole() {
       <SettingsDialog
         opened={overlay === "settings"}
         onClose={() => setOverlay(null)}
+        account={accountSettings}
       />
       <Modal
         opened={overlay === "permissions"}

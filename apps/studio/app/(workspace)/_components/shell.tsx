@@ -43,6 +43,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
@@ -377,7 +378,11 @@ export function Shell({ children }: { children: ReactNode }) {
           />
         </Box>
       </Drawer>
-      <SettingsDialog opened={settingsOpened} onClose={settingsDialog.close} />
+      <SettingsDialog
+        opened={settingsOpened}
+        onClose={settingsDialog.close}
+        account={accountSettings}
+      />
     </AppShell>
   );
 }

@@ -81,3 +81,17 @@ export const SsoStartResult = z.object({
   authorizationUrl: z.string().url(),
 })
 export type SsoStartResult = z.infer<typeof SsoStartResult>
+
+/** One external sign-in linked to the signed-in account. `name` is the configured provider's display name. */
+export const LinkedIdentity = z.object({
+  provider: z.string().min(1),
+  name: z.string().min(1),
+  subject: z.string().min(1),
+})
+export type LinkedIdentity = z.infer<typeof LinkedIdentity>
+
+export const UnlinkIdentityInput = z.object({
+  provider: z.string().min(1),
+  subject: z.string().min(1),
+})
+export type UnlinkIdentityInput = z.infer<typeof UnlinkIdentityInput>

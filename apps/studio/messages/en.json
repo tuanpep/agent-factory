@@ -10,6 +10,11 @@
     "password": "Password",
     "submit": "Sign in",
     "invalid": "Invalid email or password.",
+    "sso": {
+      "divider": "or",
+      "button": "Sign in with {name}",
+      "failed": "Couldn’t start single sign-on. Try again."
+    },
     "sessionFailed": "Could not check your session.",
     "retry": "Try again",
     "adminOnly": "Admin role required",
@@ -28,6 +33,7 @@
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
+      "settings": "Settings",
       "secrets": "Secrets"
     },
     "groups": {
@@ -1272,6 +1278,37 @@
       "legacyTitle": "Unsupported stdio server",
       "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead."
     }
+  },
+  "Settings": {
+    "title": "Settings",
+    "sso": {
+      "title": "OIDC providers",
+      "empty": "No SSO providers configured.",
+      "provider": "Provider",
+      "add": "Add provider",
+      "remove": "Remove",
+      "removeLabel": "Remove {name}"
+    },
+    "fields": {
+      "id": "Provider ID",
+      "name": "Name",
+      "issuer": "Issuer URL",
+      "clientID": "Client ID",
+      "clientSecretRef": "Secret name",
+      "clientSecretRefHint": "Name of the admin secret that stores the client secret.",
+      "clientSecret": "Client secret",
+      "clientSecretHint": "Stored encrypted and never shown again. Leave blank to keep the stored secret.",
+      "allowedEmailDomains": "Allowed email domains",
+      "defaultRole": "Default role",
+      "autoProvision": "Create accounts on first sign-in"
+    },
+    "roles": {
+      "admin": "Admin",
+      "contributor": "Contributor"
+    },
+    "save": "Save settings",
+    "failed": "Could not save settings.",
+    "reload": "Reload settings"
   },
   "Reviews": {
     "title": "Review queue",
