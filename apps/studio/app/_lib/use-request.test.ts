@@ -232,3 +232,65 @@ it("reloads a resource explicitly and does not refetch for a plain rerender", as
   await waitFor(() => expect(result.current.data).toBe(2));
   expect(calls).toBe(2);
 });
+
+it("refetches a cached value on next subscribe after its max age", async () => {
+  let now = 1_000;
+  const cache = createResourceCache({ maxAgeMs: 1_000, now: () => now });
+  let calls = 0;
+  const load = () => Promise.resolve(`v${++calls}`);
+  await cache.ensure("max-age:one", load);
+  expect(calls).toBe(1);
+
+  now += 999;
+  await cache.ensure("max-age:one", load);
+  expect(calls).toBe(1);
+
+  now += 1;
+  const seen: (string | undefined)[] = [];
+  const unsubscribe = cache.subscribe("max-age:one", () => {
+    seen.push(cache.snapshot<string>("max-age:one").data);
+  });
+  await flush();
+  await flush();
+  expect(calls).toBe(2);
+  expect(cache.snapshot<string>("max-age:one").data).toBe("v2");
+  expect(seen.at(-1)).toBe("v2");
+  unsubscribe();
+});
+
+it("refetches a mounted key when the window regains focus", async () => {
+  let calls = 0;
+  const load = () => Promise.resolve(++calls);
+  const { result } = renderHook(() => useResource("hook:focus", load));
+  await waitFor(() => expect(result.current.data).toBe(1));
+
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(result.current.data).toBe(2));
+  expect(calls).toBe(2);
+});
+
+it("keeps an entry during the eviction grace and evicts it with no listeners", async () => {
+  const cache = createResourceCache({ evictionGraceMs: 25 });
+  let calls = 0;
+  const load = () => Promise.resolve(++calls);
+  await cache.ensure("evict:one", load);
+  const unsubscribe = cache.subscribe("evict:one", () => {});
+  unsubscribe();
+
+  const resubscribed = cache.subscribe("evict:one", () => {});
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(cache.snapshot<number>("evict:one").data).toBe(1);
+  resubscribed();
+
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(cache.snapshot<number>("evict:one")).toMatchObject({
+    data: undefined,
+    loading: true,
+    loaded: false,
+  });
+
+  await cache.ensure("evict:one", load);
+  expect(calls).toBe(2);
+});
