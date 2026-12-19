@@ -8,6 +8,7 @@ import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
+import { Tool } from "@xone/agent/tool"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
@@ -21,9 +22,12 @@ import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
+import { Registry } from "@xone/contracts/registry"
+import { Toolbox } from "@xone/contracts/toolbox"
 import { SQL } from "bun"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
+import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
 import { ADMIN, seedUser, tokenFor } from "./lib/client"
 
@@ -184,6 +188,153 @@ function expectRace(results: PromiseSettledResult<unknown>[], field: string) {
     fields: [{ path: [field], message: expect.stringContaining("already exists") }],
   })
 }
+
+test.skipIf(!url)(
+  "PostgreSQL: server starts on migrated registry MCP items and McpRefs",
+  async () => {
+    await using remote = httpMcp({ names: () => ["ping", "add"] })
+    await using database = await tmpDatabase()
+    const now = new Date().toISOString()
+    const serverID = Id.create("mcp")
+    const toolboxID = serverID.replace(/^mcp_/, "tbx_")
+    const agentID = Id.create("agent")
+    const definition = Toolbox.Definition.parse({
+      name: "echo_ping",
+      description: "[echo] Answer.",
+      parameters: { type: "object" },
+      strict: false,
+      remoteName: "ping",
+    })
+    const add = Toolbox.Definition.parse({
+      name: "echo_add",
+      description: "[echo] Answer.",
+      parameters: { type: "object" },
+      strict: false,
+      remoteName: "add",
+    })
+    const legacy = Database.open(database.url)
+    try {
+      await Migrations.applyAll(legacy, [
+        { scope: PostgresAgentStore.migration.scope, steps: PostgresAgentStore.migration.steps.slice(0, 3) },
+        { scope: PostgresRegistryStore.migration.scope, steps: PostgresRegistryStore.migration.steps.slice(0, 4) },
+        { scope: PostgresToolboxStore.migration.scope, steps: PostgresToolboxStore.migration.steps.slice(0, 3) },
+      ])
+      await PostgresRegistryStore.connect(legacy).create(
+        Registry.Item.parse({
+          id: serverID,
+          kind: "mcp",
+          name: "echo",
+          category: "tools",
+          description: "Echo.",
+          spec: { prefix: "echo", transport: { type: "http", url: remote.url } },
+          createdAt: now,
+          updatedAt: now,
+        }),
+      )
+      const legacyToolboxes = PostgresToolboxStore.connect(legacy)
+      await legacyToolboxes.saveMcpDefinition({
+        serverID,
+        serverName: "echo",
+        toolName: "echo_ping",
+        remoteName: "ping",
+        baseline: definition,
+        current: definition,
+        baselineHash: Tool.hash(definition),
+        currentHash: Tool.hash(definition),
+        state: "approved",
+        changedAt: null,
+        reviewedAt: null,
+        note: null,
+      })
+      await legacyToolboxes.saveMcpDefinition({
+        serverID,
+        serverName: "echo",
+        toolName: "echo_add",
+        remoteName: "add",
+        baseline: add,
+        current: add,
+        baselineHash: Tool.hash(add),
+        currentHash: Tool.hash(add),
+        state: "approved",
+        changedAt: null,
+        reviewedAt: null,
+        note: null,
+      })
+      await PostgresAgentStore.connect(legacy).create(
+        AgentSpec.Info.parse({
+          id: agentID,
+          name: "assistant",
+          tools: [{ mcp: serverID, tools: ["ping", "add"] }],
+        }),
+      )
+    } finally {
+      await legacy.close()
+    }
+    const migrateSql = Database.open(database.url)
+    try {
+      await Migrations.applyAll(migrateSql, [
+        PostgresStore.migration,
+        PostgresAgentStore.migration,
+        PostgresRegistryStore.migration,
+        PostgresArtifactStore.migration,
+        PostgresToolboxStore.migration,
+        PostgresIdentityStore.migration,
+        PostgresSecretStore.migration,
+        PostgresProviderStore.migration,
+      ])
+    } finally {
+      await migrateSql.close()
+    }
+    const stores = makeStores(database.url)
+    const directory = await mkdtemp(path.join(tmpdir(), "xone-pg-migration-"))
+    let server: ReturnType<typeof Server.listen> | undefined
+    let builder: Awaited<ReturnType<typeof Server.compose>>["builder"] | undefined
+    try {
+      await seedUser(stores.identity, { ...ADMIN, role: "admin" })
+      const config = await Config.load({ directory })
+      const files = FileStore.memory()
+      const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
+      const application = await Server.compose(config, {
+        runs: stores.runs,
+        agents: stores.agents,
+        registry: stores.registry,
+        toolboxes: stores.toolboxes,
+        identity: stores.identity,
+        secretStore: stores.secretStore,
+        providers: stores.providers,
+        files,
+        artifacts,
+        env: {},
+        model: ScriptedModel.create([]).model,
+      })
+      builder = application.builder
+      server = Server.listen(application, { port: 0 })
+      const token = await tokenFor(server.url.origin, ADMIN.email, ADMIN.password)
+      const client = Client.create({ baseUrl: server.url.origin, token })
+      const agent = await client.agent.get(agentID)
+      expect(agent.spec.tools).toEqual([{ toolbox: toolboxID, version: 1, tools: ["ping", "add"] }])
+      expect(agent.errors).toEqual([])
+      const toolbox = await client.toolbox.get(toolboxID)
+      expect(toolbox).toMatchObject({
+        id: toolboxID,
+        draftVersion: 1,
+        publishedVersion: 1,
+        spec: { name: "echo", prefix: "echo", sources: [{ type: "mcp" }] },
+      })
+      const version = await client.toolbox.version(toolboxID, 1)
+      expect(version.tools.map((tool) => ({ toolName: tool.toolName, hash: tool.hash }))).toEqual([
+        { toolName: "echo_add", hash: Tool.hash(add) },
+        { toolName: "echo_ping", hash: Tool.hash(definition) },
+      ])
+    } finally {
+      await server?.stop(true)
+      await builder?.close()
+      await stores.sql.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+  30000,
+)
 
 test.skipIf(!url)(
   "PostgreSQL: concurrent duplicate user, agent, registry and toolbox creation returns typed 409s",

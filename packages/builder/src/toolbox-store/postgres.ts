@@ -113,6 +113,75 @@ const STEPS = [
     );
     CREATE UNIQUE INDEX toolbox_review_pending ON toolbox_review (toolbox_id) WHERE state = 'pending';
     CREATE INDEX toolbox_review_recent ON toolbox_review (created_at DESC, id DESC);`,
+  // Each legacy registry HTTP MCP item with at least one approved review row and no changed rows becomes a toolbox
+  // with one MCP source, published as version 1 from its approved baselines in mcp_tool_review. Servers with changed
+  // rows keep their legacy registry item and McpRefs: publishing their unapproved drifted definitions would silently
+  // accept a third-party change, and snapshotting their baseline would not match the live server. Items without an
+  // approved definition likewise keep their legacy registry item and McpRefs (the builder still seeds and compiles
+  // those). The UUIDv7 keeps the server's UUID under the toolbox prefix, so the agent store migration can rewrite
+  // McpRefs without depending on this step having run first. Stdio items cannot be represented as an MCP source and
+  // stay only in the legacy registry.
+  `DO $migration$
+  DECLARE
+    source RECORD;
+    toolbox_id TEXT;
+    toolbox_name TEXT;
+    headers_text TEXT;
+    spec_text TEXT;
+    version_hash TEXT;
+  BEGIN
+    IF to_regclass('registry_item') IS NULL THEN
+      RETURN;
+    END IF;
+    FOR source IN
+      SELECT id, name, category, item, created_at, updated_at
+      FROM registry_item
+      WHERE kind = 'mcp' AND coalesce(item->'spec'->'transport'->>'type', '') = 'http'
+        AND EXISTS (SELECT 1 FROM mcp_tool_review AS review
+          WHERE review.server_id = registry_item.id AND review.state = 'approved')
+        AND NOT EXISTS (SELECT 1 FROM mcp_tool_review AS review
+          WHERE review.server_id = registry_item.id AND review.state = 'changed')
+      ORDER BY created_at, id
+    LOOP
+      toolbox_id := 'tbx_' || substr(source.id, 5);
+      IF EXISTS (SELECT 1 FROM toolbox WHERE id = toolbox_id) THEN
+        CONTINUE;
+      END IF;
+      toolbox_name := source.name;
+      IF EXISTS (SELECT 1 FROM toolbox WHERE lower(name) = lower(toolbox_name) AND deleted_at IS NULL) THEN
+        toolbox_name := source.name || '-' || substr(source.id, 5, 8);
+      END IF;
+      SELECT coalesce(
+          '{' || string_agg(to_json(entry.key)::text || ':' || to_json(entry.value)::text, ','
+            ORDER BY entry.key COLLATE "C") || '}', '{}')
+        INTO headers_text
+        FROM json_each_text(coalesce(source.item->'spec'->'transport'->'headers', '{}'::json)) AS entry;
+      spec_text := '{"category":' || to_json(source.category)::text ||
+        ',"description":' || to_json(coalesce(source.item->>'description', ''))::text ||
+        ',"enabled":true' ||
+        ',"name":' || to_json(toolbox_name)::text ||
+        ',"prefix":' || to_json(source.item->'spec'->>'prefix')::text ||
+        ',"sources":[{"id":"mcp","name":"MCP","transport":{"headers":' || headers_text ||
+        ',"type":"http","url":' || to_json(source.item->'spec'->'transport'->>'url')::text ||
+        '},"type":"mcp"}]}';
+      version_hash := encode(sha256(convert_to(spec_text, 'UTF8')), 'hex');
+      INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at,
+          deleted_at)
+      VALUES
+        (toolbox_id, toolbox_name, true, 1, 1, null, true, source.created_at, source.updated_at, null);
+      INSERT INTO toolbox_version
+        (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+      VALUES
+        (toolbox_id, 1, spec_text::json, version_hash, 'published', null, null, null, true, source.created_at,
+          source.created_at);
+      INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
+      SELECT toolbox_id, 1, review.tool_name, review.baseline, review.baseline_hash
+      FROM mcp_tool_review AS review
+      WHERE review.server_id = source.id AND review.state = 'approved';
+    END LOOP;
+  END
+  $migration$;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
