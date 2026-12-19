@@ -96,6 +96,7 @@ const optionalNumber = (
 export function toInput(
   draft: AgentDraft,
   ruleMessages: RuleMessages = DEFAULT_RULE_MESSAGES,
+  changelog = "",
 ): { input: AgentSpec.Input } | { issues: Issues } {
   const {
     tools,
@@ -118,6 +119,7 @@ export function toInput(
     ...rest,
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {}),
+    ...(changelog.trim() ? { changelog: changelog.trim() } : {}),
     category: category || Registry.DEFAULT_CATEGORY,
     tools: tools.map((tool) => {
       const picked = tool.tools.length > 0 ? { tools: tool.tools } : {};

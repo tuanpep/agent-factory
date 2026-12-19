@@ -479,6 +479,30 @@
       "ok": "OK",
       "error": "Error"
     },
+    "resolved": {
+      "title": "Resolved",
+      "description": "Part pins recorded for each run in this export.",
+      "runTitle": "Run",
+      "caption": "Resolved part pins for",
+      "loading": "Loading resolved parts…",
+      "notRecorded": "Not recorded",
+      "empty": "No resolved parts recorded for this run.",
+      "noLabel": "—",
+      "version": "v{version}",
+      "columns": {
+        "kind": "Kind",
+        "id": "ID",
+        "version": "Version",
+        "label": "Label",
+        "hash": "Hash"
+      },
+      "kinds": {
+        "agent": "Agent",
+        "skill": "Skill",
+        "prompt": "Prompt",
+        "policy": "Policy"
+      }
+    },
     "tabs": {
       "toolbox": "Toolbox calls",
       "auth": "Auth events"
@@ -629,6 +653,43 @@
     "reloadTitle": "Reload the latest saved agent?",
     "reloadHint": "This replaces your unsaved edits with the latest version from the server.",
     "cannotRun": "This agent cannot run",
+    "tabs": {
+      "label": "Agent sections",
+      "editor": "Editor",
+      "versions": "Versions"
+    },
+    "changelog": {
+      "title": "Version changelog",
+      "label": "Changelog (optional)",
+      "hint": "Optional note stored with the version this save publishes. Up to 500 characters."
+    },
+    "versions": {
+      "title": "Version history",
+      "description": "Published versions of this agent, oldest first.",
+      "caption": "Agent versions",
+      "empty": "No published versions yet.",
+      "versionLabel": "v{version}",
+      "noChangelog": "No changelog",
+      "columns": {
+        "version": "Version",
+        "hash": "Hash",
+        "changelog": "Changelog",
+        "author": "Author",
+        "createdAt": "Created"
+      },
+      "diff": {
+        "title": "Compare versions",
+        "description": "Choose any two versions to see their differences side by side.",
+        "from": "From version",
+        "to": "To version",
+        "caption": "Version diff",
+        "path": "Field",
+        "before": "Version {version}",
+        "after": "Version {version}",
+        "missing": "Not set",
+        "noChanges": "No differences between the selected versions."
+      }
+    },
     "sections": {
       "basics": "Basics",
       "prompt": "Prompt",
@@ -1504,6 +1565,46 @@
       "skill": "Skill",
       "mcp": "MCP server",
       "prompt": "Prompt block"
+    },
+    "tabs": {
+      "label": "Registry item sections",
+      "editor": "Editor",
+      "versions": "Versions"
+    },
+    "changelog": {
+      "title": "Version changelog",
+      "label": "Changelog (optional)",
+      "hint": "Optional note stored with the version this save publishes. Up to 500 characters."
+    },
+    "versions": {
+      "title": "Version history",
+      "description": "Published versions of this item, oldest first.",
+      "caption": "Registry item versions",
+      "empty": "No published versions yet.",
+      "versionLabel": "v{version}",
+      "noChangelog": "No changelog",
+      "columns": {
+        "version": "Version",
+        "hash": "Hash",
+        "changelog": "Changelog",
+        "author": "Author",
+        "createdAt": "Created"
+      },
+      "diff": {
+        "title": "Compare versions",
+        "description": "Choose any two versions to see their differences side by side.",
+        "from": "From version",
+        "to": "To version",
+        "caption": "Version diff",
+        "path": "Field",
+        "before": "Version {version}",
+        "after": "Version {version}",
+        "missing": "Not set",
+        "noChanges": "No differences between the selected versions.",
+        "filesTitle": "Skill file changes",
+        "filesCaption": "Skill file changes between versions",
+        "fileName": "File"
+      }
     },
     "searchLabel": "Search registry",
     "searchPlaceholder": "Search by name or description",

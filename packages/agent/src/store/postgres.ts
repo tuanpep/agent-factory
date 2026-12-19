@@ -66,6 +66,7 @@ const STEPS = [
    CREATE INDEX session_listing ON session (archived, pinned DESC, updated_at DESC, id DESC);`,
   `ALTER TABLE session ADD COLUMN user_id TEXT;
    CREATE INDEX session_owner ON session (user_id);`,
+  `ALTER TABLE run ADD COLUMN parts JSON;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -263,8 +264,9 @@ export function connect(sql: SQL): Store.Store {
 }
 
 async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
-  await sql`INSERT INTO run (id, owner, session_id, status, info)
-    VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json)`
+  await sql`INSERT INTO run (id, owner, session_id, status, info, parts)
+    VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json,
+      ${info.parts ? json(info.parts) : null}::text::json)`
 }
 
 /** Takes the next `seq` and stores the event in one statement; the run's row lock makes other writers wait. */

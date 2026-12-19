@@ -21,7 +21,8 @@ import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
-import type { Registry } from "@xone/contracts/registry"
+import { Registry } from "@xone/contracts/registry"
+import type { Run } from "@xone/contracts/run"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -35,6 +36,7 @@ import { AuditReport } from "./audit"
 import { AuditStore } from "./audit-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
+import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
@@ -120,10 +122,16 @@ export interface Info extends Host.Info {
     ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
     list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
-    create(input: AgentSpecContract.Input): Promise<Saved>
+    create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
-    update(id: string, input: AgentSpecContract.Input): Promise<Saved | undefined>
+    update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
     remove(id: string): Promise<Removed>
+    /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
+    versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
+    /** One published version. Undefined when the agent or version does not exist. */
+    version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
+    /** Differences between two published versions. Undefined when the agent or either version does not exist. */
+    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -149,9 +157,15 @@ export interface Info extends Host.Info {
   registry: {
     list(query?: Registry.ListQuery): Registry.Summary[]
     get(id: string): Registry.Item | undefined
-    create(input: Registry.Input): Promise<SavedItem>
+    create(input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem>
     /** Undefined when there is no such item. */
-    update(id: string, input: Registry.Input): Promise<SavedItem | undefined>
+    update(id: string, input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Published versions, oldest first; empty for MCP items. Undefined when there is no such item. */
+    versions(id: string): Promise<Registry.VersionSummary[] | undefined>
+    /** One published version. Undefined when the item or version does not exist, or the item is an MCP server. */
+    version(id: string, version: number): Promise<Registry.Version | undefined>
+    /** Differences between two published versions. Undefined when the item or either version does not exist. */
+    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -162,6 +176,7 @@ export interface Info extends Host.Info {
     upload(
       id: string,
       upload: Upload,
+      actor?: Auth.Actor,
     ): Promise<
       { file: Registry.SkillFile } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> } | undefined
     >
@@ -170,7 +185,7 @@ export interface Info extends Host.Info {
     /** The text the model reads. Undefined when the skill or file does not exist. */
     fileText(id: string, fileID: string): Promise<string | undefined>
     /** False when the skill or file does not exist. */
-    removeFile(id: string, fileID: string): Promise<boolean | { conflict: Conflict<Registry.Item> }>
+    removeFile(id: string, fileID: string, actor?: Auth.Actor): Promise<boolean | { conflict: Conflict<Registry.Item> }>
   }
   ceiling: {
     get(): Registry.Ceiling
@@ -270,6 +285,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const itemEntries = await options.registry.entries()
   const items = new Map(itemEntries.map((entry) => [entry.value.id, entry.value]))
   const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
+  const agentVersions = new Map(
+    (
+      await Promise.all(
+        agentEntries.map(async (entry) => {
+          const latest = (await options.agents.versions(entry.value.id)).at(-1)
+          return latest ? ([entry.value.id, latest.version] as const) : undefined
+        }),
+      )
+    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  )
+  const itemVersions = new Map(
+    (
+      await Promise.all(
+        itemEntries.map(async (entry) => {
+          if (entry.value.kind === "mcp") return undefined
+          const latest = (await options.registry.versions(entry.value.id)).at(-1)
+          return latest ? ([entry.value.id, latest.version] as const) : undefined
+        }),
+      )
+    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  )
   const configState = await options.registry.state()
   const state: {
     ceiling: string | null
@@ -426,6 +462,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const broken = new Map<string, FieldError[]>()
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
+  await migrateSkillFiles()
   refresh()
 
   const registry: Agent.Registry = {
@@ -546,9 +583,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return { spec, errors: broken.get(spec.id) ?? [], ...(warnings.length ? { warnings } : {}) }
           })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
-      create: (input) => serialize(() => save({ ...input, id: Id.agent() })),
-      update: (id, input) =>
-        serialize(async () => (specs.has(id) ? save({ ...input, id }, specRevisions.get(id) ?? 0) : undefined)),
+      create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
+      update: (id, input, actor) =>
+        serialize(async () =>
+          specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
+        ),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
@@ -560,6 +599,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
           refresh()
           return true
         }),
+      versions: async (id) =>
+        specs.has(id) ? (await options.agents.versions(id)).map(agentVersionSummary) : undefined,
+      version: async (id, version) => {
+        if (!specs.has(id)) return undefined
+        const record = await options.agents.version(id, version)
+        return record && agentVersion(record)
+      },
+      diff: async (id, from, to) => {
+        if (!specs.has(id)) return undefined
+        const [before, after] = await Promise.all([options.agents.version(id, from), options.agents.version(id, to)])
+        if (!before || !after) return undefined
+        return Revision.diffAgent(before.spec, after.spec)
+      },
     },
     providers: {
       list: () =>
@@ -707,8 +759,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt,
           })),
       get: (id) => items.get(id),
-      create: (input) => serialize(() => saveItem(input)),
-      update: (id, input) => serialize(async () => (items.has(id) ? saveItem(input, items.get(id)) : undefined)),
+      create: (input, actor) => serialize(() => saveItem(input, undefined, actor)),
+      update: (id, input, actor) =>
+        serialize(async () => (items.has(id) ? saveItem(input, items.get(id), actor) : undefined)),
+      versions: async (id) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        if (item.kind === "mcp") return []
+        return (await options.registry.versions(id)).map(itemVersionSummary)
+      },
+      version: async (id, version) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const record = await options.registry.version(id, version)
+        return record && itemVersion(record)
+      },
+      diff: async (id, from, to) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const [before, after] = await Promise.all([
+          options.registry.version(id, from),
+          options.registry.version(id, to),
+        ])
+        if (!before || !after) return undefined
+        return Revision.diffItem(item.kind, before.spec, after.spec)
+      },
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -716,6 +791,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
           const users = usersOf(id)
           if (users.length) return inUse(["id"], "Used by", users)
+          const skillFiles =
+            item.kind === "skill"
+              ? [
+                  ...item.spec.files,
+                  ...(await options.registry.versions(id)).flatMap((version) => SkillFiles.fromSnapshot(version.spec)),
+                ]
+              : []
           await options.registry.remove(id)
           items.delete(id)
           itemRevisions.delete(id)
@@ -724,8 +806,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
             await toolboxStore.removeMcpDefinitions(id)
           }
-          if (item.kind === "skill")
-            await options.files.remove(item.spec.files.flatMap((file) => keys(item.id, file.id)))
+          if (item.kind === "skill") await releaseUnreferencedFiles(skillFiles)
           refresh()
           return true
         }),
@@ -752,7 +833,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }))
           .toSorted((a, b) => a.name.localeCompare(b.name))
       },
-      upload: (id, upload) =>
+      upload: (id, upload, actor) =>
         serialize(async () => {
           const skill = items.get(id)
           if (skill?.kind !== "skill") return undefined
@@ -769,35 +850,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
             chars: text.length,
             uploadedAt: new Date().toISOString(),
           }
-          const [original, extracted] = keys(skill.id, file.id)
-          await options.files.put(original!, upload.bytes, upload.contentType)
-          await options.files.put(extracted!, text, "text/plain; charset=utf-8")
-          const replaced = await replaceItem({ ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } })
+          await SkillFiles.put(options.files, file, upload.bytes, text)
+          const replaced = await replaceItem(
+            { ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } },
+            actor,
+          )
           if (!replaced.ok) {
-            await options.files.remove(keys(skill.id, file.id))
+            await releaseUnreferencedFiles([file])
             return { conflict: replaced.conflict }
           }
           return { file }
         }),
       async download(id, fileID) {
         const file = fileOf(id, fileID)
-        const blob = file && (await options.files.get(keys(id, fileID)[0]!))
+        const blob = file && (await options.files.get(SkillFiles.keys(file)[0]))
         return file && blob ? { file, blob } : undefined
       },
       async fileText(id, fileID) {
-        if (!fileOf(id, fileID)) return undefined
-        return (await options.files.get(keys(id, fileID)[1]!))?.text()
+        const file = fileOf(id, fileID)
+        return file ? (await options.files.get(SkillFiles.keys(file)[1]))?.text() : undefined
       },
-      removeFile: (id, fileID) =>
+      removeFile: (id, fileID, actor) =>
         serialize(async () => {
           const skill = items.get(id)
-          if (skill?.kind !== "skill" || !fileOf(id, fileID)) return false
-          const replaced = await replaceItem({
-            ...skill,
-            spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
-          })
+          const file = fileOf(id, fileID)
+          if (skill?.kind !== "skill" || !file) return false
+          const replaced = await replaceItem(
+            {
+              ...skill,
+              spec: { ...skill.spec, files: skill.spec.files.filter((entry) => entry.id !== fileID) },
+            },
+            actor,
+          )
           if (!replaced.ok) return { conflict: replaced.conflict }
-          await options.files.remove(keys(id, fileID))
+          await releaseUnreferencedFiles([file])
           return true
         }),
     },
@@ -1088,7 +1174,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     close: () => mcp.closeAll(),
   }
 
-  async function save(spec: AgentSpecContract.Info, expectedRevision?: number): Promise<Saved> {
+  async function saveAgent(
+    input: AgentSpecContract.Input,
+    existing: { id: string; expectedRevision: number } | undefined,
+    actor?: Auth.Actor,
+  ): Promise<Saved> {
+    const { changelog, ...fields } = input
+    const spec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -1100,52 +1192,104 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
+    let entry: Revision.Entry<AgentSpecContract.Info>
     try {
-      const entry =
-        expectedRevision === undefined
+      entry =
+        existing === undefined
           ? await options.agents.create(spec)
-          : await options.agents.update(spec, expectedRevision)
-      specs.set(entry.value.id, entry.value)
-      specRevisions.set(entry.value.id, entry.revision)
+          : await options.agents.update(spec, existing.expectedRevision)
     } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
-      if (current) {
-        specs.set(spec.id, current.value)
-        specRevisions.set(spec.id, current.revision)
-      } else {
-        specs.delete(spec.id)
-        specRevisions.delete(spec.id)
-      }
-      refresh()
-      return {
-        conflict: {
-          fields: conflictFields("The agent changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
+      return agentConflict(cause, spec.id)
     }
+    specs.set(entry.value.id, entry.value)
+    specRevisions.set(entry.value.id, entry.revision)
+    const latest = (await options.agents.versions(entry.value.id)).at(-1)
+    if (latest?.hash !== Hash.agent(entry.value)) {
+      try {
+        const published = await options.agents.publish(entry.value.id, {
+          author: actor?.id ?? "system",
+          changelog: changelog ?? null,
+          expectedRevision: entry.revision,
+        })
+        agentVersions.set(entry.value.id, published.version)
+      } catch (cause) {
+        return agentConflict(cause, entry.value.id)
+      }
+    } else if (latest) agentVersions.set(entry.value.id, latest.version)
     refresh()
-    return { spec }
+    return { spec: entry.value }
+  }
+
+  async function agentConflict(cause: unknown, id: string): Promise<Saved> {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
+    if (current) {
+      specs.set(id, current.value)
+      specRevisions.set(id, current.revision)
+    } else {
+      specs.delete(id)
+      specRevisions.delete(id)
+    }
+    const latest = (await options.agents.versions(id)).at(-1)
+    if (latest) agentVersions.set(id, latest.version)
+    else agentVersions.delete(id)
+    refresh()
+    return {
+      conflict: {
+        fields: conflictFields("The agent changed in storage; reload and retry."),
+        current: current?.value,
+      },
+    }
+  }
+
+  function agentVersionSummary(record: AgentStore.VersionRecord): AgentSpecContract.VersionSummary {
+    return {
+      agentID: record.agentID,
+      version: record.version,
+      hash: record.hash,
+      changelog: record.changelog,
+      author: record.author,
+      createdAt: record.createdAt,
+    }
+  }
+
+  function agentVersion(record: AgentStore.VersionRecord): AgentSpecContract.Version {
+    return { ...agentVersionSummary(record), spec: structuredClone(record.spec) }
+  }
+
+  function itemVersionSummary(record: RegistryStore.VersionRecord): Registry.VersionSummary {
+    return {
+      itemID: record.itemID,
+      version: record.version,
+      hash: record.hash,
+      changelog: record.changelog,
+      author: record.author,
+      createdAt: record.createdAt,
+    }
+  }
+
+  function itemVersion(record: RegistryStore.VersionRecord): Registry.Version {
+    return { ...itemVersionSummary(record), spec: structuredClone(record.spec) }
   }
 
   /**
    * Creates an item, or replaces `previous`. An MCP server must connect before it is stored. Agents using the item are
    * recompiled; one that no longer compiles reports why through `agents.get`.
    */
-  async function saveItem(input: Registry.Input, previous?: Registry.Item): Promise<SavedItem> {
+  async function saveItem(input: Registry.Input, previous?: Registry.Item, actor?: Auth.Actor): Promise<SavedItem> {
     const fail = (path: FieldError["path"], text: string) => ({ errors: [{ path, message: text }] })
-    if (previous && previous.kind !== input.kind)
-      return fail(["kind"], `Cannot change '${previous.kind}' to '${input.kind}'`)
-    const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === input.kind)
-    if (others.some((item) => item.name.toLowerCase() === input.name.toLowerCase()))
-      return fail(["name"], `A ${input.kind} named '${input.name}' already exists`)
-    if (input.kind === "mcp") {
-      if (previous?.kind === "mcp" && previous.spec.prefix !== input.spec.prefix)
+    const { changelog, ...fields } = input
+    if (previous && previous.kind !== fields.kind)
+      return fail(["kind"], `Cannot change '${previous.kind}' to '${fields.kind}'`)
+    const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
+    if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
+      return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    if (fields.kind === "mcp") {
+      if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
-      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === input.spec.prefix))
-        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${input.spec.prefix}'`)
-      const [name] = McpServers.refused(input.spec.transport, state.settings.registry.allowEnv)
+      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === fields.spec.prefix))
+        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${fields.spec.prefix}'`)
+      const [name] = McpServers.refused(fields.spec.transport, state.settings.registry.allowEnv)
       if (name)
         return fail(
           ["spec", "transport", "headers"],
@@ -1155,12 +1299,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const now = new Date().toISOString()
     // The input passed its schema at the boundary, and the ID is made for its kind, so this is an item.
     const item = {
-      ...input,
+      ...fields,
       // Files change only through uploads, so a skill keeps the ones it has.
-      ...(input.kind === "skill"
-        ? { spec: { ...input.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
+      ...(fields.kind === "skill"
+        ? { spec: { ...fields.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
         : {}),
-      id: previous?.id ?? Id.create(input.kind),
+      id: previous?.id ?? Id.create(fields.kind),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     } as Registry.Item
@@ -1173,46 +1317,36 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
     }
-    try {
-      const entry = previous
-        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
-        : await options.registry.create(item)
-      items.set(item.id, entry.value)
-      itemRevisions.set(item.id, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<Registry.Item> | undefined
-      if (current) {
-        items.set(item.id, current.value)
-        itemRevisions.set(item.id, current.revision)
-      } else {
-        items.delete(item.id)
-        itemRevisions.delete(item.id)
-      }
-      refresh()
-      return {
-        conflict: {
-          fields: conflictFields("The registry item changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
-    }
-    refresh()
-    return { item }
+    const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
+    return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
   }
 
-  function compile(spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) {
-    const { source: ceilingSource, ...defaults } = ceiling()
+  function compile(
+    spec: AgentSpecContract.Info,
+    candidate?: AgentSpecContract.Info,
+    overrides: {
+      items?: Map<string, Registry.Item>
+      versions?: Map<string, number>
+      agentVersion?: number
+      ceiling?: Registry.Item
+    } = {},
+  ) {
+    const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
+    const { source: ceilingSource, ...defaults } = ceiling(
+      overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined),
+    )
     const result = AgentSpec.compile(
       spec,
       {
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
-        item: (id) => items.get(id),
+        item: resolveItem,
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version),
         toolboxVersions: (id) => toolboxVersionCatalog(id),
         readFile: async (skillID, fileID) => {
-          const blob = await options.files.get(keys(skillID, fileID)[1]!)
+          const file = fileOf(skillID, fileID, resolveItem(skillID))
+          if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
+          const blob = await options.files.get(SkillFiles.keys(file)[1])
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
           return blob.text()
         },
@@ -1231,7 +1365,43 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if ("errors" in result) return result
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
-    return { ...result, ceilingSource }
+    const parts = partPins(
+      spec,
+      resolveItem,
+      overrides.versions,
+      overrides.agentVersion,
+      overrides.ceiling?.id ?? state.ceiling,
+    )
+    return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+  }
+
+  /** The exact agent, prompt, skill and policy versions this compilation resolved. */
+  function partPins(
+    spec: AgentSpecContract.Info,
+    resolveItem: (id: string) => Registry.Item | undefined,
+    versions?: Map<string, number>,
+    agentVersion?: number,
+    ceilingID: string | null = state.ceiling,
+  ): Run.PartPin[] {
+    const pins: Run.PartPin[] = []
+    const seen = new Set<string>()
+    const addItem = (kind: "prompt" | "skill" | "policy", id: string) => {
+      if (seen.has(id)) return
+      const item = resolveItem(id)
+      const version = versions?.get(id) ?? itemVersions.get(id)
+      if (!item || item.kind !== kind || version === undefined) return
+      seen.add(id)
+      pins.push({ kind, id, version, hash: Hash.item(item) })
+    }
+    const resolvedAgentVersion = agentVersion ?? agentVersions.get(spec.id)
+    if (resolvedAgentVersion !== undefined) {
+      pins.push({ kind: "agent", id: spec.id, version: resolvedAgentVersion, hash: Hash.agent(spec) })
+    }
+    spec.prompts.forEach((id) => addItem("prompt", id))
+    spec.skills.forEach((id) => addItem("skill", id))
+    spec.policies.forEach((id) => addItem("policy", id))
+    if (ceilingID) addItem("policy", ceilingID)
+    return pins
   }
 
   /**
@@ -1239,8 +1409,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
    * decide calls the ceiling leaves to its `*`.
    */
-  function ceiling(): { policy: Permission.Ruleset; noRemember: string[]; source: AgentContract.Effective["ceiling"] } {
-    const chosen = state.ceiling ? items.get(state.ceiling) : undefined
+  function ceiling(pinned?: Registry.Item): {
+    policy: Permission.Ruleset
+    noRemember: string[]
+    source: AgentContract.Effective["ceiling"]
+  } {
+    const chosen = pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined)
     if (chosen?.kind !== "policy")
       return { policy: state.settings.permission, noRemember: [], source: { source: "server" } }
     const rules = chosen.spec.rules
@@ -2681,20 +2855,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
-  function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[] }) {
+  async function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] }) {
     const pins = info.pins ?? []
     const errors = recoverPins(pins)
     if (errors.length) return { errors }
-    const spec = specs.get(info.agentID)
-    if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
-    const live = compiled.get(info.agentID)
-    if (!live) {
-      const brokenErrors = broken.get(info.agentID)
-      return brokenErrors
-        ? { errors: brokenErrors }
-        : { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' cannot compile` }] }
+    const resolved = await resolvePartPins(info)
+    if ("errors" in resolved) return { errors: resolved.errors }
+    const spec = resolved.spec
+    const overrides = {
+      items: resolved.items,
+      versions: resolved.versions,
+      ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
+      ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
     }
-    const liveTools = [...live.agent.tools, ...(live.agent.deferred ?? [])]
+    const base = compile(spec, undefined, overrides)
+    if ("errors" in base) return { errors: base.errors }
+    const liveTools = [...base.agent.tools, ...(base.agent.deferred ?? [])]
     const nonToolboxErrors = recoverNonToolboxPins(pins, liveTools, spec.name)
     if (nonToolboxErrors.length) return { errors: nonToolboxErrors }
     const pinnedByToolbox = new Map<string, { version: number; operations: string[] }>()
@@ -2721,7 +2897,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         pinnedByToolbox.set(pin.toolboxID, { version: pin.toolboxVersion, operations: [operationName] })
       }
     }
-    if (!pinnedByToolbox.size) return live.agent
+    if (!pinnedByToolbox.size) return base.agent
     const liveToolNames = new Set(liveTools.map((tool) => tool.name))
     const mismatched = pins
       .map((pin, index) => ({ pin, index }))
@@ -2751,8 +2927,143 @@ export async function create(config: Config.Resolved, options: Options): Promise
     for (const [toolboxID, pinned] of pinnedByToolbox) {
       if (!seen.has(toolboxID)) tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
     }
-    const result = compile({ ...spec, tools })
+    const result = compile({ ...spec, tools }, undefined, overrides)
     return "errors" in result ? { errors: result.errors } : result.agent
+  }
+
+  /** Loads the agent, prompt, skill and ceiling policy versions a run pinned, refusing mismatched content. */
+  async function resolvePartPins(info: { agentID: string; parts?: Run.PartPin[] }): Promise<
+    | {
+        spec: AgentSpecContract.Info
+        items: Map<string, Registry.Item>
+        versions: Map<string, number>
+        agentVersion?: number
+        ceiling?: Registry.Item
+      }
+    | { errors: { path: (string | number)[]; message: string }[] }
+  > {
+    const pins = info.parts ?? []
+    const pinnedItems = new Map<string, Registry.Item>()
+    const versions = new Map<string, number>()
+    const errors: { path: (string | number)[]; message: string }[] = []
+    let spec: AgentSpecContract.Info | undefined
+    let agentVersion: number | undefined
+    for (const [index, pin] of pins.entries()) {
+      const at = ["parts", index]
+      if (pin.kind === "agent") {
+        if (pin.id !== info.agentID) {
+          errors.push({
+            path: [...at, "id"],
+            message: `Agent pin '${pin.id}' does not match the run's agent '${info.agentID}'`,
+          })
+          continue
+        }
+        if (agentVersion !== undefined) {
+          if (agentVersion !== pin.version)
+            errors.push({ path: [...at, "version"], message: `Agent '${pin.id}' has conflicting pinned versions` })
+          continue
+        }
+        const record = await options.agents.version(pin.id, pin.version)
+        if (!record) {
+          errors.push({
+            path: [...at, "version"],
+            message: `Agent '${pin.id}' has no published version ${pin.version}`,
+          })
+          continue
+        }
+        if (record.hash !== pin.hash) {
+          errors.push({
+            path: [...at, "hash"],
+            message: `Agent '${pin.id}' is incompatible: its content hash changed`,
+          })
+          continue
+        }
+        spec = record.spec
+        agentVersion = record.version
+        continue
+      }
+      const live = items.get(pin.id)
+      if (live && live.kind !== pin.kind) {
+        errors.push({
+          path: [...at, "kind"],
+          message: `Item '${live.name}' is a ${live.kind}, not a ${pin.kind}`,
+        })
+        continue
+      }
+      const existing = versions.get(pin.id)
+      if (existing !== undefined) {
+        if (existing !== pin.version)
+          errors.push({
+            path: [...at, "version"],
+            message: `Registry item '${pin.id}' has conflicting pinned versions`,
+          })
+        continue
+      }
+      const record = await options.registry.version(pin.id, pin.version)
+      if (!record) {
+        errors.push({
+          path: [...at, "version"],
+          message: `Registry item '${live?.name ?? pin.id}' has no published version ${pin.version}`,
+        })
+        continue
+      }
+      if (record.hash !== pin.hash) {
+        errors.push({
+          path: [...at, "hash"],
+          message: `Item '${live?.name ?? pin.id}' is incompatible: its content hash changed`,
+        })
+        continue
+      }
+      const item = pinnedItem(pin, record.spec, live)
+      if (!item) {
+        errors.push({
+          path: [...at, "kind"],
+          message: `Registry item '${live?.name ?? pin.id}' cannot be rebuilt as a ${pin.kind}`,
+        })
+        continue
+      }
+      pinnedItems.set(pin.id, item)
+      versions.set(pin.id, record.version)
+    }
+    if (errors.length) return { errors }
+    if (!spec) {
+      spec = specs.get(info.agentID)
+      if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
+    }
+    // A pinned policy the agent itself does not list is the ceiling policy it ran under.
+    const ceilingPin = pins.find((pin) => pin.kind === "policy" && !spec.policies.includes(pin.id))
+    const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    return {
+      spec,
+      items: pinnedItems,
+      versions,
+      ...(agentVersion === undefined ? {} : { agentVersion }),
+      ...(ceiling === undefined ? {} : { ceiling }),
+    }
+  }
+
+  /** Rebuilds a registry item from its published version snapshot. */
+  function pinnedItem(
+    pin: Run.PartPin,
+    snapshot: Record<string, unknown>,
+    live: Registry.Item | undefined,
+  ): Registry.Item | undefined {
+    const base = {
+      id: pin.id,
+      name: live?.name ?? pin.id,
+      category: live?.category ?? Registry.DEFAULT_CATEGORY,
+      description: live?.description ?? "",
+      createdAt: live?.createdAt ?? "1970-01-01T00:00:00.000Z",
+      updatedAt: live?.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    }
+    const spec =
+      pin.kind === "skill"
+        ? { body: typeof snapshot.body === "string" ? snapshot.body : "", files: snapshot.files ?? [] }
+        : snapshot
+    const description =
+      pin.kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
+    const parsed = Registry.Item.safeParse({ ...base, description, kind: pin.kind, spec })
+    return parsed.success ? parsed.data : undefined
   }
 
   /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
@@ -3021,38 +3332,109 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
   async function replaceItem(
     item: Registry.Item,
+    actor?: Auth.Actor,
   ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
+    const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
+    return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
+  }
+
+  /**
+   * Stores an item and publishes its immutable version through one path for body saves and file uploads/removals when
+   * the content hash differs from the latest one. MCP servers are never versioned. A publish conflict leaves the
+   * cached item at the store's latest state.
+   */
+  async function persistItem(
+    item: Registry.Item,
+    previous: Registry.Item | undefined,
+    meta: { changelog?: string; author?: string } = {},
+  ): Promise<{ ok: true; item: Registry.Item } | { ok: false; conflict: Conflict<Registry.Item> }> {
+    let entry: Revision.Entry<Registry.Item>
     try {
-      const entry = await options.registry.update(updated, itemRevisions.get(updated.id) ?? 0)
-      items.set(updated.id, entry.value)
-      itemRevisions.set(updated.id, entry.revision)
-      refresh()
-      return { ok: true }
+      entry = previous
+        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
+        : await options.registry.create(item)
     } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<Registry.Item> | undefined
-      if (current) {
-        items.set(updated.id, current.value)
-        itemRevisions.set(updated.id, current.revision)
-      } else {
-        items.delete(updated.id)
-        itemRevisions.delete(updated.id)
-      }
-      refresh()
-      return {
-        ok: false,
-        conflict: {
-          fields: conflictFields("The registry item changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
+      return itemConflict(cause, item.id)
+    }
+    items.set(item.id, entry.value)
+    itemRevisions.set(item.id, entry.revision)
+    if (entry.value.kind !== "mcp") {
+      const latest = (await options.registry.versions(entry.value.id)).at(-1)
+      if (latest?.hash !== Hash.item(entry.value)) {
+        try {
+          const published = await options.registry.publish(entry.value.id, {
+            author: meta.author ?? "system",
+            changelog: meta.changelog ?? null,
+            expectedRevision: entry.revision,
+          })
+          itemVersions.set(entry.value.id, published.version)
+        } catch (cause) {
+          return itemConflict(cause, entry.value.id)
+        }
+      } else if (latest) itemVersions.set(entry.value.id, latest.version)
+    }
+    refresh()
+    return { ok: true, item: entry.value }
+  }
+
+  async function itemConflict(cause: unknown, id: string): Promise<{ ok: false; conflict: Conflict<Registry.Item> }> {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<Registry.Item> | undefined
+    if (current) {
+      items.set(id, current.value)
+      itemRevisions.set(id, current.revision)
+    } else {
+      items.delete(id)
+      itemRevisions.delete(id)
+    }
+    if (current?.value.kind === "mcp") itemVersions.delete(id)
+    else {
+      const latest = (await options.registry.versions(id)).at(-1)
+      if (latest) itemVersions.set(id, latest.version)
+      else itemVersions.delete(id)
+    }
+    refresh()
+    return {
+      ok: false,
+      conflict: {
+        fields: conflictFields("The registry item changed in storage; reload and retry."),
+        current: current?.value,
+      },
     }
   }
 
-  function fileOf(id: string, fileID: string) {
-    const item = items.get(id)
-    return item?.kind === "skill" ? item.spec.files.find((file) => file.id === fileID) : undefined
+  function fileOf(id: string, fileID: string, source: Registry.Item | undefined = items.get(id)) {
+    return source?.kind === "skill" ? source.spec.files.find((file) => file.id === fileID) : undefined
+  }
+
+  /** Copies legacy skill-scoped blobs to content-addressed keys; version 1 is the first reference checked. */
+  async function migrateSkillFiles() {
+    for (const item of items.values()) {
+      if (item.kind !== "skill") continue
+      const versions = await options.registry.versions(item.id)
+      const files = [...versions.flatMap((version) => SkillFiles.fromSnapshot(version.spec)), ...item.spec.files]
+      await SkillFiles.migrate(options.files, item.id, files)
+    }
+  }
+
+  /** Deletes content-addressed blobs only when no current item or published version references them. */
+  async function releaseUnreferencedFiles(candidates: readonly Registry.SkillFile[]) {
+    if (!candidates.length) return
+    const referenced = new Set<string>()
+    const remember = (files: readonly Registry.SkillFile[]) =>
+      files.forEach((file) => referenced.add(SkillFiles.hash(file)))
+    for (const item of items.values()) {
+      if (item.kind !== "skill") continue
+      remember(item.spec.files)
+      for (const version of await options.registry.versions(item.id)) remember(SkillFiles.fromSnapshot(version.spec))
+    }
+    const keys = new Set<string>()
+    for (const file of candidates) {
+      if (referenced.has(SkillFiles.hash(file))) continue
+      for (const key of SkillFiles.keys(file)) keys.add(key)
+    }
+    if (keys.size) await options.files.remove([...keys])
   }
 
   function usersOf(id: string) {
@@ -3100,12 +3482,6 @@ function bumpSemver(semver: Toolbox.SemVer, bump: Toolbox.Bump): Toolbox.SemVer 
   if (bump === "minor") return `${major}.${minor + 1}.0`
   return `${major}.${minor}.${patch + 1}`
 }
-
-/** Where a skill file's original and its extracted text are kept. */
-function keys(skillID: string, fileID: string) {
-  return [`skills/${skillID}/${fileID}/original`, `skills/${skillID}/${fileID}/text.txt`]
-}
-
 function sameAllowEnv(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)

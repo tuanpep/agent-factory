@@ -31,6 +31,7 @@ import { client } from "@/app/_lib/client";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery } from "@/app/_lib/list-search";
 import { useAction } from "@/app/_lib/use-request";
+import { ResolvedRunParts } from "./run-parts";
 import {
   callRowKey,
   emptyFilters,
@@ -371,6 +372,9 @@ export function AuditPage() {
                 minWidth={900}
               />
             )}
+            <ResolvedRunParts
+              runIDs={[...new Set(exported.items.map((item) => item.runID))]}
+            />
           </Stack>
         )}
       </Stack>

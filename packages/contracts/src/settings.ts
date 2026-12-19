@@ -57,7 +57,13 @@ export const Info = z.object({
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.
    */
-  registry: z.object({ allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]) }).prefault({}),
+  registry: z
+    .object({
+      allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
+      /** Publishing a version also moves `production` to it, matching the pre-versioning behavior. */
+      autoPromote: z.boolean().default(true).optional(),
+    })
+    .prefault({}),
   /** Operator-managed outbound destination approvals, separate from any author or agent allowlist. */
   egress: z
     .object({
