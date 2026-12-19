@@ -630,3 +630,43 @@ it("disables operation editing and import when read-only or dirty", () => {
   expect(screen.getByLabelText(/^Name(?! \d)/)).toHaveAttribute("readonly");
   expect(screen.getByRole("button", { name: "Import OpenAPI" })).toBeDisabled();
 });
+
+it("shows compiled OpenAPI operations read-only with an overlay curation hint", () => {
+  const openapiSpec = Toolbox.Spec.parse({
+    name: "catalog",
+    description: "Catalog.",
+    category: "items",
+    prefix: "catalog",
+    enabled: true,
+    sources: [
+      {
+        type: "openapi",
+        id: "catalog-openapi",
+        name: "Catalog API",
+        baseUrl: "https://catalog.example",
+        document: {
+          fileID: "fil_01900000-0000-7000-8000-000000000010",
+          hash: "a".repeat(64),
+        },
+        operations: [
+          {
+            name: "browse_items",
+            description: "List items.",
+            method: "GET",
+            path: "/items",
+            risk: "read",
+          },
+        ],
+      },
+    ],
+  });
+  render(<Harness initial={toDraft(openapiSpec).sources} selected="0:0" />);
+  expect(
+    screen.getByText(/compiled from the document and its overlay/),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Name(?! \d)/)).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "Add operation" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: /Remove operation browse_items/ }),
+  ).toBeDisabled();
+});

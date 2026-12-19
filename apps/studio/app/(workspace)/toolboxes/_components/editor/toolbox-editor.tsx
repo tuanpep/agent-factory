@@ -55,6 +55,7 @@ import {
   afterPublishedChange,
   conflictFromFailure,
   emptyDraft,
+  mergeSavedOpenApi,
   toDraft,
   toInput,
   type ExpectedVersions,
@@ -161,7 +162,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     draft.sources.forEach((source, index) => {
       items[`sources.${index}`] =
         source.name.trim() || t("sources.untitled", { count: index + 1 });
-      if (source.type !== "api") return;
+      if (source.type === "native") return;
       source.credentials.forEach((credential, credentialIndex) => {
         const at = `sources.${index}.credentials.${credentialIndex}`;
         items[at] =
@@ -277,14 +278,17 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setConflict(undefined);
     setValidation(undefined);
     setSaved(true);
-    setBaseline(draft);
     invalidate("toolbox.list");
     if (loaded) {
+      const nextDraft = mergeSavedOpenApi(draft, done.value.spec);
+      setDraft(nextDraft);
+      setBaseline(nextDraft);
       setLoaded(done.value);
       setExpected((current) => afterDraftSave(current, done.value));
       invalidate(`toolbox:${done.value.id}`);
       return;
     }
+    setBaseline(draft);
     router.push(`/toolboxes/${done.value.id}`);
   }
 
@@ -317,7 +321,9 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       target = savedResult.value;
       setLoaded(target);
       setExpected((current) => afterDraftSave(current, target));
-      setBaseline(draft);
+      const nextDraft = mergeSavedOpenApi(draft, target.spec);
+      setDraft(nextDraft);
+      setBaseline(nextDraft);
       setSaved(true);
       setConflict(undefined);
       invalidate("toolbox.list");
@@ -573,6 +579,11 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                     issues={issues}
                     readOnly={!canManage}
                     secretNames={secretNames}
+                    toolboxID={loaded?.id}
+                    expectedDraftVersion={expected.draftVersion}
+                    dirty={guard.dirty}
+                    onSynced={applyImportedDetail}
+                    onConflict={showConflict}
                     onChange={changeSources}
                   />
                 ),

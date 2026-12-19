@@ -18,8 +18,8 @@ import {
 export type ToolDraft = {
   source: "mcp" | "toolbox";
   ref: string;
-  /** Set for a toolbox ref: the immutable published version. */
-  version?: number;
+  /** Set for a toolbox ref: the stored build number, exact semver, version range or channel. */
+  version?: AgentSpec.ToolboxRef["version"];
   /** Set for a toolbox ref: activate tools through `tool_search` instead of loading every definition. */
   discover?: boolean;
   tools: string[];

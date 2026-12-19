@@ -7,6 +7,7 @@ import {
   Group,
   MultiSelect,
   Select,
+  SimpleGrid,
   Stack,
   Switch,
   TagsInput,
@@ -16,11 +17,23 @@ import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import { useCallback } from "react";
 
 import { CollectionCard } from "@/app/_components/collection-card";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import { client } from "@/app/_lib/client";
 import { issueAt, type Issues } from "@/app/_lib/issues";
+import { useResource } from "@/app/_lib/use-request";
 import type { ToolDraft } from "../_lib/agent-form";
+import {
+  baseForMode,
+  formatSelector,
+  parseVersionSelector,
+  resolveVersionSelector,
+  selectorFor,
+  versionTargets,
+  type VersionMode,
+} from "../_lib/version-range";
 
 /** The MCP servers and published toolbox versions an agent takes its tools from. */
 export function ToolFields({
@@ -57,8 +70,8 @@ export function ToolFields({
         toolbox.publishedVersion !== null && !taken("toolbox", toolbox.id),
     )
     .map((toolbox) => ({
-      value: `toolbox:${toolbox.id}:${toolbox.publishedVersion}`,
-      label: `${toolbox.name} v${toolbox.publishedVersion}`,
+      value: `toolbox:${toolbox.id}`,
+      label: `${toolbox.name} ${formatSelector(toolbox.semver ?? toolbox.publishedVersion ?? 0)}`,
     }));
 
   const pickerData = [
@@ -72,11 +85,12 @@ export function ToolFields({
 
   function add(key: string | null) {
     if (!key) return;
-    const [source, ref, rawVersion] = key.split(":");
+    const [source, ref] = key.split(":");
     if (!ref) return;
     if (source === "toolbox") {
-      const version = Number(rawVersion);
-      if (!Number.isInteger(version) || version < 1) return;
+      const toolbox = toolboxes.find((item) => item.id === ref);
+      const version = toolbox?.semver ?? toolbox?.publishedVersion ?? undefined;
+      if (version === undefined) return;
       if (taken("toolbox", ref)) return;
       onChange([...value, { source: "toolbox", ref, version, tools: [] }]);
       return;
@@ -117,7 +131,7 @@ export function ToolFields({
                 : undefined;
             const name =
               tool.source === "toolbox"
-                ? `${toolbox?.name ?? tool.ref} v${tool.version ?? "?"}`
+                ? `${toolbox?.name ?? tool.ref} ${formatSelector(tool.version ?? "")}`
                 : (server?.name ?? tool.ref);
             const coverage =
               tool.tools.length === 0
@@ -161,63 +175,30 @@ export function ToolFields({
                 >
                   <Stack gap="sm" style={{ flex: 1, minWidth: 0 }}>
                     {tool.source === "toolbox" ? (
-                      <>
-                        <Group gap="xs" wrap="wrap" align="center">
-                          <Text size="xs" c="dimmed">
-                            {t("toolboxVersion", {
-                              version: tool.version ?? "?",
-                              published: toolbox?.publishedVersion ?? "?",
-                            })}
-                          </Text>
-                          {toolbox?.publishedVersion != null &&
-                            toolbox.publishedVersion !== tool.version && (
-                              <Button
-                                type="button"
-                                size="xs"
-                                variant="light"
-                                disabled={disabled}
-                                onClick={() =>
-                                  patch(index, {
-                                    version:
-                                      toolbox.publishedVersion ?? undefined,
-                                  })
-                                }
-                              >
-                                {t("useLatestPublished", {
-                                  version: toolbox.publishedVersion,
-                                })}
-                              </Button>
-                            )}
-                        </Group>
-                        <MultiSelect
-                          {...onlyTools}
-                          data={[
-                            ...new Set([
-                              ...(toolbox?.publishedOperations ?? []),
-                              ...tool.tools,
-                            ]),
-                          ]}
-                          searchable
-                        />
-                        <Switch
-                          label={t("discoverOnDemand")}
-                          description={t("discoverHint")}
-                          checked={Boolean(tool.discover)}
-                          onChange={(event) =>
-                            patch(index, {
-                              discover: event.currentTarget.checked
-                                ? true
-                                : undefined,
-                            })
-                          }
-                          disabled={disabled}
-                        />
-                        <Text size="xs" c="dimmed">
-                          {t("toolboxPinNote")}
-                        </Text>
-                      </>
+                      <ToolboxVersionFields
+                        tool={tool}
+                        toolbox={toolbox}
+                        index={index}
+                        disabled={disabled}
+                        onPatch={patch}
+                      />
                     ) : (
                       <TagsInput {...onlyTools} />
+                    )}
+                    {tool.source === "toolbox" && (
+                      <Switch
+                        label={t("discoverOnDemand")}
+                        description={t("discoverHint")}
+                        checked={Boolean(tool.discover)}
+                        onChange={(event) =>
+                          patch(index, {
+                            discover: event.currentTarget.checked
+                              ? true
+                              : undefined,
+                          })
+                        }
+                        disabled={disabled}
+                      />
                     )}
                     {toolIssue && (
                       <Text size="xs" c="red">
@@ -232,5 +213,145 @@ export function ToolFields({
         )}
       </Stack>
     </Box>
+  );
+}
+
+function ToolboxVersionFields({
+  tool,
+  toolbox,
+  index,
+  disabled,
+  onPatch,
+}: {
+  tool: ToolDraft;
+  toolbox: Toolbox.Summary | undefined;
+  index: number;
+  disabled?: boolean;
+  onPatch: (index: number, change: Partial<ToolDraft>) => void;
+}) {
+  const t = useTranslations("Agents");
+  const loadVersions = useCallback(
+    () => client.toolbox.versions(tool.ref),
+    [tool.ref],
+  );
+  const versionsResource = useResource(
+    `toolbox:${tool.ref}:versions`,
+    loadVersions,
+  );
+  const versions = versionsResource.data ?? [];
+  const parsed =
+    tool.version === undefined
+      ? { mode: "exact" as const, base: "" }
+      : parseVersionSelector(tool.version, versions);
+  const resolution =
+    tool.version === undefined
+      ? undefined
+      : resolveVersionSelector(tool.version, versions);
+  const targets = versionTargets(parsed.mode, versions, parsed.base);
+  const latest = toolbox?.semver ?? toolbox?.publishedVersion ?? undefined;
+  const latestLabel =
+    latest === undefined
+      ? undefined
+      : typeof latest === "number"
+        ? `v${latest}`
+        : latest;
+
+  const optionLabel = (target: string) => {
+    if (parsed.mode !== "exact") return selectorFor(parsed.mode, target);
+    const match = versions.find(
+      (entry) => entry.status === "published" && entry.semver === target,
+    );
+    return match
+      ? t("versionOption", { value: match.semver, version: match.build })
+      : target;
+  };
+
+  return (
+    <>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <Select
+          label={t("versionMode")}
+          data={[
+            { value: "exact", label: t("versionModes.exact") },
+            { value: "tilde", label: t("versionModes.patch") },
+            { value: "caret", label: t("versionModes.compatible") },
+          ]}
+          value={parsed.mode}
+          onChange={(value) => {
+            if (!value) return;
+            const mode = value as VersionMode;
+            const base = baseForMode(mode, parsed.base, versions);
+            onPatch(index, { version: selectorFor(mode, base) });
+          }}
+          allowDeselect={false}
+          clearable={false}
+          disabled={disabled}
+          comboboxProps={{ withinPortal: false }}
+        />
+        <Select
+          label={
+            parsed.mode === "exact"
+              ? t("versionTargetExact")
+              : t("versionTargetRange")
+          }
+          data={[...new Set([parsed.base, ...targets])]
+            .filter((target) => target !== "")
+            .map((target) => ({ value: target, label: optionLabel(target) }))}
+          value={parsed.base || null}
+          onChange={(value) => {
+            if (value)
+              onPatch(index, { version: selectorFor(parsed.mode, value) });
+          }}
+          allowDeselect={false}
+          clearable={false}
+          searchable
+          disabled={disabled}
+          comboboxProps={{ withinPortal: false }}
+        />
+      </SimpleGrid>
+      <Text
+        size="xs"
+        c={resolution ? "dimmed" : "red"}
+        role="status"
+        aria-live="polite"
+      >
+        {versionsResource.data === undefined &&
+        versionsResource.error === undefined
+          ? t("versionLoading")
+          : versionsResource.error !== undefined
+            ? t("versionLoadFailed")
+            : resolution
+              ? t("versionResolvesTo", { value: resolution.semver })
+              : t("versionUnresolved")}
+      </Text>
+      <Group gap="xs" wrap="wrap" align="center">
+        {latestLabel !== undefined && tool.version !== latest && (
+          <Button
+            type="button"
+            size="xs"
+            variant="light"
+            disabled={disabled}
+            onClick={() => onPatch(index, { version: latest })}
+          >
+            {t("useLatestPublished", { version: latestLabel })}
+          </Button>
+        )}
+        <Text size="xs" c="dimmed">
+          {t("toolboxPinNote")}
+        </Text>
+      </Group>
+      <MultiSelect
+        label={t("onlyTools")}
+        placeholder={t("allTools")}
+        value={tool.tools}
+        onChange={(tools) => onPatch(index, { tools })}
+        disabled={disabled}
+        data={[
+          ...new Set([...(toolbox?.publishedOperations ?? []), ...tool.tools]),
+        ]}
+        searchable
+        comboboxProps={{ withinPortal: false }}
+      />
+    </>
   );
 }

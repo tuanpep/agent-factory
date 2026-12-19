@@ -6,11 +6,11 @@ import {
   Breadcrumbs,
   Button,
   Group,
-  PasswordInput,
   Select,
   SimpleGrid,
   Stack,
   Switch,
+  Text,
   TextInput,
 } from "@mantine/core";
 import type { Auth } from "@xone/contracts/auth";
@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 
+import { CopyButton } from "@/app/_components/copy-button";
 import { EditorPage } from "@/app/_components/editor-page";
 import { EmptyState } from "@/app/_components/empty-state";
 import {
@@ -63,9 +64,9 @@ function CreateUserForm() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState("contributor");
-  const [password, setPassword] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<string>();
+  const [issued, setIssued] = useState<{ name: string; link: string }>();
   const formRef = useRef<HTMLFormElement>(null);
   const { pending, runDetailed } = useAction();
 
@@ -77,14 +78,15 @@ function CreateUserForm() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const found = validateCreateUser({ email, name, role, password });
+    const found = validateCreateUser({ email, name, role });
     if ("issues" in found) {
       setIssues(found.issues);
       if (formRef.current) focusFirstInvalid(found.issues, formRef.current);
       return;
     }
     setIssues({});
-    const result = await runDetailed(() => client.user.create(found.input));
+    setIssued(undefined);
+    const result = await runDetailed(() => client.user.invite(found.input));
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
@@ -94,9 +96,9 @@ function CreateUserForm() {
       }
       return;
     }
-    setPassword("");
+    setError(undefined);
+    setIssued({ name: result.value.user.name, link: result.value.link });
     invalidate("user.list");
-    router.push("/users");
   }
 
   return (
@@ -112,6 +114,23 @@ function CreateUserForm() {
             {error && (
               <Alert color="red" title={t("create.failed")} role="alert">
                 {error}
+              </Alert>
+            )}
+            {issued && (
+              <Alert color="green" role="status">
+                <Stack gap={4}>
+                  <Text size="sm">
+                    {t("create.linkReady", { name: issued.name })}
+                  </Text>
+                  <Text
+                    size="sm"
+                    component="code"
+                    style={{ wordBreak: "break-all", userSelect: "all" }}
+                  >
+                    {issued.link}
+                  </Text>
+                  <CopyButton text={issued.link} label={t("create.copyLink")} />
+                </Stack>
               </Alert>
             )}
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="lg">
@@ -144,17 +163,6 @@ function CreateUserForm() {
                 onChange={(value) => setRole(value ?? "")}
                 error={issues.role}
                 allowDeselect={false}
-                disabled={pending}
-                required
-              />
-              <PasswordInput
-                id={fieldAnchorId("password")}
-                label={t("fields.password")}
-                description={t("passwordHint")}
-                autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.currentTarget.value)}
-                error={issues.password}
                 disabled={pending}
                 required
               />
