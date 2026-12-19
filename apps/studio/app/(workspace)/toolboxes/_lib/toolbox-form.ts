@@ -202,33 +202,38 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
     category: spec.category,
     prefix: spec.prefix,
     enabled: spec.enabled,
-    sources: spec.sources.map((source): SourceDraft => {
+    sources: spec.sources.flatMap((source): SourceDraft[] => {
       if (source.type === "native") {
-        return {
-          type: "native",
+        return [
+          {
+            type: "native",
+            id: source.id,
+            name: source.name,
+            tools: [...source.tools],
+            allowHosts: [...source.allowHosts],
+          },
+        ];
+      }
+      if (source.type === "mcp") return [];
+      return [
+        {
+          type: "api",
           id: source.id,
           name: source.name,
-          tools: [...source.tools],
+          baseUrl: source.baseUrl,
           allowHosts: [...source.allowHosts],
-        };
-      }
-      return {
-        type: "api",
-        id: source.id,
-        name: source.name,
-        baseUrl: source.baseUrl,
-        allowHosts: [...source.allowHosts],
-        credentials: source.credentials.map((credential) => ({
-          ...credential,
-        })),
-        timeoutMs: source.limits.timeoutMs,
-        maxRequestBytes: source.limits.maxRequestBytes,
-        maxResponseBytes: source.limits.maxResponseBytes,
-        maxRedirects: source.limits.maxRedirects,
-        retries: source.limits.retries,
-        rateLimitPerMinute: source.limits.rateLimitPerMinute,
-        operations: source.operations.map(toOperationDraft),
-      };
+          credentials: source.credentials.map((credential) => ({
+            ...credential,
+          })),
+          timeoutMs: source.limits.timeoutMs,
+          maxRequestBytes: source.limits.maxRequestBytes,
+          maxResponseBytes: source.limits.maxResponseBytes,
+          maxRedirects: source.limits.maxRedirects,
+          retries: source.limits.retries,
+          rateLimitPerMinute: source.limits.rateLimitPerMinute,
+          operations: source.operations.map(toOperationDraft),
+        },
+      ];
     }),
   };
 }
