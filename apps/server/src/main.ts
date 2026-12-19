@@ -19,6 +19,7 @@ import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
 import { Server } from "./server"
 import { Shutdown } from "./shutdown"
+import { Telemetry } from "./telemetry"
 
 const config = await Config.load({ env: process.env }).catch((cause: unknown) => {
   console.error(cause instanceof Error ? cause.message : cause)
@@ -82,6 +83,8 @@ const application = await Server.compose(config, {
   artifacts,
   env: process.env,
 })
+// Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
+const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env))
 const app = application.builder
 activeApp = app
 void artifacts.sweep()
@@ -138,6 +141,7 @@ const shutdown = () => {
   void Shutdown.stop({
     server,
     close: async () => {
+      await telemetry.close()
       await app.close()
       await sql.close()
     },
