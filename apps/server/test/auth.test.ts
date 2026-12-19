@@ -197,7 +197,7 @@ test("every API route has an explicit access policy", () => {
       .filter(([, policy]) => policy === "public")
       .map(([key]) => key)
       .toSorted(),
-  ).toEqual(["auth.login", "auth.token", "health.get"])
+  ).toEqual(["auth.login", "auth.token", "connection.oauthCallback", "health.get"])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()
   expect(Policy.match("HEAD", "/api/toolboxes")).toEqual({ key: "toolbox.list", policy: "authenticated" })
   expect(Policy.match("head", "/api/audit/toolbox-calls")).toEqual({ key: "audit.toolboxCalls", policy: "admin" })
@@ -206,6 +206,9 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["audit.toolboxCalls"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
+  expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
+  expect(Policy.MATRIX["connection.oauthStart"]).toBe("authenticated")
+  expect(Policy.MATRIX["connection.oauthCallback"]).toBe("public")
 })
 
 test("HEAD requests take the GET route's policy", async () => {
