@@ -283,6 +283,62 @@ describe("ReviewQueue", () => {
     expect(within(table).getByText("Approved")).toBeInTheDocument();
   });
 
+  it.each([
+    ["rejected", "Rejected", "Needs more tests", "red"],
+    ["superseded", "Superseded", "Replaced by a newer draft", "gray"],
+  ] as const)(
+    "restores the %s filter and shows decided history without pending actions",
+    async (state, label, decisionNote, color) => {
+      mocks.search = `state=${state}`;
+      mocks.queue.mockResolvedValue([
+        pendingReview({
+          id: OTHER_REVIEW_ID,
+          state,
+          reviewerID: ADMIN_ID,
+          reviewerName: "Admin",
+          decisionNote,
+          decidedAt: STAMP,
+        }),
+      ]);
+      renderQueue();
+
+      const table = await screen.findByRole("table", {
+        name: "Toolbox review queue",
+      });
+      expect(mocks.queue).toHaveBeenCalledWith({ state });
+      expect(
+        within(table).queryByRole("button", { name: /Approve/ }),
+      ).toBeNull();
+      expect(
+        within(table).queryByRole("button", { name: /Reject/ }),
+      ).toBeNull();
+      const badge = within(table)
+        .getByText(label)
+        .closest("[data-status-color]");
+      expect(badge).toHaveAttribute("data-status-color", color);
+      expect(within(table).getByText("Reviewed by Admin")).toBeInTheDocument();
+      expect(
+        within(table).getByText(`Decision note: ${decisionNote}`),
+      ).toBeInTheDocument();
+      expect(within(table).queryByText(/Published v/)).toBeNull();
+    },
+  );
+
+  it.each(["rejected", "superseded"] as const)(
+    "shows the %s empty state with a clear action",
+    async (state) => {
+      mocks.search = `state=${state}`;
+      mocks.queue.mockResolvedValue([]);
+      renderQueue();
+
+      const title =
+        state === "rejected" ? "No rejected reviews" : "No superseded reviews";
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      expect(mocks.replace).toHaveBeenCalledWith("/reviews", { scroll: false });
+    },
+  );
+
   it("uses an empty query for all states and defaults unknown states to pending", async () => {
     mocks.search = "state=all";
     mocks.queue.mockResolvedValue([pendingReview()]);
@@ -426,6 +482,12 @@ describe("ReviewQueue", () => {
     expect(
       within(dialog).getByRole("button", { name: "Cancel" }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Approve orders v3" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Reject orders v3" }),
+    ).toBeDisabled();
     fireEvent.click(confirm);
     expect(mocks.approve).toHaveBeenCalledTimes(1);
 
@@ -499,6 +561,38 @@ describe("ReviewQueue", () => {
     expect(
       screen.getByRole("dialog", { name: "Approve orders v3?" }),
     ).toBeInTheDocument();
+  });
+
+  it("clears the decision note after closing a decision", async () => {
+    mocks.queue.mockResolvedValue([pendingReview()]);
+    renderQueue();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve orders v3" }),
+    );
+    const approveDialog = await screen.findByRole("dialog", {
+      name: "Approve orders v3?",
+    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Decision note (optional)" }),
+      { target: { value: "draft note" } },
+    );
+    fireEvent.click(
+      within(approveDialog).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Reject orders v3" }));
+    const rejectDialog = await screen.findByRole("dialog", {
+      name: "Reject orders v3?",
+    });
+    expect(
+      within(rejectDialog).getByRole("textbox", {
+        name: "Decision note (optional)",
+      }),
+    ).toHaveValue("");
   });
 
   it("maps a 409 conflict to a notice with a reload action", async () => {
