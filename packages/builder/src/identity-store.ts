@@ -2,6 +2,9 @@ export * as IdentityStore from "./identity-store"
 
 import type { Auth } from "@xone/contracts/auth"
 
+/** User agents longer than this are truncated; a request header is untrusted and can be huge. */
+export const USER_AGENT_MAX_LENGTH = 256
+
 /** Stored account. The server hashes passwords before they reach the store. */
 export interface Account {
   id: string
@@ -19,6 +22,28 @@ export interface Session {
   userID: string
   expiresAt: string
   createdAt: string
+  lastSeenAt: string
+  idleExpiresAt: string
+  ip: string | null
+  userAgent: string | null
+}
+
+/** Input to `createSession`; metadata omitted by older callers defaults to the creation and expiry times. */
+export type SessionInput = Pick<Session, "tokenHash" | "userID" | "expiresAt" | "createdAt"> &
+  Partial<Pick<Session, "lastSeenAt" | "idleExpiresAt" | "ip" | "userAgent">>
+
+export function normalizeSession(session: SessionInput): Session {
+  const userAgent = session.userAgent ? session.userAgent.slice(0, USER_AGENT_MAX_LENGTH) : null
+  return {
+    tokenHash: session.tokenHash,
+    userID: session.userID,
+    expiresAt: session.expiresAt,
+    createdAt: session.createdAt,
+    lastSeenAt: session.lastSeenAt ?? session.createdAt,
+    idleExpiresAt: session.idleExpiresAt ?? session.expiresAt,
+    ip: session.ip ?? null,
+    userAgent,
+  }
 }
 
 export interface Store {
@@ -31,10 +56,15 @@ export interface Store {
   /** Updates an account and revokes all its sessions in one transaction. */
   updateUserAndRevokeSessions(account: Account): Promise<void>
   deleteSessionsForUser(userID: string): Promise<void>
-  createSession(session: Session): Promise<void>
+  createSession(session: SessionInput): Promise<void>
   session(tokenHash: string): Promise<Session | undefined>
-  /** False when no session has that token hash. */
+  /** Oldest first, ties broken by token hash. */
+  listSessionsForUser(userID: string): Promise<Session[]>
+  /** Updates the last-seen and idle-expiry times. False when no session has that token hash. */
+  touchSession(tokenHash: string, now: string, idleExpiresAt: string): Promise<boolean>
+  /** False when that user has no session with that token hash. */
   deleteSession(tokenHash: string): Promise<boolean>
+  deleteSessionForUser(userID: string, tokenHash: string): Promise<boolean>
   deleteExpiredSessions(now?: string): Promise<void>
   close(): Promise<void>
 }
@@ -63,16 +93,33 @@ export function memory(): Store {
     deleteSessionsForUser: async (userID) => {
       for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)
     },
-    createSession: async (session) => void sessions.set(session.tokenHash, clone(session)),
+    createSession: async (session) => void sessions.set(session.tokenHash, clone(normalizeSession(session))),
     session: async (tokenHash) => {
       const found = sessions.get(tokenHash)
       return found ? clone(found) : undefined
     },
+    listSessionsForUser: async (userID) =>
+      [...sessions.values()]
+        .filter((session) => session.userID === userID)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.tokenHash.localeCompare(b.tokenHash))
+        .map(clone),
+    touchSession: async (tokenHash, now, idleExpiresAt) => {
+      const found = sessions.get(tokenHash)
+      if (!found) return false
+      sessions.set(tokenHash, clone({ ...found, lastSeenAt: now, idleExpiresAt }))
+      return true
+    },
     deleteSession: async (tokenHash) => sessions.delete(tokenHash),
+    deleteSessionForUser: async (userID, tokenHash) => {
+      const found = sessions.get(tokenHash)
+      if (!found || found.userID !== userID) return false
+      return sessions.delete(tokenHash)
+    },
     deleteExpiredSessions: async (now = new Date().toISOString()) => {
       const cutoff = Date.parse(now)
       for (const [tokenHash, session] of sessions)
-        if (Date.parse(session.expiresAt) <= cutoff) sessions.delete(tokenHash)
+        if (Date.parse(session.expiresAt) <= cutoff || Date.parse(session.idleExpiresAt) <= cutoff)
+          sessions.delete(tokenHash)
     },
     close: async () => {},
   }

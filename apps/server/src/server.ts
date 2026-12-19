@@ -89,7 +89,10 @@ export async function compose(
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
     createSession: (session) => identity.createSession(session),
     session: (tokenHash) => identity.session(tokenHash),
+    listSessionsForUser: (userID) => identity.listSessionsForUser(userID),
+    touchSession: (tokenHash, now, idleExpiresAt) => identity.touchSession(tokenHash, now, idleExpiresAt),
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
+    deleteSessionForUser: (userID, tokenHash) => identity.deleteSessionForUser(userID, tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
     close: () => identity.close(),
   }

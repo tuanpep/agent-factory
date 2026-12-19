@@ -7,6 +7,7 @@ import { SQL } from "bun"
 
 import type { Account, Session } from "../identity-store"
 import type { Store } from "../identity-store"
+import { normalizeSession } from "../identity-store"
 
 const STEPS = [
   `CREATE TABLE account (
@@ -29,6 +30,13 @@ const STEPS = [
     );
     CREATE INDEX auth_session_user ON auth_session (user_id);
     CREATE INDEX auth_session_expires ON auth_session (expires_at);`,
+  `ALTER TABLE auth_session
+      ADD COLUMN last_seen_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      ADD COLUMN idle_expires_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      ADD COLUMN ip TEXT,
+      ADD COLUMN user_agent TEXT;
+    UPDATE auth_session SET last_seen_at = created_at, idle_expires_at = expires_at;
+    CREATE INDEX auth_session_idle_expires ON auth_session (idle_expires_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -58,6 +66,10 @@ interface SessionRow {
   user_id: string
   expires_at: Date | string
   created_at: Date | string
+  last_seen_at: Date | string
+  idle_expires_at: Date | string
+  ip: string | null
+  user_agent: string | null
 }
 
 function iso(value: Date | string) {
@@ -78,12 +90,16 @@ function readAccount(row: AccountRow): Account {
 }
 
 function readSession(row: SessionRow): Session {
-  return {
+  return normalizeSession({
     tokenHash: row.token_hash,
     userID: row.user_id,
     expiresAt: iso(row.expires_at),
     createdAt: iso(row.created_at),
-  }
+    lastSeenAt: iso(row.last_seen_at),
+    idleExpiresAt: iso(row.idle_expires_at),
+    ip: row.ip,
+    userAgent: row.user_agent,
+  })
 }
 
 export function connect(sql: SQL): Store {
@@ -126,21 +142,41 @@ export function connect(sql: SQL): Store {
     async deleteSessionsForUser(userID) {
       await sql`DELETE FROM auth_session WHERE user_id = ${userID}`
     },
-    async createSession(session) {
-      await sql`INSERT INTO auth_session (token_hash, user_id, expires_at, created_at)
+    async createSession(input) {
+      const session = normalizeSession(input)
+      await sql`INSERT INTO auth_session
+        (token_hash, user_id, expires_at, created_at, last_seen_at, idle_expires_at, ip, user_agent)
         VALUES (${session.tokenHash}, ${session.userID}, ${session.expiresAt}::timestamptz,
-          ${session.createdAt}::timestamptz)`
+          ${session.createdAt}::timestamptz, ${session.lastSeenAt}::timestamptz,
+          ${session.idleExpiresAt}::timestamptz, ${session.ip}, ${session.userAgent})`
     },
     async session(tokenHash) {
       const rows = await sql<SessionRow[]>`SELECT * FROM auth_session WHERE token_hash = ${tokenHash}`
       return rows[0] ? readSession(rows[0]) : undefined
     },
+    async listSessionsForUser(userID) {
+      const rows = await sql<SessionRow[]>`SELECT * FROM auth_session
+        WHERE user_id = ${userID} ORDER BY created_at, token_hash`
+      return rows.map(readSession)
+    },
+    async touchSession(tokenHash, now, idleExpiresAt) {
+      const rows: unknown[] = await sql`UPDATE auth_session SET
+        last_seen_at = ${now}::timestamptz, idle_expires_at = ${idleExpiresAt}::timestamptz
+        WHERE token_hash = ${tokenHash} RETURNING token_hash`
+      return rows.length > 0
+    },
     async deleteSession(tokenHash) {
       const rows: unknown[] = await sql`DELETE FROM auth_session WHERE token_hash = ${tokenHash} RETURNING token_hash`
       return rows.length > 0
     },
+    async deleteSessionForUser(userID, tokenHash) {
+      const rows: unknown[] = await sql`DELETE FROM auth_session
+        WHERE user_id = ${userID} AND token_hash = ${tokenHash} RETURNING token_hash`
+      return rows.length > 0
+    },
     async deleteExpiredSessions(now = new Date().toISOString()) {
-      await sql`DELETE FROM auth_session WHERE expires_at <= ${now}::timestamptz`
+      await sql`DELETE FROM auth_session
+        WHERE expires_at <= ${now}::timestamptz OR idle_expires_at <= ${now}::timestamptz`
     },
     close: async () => {},
   }
