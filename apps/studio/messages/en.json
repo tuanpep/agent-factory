@@ -631,10 +631,10 @@
     "toolCoverage": "{count} selected",
     "removeTool": "Remove {name}",
     "toolboxVersion": "Pinned version v{version} · latest published v{published}",
-    "useLatestPublished": "Use latest v{version}",
+    "useLatestPublished": "Use latest {version}",
     "discoverOnDemand": "Discover on demand",
     "discoverHint": "Expose one tool_search tool and load matching tool definitions only when the model searches.",
-    "toolboxPinNote": "Existing runs keep their pinned version; rollback publishes a new version and does not change this pin.",
+    "toolboxPinNote": "Ranges resolve against published versions when the agent is compiled. Existing runs keep their resolved version; rollback publishes a new version and does not change this pin.",
     "referencesHint": "Skills, subagents and policies this agent can use.",
     "skills": "Skills",
     "skillsHint": "Skills from the registry the model may load on demand.",
@@ -683,7 +683,20 @@
       "ceiling": "Policy ceiling: {name}",
       "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
       "none": "None"
-    }
+    },
+    "versionMode": "Version range",
+    "versionModes": {
+      "exact": "Exact",
+      "patch": "Patch (~1.2)",
+      "compatible": "Compatible (^1.2)"
+    },
+    "versionTargetExact": "Version",
+    "versionTargetRange": "Major.minor range",
+    "versionOption": "{value} (v{version})",
+    "versionResolvesTo": "Resolves to {value}",
+    "versionUnresolved": "No published version matches this selector.",
+    "versionLoading": "Loading published versions…",
+    "versionLoadFailed": "Could not load published versions."
   },
   "Toolboxes": {
     "title": "Toolboxes",
@@ -1053,10 +1066,19 @@
         "status": {
           "draft": "Draft",
           "published": "Published"
-        }
+        },
+        "buildLabel": "v{version}",
+        "deprecatedAt": "Deprecated {value}",
+        "yankedAt": "Yanked {value}",
+        "deprecate": "Deprecate",
+        "deprecateVersion": "Deprecate version {version}",
+        "undeprecate": "Undeprecate",
+        "undeprecateVersion": "Undeprecate version {version}",
+        "yank": "Yank",
+        "yankVersion": "Yank version {version}"
       },
       "detail": {
-        "title": "Version v{version}",
+        "title": "Version {value} · v{version}",
         "close": "Close version details",
         "hash": "Hash",
         "note": "Note: {value}",
@@ -1076,7 +1098,13 @@
         "referencesTitle": "Referenced agents",
         "referenceCurrent": "pinned to the current published v{version} (keeps running it)",
         "referenceTarget": "already on v{version}",
-        "referenceOther": "pinned to another version"
+        "referenceOther": "pinned to another version",
+        "deprecatedAt": "Deprecated {value}",
+        "yankedAt": "Yanked {value}",
+        "bumpTitle": "Semver impact",
+        "noBumpReasons": "No tool changes; the computed bump is patch.",
+        "resolvesTo": "resolves to {value}",
+        "unresolved": "unresolved"
       },
       "rollback": {
         "title": "Roll back to v{version}?",
@@ -1124,7 +1152,30 @@
           "dirtyPublish": "Save the draft before publishing.",
           "dirtySubmit": "Save the draft before submitting for review.",
           "reviewPending": "A review is already pending."
-        }
+        },
+        "firstPublish": "First publish will be {value}.",
+        "computedBump": "Computed bump: {value}",
+        "computedBumpNext": "Computed bump: {name} → {value}",
+        "bump": "Release bump",
+        "bumpHint": "You can raise the bump above the computed one.",
+        "bumpOption": "{name} ({value})",
+        "raisedBump": "Raised release version: {value}",
+        "bumpLoading": "Calculating release bump…",
+        "bumpFailed": "Could not calculate the release bump."
+      },
+      "bump": {
+        "patch": "Patch",
+        "minor": "Minor",
+        "major": "Major"
+      },
+      "badges": {
+        "deprecated": "Deprecated",
+        "yanked": "Yanked"
+      },
+      "diffChange": {
+        "added": "Added",
+        "removed": "Removed",
+        "changed": "Changed"
       }
     }
   },

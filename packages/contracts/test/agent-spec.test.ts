@@ -98,6 +98,16 @@ describe("AgentSpec.Info", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, category: "Travel Team" }).success).toBe(false)
   })
 
+  test("toolbox refs accept an integer build or a version range and reject invalid versions", () => {
+    const toolbox = "tbx_00000000-0000-7000-8000-000000000001"
+    for (const version of [2, "1.4.2", "~1.4", "^1.4", "beta"]) {
+      expect(AgentSpec.ToolboxRef.parse({ toolbox, version }).version).toBe(version)
+    }
+    for (const version of [0, -1, 1.5, "1.4", "~1.4.0", ">=1.0.0", "Beta", ""]) {
+      expect(AgentSpec.ToolboxRef.safeParse({ toolbox, version }).success).toBe(false)
+    }
+  })
+
   test("rejects names as references, pack refs, mixed tool refs and bad limits", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, subagents: ["helper"] }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ pack: "files" }] }).success).toBe(false)

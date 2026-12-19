@@ -2,6 +2,8 @@ export * as AuditReport from "./audit"
 
 import type { Store } from "@xone/agent/store"
 import { Audit } from "@xone/contracts/audit"
+import type { Auth } from "@xone/contracts/auth"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { AuditStore } from "./audit-store"
 
@@ -110,4 +112,26 @@ function redactText(text: string, secrets: readonly string[]) {
     .filter((secret) => secret.length > 0)
     .toSorted((a, b) => b.length - a.length)
     .reduce((result, secret) => result.replaceAll(secret, "***"), text)
+}
+
+/** Lifecycle actions recorded when a published version is deprecated, yanked or undeprecated. */
+export type LifecycleAction = "deprecate" | "yank" | "undeprecate"
+
+/** One lifecycle audit entry. Carries identifiers and timestamps only, never spec content or secret values. */
+export interface LifecycleEntry {
+  at: string
+  action: LifecycleAction
+  toolboxID: string
+  version: number
+  semver: Toolbox.SemVer
+  actorID: string
+  actorName: string
+  actorRole: Auth.Role
+}
+
+/** Receives lifecycle audit entries so an app can persist or export them. */
+export type LifecycleSink = (entry: LifecycleEntry) => void | Promise<void>
+
+export function lifecycleEntry(input: Omit<LifecycleEntry, "at">): LifecycleEntry {
+  return { at: new Date().toISOString(), ...input }
 }
