@@ -12,6 +12,7 @@ import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
+import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
@@ -36,6 +37,7 @@ const adapters = [
   PostgresSecretStore,
   PostgresProviderStore,
   PostgresAuditStore,
+  PostgresRateLimitStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -54,6 +56,7 @@ const [
   secretAdapter,
   providerAdapter,
   auditAdapter,
+  rateLimitAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -63,6 +66,7 @@ const identity = identityAdapter.connect(sql)
 const secretStore = secretAdapter.connect(sql)
 const providers = providerAdapter.connect(sql)
 const audit = auditAdapter.connect(sql)
+const rateLimit = rateLimitAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -91,6 +95,7 @@ const application = await Server.compose(config, {
   secretKeyring,
   providers,
   audit,
+  rateLimit,
   files,
   artifacts,
   env: process.env,

@@ -21,7 +21,6 @@ import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Policy } from "../src/auth/policy"
 import { Session } from "../src/auth/session"
-import { Throttle } from "../src/auth/throttle"
 import { Server } from "../src/server"
 import { ADMIN, adminSession, cookieJar, tokenFor, userSession } from "./lib/client"
 
@@ -478,26 +477,14 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
     origin: ctx.url,
   })
   expect(limited.status).toBe(429)
+  expect(limited.headers.get("retry-after")).toMatch(/^\d+$/)
+  expect(await limited.json()).toMatchObject({ error: { code: "rate_limited" } })
   const other = await cookieJar(ctx.url).request("/api/auth/login", {
     body: { email: "dev@example.test", password: "reset-password-456" },
     origin: ctx.url,
     headers: { "x-forwarded-for": "203.0.113.9", "x-real-ip": "203.0.113.10" },
   })
   expect(other.status).toBe(429)
-})
-
-test("sign-in throttle prunes expired entries and caps its map", () => {
-  const limiter = Throttle.create({ maxAttempts: 2, windowMs: 1000, blockMs: 2000, maxEntries: 2 })
-  limiter.fail("a@example.test", 0)
-  limiter.fail("a@example.test", 500)
-  expect(limiter.blocked("a@example.test", 1000)).toBe(true)
-  expect(limiter.blocked("b@example.test", 1000)).toBe(false)
-  limiter.fail("c@example.test", 1000)
-  expect(limiter.size(1000)).toBe(2)
-  limiter.fail("b@example.test", 1100)
-  expect(limiter.size(1100)).toBe(2)
-  expect(limiter.blocked("a@example.test", 3000)).toBe(false)
-  expect(limiter.size(3000)).toBe(0)
 })
 
 test("admin users: create/list/update/reset, unique email, no hashes and self-lockout protection", async () => {

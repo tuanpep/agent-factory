@@ -1,5 +1,6 @@
 import { AuditStore } from "@xone/builder/audit-store"
 import type { IdentityStore } from "@xone/builder/identity-store"
+import { RateLimit } from "@xone/builder/rate-limit"
 import { Api } from "@xone/contracts/api"
 import type { Auth } from "@xone/contracts/auth"
 import { Settings } from "@xone/contracts/settings"
@@ -14,6 +15,7 @@ import { Http } from "../http"
 
 type SessionSettings = Settings.Info["session"]
 const DEFAULT_SESSION = Settings.Info.parse({}).session
+const DEFAULT_LIMITS = Settings.Info.parse({}).rateLimit
 
 /** Stable opaque identifier for a stored session, derived so the token hash never leaves the server. */
 function publicSessionID(tokenHash: string) {
@@ -22,19 +24,31 @@ function publicSessionID(tokenHash: string) {
 
 export function authHandlers(
   identity: IdentityStore.Store,
-  options: { cookieSecure?: boolean; session?: () => SessionSettings; audit?: AuditStore.Store } = {},
+  options: {
+    cookieSecure?: boolean
+    session?: () => SessionSettings
+    audit?: AuditStore.Store
+    rateLimit?: RateLimit.Store
+    limits?: () => Throttle.Limits
+  } = {},
 ) {
   const cookieSecure = options.cookieSecure ?? false
   const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
   const audit = options.audit ?? AuditStore.memory()
-  const throttle = Throttle.create()
+  const limits = options.limits ?? (() => DEFAULT_LIMITS)
+  const throttle = Throttle.create(options.rateLimit ?? RateLimit.memory(), limits, "login")
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
-  const tooMany = () => Http.error("unauthorized", "Too many sign-in attempts. Try again later.", 429)
+  const tooMany = (retryAfterSeconds: number) =>
+    Http.error("rate_limited", "Too many sign-in attempts. Try again later.", 429, {
+      "Retry-After": String(Math.max(1, Math.ceil(retryAfterSeconds))),
+    })
 
   async function signIn(emailInput: string, password: string, meta: AuditStore.RequestMeta) {
     const email = Account.normalizeEmail(emailInput)
-    if (throttle.blocked(email)) {
+    const subject = { email, ip: meta.ip }
+    const limited = await throttle.blocked(subject)
+    if (limited.blocked) {
       const account = await identity.userByEmail(email)
       await audit.append({
         type: "auth.rate_limited",
@@ -45,12 +59,12 @@ export function authHandlers(
         outcome: "error",
         reason: "rate_limited",
       })
-      return { response: tooMany() }
+      return { response: tooMany(limited.retryAfterSeconds) }
     }
     const account = await identity.userByEmail(email)
     const valid = await Password.verify(password, account?.passwordHash)
     if (!account || account.disabled || !valid) {
-      throttle.fail(email)
+      await throttle.fail(subject)
       await audit.append({
         type: "auth.sign_in_failed",
         actor: null,
@@ -62,7 +76,7 @@ export function authHandlers(
       })
       return { response: invalidCredentials() }
     }
-    throttle.reset(email)
+    await throttle.reset(subject)
     await audit.append({
       type: "auth.signed_in",
       actor: account.id,
