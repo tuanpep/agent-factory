@@ -10,6 +10,7 @@ import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
@@ -862,6 +863,277 @@ describe("skill files", () => {
         { runID: "r", callID: "c", step: 1 },
       ),
     ).toContain(text)
+  })
+})
+
+describe("version history", () => {
+  const author = (id = "usr_00000000-0000-7000-8000-000000000001"): Auth.Actor => ({
+    id: id as Auth.Actor["id"],
+    email: "author@example.com",
+    name: "Author",
+    role: "admin",
+  })
+
+  test("registry saves publish versions with author and changelog, skip unchanged content, and diff snapshots", async () => {
+    await using ctx = await setup()
+    const persona = author()
+    const createdPrompt = await ctx.builder.registry.create(
+      item({ kind: "prompt", name: "tone", spec: { body: "Be brief." }, changelog: "Initial" }),
+      persona,
+    )
+    if (!("item" in createdPrompt)) throw new Error(JSON.stringify(createdPrompt))
+    const prompt = createdPrompt.item
+    expect(prompt).not.toHaveProperty("changelog")
+    const firstVersions = (await ctx.builder.registry.versions(prompt.id))!
+    expect(firstVersions).toEqual([
+      {
+        itemID: prompt.id,
+        version: 1,
+        hash: Hash.item(prompt),
+        changelog: "Initial",
+        author: persona.id,
+        createdAt: expect.any(String),
+      },
+    ])
+    expect(await ctx.builder.registry.version(prompt.id, 1)).toEqual({
+      ...firstVersions[0]!,
+      spec: { body: "Be brief." },
+    })
+    expect(await ctx.builder.registry.version(prompt.id, 2)).toBeUndefined()
+
+    // An unchanged save keeps the latest version as is; metadata edits with the same hash publish nothing new.
+    const same = await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "tone", spec: { body: "Be brief." }, changelog: "Again" }),
+      author("usr_00000000-0000-7000-8000-000000000002"),
+    )
+    expect(same).toMatchObject({ item: { name: "tone", spec: { body: "Be brief." } } })
+    expect(await ctx.builder.registry.versions(prompt.id)).toEqual(firstVersions)
+    const renamed = await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Be brief." } }),
+    )
+    expect(renamed).toMatchObject({ item: { name: "voice", spec: { body: "Be brief." } } })
+    expect(await ctx.builder.registry.versions(prompt.id)).toEqual(firstVersions)
+
+    const updated = await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Be kind." }, changelog: "Rewrite" }),
+    )
+    expect(updated).toMatchObject({ item: { spec: { body: "Be kind." } } })
+    const secondVersions = (await ctx.builder.registry.versions(prompt.id))!
+    expect(secondVersions.map((entry) => entry.version)).toEqual([1, 2])
+    expect(secondVersions[1]).toMatchObject({
+      hash: Hash.sha256({ body: "Be kind." }),
+      changelog: "Rewrite",
+      author: "system",
+    })
+    await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Be kind." }, changelog: "No-op" }),
+    )
+    expect(await ctx.builder.registry.versions(prompt.id)).toEqual(secondVersions)
+    expect(await ctx.builder.registry.version(prompt.id, 2)).toEqual({
+      ...secondVersions[1]!,
+      spec: { body: "Be kind." },
+    })
+    expect(await ctx.builder.registry.diff(prompt.id, 1, 2)).toEqual({
+      fields: [{ path: "body", before: "Be brief.", after: "Be kind." }],
+      files: [],
+    })
+    expect(await ctx.builder.registry.versions("prm_00000000-0000-7000-8000-000000000099")).toBeUndefined()
+    expect(await ctx.builder.registry.version(prompt.id, 99)).toBeUndefined()
+    expect(await ctx.builder.registry.diff(prompt.id, 1, 99)).toBeUndefined()
+
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "base",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+      changelog: "Policy v1",
+    })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "base", spec: { rules: { "*": "deny" }, noRemember: ["write_file"] } }),
+    )
+    const policyVersions = (await ctx.builder.registry.versions(policy.id))!
+    expect(policyVersions.map((entry) => entry.version)).toEqual([1, 2])
+    expect(policyVersions[0]).toMatchObject({ changelog: "Policy v1", author: "system" })
+    expect(await ctx.builder.registry.version(policy.id, 1)).toMatchObject({
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    const policyDiff = await ctx.builder.registry.diff(policy.id, 1, 2)
+    expect(policyDiff?.files).toEqual([])
+    expect(policyDiff?.fields).toEqual([
+      { path: "noRemember", before: [], after: undefined },
+      { path: "noRemember[0]", before: undefined, after: "write_file" },
+      { path: "rules.*", before: "ask", after: "deny" },
+    ])
+  })
+
+  test("skill body saves and file changes publish versions, and diffs report fields and files", async () => {
+    await using ctx = await setup()
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      description: "Read first",
+      spec: { body: "Old body." },
+      changelog: "Initial",
+    })
+    const firstVersions = (await ctx.builder.registry.versions(skill.id))!
+    expect(firstVersions[0]).toMatchObject({
+      version: 1,
+      hash: Hash.item(skill),
+      changelog: "Initial",
+    })
+    const pdf = await ctx.builder.registry.upload(skill.id, {
+      name: "policy.pdf",
+      contentType: "application/pdf",
+      bytes: await document("pdf"),
+    })
+    if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
+    expect((await ctx.builder.registry.versions(skill.id))?.map((entry) => entry.version)).toEqual([1, 2])
+    expect((await ctx.builder.registry.version(skill.id, 2))?.spec).toEqual({
+      description: "Read first",
+      body: "Old body.",
+      files: [pdf.file],
+    })
+    expect(await ctx.builder.registry.diff(skill.id, 1, 2)).toEqual({
+      fields: [],
+      files: [{ name: "policy.pdf", before: null, after: Hash.file(pdf.file) }],
+    })
+
+    await ctx.builder.registry.update(
+      skill.id,
+      item({
+        kind: "skill",
+        name: "travel-policy",
+        description: "Read second",
+        spec: { body: "New body." },
+        changelog: "Rewrite",
+      }),
+    )
+    expect((await ctx.builder.registry.version(skill.id, 3))?.spec).toEqual({
+      description: "Read second",
+      body: "New body.",
+      files: [pdf.file],
+    })
+    expect(await ctx.builder.registry.diff(skill.id, 2, 3)).toEqual({
+      fields: [
+        { path: "body", before: "Old body.", after: "New body." },
+        { path: "description", before: "Read first", after: "Read second" },
+      ],
+      files: [],
+    })
+    expect(await ctx.builder.registry.removeFile(skill.id, pdf.file.id)).toBe(true)
+    expect((await ctx.builder.registry.version(skill.id, 4))?.spec).toEqual({
+      description: "Read second",
+      body: "New body.",
+      files: [],
+    })
+  })
+
+  test("MCP saves stay unversioned and expose no history", async () => {
+    await using remote = httpMcp()
+    const registry = RegistryStore.memory()
+    await using ctx = await setup({ registry })
+    const server = await created(ctx.builder, {
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
+      changelog: "Ignored",
+    })
+    expect(server).not.toHaveProperty("changelog")
+    expect(await ctx.builder.registry.versions(server.id)).toEqual([])
+    expect(await ctx.builder.registry.version(server.id, 1)).toBeUndefined()
+    expect(await ctx.builder.registry.diff(server.id, 1, 2)).toBeUndefined()
+    expect(await registry.versions(server.id)).toEqual([])
+    const updated = await ctx.builder.registry.update(
+      server.id,
+      item({
+        kind: "mcp",
+        name: "renamed",
+        spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
+        changelog: "Still ignored",
+      }),
+    )
+    expect(updated).toMatchObject({ item: { name: "renamed" } })
+    if (updated && "item" in updated) expect(updated.item).not.toHaveProperty("changelog")
+    expect(await registry.versions(server.id)).toEqual([])
+  })
+
+  test("agent saves publish versions with author and changelog, skip unchanged specs, and diff snapshots", async () => {
+    await using ctx = await setup()
+    const persona = author()
+    const saved = await ctx.builder.agents.create(
+      spec({ name: "worker", prompt: "First.", changelog: "Initial" }),
+      persona,
+    )
+    if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+    const worker = saved.spec
+    expect(worker).not.toHaveProperty("changelog")
+    const versions = (await ctx.builder.agents.versions(worker.id))!
+    expect(versions).toEqual([
+      {
+        agentID: worker.id,
+        version: 1,
+        hash: Hash.agent(worker),
+        changelog: "Initial",
+        author: persona.id,
+        createdAt: expect.any(String),
+      },
+    ])
+    expect(await ctx.builder.agents.version(worker.id, 1)).toEqual({ ...versions[0]!, spec: worker })
+    expect(await ctx.builder.agents.version(worker.id, 99)).toBeUndefined()
+
+    const same = await ctx.builder.agents.update(
+      worker.id,
+      spec({ name: "worker", prompt: "First.", changelog: "Again" }),
+      author("usr_00000000-0000-7000-8000-000000000002"),
+    )
+    expect(same).toMatchObject({ spec: { prompt: "First." } })
+    expect(await ctx.builder.agents.versions(worker.id)).toEqual(versions)
+
+    await ctx.builder.agents.update(worker.id, spec({ name: "worker", prompt: "Second.", changelog: "Rewrite" }))
+    const updatedVersions = (await ctx.builder.agents.versions(worker.id))!
+    expect(updatedVersions.map((entry) => entry.version)).toEqual([1, 2])
+    expect(updatedVersions[1]).toMatchObject({
+      hash: Hash.sha256({ ...worker, prompt: "Second." }),
+      changelog: "Rewrite",
+      author: "system",
+    })
+    expect(await ctx.builder.agents.version(worker.id, 2)).toMatchObject({ spec: { prompt: "Second." } })
+    expect(await ctx.builder.agents.diff(worker.id, 1, 2)).toEqual({
+      fields: [{ path: "prompt", before: "First.", after: "Second." }],
+      files: [],
+    })
+    expect(await ctx.builder.agents.versions("agt_00000000-0000-7000-8000-000000000099")).toBeUndefined()
+    expect(await ctx.builder.agents.diff(worker.id, 1, 99)).toBeUndefined()
+  })
+
+  test("with registry.autoPromote on, agents keep resolving the newest published content", async () => {
+    await using ctx = await setup()
+    expect(ctx.builder.settings.get().registry.autoPromote).toBe(true)
+    const voice = await created(ctx.builder, {
+      kind: "prompt",
+      name: "voice",
+      spec: { body: "First." },
+    })
+    const worker = await agent(ctx.builder, { name: "worker", prompts: [voice.id] })
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("First.")
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Second." }, changelog: "Change" }),
+    )
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Second.")
+    expect((await ctx.builder.registry.versions(voice.id))?.map((entry) => entry.version)).toEqual([1, 2])
+    const updated = await ctx.builder.agents.update(
+      worker.id,
+      spec({ name: "worker", prompts: [voice.id], prompt: "Own prompt", changelog: "Agent v2" }),
+      author(),
+    )
+    expect(updated).toMatchObject({ spec: { prompt: "Own prompt" } })
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Own prompt")
+    expect((await ctx.builder.agents.versions(worker.id))?.map((entry) => entry.version)).toEqual([1, 2])
   })
 })
 
