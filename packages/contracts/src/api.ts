@@ -123,6 +123,20 @@ export const routes = {
       body: Toolbox.TestInput,
       response: Toolbox.TestResult,
     },
+    /** Opens a fresh MCP connection to the saved source and lists its tools, without changing anything. */
+    testSource: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sources/test",
+      body: Toolbox.SourceTestInput,
+      response: Toolbox.SourceTestResult,
+    },
+    /** Re-reads an MCP source into a new draft and returns the tool-definition diff against the published version. */
+    sync: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sync",
+      body: Toolbox.SyncInput,
+      response: Toolbox.SyncResult,
+    },
     publish: {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/publish",

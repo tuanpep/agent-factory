@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Group, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -22,7 +22,9 @@ import {
   catalogToolHref,
   catalogToolsKey,
   catalogToolsQuery,
+  filterCatalogTools,
   formatSourceDetail,
+  isCatalogSourceKind,
   parseCatalogSearch,
   sourceHref,
   sourceName,
@@ -67,7 +69,7 @@ export function CatalogPage() {
   );
 
   const clearFilters = useCallback(() => {
-    update({ q: "", category: "" });
+    update({ q: "", category: "", source: "" });
   }, [update]);
 
   const categoryCounts = categories.data;
@@ -92,7 +94,10 @@ export function CatalogPage() {
           count: totalCategoryCount(categoryCounts),
         });
 
-  const rows = tools.data ?? [];
+  const rows = useMemo(
+    () => filterCatalogTools(tools.data ?? [], search),
+    [tools.data, search],
+  );
   const error =
     tools.error === undefined ? undefined : errorMessage(tools.error);
   const loading = tools.data === undefined && tools.error === undefined;
@@ -205,16 +210,38 @@ export function CatalogPage() {
           activeCount={activeCatalogFilterCount(search)}
           onClear={clearFilters}
           filters={
-            <Select
-              aria-label={t("filters.category")}
-              placeholder={categoryPlaceholder}
-              data={categoryOptions}
-              value={search.category === "" ? null : search.category}
-              onChange={(value) => update({ category: value ?? "" })}
-              clearable
-              w={220}
-              comboboxProps={{ withinPortal: true }}
-            />
+            <Group gap="sm" align="flex-end" wrap="wrap">
+              <Select
+                aria-label={t("filters.source")}
+                placeholder={t("filters.allSources")}
+                data={[
+                  {
+                    value: "toolbox",
+                    label: t("detail.sourceTypes.toolbox"),
+                  },
+                  { value: "mcp", label: t("detail.sourceTypes.mcp") },
+                ]}
+                value={search.source === "" ? null : search.source}
+                onChange={(value) =>
+                  update({
+                    source: value && isCatalogSourceKind(value) ? value : "",
+                  })
+                }
+                clearable
+                w={180}
+                comboboxProps={{ withinPortal: true }}
+              />
+              <Select
+                aria-label={t("filters.category")}
+                placeholder={categoryPlaceholder}
+                data={categoryOptions}
+                value={search.category === "" ? null : search.category}
+                onChange={(value) => update({ category: value ?? "" })}
+                clearable
+                w={220}
+                comboboxProps={{ withinPortal: true }}
+              />
+            </Group>
           }
         />
         <DataTable

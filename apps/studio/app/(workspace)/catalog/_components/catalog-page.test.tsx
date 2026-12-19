@@ -282,6 +282,31 @@ describe("CatalogPage", () => {
     ).toHaveAttribute("href", "/catalog/orders_list?q=orders");
   });
 
+  it("filters tools by source kind and keeps the source in filter links", async () => {
+    navigation.search = "source=mcp";
+    render(<CatalogPage />);
+
+    const mcpLink = await screen.findByRole("link", {
+      name: "View details for gh_search",
+    });
+    expect(mcpLink).toHaveAttribute("href", "/catalog/gh_search?source=mcp");
+    expect(
+      screen.queryByRole("link", { name: "View details for orders_list" }),
+    ).toBeNull();
+    expect(mocks.tools).toHaveBeenCalledWith({});
+    expect(screen.getByText("1 active")).toBeInTheDocument();
+
+    const source = screen.getByRole("combobox", { name: "Source" });
+    fireEvent.click(source);
+    fireEvent.click(await screen.findByText("Toolbox"));
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(
+        "/catalog?source=toolbox",
+        { scroll: false },
+      ),
+    );
+  });
+
   it("renders Vietnamese copy in the vi locale", async () => {
     render(<CatalogPage />, { locale: "vi" });
 

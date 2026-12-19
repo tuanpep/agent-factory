@@ -46,6 +46,8 @@ export const MATRIX: Record<string, Policy> = {
   "toolbox.remove": "authenticated",
   "toolbox.validate": "authenticated",
   "toolbox.test": "authenticated",
+  "toolbox.testSource": "authenticated",
+  "toolbox.sync": "authenticated",
   "toolbox.publish": "admin",
   "toolbox.versions": "authenticated",
   "toolbox.version": "authenticated",

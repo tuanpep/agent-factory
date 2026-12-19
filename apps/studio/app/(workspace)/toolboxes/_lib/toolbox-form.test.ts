@@ -9,15 +9,19 @@ import {
   apiSourceEntries,
   argumentsFromForm,
   conflictFromFailure,
+  disallowedEnvReferences,
   emptyDraft,
   fixedQueryPairs,
   fixedQueryText,
   flatParameters,
   formatOperationSelection,
   hasOperationIssues,
+  headersFromRows,
+  headerEnvReferences,
   importedOperation,
   initialTestInputs,
   newApiSource,
+  newMcpSource,
   newNativeSource,
   newOperation,
   operationIssues,
@@ -498,4 +502,136 @@ it("tracks the fresh draft while keeping the published version the editor loaded
     draftVersion: 1,
     publishedVersion: 4,
   });
+});
+
+it("round-trips an MCP source with URL, headers and tool allowlist", () => {
+  const spec = Toolbox.Spec.parse({
+    name: "mcp-tools",
+    description: "MCP server tools.",
+    category: "common",
+    prefix: "echo",
+    enabled: true,
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "Echo MCP",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: { Authorization: "Bearer ${env:ECHO_TOKEN}" },
+        },
+        tools: ["ping", "add"],
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  expect(draft.sources).toEqual([
+    {
+      type: "mcp",
+      id: "mcp",
+      name: "Echo MCP",
+      url: "https://mcp.example.test/rpc",
+      headers: [{ key: "Authorization", value: "Bearer ${env:ECHO_TOKEN}" }],
+      tools: ["ping", "add"],
+    },
+  ]);
+  expect(toInput(draft)).toEqual({ input: spec });
+
+  const allTools = Toolbox.Spec.parse({
+    ...spec,
+    sources: [
+      {
+        type: "mcp",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: {},
+        },
+      },
+    ],
+  });
+  expect(toInput(toDraft(allTools))).toEqual({ input: allTools });
+  expect(toDraft(allTools).sources[0]).not.toHaveProperty("tools");
+
+  const noTools = Toolbox.Spec.parse({
+    ...allTools,
+    sources: [
+      {
+        type: "mcp",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: {},
+        },
+        tools: [],
+      },
+    ],
+  });
+  expect(toDraft(noTools).sources[0]).toHaveProperty("tools", []);
+  expect(toInput(toDraft(noTools))).toEqual({ input: noTools });
+});
+
+it("reports MCP source validation issues and extracts header env references", () => {
+  const result = toInput({
+    ...emptyDraft(),
+    name: "mcp-tools",
+    prefix: "echo",
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "",
+        url: "not a url",
+        headers: [
+          { key: "Authorization", value: "Bearer ${env:ECHO_TOKEN}" },
+          { key: "authorization", value: "duplicate" },
+        ],
+        tools: [""],
+      },
+    ],
+  });
+  expect(result).toHaveProperty("issues");
+  if (!("issues" in result)) return;
+  expect(result.issues).toHaveProperty("sources.0.name");
+  expect(result.issues).toHaveProperty("sources.0.transport.url");
+  expect(result.issues["sources.0.transport.headers"]).toBe(
+    "Two headers have the same name.",
+  );
+});
+
+it("parses header rows and finds header environment references", () => {
+  expect(headersFromRows([])).toEqual({ headers: {} });
+  expect(
+    headersFromRows([
+      { key: "Authorization", value: "Bearer ${env:ECHO_TOKEN}" },
+      { key: " ", value: "" },
+    ]),
+  ).toEqual({
+    headers: { Authorization: "Bearer ${env:ECHO_TOKEN}" },
+  });
+  expect(headersFromRows([{ key: "", value: "value" }])).toEqual({
+    error: "emptyKey",
+  });
+  expect(
+    headersFromRows([
+      { key: "X-Test", value: "a" },
+      { key: "x-test", value: "b" },
+    ]),
+  ).toEqual({ error: "duplicate" });
+  expect(
+    headerEnvReferences({
+      Authorization: "Bearer ${env:ECHO_TOKEN}",
+      "X-Other": "${env:SECOND} ${env:ECHO_TOKEN}",
+    }),
+  ).toEqual(["ECHO_TOKEN", "SECOND"]);
+  expect(
+    disallowedEnvReferences({ Authorization: "Bearer ${env:ECHO_TOKEN}" }, []),
+  ).toEqual(["ECHO_TOKEN"]);
+  expect(
+    disallowedEnvReferences({ Authorization: "Bearer ${env:ECHO_TOKEN}" }, [
+      "ECHO_TOKEN",
+    ]),
+  ).toEqual([]);
+  expect(newMcpSource(["mcp"]).id).toBe("mcp-2");
 });

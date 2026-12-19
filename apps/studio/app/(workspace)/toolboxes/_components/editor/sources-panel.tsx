@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Code,
   Collapse,
   Group,
   NumberInput,
@@ -25,13 +26,17 @@ import { CollectionCard } from "@/app/_components/collection-card";
 import { CollectionEditor } from "@/app/_components/collection-editor";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
+import { PairsEditor } from "@/app/_components/pairs-editor";
 import type { Issues } from "@/app/_lib/issues";
+import { McpSourceActions } from "./mcp-source-actions";
 import {
   emptyCredential,
   newApiSource,
+  newMcpSource,
   newNativeSource,
   type ApiSourceDraft,
   type CredentialDraft,
+  type McpSourceDraft,
   type NativeSourceDraft,
   type SourceDraft,
 } from "../../_lib/toolbox-form";
@@ -345,14 +350,103 @@ function CredentialsEditor({
   );
 }
 
+function McpSourceFields({
+  source,
+  index,
+  issues,
+  readOnly,
+  toolboxID,
+  expectedDraftVersion,
+  dirty,
+  onUpdate,
+  onSynced,
+  onConflict,
+}: {
+  source: McpSourceDraft;
+  index: number;
+  issues: Issues;
+  readOnly: boolean;
+  toolboxID?: string;
+  expectedDraftVersion?: number;
+  dirty: boolean;
+  onUpdate: (patch: Partial<McpSourceDraft>) => void;
+  onSynced: (detail: Toolbox.Detail) => void;
+  onConflict: (conflict: Toolbox.Conflict) => void;
+}) {
+  const t = useTranslations("Toolboxes");
+  const at = `sources.${index}`;
+
+  return (
+    <>
+      <TextInput
+        id={fieldAnchorId(`${at}.transport.url`)}
+        label={t("sources.mcpUrl")}
+        description={t("sources.mcpUrlHint")}
+        placeholder={t("sources.mcpUrlPlaceholder")}
+        value={source.url}
+        onChange={(event) => onUpdate({ url: event.currentTarget.value })}
+        error={issues[`${at}.transport.url`]}
+        required
+        readOnly={readOnly}
+        autoComplete="off"
+      />
+      <Stack gap="xs">
+        <Text size="sm" fw={500}>
+          {t("sources.mcpHeaders")}
+        </Text>
+        <PairsEditor
+          id={fieldAnchorId(`${at}.transport.headers`)}
+          label={t("sources.mcpHeaders")}
+          value={source.headers}
+          onChange={(headers) => onUpdate({ headers })}
+          error={issues[`${at}.transport.headers`]}
+          disabled={readOnly}
+        />
+        <Text size="xs" c="dimmed">
+          {t("sources.mcpHeadersHint")} <Code>{`\${env:NAME}`}</Code>
+        </Text>
+      </Stack>
+      <TagsInput
+        id={fieldAnchorId(`${at}.tools`)}
+        label={t("sources.mcpTools")}
+        description={t("sources.mcpToolsHint")}
+        placeholder={t("sources.mcpToolsPlaceholder")}
+        value={source.tools ?? []}
+        onChange={(tools) =>
+          onUpdate({ tools: tools.length > 0 ? tools : undefined })
+        }
+        error={issues[`${at}.tools`]}
+        disabled={readOnly}
+        clearable
+      />
+      {!readOnly && (
+        <McpSourceActions
+          toolboxID={toolboxID}
+          expectedDraftVersion={expectedDraftVersion}
+          sourceID={source.id}
+          dirty={dirty}
+          onSynced={onSynced}
+          onConflict={onConflict}
+        />
+      )}
+    </>
+  );
+}
+
 function SourceCard({
   source,
   index,
   issues,
   readOnly,
   secretNames,
+  toolboxID,
+  expectedDraftVersion,
+  dirty,
   onUpdateApi,
   onUpdateNative,
+  onUpdateMcp,
+  onSynced,
+  onConflict,
   onRemove,
 }: {
   source: SourceDraft;
@@ -360,8 +454,14 @@ function SourceCard({
   issues: Issues;
   readOnly: boolean;
   secretNames: string[];
+  toolboxID?: string;
+  expectedDraftVersion?: number;
+  dirty: boolean;
   onUpdateApi: (patch: Partial<ApiSourceDraft>) => void;
   onUpdateNative: (patch: Partial<NativeSourceDraft>) => void;
+  onUpdateMcp: (patch: Partial<McpSourceDraft>) => void;
+  onSynced: (detail: Toolbox.Detail) => void;
+  onConflict: (conflict: Toolbox.Conflict) => void;
   onRemove: () => void;
 }) {
   const t = useTranslations("Toolboxes");
@@ -369,18 +469,26 @@ function SourceCard({
   const title =
     source.name.trim() || t("sources.untitled", { count: index + 1 });
   const typeError = issues[`${at}.type`];
+  const kindLabel =
+    source.type === "api"
+      ? "sources.api"
+      : source.type === "native"
+        ? "sources.native"
+        : "sources.mcp";
+  const kindColor =
+    source.type === "api"
+      ? "blue"
+      : source.type === "native"
+        ? "gray"
+        : "violet";
 
   return (
     <Box id={fieldAnchorId(at)} w="100%">
       <CollectionCard
         title={title}
         meta={
-          <Badge
-            variant="light"
-            color={source.type === "api" ? "blue" : "gray"}
-            size="sm"
-          >
-            {t(source.type === "api" ? "sources.api" : "sources.native")}
+          <Badge variant="light" color={kindColor} size="sm">
+            {t(kindLabel)}
           </Badge>
         }
         removeLabel={t("sources.remove", { name: title })}
@@ -402,7 +510,8 @@ function SourceCard({
               onChange={(event) => {
                 const name = event.currentTarget.value;
                 if (source.type === "api") onUpdateApi({ name });
-                else onUpdateNative({ name });
+                else if (source.type === "native") onUpdateNative({ name });
+                else onUpdateMcp({ name });
               }}
               error={issues[`${at}.name`]}
               required
@@ -416,7 +525,8 @@ function SourceCard({
               onChange={(event) => {
                 const id = event.currentTarget.value;
                 if (source.type === "api") onUpdateApi({ id });
-                else onUpdateNative({ id });
+                else if (source.type === "native") onUpdateNative({ id });
+                else onUpdateMcp({ id });
               }}
               error={issues[`${at}.id`]}
               required
@@ -465,7 +575,7 @@ function SourceCard({
                 onUpdate={onUpdateApi}
               />
             </>
-          ) : (
+          ) : source.type === "native" ? (
             <>
               <NativeToolsField
                 source={source}
@@ -485,6 +595,19 @@ function SourceCard({
                 clearable
               />
             </>
+          ) : (
+            <McpSourceFields
+              source={source}
+              index={index}
+              issues={issues}
+              readOnly={readOnly}
+              toolboxID={toolboxID}
+              expectedDraftVersion={expectedDraftVersion}
+              dirty={dirty}
+              onUpdate={onUpdateMcp}
+              onSynced={onSynced}
+              onConflict={onConflict}
+            />
           )}
         </Stack>
       </CollectionCard>
@@ -497,13 +620,23 @@ export function SourcesPanel({
   issues,
   readOnly,
   secretNames,
+  toolboxID,
+  expectedDraftVersion,
+  dirty,
   onChange,
+  onSynced,
+  onConflict,
 }: {
   sources: SourceDraft[];
   issues: Issues;
   readOnly: boolean;
   secretNames: string[];
+  toolboxID?: string;
+  expectedDraftVersion?: number;
+  dirty: boolean;
   onChange: (sources: SourceDraft[]) => void;
+  onSynced: (detail: Toolbox.Detail) => void;
+  onConflict: (conflict: Toolbox.Conflict) => void;
 }) {
   const t = useTranslations("Toolboxes");
 
@@ -521,6 +654,16 @@ export function SourcesPanel({
     onChange(
       sources.map((source, at) =>
         at === index && source.type === "native"
+          ? { ...source, ...patch }
+          : source,
+      ),
+    );
+  }
+
+  function updateMcp(index: number, patch: Partial<McpSourceDraft>) {
+    onChange(
+      sources.map((source, at) =>
+        at === index && source.type === "mcp"
           ? { ...source, ...patch }
           : source,
       ),
@@ -563,6 +706,21 @@ export function SourcesPanel({
           >
             {t("sources.addNative")}
           </Button>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            leftSection={<IconPlus size={16} aria-hidden />}
+            onClick={() =>
+              onChange([
+                ...sources,
+                newMcpSource(sources.map((source) => source.id)),
+              ])
+            }
+            disabled={readOnly}
+          >
+            {t("sources.addMcp")}
+          </Button>
         </Group>
       }
     >
@@ -580,8 +738,14 @@ export function SourcesPanel({
               issues={issues}
               readOnly={readOnly}
               secretNames={secretNames}
+              toolboxID={toolboxID}
+              expectedDraftVersion={expectedDraftVersion}
+              dirty={dirty}
               onUpdateApi={(patch) => updateApi(index, patch)}
               onUpdateNative={(patch) => updateNative(index, patch)}
+              onUpdateMcp={(patch) => updateMcp(index, patch)}
+              onSynced={onSynced}
+              onConflict={onConflict}
               onRemove={() => onChange(sources.filter((_, at) => at !== index))}
             />
           ))}

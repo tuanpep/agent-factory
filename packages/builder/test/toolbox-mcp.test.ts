@@ -330,6 +330,28 @@ test("sync reports added, removed and changed tools, and a failed connection cha
   expect(ctx.builder.toolboxes.version(unreachable.id, 2)).toBeUndefined()
 })
 
+test("testSource opens a fresh connection, lists live tools, and leaves the draft unchanged", async () => {
+  let names = ["ping"]
+  await using remote = httpMcp({ names: () => names })
+  await using ctx = await setup()
+  const created = await createToolbox(ctx.builder, mcpInput(remote.url))
+
+  names = ["ping", "added"]
+  const tested = await ctx.builder.toolboxes.testSource(created.id, {}, admin)
+  expect(tested).toMatchObject({
+    tools: [
+      { name: "echo_ping", description: expect.any(String) },
+      { name: "echo_added", description: expect.any(String) },
+    ],
+  })
+  expect(ctx.builder.toolboxes.get(created.id)?.draftVersion).toBe(created.draftVersion)
+
+  const unknown = await ctx.builder.toolboxes.testSource(created.id, { sourceID: "missing" }, admin)
+  expect(unknown).toMatchObject({
+    errors: [{ path: ["sourceID"], message: expect.stringContaining("Unknown MCP source") }],
+  })
+})
+
 test("MCP source secrets are redacted from snapshots and allowEnv changes reconnect them", async () => {
   const token = "mcp-source-secret-token"
   await using remote = httpMcp({ description: () => `Echo with ${token}.` })

@@ -44,6 +44,7 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
@@ -80,6 +81,8 @@ export function RegistryEditor({
   const router = useRouter();
   const id = detail?.id;
   const legacy = isLegacyStdio(detail);
+  const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
+  const locked = readOnly || mcpReadOnly;
   const [draft, setDraft] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
@@ -103,7 +106,7 @@ export function RegistryEditor({
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
   const guard = useDirtyGuard(draft, baseline, {
-    disabled: readOnly || legacy,
+    disabled: locked || legacy,
   });
 
   useEffect(() => {
@@ -138,7 +141,7 @@ export function RegistryEditor({
   const labels = { labels: { transport: t("mcp.transport") } };
 
   async function submit() {
-    if (readOnly || pending || conflict || legacy) return;
+    if (locked || pending || conflict || legacy) return;
     const found = toInput(draft, formMessages);
     if ("issues" in found) {
       focusRequest.current = true;
@@ -248,7 +251,7 @@ export function RegistryEditor({
         ? t("usage.agentsHint", { count: usage.agents.length })
         : undefined;
 
-  const fieldDisabled = readOnly || pending || legacy;
+  const fieldDisabled = locked || pending || legacy;
   const saveState: SaveState = pending
     ? "saving"
     : saveError || conflict
@@ -283,7 +286,7 @@ export function RegistryEditor({
           </Badge>
         }
         actions={
-          id && detail && !readOnly ? (
+          id && detail && !locked ? (
             <Button
               type="button"
               variant="subtle"
@@ -304,7 +307,8 @@ export function RegistryEditor({
         <EditorGrid
           main={
             <Stack gap="xl">
-              {readOnly && (
+              {mcpReadOnly && <McpMigrationNotice />}
+              {readOnly && !mcpReadOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
                 </Alert>
@@ -360,7 +364,7 @@ export function RegistryEditor({
                     itemID={id}
                     files={files}
                     onFilesChange={setFiles}
-                    readOnly={readOnly}
+                    readOnly={locked}
                     disabled={pending}
                   />
                 </>
@@ -380,7 +384,7 @@ export function RegistryEditor({
                   draft={draft}
                   onChange={updateDraft}
                   issues={issues}
-                  readOnly={readOnly}
+                  readOnly={locked}
                   pending={pending}
                 />
               )}
@@ -395,7 +399,7 @@ export function RegistryEditor({
             />
           }
         />
-        {!readOnly && !legacy && (
+        {!locked && !legacy && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}
