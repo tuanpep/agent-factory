@@ -517,6 +517,46 @@
       "ceiling": "Giới hạn quyền: {name}",
       "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
       "none": "Không có"
+    },
+    "tabs": {
+      "label": "Các phần trợ lý",
+      "editor": "Trợ lý",
+      "triggers": "Kích hoạt"
+    },
+    "triggers": {
+      "title": "Kích hoạt",
+      "description": "Bắt đầu lượt chạy theo lịch cron hoặc từ webhook xác thực bằng bí mật.",
+      "empty": "Chưa có kích hoạt nào.",
+      "create": "Tạo kích hoạt",
+      "kind": "Loại kích hoạt",
+      "kinds": {
+        "cron": "Cron",
+        "webhook": "Webhook"
+      },
+      "schedule": "Lịch cron",
+      "scheduleHint": "Năm trường theo UTC: phút giờ ngày tháng thứ.",
+      "taskTemplate": "Mẫu nhiệm vụ",
+      "templateHint": "Với webhook, chèn trường từ phần thân JSON bằng hai dấu ngoặc nhọn quanh đường dẫn có dấu chấm.",
+      "enabled": "Đang bật",
+      "disabled": "Đã tắt",
+      "runAs": "Chạy với tư cách",
+      "remove": "Xóa",
+      "rotate": "Xoay bí mật",
+      "webhookPath": "Điểm cuối webhook",
+      "secretOnce": "Hãy sao chép bí mật này ngay. Nó chỉ hiển thị một lần.",
+      "secretHeader": "Gửi nó trong header X-Trigger-Secret.",
+      "keys": {
+        "title": "Khóa API của trợ lý",
+        "description": "Khóa được băm, có thể thu hồi và chỉ có thể bắt đầu lượt chạy của trợ lý này.",
+        "empty": "Chưa có khóa API nào.",
+        "name": "Tên khóa",
+        "create": "Tạo khóa",
+        "once": "Hãy sao chép khóa này ngay. Nó chỉ hiển thị một lần.",
+        "hint": "Gửi nó trong Authorization: Bearer trên POST /api/runs.",
+        "revoke": "Thu hồi",
+        "revoked": "Đã thu hồi",
+        "active": "Đang hoạt động"
+      }
     }
   },
   "Toolboxes": {

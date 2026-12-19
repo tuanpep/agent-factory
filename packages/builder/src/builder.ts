@@ -3,6 +3,7 @@ export * as Builder from "./builder"
 import type { Agent } from "@xone/agent/agent"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
+import { Engine } from "@xone/agent/engine"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
@@ -21,10 +22,12 @@ import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
+import type { Run } from "@xone/contracts/run"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
+import { Trigger } from "@xone/contracts/trigger"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
 
@@ -43,6 +46,8 @@ import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxStore } from "./toolbox-store"
+import { TriggerStore } from "./trigger-store"
+import { Tokens } from "./trigger-store/tokens"
 
 export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
@@ -62,6 +67,8 @@ export interface Options {
   toolboxes?: ToolboxStore.Store
   /** Studio-managed model providers. Defaults to memory. */
   providers?: ProviderStore.Store
+  /** Cron and webhook triggers plus agent-scoped API keys. Defaults to memory. */
+  triggers?: TriggerStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
@@ -93,6 +100,11 @@ export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
   { review: ToolboxReview.Record } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedTrigger =
+  { trigger: Trigger.Info; secret?: string } | { errors: Trigger.FieldError[] } | { conflict: Conflict<Trigger.Info> }
+/** Result of an inbound webhook call: the started run, or a typed refusal for the handler to map to HTTP. */
+export type WebhookOutcome =
+  { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -133,6 +145,39 @@ export interface Info extends Host.Info {
     >
     /** False when there is no such provider; errors when an agent uses it. */
     remove(id: string): Promise<boolean | { errors: Provider.FieldError[] }>
+  }
+  /** Cron and webhook triggers that start runs for an agent. */
+  triggers: {
+    list(agentID: string): Promise<Trigger.Info[]>
+    create(agentID: string, input: Trigger.CreateInput, actor: Auth.Actor): Promise<SavedTrigger>
+    /** Undefined when there is no such trigger on that agent. */
+    update(
+      agentID: string,
+      triggerID: string,
+      input: Trigger.UpdateInput,
+      actor: Auth.Actor,
+    ): Promise<SavedTrigger | undefined>
+    /** False when there is no such trigger on that agent. */
+    remove(agentID: string, triggerID: string, actor: Auth.Actor): Promise<boolean>
+    /** Issues a fresh webhook secret, returned once. Undefined when there is no such webhook trigger. */
+    rotateSecret(agentID: string, triggerID: string, actor: Auth.Actor): Promise<SavedTrigger | undefined>
+    /** Claims every due cron trigger by compare-and-swap and starts its run, using `now` as the clock. */
+    runDue(now?: Date | string): Promise<{ started: string[]; failed: { triggerID: string; message: string }[] }>
+    /** Verifies the webhook secret, renders the task template from the body and starts the run. */
+    webhook(triggerID: string, secret: string, body: unknown): Promise<WebhookOutcome>
+  }
+  /** Agent-scoped API keys: hashed at rest, revocable, and only able to start runs of their agent. */
+  agentKeys: {
+    list(agentID: string): Promise<Trigger.Key[]>
+    create(
+      agentID: string,
+      input: Trigger.KeyCreateInput,
+      actor: Auth.Actor,
+    ): Promise<{ key: string; info: Trigger.Key } | { errors: Trigger.FieldError[] }>
+    /** Undefined when there is no such key on that agent. */
+    revoke(agentID: string, keyID: string, actor: Auth.Actor): Promise<Trigger.Key | undefined>
+    /** Resolves a live key's plaintext token to its agent and creating user. */
+    authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
   }
   /** Parts agents reuse: policies, skills, MCP servers and prompt blocks. */
   registry: {
@@ -311,6 +356,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretStore = options.secretStore ?? SecretStore.memory()
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
+  const triggerStore = options.triggers ?? TriggerStore.memory()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -525,6 +571,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const users = [...specs.values()].filter((spec) => spec.id !== id && spec.subagents.includes(id))
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           await options.agents.remove(id)
+          await triggerStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
           refresh()
@@ -660,6 +707,198 @@ export async function create(config: Config.Resolved, options: Options): Promise
           refresh()
           return true
         }),
+    },
+    triggers: {
+      list: (agentID) => triggerStore.list(agentID),
+      create: (agentID, input, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const parsed = Trigger.Input.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
+          const data = parsed.data
+          const now = new Date().toISOString()
+          const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
+          const nextRunAt =
+            data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
+          const trigger = Trigger.Info.parse({
+            ...data,
+            id: Id.create("trigger"),
+            agentID,
+            createdAt: now,
+            updatedAt: now,
+          })
+          const entry = await triggerStore.create({
+            trigger,
+            secretHash: secret === undefined ? null : Tokens.digest(secret),
+            nextRunAt,
+          })
+          return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
+        }),
+      update: (agentID, triggerID, input, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const current = await triggerStore.record(triggerID)
+          if (!current || current.value.trigger.agentID !== agentID) return undefined
+          const parsed = Trigger.Input.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          const now = new Date().toISOString()
+          const previous = current.value
+          let secret: string | undefined
+          let secretHash: string | null
+          if (data.kind === "webhook") {
+            if (previous.secretHash === null) {
+              secret = Tokens.secret("xwh_")
+              secretHash = Tokens.digest(secret)
+            } else {
+              secretHash = previous.secretHash
+            }
+          } else {
+            secretHash = null
+          }
+          const nextRunAt =
+            data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
+          const trigger = Trigger.Info.parse({
+            ...data,
+            id: previous.trigger.id,
+            agentID,
+            createdAt: previous.trigger.createdAt,
+            updatedAt: now,
+          })
+          try {
+            const entry = await triggerStore.update({ trigger, secretHash, nextRunAt }, current.revision)
+            return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
+            return {
+              conflict: {
+                fields: conflictFields("The trigger changed in storage; reload and retry."),
+                current: latest?.value.trigger,
+              },
+            }
+          }
+        }),
+      remove: (agentID, triggerID, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const current = await triggerStore.record(triggerID)
+          if (!current || current.value.trigger.agentID !== agentID) return false
+          return triggerStore.remove(triggerID)
+        }),
+      rotateSecret: (agentID, triggerID, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const current = await triggerStore.record(triggerID)
+          if (!current || current.value.trigger.agentID !== agentID || current.value.trigger.kind !== "webhook")
+            return undefined
+          const secret = Tokens.secret("xwh_")
+          const trigger = { ...current.value.trigger, updatedAt: new Date().toISOString() }
+          try {
+            const entry = await triggerStore.update(
+              { ...current.value, trigger, secretHash: Tokens.digest(secret) },
+              current.revision,
+            )
+            return { trigger: entry.value.trigger, secret }
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
+            return {
+              conflict: {
+                fields: conflictFields("The trigger changed in storage; reload and retry."),
+                current: latest?.value.trigger,
+              },
+            }
+          }
+        }),
+      runDue: async (nowInput = new Date()) => {
+        const now = typeof nowInput === "string" ? new Date(nowInput) : nowInput
+        if (Number.isNaN(now.getTime())) return { started: [], failed: [] }
+        const nowIso = now.toISOString()
+        const started: string[] = []
+        const failed: { triggerID: string; message: string }[] = []
+        for (const item of await triggerStore.due(nowIso)) {
+          const { trigger } = item
+          if (trigger.kind !== "cron" || !trigger.enabled || !trigger.schedule) continue
+          const nextRunAt = Trigger.nextRun(trigger.schedule, now)
+          if (!nextRunAt) continue
+          // Only the process that wins the compare-and-swap on this due cursor starts the run.
+          if (!(await triggerStore.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue
+          try {
+            const info = await host.engine.start({
+              task: trigger.taskTemplate,
+              agentID: trigger.agentID,
+              userID: trigger.runAs,
+            })
+            started.push(info.id)
+          } catch (cause) {
+            failed.push({ triggerID: trigger.id, message: message(cause) })
+          }
+        }
+        return { started, failed }
+      },
+      webhook: async (triggerID, secret, rawBody) => {
+        const current = await triggerStore.record(triggerID)
+        if (!current) return { error: "not_found", message: "No webhook trigger with that ID" }
+        const { trigger, secretHash } = current.value
+        if (trigger.kind !== "webhook" || !trigger.enabled)
+          return { error: "not_found", message: "No webhook trigger with that ID" }
+        if (!secretHash || secret.length === 0 || !Tokens.equal(Tokens.digest(secret), secretHash))
+          return { error: "unauthorized", message: "Invalid webhook trigger or secret" }
+        const body = Trigger.WebhookBody.safeParse(rawBody)
+        if (!body.success)
+          return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
+        const rendered = Trigger.render(trigger.taskTemplate, body.data)
+        if ("error" in rendered) return { error: "bad_request", message: rendered.error }
+        try {
+          const run = await host.engine.start({
+            task: rendered.text,
+            agentID: trigger.agentID,
+            userID: trigger.runAs,
+          })
+          return { run }
+        } catch (cause) {
+          if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError)
+            return { error: "bad_request", message: message(cause) }
+          throw cause
+        }
+      },
+    },
+    agentKeys: {
+      list: (agentID) => triggerStore.listKeys(agentID),
+      create: (agentID, input, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const parsed = Trigger.KeyCreateInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
+          const key = Tokens.secret("xak_")
+          const now = new Date().toISOString()
+          const info = Trigger.Key.parse({
+            id: Id.create("agentKey"),
+            agentID,
+            name: parsed.data.name,
+            createdBy: actor.id,
+            createdAt: now,
+            lastUsedAt: null,
+            revokedAt: null,
+          })
+          await triggerStore.createKey(info, Tokens.digest(key))
+          return { key, info }
+        }),
+      revoke: (agentID, keyID, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          return triggerStore.revokeKey(agentID, keyID, new Date().toISOString())
+        }),
+      authenticate: async (token) => {
+        if (!token.startsWith("xak_")) return undefined
+        const found = await triggerStore.keyByHash(Tokens.digest(token))
+        if (!found || found.revokedAt !== null) return undefined
+        await triggerStore.touchKey(found.id, new Date().toISOString())
+        return { keyID: found.id, agentID: found.agentID, userID: found.createdBy }
+      },
     },
     registry: {
       list: (query = {}) =>

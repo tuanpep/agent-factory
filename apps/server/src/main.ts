@@ -14,6 +14,7 @@ import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
+import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
@@ -34,6 +35,7 @@ const adapters = [
   PostgresIdentityStore,
   PostgresSecretStore,
   PostgresProviderStore,
+  PostgresTriggerStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -42,8 +44,17 @@ await Migrations.applyAll(
   console.error("Cannot prepare PostgreSQL (XONE_DATABASE_URL):", cause instanceof Error ? cause.message : cause)
   process.exit(1)
 })
-const [runAdapter, agentAdapter, registryAdapter, , toolboxAdapter, identityAdapter, secretAdapter, providerAdapter] =
-  adapters
+const [
+  runAdapter,
+  agentAdapter,
+  registryAdapter,
+  ,
+  toolboxAdapter,
+  identityAdapter,
+  secretAdapter,
+  providerAdapter,
+  triggerAdapter,
+] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
 const registry = registryAdapter.connect(sql)
@@ -51,6 +62,7 @@ const toolboxes = toolboxAdapter.connect(sql)
 const identity = identityAdapter.connect(sql)
 const secretStore = secretAdapter.connect(sql)
 const providers = providerAdapter.connect(sql)
+const triggers = triggerAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -78,6 +90,7 @@ const application = await Server.compose(config, {
   secretStore,
   secretKeyring,
   providers,
+  triggers,
   files,
   artifacts,
   env: process.env,
@@ -93,6 +106,18 @@ const recovered = await app.engine.recover({ resume: app.settings.current().reco
 const stopLease = Lease.keep(app.engine, () => app.settings.current().recovery.leaseSeconds * 1000)
 let stopped = false
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
+// Due cron triggers are claimed by compare-and-swap inside the same periodic loop as orphan recovery.
+const runCron = async () => {
+  const due = await app.triggers.runDue().catch((cause: unknown) => {
+    console.error("Could not check cron triggers; trying again at the next sweep.", cause)
+    return undefined
+  })
+  if (!due) return
+  if (due.started.length) console.log(`Started ${due.started.length} run(s) from cron triggers.`)
+  for (const failure of due.failed)
+    console.error(`Cron trigger ${failure.triggerID} could not start a run: ${failure.message}`)
+}
+await runCron()
 const sweep = async () => {
   const recovery = app.settings.current().recovery
   const later = await app.engine.recover({ resume: recovery.resume }).catch((cause: unknown) => {
@@ -104,6 +129,7 @@ const sweep = async () => {
     if (later.interrupted.length)
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
   }
+  await runCron()
   if (stopped) return
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
