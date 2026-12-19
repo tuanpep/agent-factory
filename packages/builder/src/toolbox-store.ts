@@ -13,6 +13,8 @@ export interface HeadRecord {
   publishedVersion: number | null
   ownerID: string | null
   envFallback: boolean
+  /** Visibility of the toolbox; `private` for maintainers only, `org` for everyone who can propose changes. */
+  visibility?: Toolbox.Visibility
   createdAt: string
   updatedAt: string
   deletedAt: string | null
@@ -59,6 +61,30 @@ export interface McpDefinitionRecord {
 
 export type ReviewRecord = ToolboxReview.Record
 
+/** One user who maintains a toolbox, in the order the toolbox lists them. */
+export interface MaintainerRecord {
+  toolboxID: string
+  userID: string
+}
+
+/** A private draft proposed against a published version; approval publishes it. */
+export interface ChangeRequestRecord {
+  id: string
+  toolboxID: string
+  baseVersion: number
+  revision: number
+  state: ToolboxReview.ChangeState
+  title: string
+  description: string
+  spec: Toolbox.Spec
+  hash: string
+  authorID: string
+  authorName: string
+  conflicts?: Toolbox.FieldError[]
+  createdAt: string
+  updatedAt: string
+}
+
 /** Head versions a conditional write expects to still find. */
 export interface Expected {
   draftVersion: number
@@ -78,9 +104,14 @@ export interface State {
   tests: Toolbox.TestRecord[]
   mcpDefinitions: McpDefinitionRecord[]
   reviews: ReviewRecord[]
+  maintainers: MaintainerRecord[]
+  changeRequests: ChangeRequestRecord[]
 }
 
-/** Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews and MCP baselines. */
+/**
+ * Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews, MCP baselines,
+ * maintainers and change requests.
+ */
 export interface Store {
   load(): Promise<State>
   head(id: string): Promise<HeadRecord | undefined>
@@ -94,6 +125,13 @@ export interface Store {
     review?: ReviewRecord,
   ): Promise<void>
   remove(head: HeadRecord): Promise<void>
+  /** Replaces a toolbox's maintainers and persists its head (including visibility) without adding a version. */
+  saveMaintainers(head: HeadRecord, maintainers: string[]): Promise<void>
+  /**
+   * Saves a change request. With `expectedRevision`, the stored revision must still match or it throws
+   * `ConflictError`; otherwise the record is inserted or replaced by ID.
+   */
+  saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
   saveReview(record: ReviewRecord): Promise<void>
   saveMcpDefinition(record: McpDefinitionRecord): Promise<void>
@@ -103,17 +141,37 @@ export interface Store {
 }
 
 export function memory(): Store {
-  const state: State = { heads: [], versions: [], snapshots: [], tests: [], mcpDefinitions: [], reviews: [] }
+  const state: State = {
+    heads: [],
+    versions: [],
+    snapshots: [],
+    tests: [],
+    mcpDefinitions: [],
+    reviews: [],
+    maintainers: [],
+    changeRequests: [],
+  }
   const clone = <T>(value: T): T => structuredClone(value)
   const putHead = (head: HeadRecord) => {
     const index = state.heads.findIndex((entry) => entry.id === head.id)
-    if (index >= 0) state.heads[index] = clone(head)
-    else state.heads.push(clone(head))
+    const previous = index >= 0 ? state.heads[index] : undefined
+    const stored = clone(head)
+    stored.visibility = head.visibility ?? previous?.visibility ?? "private"
+    if (index >= 0) state.heads[index] = stored
+    else state.heads.push(stored)
   }
   const putReview = (record: ReviewRecord) => {
     const index = state.reviews.findIndex((entry) => entry.id === record.id)
     if (index >= 0) state.reviews[index] = clone(record)
     else state.reviews.push(clone(record))
+  }
+  const putChangeRequest = (record: ChangeRequestRecord) => {
+    const index = state.changeRequests.findIndex((entry) => entry.id === record.id)
+    const stored = clone(record)
+    if (index >= 0) {
+      stored.createdAt = state.changeRequests[index]!.createdAt
+      state.changeRequests[index] = stored
+    } else state.changeRequests.push(stored)
   }
   const checkExpected = (id: string, expected?: Expected) => {
     if (!expected) return
@@ -158,6 +216,22 @@ export function memory(): Store {
     },
     async remove(head) {
       putHead(head)
+    },
+    async saveMaintainers(head, maintainers) {
+      putHead(head)
+      const unique = [...new Set(maintainers)]
+      state.maintainers = [
+        ...state.maintainers.filter((entry) => entry.toolboxID !== head.id),
+        ...unique.map((userID) => ({ toolboxID: head.id, userID })),
+      ]
+    },
+    async saveChangeRequest(record, expectedRevision) {
+      if (expectedRevision !== undefined) {
+        const existing = state.changeRequests.find((entry) => entry.id === record.id)
+        if (!existing || existing.revision !== expectedRevision)
+          throw new ConflictError(`Change request ${record.id} changed while saving`)
+      }
+      putChangeRequest(record)
     },
     async addTest(test) {
       state.tests.push(clone(test))
