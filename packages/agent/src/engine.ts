@@ -9,6 +9,7 @@ import type { Session } from "@xone/contracts/session"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
+import { Connection } from "./connection"
 import { Loop } from "./loop"
 import type { Model } from "./model"
 import { Permission } from "./permission"
@@ -187,6 +188,7 @@ export function create(options: Options) {
     publish,
     saved: { list: () => options.store.savedRules(), add: (rule) => options.store.saveRule(rule) },
   })
+  const connection = Connection.create({ timeoutMs: initial.permissionTimeoutMs, publish })
 
   function checkSubagents(agent: Agent.Info) {
     agent.subagents?.forEach((id) => {
@@ -399,6 +401,7 @@ export function create(options: Options) {
       "abort",
       () => {
         permission.release(info.id)
+        connection.release(info.id)
         children.get(info.id)?.forEach((child) => active.get(child)?.controller.abort())
       },
       { once: true },
@@ -410,6 +413,7 @@ export function create(options: Options) {
       model: settings.model,
       tools,
       permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),
+      connection: connection.scoped(settings.permissionTimeoutMs, info.userID),
       maxSteps: agent.maxSteps,
       compaction: settings.compaction,
       toolOutputMaxChars: settings.toolOutputMaxChars,
@@ -435,6 +439,7 @@ export function create(options: Options) {
       }))
       .then(async (outcome) => {
         permission.release(info.id)
+        connection.release(info.id)
         // Children finish before their parent's tool call returns, so their usage is complete here.
         const total = {
           ...outcome,
@@ -462,6 +467,7 @@ export function create(options: Options) {
     agents: options.agents,
     store: options.store,
     permission,
+    connection,
     start,
     createSession,
     getSession: (sessionID: string) => options.store.getSession(sessionID),
