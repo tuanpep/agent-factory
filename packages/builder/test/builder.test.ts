@@ -21,6 +21,7 @@ import { PostgresAgentStore } from "../src/agent-store/postgres"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { S3FileStore } from "../src/file-store/s3"
+import { Hash } from "../src/hash"
 import { ProviderStore } from "../src/provider-store"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
 import { PostgresSecretStore } from "../src/secret-store/postgres"
@@ -799,6 +800,51 @@ adapters.forEach(([name, skip, open]) => {
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
     })
+
+    test("publishes immutable agent versions with hashes, changelogs and stale-revision conflicts", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const info = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      const created = await store.create(info)
+      expect(await store.versions(id)).toEqual([])
+
+      const first = await store.publish(id, { author: "usr_author", changelog: "Initial" })
+      expect(first).toMatchObject({
+        agentID: id,
+        version: 1,
+        hash: Hash.sha256(info),
+        changelog: "Initial",
+        author: "usr_author",
+      })
+      expect(first.spec).toEqual(info)
+      expect(Number.isNaN(Date.parse(first.createdAt))).toBe(false)
+
+      const updated = await store.update({ ...info, prompt: "second" }, created.revision)
+      expect(await store.version(id, 1)).toEqual(first)
+      const second = await store.publish(id, {
+        author: "usr_other",
+        changelog: null,
+        expectedRevision: updated.revision,
+      })
+      expect(second).toMatchObject({
+        agentID: id,
+        version: 2,
+        hash: Hash.sha256({ ...info, prompt: "second" }),
+        changelog: null,
+        author: "usr_other",
+      })
+      expect((await store.versions(id)).map((entry) => [entry.version, entry.hash])).toEqual([
+        [1, first.hash],
+        [2, second.hash],
+      ])
+      expect(await store.version(id, 3)).toBeUndefined()
+      await expect(
+        store.publish(id, { author: "usr_author", expectedRevision: created.revision }),
+      ).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { id, prompt: "second" }, revision: 2 },
+      })
+    })
   })
 })
 
@@ -885,6 +931,125 @@ registryAdapters.forEach(([name, skip, open]) => {
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
     })
+
+    test("publishes immutable versions for skill, prompt and policy items but never MCP servers", async () => {
+      await using store = await open()
+      const now = new Date().toISOString()
+      const skillHash = (description: string, body: string, files: Registry.SkillFile[]) =>
+        Hash.sha256({
+          description,
+          body,
+          files: files
+            .map((entry) => ({ name: entry.name, hash: Hash.sha256(entry) }))
+            .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+        })
+
+      const file = Registry.SkillFile.parse({
+        id: Id.create("file"),
+        name: "travel-policy.pdf",
+        contentType: "application/pdf",
+        size: 120,
+        chars: 40,
+        uploadedAt: now,
+      })
+      const skill = Registry.Item.parse({
+        id: Id.create("skill"),
+        kind: "skill",
+        name: "travel-policy",
+        description: "Read first",
+        spec: { body: "Old body.", files: [file] },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (skill.kind !== "skill") throw new Error("Expected a skill")
+      await store.create(skill)
+      expect(await store.versions(skill.id)).toEqual([])
+      const skillVersion = await store.publish(skill.id, { author: "usr_author", changelog: "Initial" })
+      expect(skillVersion).toMatchObject({
+        itemID: skill.id,
+        version: 1,
+        hash: skillHash("Read first", "Old body.", [file]),
+        changelog: "Initial",
+        author: "usr_author",
+        spec: { description: "Read first", body: "Old body.", files: [file] },
+      })
+      expect(Number.isNaN(Date.parse(skillVersion.createdAt))).toBe(false)
+
+      const prompt = Registry.Item.parse({
+        id: Id.create("prompt"),
+        kind: "prompt",
+        name: "welcome",
+        spec: { body: "Hello" },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (prompt.kind !== "prompt") throw new Error("Expected a prompt")
+      const promptCreated = await store.create(prompt)
+      const first = await store.publish(prompt.id, { author: "usr_author", changelog: "Initial" })
+      expect(first).toMatchObject({
+        itemID: prompt.id,
+        version: 1,
+        hash: Hash.sha256(prompt.spec),
+        spec: prompt.spec,
+      })
+      const promptUpdated = await store.update({ ...prompt, spec: { body: "Hello again" } }, promptCreated.revision)
+      expect(await store.version(prompt.id, 1)).toEqual(first)
+      const second = await store.publish(prompt.id, {
+        author: "usr_other",
+        changelog: null,
+        expectedRevision: promptUpdated.revision,
+      })
+      expect(second).toMatchObject({
+        itemID: prompt.id,
+        version: 2,
+        hash: Hash.sha256({ body: "Hello again" }),
+        changelog: null,
+        author: "usr_other",
+        spec: { body: "Hello again" },
+      })
+      expect((await store.versions(prompt.id)).map((entry) => [entry.version, entry.hash])).toEqual([
+        [1, first.hash],
+        [2, second.hash],
+      ])
+      expect(await store.version(prompt.id, 3)).toBeUndefined()
+      await expect(
+        store.publish(prompt.id, { author: "usr_author", expectedRevision: promptCreated.revision }),
+      ).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { id: prompt.id, spec: { body: "Hello again" } }, revision: 2 },
+      })
+
+      const policy = Registry.Item.parse({
+        id: Id.create("policy"),
+        kind: "policy",
+        name: "baseline",
+        spec: { rules: { "*": "ask" }, noRemember: [] },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (policy.kind !== "policy") throw new Error("Expected a policy")
+      await store.create(policy)
+      const policyVersion = await store.publish(policy.id, { author: "usr_author" })
+      expect(policyVersion).toMatchObject({
+        itemID: policy.id,
+        version: 1,
+        hash: Hash.sha256(policy.spec),
+        changelog: null,
+        spec: policy.spec,
+      })
+
+      const mcp = Registry.Item.parse({
+        id: Id.create("mcp"),
+        kind: "mcp",
+        name: "remote",
+        spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
+        createdAt: now,
+        updatedAt: now,
+      })
+      await store.create(mcp)
+      await expect(store.publish(mcp.id, { author: "usr_author" })).rejects.toThrow("MCP")
+      expect(await store.versions(mcp.id)).toEqual([])
+    })
   })
 })
 
@@ -956,10 +1121,138 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     expect(await versions()).toEqual(plans.map(({ scope, steps }) => ({ scope, version: steps.length })))
     expect(await types()).toEqual({ agent: "json", registry: "json", setting: "json" })
     expect(await read()).toEqual(before)
+    expect(await agents.versions(spec.id)).toMatchObject([
+      { agentID: spec.id, version: 1, hash: Hash.sha256(spec), changelog: null, author: "system" },
+    ])
+    expect(await registry.versions(policy.id)).toMatchObject([
+      {
+        itemID: policy.id,
+        version: 1,
+        hash: Hash.sha256(policy.spec),
+        changelog: null,
+        author: "system",
+        spec: { rules, noRemember: [] },
+      },
+    ])
   } finally {
     await sql.close()
   }
 })
+
+test.skipIf(!url)(
+  "PostgreSQL backfills v1 versions for existing skill, prompt, policy and agent rows but not MCP",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    const plans = [PostgresAgentStore.migration, PostgresRegistryStore.migration]
+    const now = new Date().toISOString()
+    const file = Registry.SkillFile.parse({
+      id: "fil_00000000-0000-7000-8000-000000000001",
+      name: "policy.pdf",
+      contentType: "application/pdf",
+      size: 10,
+      chars: 12,
+      uploadedAt: now,
+    })
+    const skill = Registry.Item.parse({
+      id: "skl_00000000-0000-7000-8000-000000000001",
+      kind: "skill",
+      name: "travel-policy",
+      description: "Read before booking",
+      spec: { body: "Economy only.", files: [file] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const prompt = Registry.Item.parse({
+      id: "prm_00000000-0000-7000-8000-000000000001",
+      kind: "prompt",
+      name: "intro",
+      spec: { body: "Hello." },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const policy = Registry.Item.parse({
+      id: "pol_00000000-0000-7000-8000-000000000001",
+      kind: "policy",
+      name: "baseline",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const mcp = Registry.Item.parse({
+      id: "mcp_00000000-0000-7000-8000-000000000001",
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const spec = AgentSpec.Info.parse({
+      id: "agt_00000000-0000-7000-8000-000000000001",
+      name: "legacy",
+      prompt: "Legacy prompt",
+    })
+    if (skill.kind !== "skill" || prompt.kind !== "prompt" || policy.kind !== "policy") {
+      throw new Error("Expected a versioned registry item")
+    }
+    const skillHash = Hash.sha256({
+      description: skill.description,
+      body: skill.spec.body,
+      files: [{ name: file.name, hash: Hash.sha256(file) }],
+    })
+    try {
+      await Migrations.applyAll(
+        sql,
+        plans.map(({ scope, steps }) => ({ scope, steps: steps.slice(0, 1) })),
+      )
+      await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
+      (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb),
+      (${prompt.id}, ${prompt.kind}, ${prompt.name}, ${prompt.category}, ${JSON.stringify(prompt)}::text::jsonb),
+      (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb),
+      (${mcp.id}, ${mcp.kind}, ${mcp.name}, ${mcp.category}, ${JSON.stringify(mcp)}::text::jsonb)`
+      await sql`INSERT INTO agent (id, name, spec) VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::jsonb)`
+
+      await Migrations.applyAll(sql, plans)
+      const registry = PostgresRegistryStore.connect(sql)
+      const agents = PostgresAgentStore.connect(sql)
+
+      expect(await registry.versions(skill.id)).toEqual([
+        {
+          itemID: skill.id,
+          version: 1,
+          hash: skillHash,
+          changelog: null,
+          author: "system",
+          createdAt: expect.any(String),
+          spec: { description: skill.description, body: skill.spec.body, files: [file] },
+        },
+      ])
+      expect(await registry.versions(prompt.id)).toMatchObject([
+        { itemID: prompt.id, version: 1, hash: Hash.sha256(prompt.spec), spec: prompt.spec },
+      ])
+      expect(await registry.versions(policy.id)).toMatchObject([
+        { itemID: policy.id, version: 1, hash: Hash.sha256(policy.spec), spec: policy.spec },
+      ])
+      expect(await registry.versions(mcp.id)).toEqual([])
+      const [mcpVersions] =
+        await sql`SELECT count(*)::int AS count FROM registry_item_version WHERE item_id = ${mcp.id}`
+      expect(mcpVersions).toEqual({ count: 0 })
+      expect(await agents.versions(spec.id)).toEqual([
+        {
+          agentID: spec.id,
+          version: 1,
+          hash: Hash.sha256(spec),
+          changelog: null,
+          author: "system",
+          createdAt: expect.any(String),
+          spec,
+        },
+      ])
+    } finally {
+      await sql.close()
+    }
+  },
+)
 
 test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match order intact", async () => {
   await using database = await tmpDatabase()
