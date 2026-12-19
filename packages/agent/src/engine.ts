@@ -277,7 +277,7 @@ export function create(options: Options) {
     return outcome.answer
   }
 
-  async function createSession(input: Session.CreateInput = {}) {
+  async function createSession(input: Session.CreateInput = {}, userID?: string) {
     const agent = input.agentID === undefined ? options.agents.default() : options.agents.get(input.agentID)
     if (!agent) throw unknownAgent(input.agentID)
     return options.store.createSession({
@@ -285,6 +285,7 @@ export function create(options: Options) {
       agentID: agent.id,
       agent: agent.name,
       title: input.title ?? DEFAULT_TITLE,
+      ...(userID ? { userID } : {}),
     })
   }
 
@@ -303,8 +304,7 @@ export function create(options: Options) {
             rules: rulesets.get(input.parentRunID),
             depth: depths.get(input.parentRunID) ?? 0,
           }
-    const userID =
-      input.parentRunID === undefined ? input.userID : (await options.store.get(input.parentRunID))?.userID
+    const userID = input.parentRunID === undefined ? input.userID : (await options.store.get(input.parentRunID))?.userID
     const session = input.sessionID === undefined ? undefined : await options.store.getSession(input.sessionID)
     if (input.sessionID !== undefined && !session) throw new UnknownError(`Unknown session '${input.sessionID}'`)
     if (session && input.agentID !== undefined && input.agentID !== session.agentID) {
@@ -465,7 +465,7 @@ export function create(options: Options) {
     start,
     createSession,
     getSession: (sessionID: string) => options.store.getSession(sessionID),
-    listSessions: (query: Session.ListQuery = {}) => {
+    listSessions: (query: Session.ListQuery = {}, userID?: string) => {
       const since = sessionSince(query.time)
       return options.store.listSessions({
         ...(query.q ? { q: query.q.trim() } : {}),
@@ -479,6 +479,7 @@ export function create(options: Options) {
           : {}),
         ...(query.archived === undefined ? {} : { archived: query.archived === "true" }),
         ...(since ? { since } : {}),
+        ...(userID ? { userID } : {}),
         ...(query.limit === undefined ? {} : { limit: query.limit }),
         ...(query.offset === undefined ? {} : { offset: query.offset }),
       })

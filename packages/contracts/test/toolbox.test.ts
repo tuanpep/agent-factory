@@ -85,12 +85,8 @@ describe("Toolbox contracts", () => {
       tools: ["read_file", "http_fetch"],
       allowHosts: ["api.example.com"],
     })
-    expect(
-      Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success,
-    ).toBe(false)
-    expect(
-      Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success,
-    ).toBe(false)
+    expect(Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success).toBe(false)
+    expect(Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success).toBe(false)
   })
 
   test("rejects bad secret references, header names, risk and prefixes", () => {
@@ -161,6 +157,104 @@ describe("Toolbox contracts", () => {
         sources: [{ type: "api", baseUrl: "https://orders.example", code: "return 'hello'" }],
       }).success,
     ).toBe(false)
+  })
+
+  test("operations accept optional v2 fields and keep existing operations backward compatible", () => {
+    const operation = Toolbox.HttpOperation.parse({
+      name: "get_order",
+      title: "Get order",
+      description: "Look up one order by its ID.",
+      method: "GET",
+      path: "/orders/{order_id}",
+      parameters: {
+        type: "object",
+        properties: {
+          order_id: { type: "string" },
+          expand: { type: "array", items: { type: "string", enum: ["items", "customer"] } },
+          x_request_id: { type: "string" },
+          customer_name: { type: "string" },
+        },
+        required: ["order_id"],
+      },
+      bind: {
+        order_id: "path",
+        expand: { in: "query", style: "form", explode: false },
+        x_request_id: { in: "header" },
+        customer_name: { in: "body", pointer: "/customer/name" },
+      },
+      output: {
+        schema: { type: "object", properties: { id: { type: "string" } } },
+        select: ["id", "status", "items[*].sku"],
+      },
+      risk: "read",
+      idempotent: true,
+      examples: [{ arguments: { order_id: "ord_123" } }],
+      deprecated: false,
+    })
+    expect(operation).toMatchObject({
+      title: "Get order",
+      bind: {
+        order_id: "path",
+        expand: { in: "query", style: "form", explode: false },
+        x_request_id: { in: "header" },
+        customer_name: { in: "body", pointer: "/customer/name" },
+      },
+      output: {
+        schema: { type: "object", properties: { id: { type: "string" } } },
+        select: ["id", "status", "items[*].sku"],
+      },
+      idempotent: true,
+      examples: [{ arguments: { order_id: "ord_123" } }],
+      deprecated: false,
+    })
+
+    const form = Toolbox.HttpOperation.parse({
+      name: "create_order",
+      description: "Create one order.",
+      method: "POST",
+      path: "/orders",
+      risk: "write",
+      bind: {
+        note: { in: "form", style: "form", explode: true },
+        payload: { in: "body" },
+      },
+    })
+    expect(form.bind?.note).toEqual({ in: "form", style: "form", explode: true })
+    expect(form.bind?.payload).toEqual({ in: "body" })
+
+    const legacy = Toolbox.HttpOperation.parse({
+      name: "get_order",
+      description: "Look up one order.",
+      method: "GET",
+      path: "/orders/{order_id}",
+      risk: "read",
+    })
+    expect(legacy.title).toBeUndefined()
+    expect(legacy.bind).toBeUndefined()
+    expect(legacy.output).toBeUndefined()
+    expect(legacy.examples).toBeUndefined()
+    expect(legacy.idempotent).toBeUndefined()
+    expect(legacy.deprecated).toBeUndefined()
+
+    const base = {
+      name: "get_order",
+      description: "Look up one order.",
+      method: "GET",
+      path: "/orders",
+      risk: "read",
+    }
+    expect(Toolbox.HttpOperation.safeParse({ ...base, bind: { order_id: "url" } }).success).toBe(false)
+    expect(
+      Toolbox.HttpOperation.safeParse({ ...base, bind: { order_id: { in: "query", style: "bogus" } } }).success,
+    ).toBe(false)
+    expect(
+      Toolbox.HttpOperation.safeParse({ ...base, bind: { order_id: { in: "body", pointer: "a/b" } } }).success,
+    ).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, output: { select: [""] } }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, title: "" }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, idempotent: "yes" }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, deprecated: "no" }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, examples: [{ arguments: "nope" }] }).success).toBe(false)
   })
 
   test("operations accept an optional valid category and reject invalid categories", () => {
@@ -293,6 +387,131 @@ describe("Toolbox contracts", () => {
     ).toBe(3)
   })
 
+  test("semver is exact and version ranges accept exact semver, tilde, caret and channel names", () => {
+    for (const valid of ["0.0.0", "1.4.2", "12.0.3"]) {
+      expect(Toolbox.SemVer.safeParse(valid).success).toBe(true)
+    }
+    for (const invalid of ["1.4", "01.4.0", "^1.4", "~1.4", "stable", ">=1.0.0", "1.4.2-beta"]) {
+      expect(Toolbox.SemVer.safeParse(invalid).success).toBe(false)
+    }
+    for (const valid of ["1.4.2", "0.1.0", "~1.4", "^1.4", "~0.0", "^10.20", "stable", "beta", "next-2"]) {
+      expect(Toolbox.VersionRange.safeParse(valid).success).toBe(true)
+    }
+    for (const invalid of ["1.4", "~1.4.0", "^1.4.0", "~1", "^1", ">=1.4.0", "*", "", "Beta", "1.x"]) {
+      expect(Toolbox.VersionRange.safeParse(invalid).success).toBe(false)
+    }
+  })
+
+  test("stored version shapes carry exact semver, integer build and lifecycle timestamps", () => {
+    const version = {
+      id: "tbx_00000000-0000-7000-8000-000000000001",
+      version: 2,
+      semver: "1.1.0",
+      build: 2,
+      status: "published",
+      hash: "a".repeat(64),
+      note: null,
+      revertedFrom: null,
+      deprecatedAt: "2026-01-02T00:00:00.000Z",
+      yankedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      publishedAt: "2026-01-01T00:00:00.000Z",
+    }
+    expect(Toolbox.VersionSummary.parse(version)).toMatchObject({
+      semver: "1.1.0",
+      build: 2,
+      deprecatedAt: "2026-01-02T00:00:00.000Z",
+      yankedAt: null,
+    })
+    expect(Toolbox.VersionSummary.safeParse({ ...version, semver: "^1.1" }).success).toBe(false)
+    const detail = {
+      ...version,
+      spec: { name: "orders", description: "", category: "common", prefix: "orders", enabled: true, sources: [] },
+      tools: [],
+      tests: [],
+    }
+    expect(Toolbox.VersionDetail.parse(detail)).toMatchObject({ semver: "1.1.0", build: 2, yankedAt: null })
+    expect(Toolbox.VersionDetail.safeParse({ ...detail, semver: "~1.1" }).success).toBe(false)
+    expect(
+      Toolbox.Reference.parse({
+        agentID: "agt_00000000-0000-7000-8000-000000000001",
+        agentName: "reader",
+        version: "^1.1",
+      }).version,
+    ).toBe("^1.1")
+
+    const summary = Toolbox.Summary.parse({
+      id: "tbx_00000000-0000-7000-8000-000000000001",
+      name: "orders",
+      description: "",
+      category: "common",
+      prefix: "orders",
+      enabled: true,
+      draftVersion: 3,
+      publishedVersion: 2,
+      semver: "1.1.0",
+      build: 2,
+      deprecatedAt: null,
+      yankedAt: "2026-01-03T00:00:00.000Z",
+      ownerID: null,
+      ownerName: null,
+      reviewState: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    expect(summary).toMatchObject({
+      semver: "1.1.0",
+      build: 2,
+      deprecatedAt: null,
+      yankedAt: "2026-01-03T00:00:00.000Z",
+    })
+    expect(Toolbox.Summary.safeParse({ ...summary, semver: "^1.1" }).success).toBe(false)
+    expect(
+      Toolbox.Summary.parse({
+        id: "tbx_00000000-0000-7000-8000-000000000001",
+        name: "orders",
+        description: "",
+        category: "common",
+        prefix: "orders",
+        enabled: true,
+        draftVersion: 1,
+        publishedVersion: null,
+        ownerID: null,
+        ownerName: null,
+        reviewState: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toMatchObject({ semver: null, build: null, deprecatedAt: null, yankedAt: null })
+  })
+
+  test("bump and diff describe per-tool changes, reasons and computed bump", () => {
+    for (const bump of ["major", "minor", "patch"]) {
+      expect(Toolbox.Bump.safeParse(bump).success).toBe(true)
+    }
+    expect(Toolbox.Bump.safeParse("huge").success).toBe(false)
+    const diff = Toolbox.Diff.parse({
+      bump: "major",
+      tools: [
+        { toolName: "orders_get_order", change: "added", reasons: ["New tool"], bump: "minor" },
+        { toolName: "orders_cancel", change: "removed", reasons: ["Tool removed"], bump: "major" },
+        { toolName: "orders_list", change: "changed", reasons: ["Description changed"], bump: "patch" },
+      ],
+    })
+    expect(diff.bump).toBe("major")
+    expect(diff.tools.map((tool) => tool.change)).toEqual(["added", "removed", "changed"])
+    expect(Toolbox.Diff.safeParse({ bump: "huge", tools: [] }).success).toBe(false)
+    expect(
+      Toolbox.Diff.safeParse({
+        bump: "patch",
+        tools: [{ toolName: "orders_list", change: "renamed", reasons: [], bump: "patch" }],
+      }).success,
+    ).toBe(false)
+  })
+
+  test("publish input accepts an optional bump and rejects unknown bumps", () => {
+    expect(Toolbox.PublishInput.parse({ bump: "minor" })).toEqual({ bump: "minor" })
+    expect(Toolbox.PublishInput.safeParse({ bump: "huge" }).success).toBe(false)
+  })
+
   test("routes cover the phase 1 toolbox surface", () => {
     expect(Api.routes.toolbox.list).toMatchObject({ method: "GET", path: "/api/toolboxes" })
     expect(Api.routes.toolbox.create).toMatchObject({ method: "POST", path: "/api/toolboxes" })
@@ -315,6 +534,22 @@ describe("Toolbox contracts", () => {
     expect(Api.routes.toolbox.version).toMatchObject({
       method: "GET",
       path: "/api/toolboxes/:toolboxID/versions/:version",
+    })
+    expect(Api.routes.toolbox.diff).toMatchObject({
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions/:from/diff/:to",
+    })
+    expect(Api.routes.toolbox.deprecate).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/deprecate",
+    })
+    expect(Api.routes.toolbox.yank).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/yank",
+    })
+    expect(Api.routes.toolbox.undeprecate).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/undeprecate",
     })
     expect(Api.routes.toolbox.rollback).toMatchObject({
       method: "POST",

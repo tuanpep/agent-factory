@@ -5,8 +5,11 @@ import path from "node:path"
 import type { Config } from "@xone/agent/config"
 import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
+import { AuditStore } from "@xone/builder/audit-store"
 import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
+import type { Mailer } from "@xone/builder/mailer"
+import { RateLimit } from "@xone/builder/rate-limit"
 import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
 import { Hosts } from "@xone/contracts/hosts"
@@ -19,6 +22,7 @@ import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
 import { Policy } from "./auth/policy"
+import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
@@ -32,6 +36,7 @@ import { searchHandlers } from "./handlers/search"
 import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
+import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
@@ -39,6 +44,8 @@ import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
 const MAX_BODY_BYTES = 1024 * 1024
+/** Expired sessions are swept from the server app once an hour. */
+export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads, the one route whose body is not JSON. */
 const UPLOAD = /^\/api\/registry\/[^/]+\/files$/
 
@@ -53,11 +60,18 @@ type Application = {
   identity: IdentityStore.Store
   resolveSecret: (name: string) => Promise<string | undefined>
   secretBox?: SecretBox.Box
+  audit: AuditStore.Store
+  rateLimit: RateLimit.Store
+  mailer?: Mailer.Port
+  publicUrl?: string
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
   artifacts: Artifacts.Service
   identity?: IdentityStore.Store
+  rateLimit?: RateLimit.Store
+  mailer?: Mailer.Port
+  publicUrl?: string
 }
 
 type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
@@ -70,6 +84,10 @@ export async function compose(
     identity = IdentityStore.memory(),
     secretStore: configuredSecretStore,
     secretKeyring,
+    audit = AuditStore.memory(),
+    rateLimit = RateLimit.memory(),
+    mailer,
+    publicUrl,
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
@@ -114,9 +132,17 @@ export async function compose(
       remember(account)
     },
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
+    createAuthToken: (token) => identity.createAuthToken(token),
+    authToken: (tokenHash) => identity.authToken(tokenHash),
+    deleteAuthToken: (tokenHash) => identity.deleteAuthToken(tokenHash),
+    deleteAuthTokensForUser: (userID, kind) => identity.deleteAuthTokensForUser(userID, kind),
+    consumeAuthToken: (input) => identity.consumeAuthToken(input),
     createSession: (session) => identity.createSession(session),
     session: (tokenHash) => identity.session(tokenHash),
+    listSessionsForUser: (userID) => identity.listSessionsForUser(userID),
+    touchSession: (tokenHash, now, idleExpiresAt) => identity.touchSession(tokenHash, now, idleExpiresAt),
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
+    deleteSessionForUser: (userID, tokenHash) => identity.deleteSessionForUser(userID, tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
     identity: (provider, subject) => identity.identity(provider, subject),
     identitiesForUser: (userID) => identity.identitiesForUser(userID),
@@ -124,12 +150,18 @@ export async function compose(
     deleteIdentity: (provider, subject, userID) => identity.deleteIdentity(provider, subject, userID),
     recordAuthEvent: (event) => identity.recordAuthEvent(event),
     authEvents: () => identity.authEvents(),
+    createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
+    personalAccessToken: (tokenHash) => identity.personalAccessToken(tokenHash),
+    listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
+    touchPersonalAccessToken: (tokenHash, now) => identity.touchPersonalAccessToken(tokenHash, now),
+    deletePersonalAccessTokenForUser: (userID, id) => identity.deletePersonalAccessTokenForUser(userID, id),
     close: () => identity.close(),
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
   const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
   const builderOptions: BuilderOptions = {
     ...options,
+    audit,
     secretStore,
     secretKeyring,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
@@ -142,7 +174,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity, resolveSecret, secretBox }
+  return { builder, artifacts, identity: liveIdentity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl }
 }
 
 /**
@@ -150,10 +182,12 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, resolveSecret, secretBox }: Application,
+  { builder: app, artifacts, identity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
+  const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
+  const sessionSettings = () => app.settings.current().session
   return (
     new Hono()
       .use(async (c, next) =>
@@ -177,19 +211,26 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(Middleware.authenticate({ identity, allowedHosts }))
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings }))
       .route("/", healthHandlers(app))
       .route(
         "/",
         authHandlers(identity, {
-          cookieSecure: options.cookieSecure,
+          cookieSecure,
           allowedHosts,
           settings: () => app.settings.current(),
           resolveSecret,
           secretBox,
+          session: sessionSettings,
+          audit,
+          rateLimit,
+          limits: () => app.settings.current().rateLimit,
+          mailer,
+          publicUrl,
         }),
       )
-      .route("/", userHandlers(identity))
+      .route("/", tokenHandlers(identity, { audit }))
+      .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", providerHandlers(app))
@@ -213,6 +254,21 @@ export function create(
   )
 }
 
+/** Deletes expired sessions now and on an hourly timer; returns the function that stops the timer. */
+export function cleanupExpiredSessions(
+  identity: Pick<IdentityStore.Store, "deleteExpiredSessions">,
+  intervalMs = SESSION_CLEANUP_MS,
+) {
+  const sweep = () =>
+    void identity
+      .deleteExpiredSessions()
+      .catch((cause: unknown) => console.error("Could not delete expired sessions.", cause))
+  sweep()
+  const timer = setInterval(sweep, intervalMs)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
 /** Serves the app. Port 0 picks a free port, which tests use. `hostname` defaults to all interfaces. */
 export function listen(
   app: Application,
@@ -222,9 +278,10 @@ export function listen(
     log?: boolean
     allowedHosts?: readonly string[]
     cookieSecure?: boolean
+    sessionCleanupMs?: number
   },
 ) {
-  return Bun.serve({
+  const server = Bun.serve({
     port: options.port,
     hostname: options.hostname,
     // Event streams stay open for as long as a run takes, including while a person decides.
@@ -234,5 +291,13 @@ export function listen(
       allowedHosts: options.allowedHosts,
       cookieSecure: options.cookieSecure,
     }).fetch,
+  })
+  const stopCleanup = cleanupExpiredSessions(app.identity, options.sessionCleanupMs)
+  const stopServer = server.stop.bind(server)
+  return Object.assign(server, {
+    stop: (closeActiveConnections?: boolean) => {
+      stopCleanup()
+      return stopServer(closeActiveConnections)
+    },
   })
 }

@@ -21,7 +21,7 @@ import { Middleware } from "../src/auth/middleware"
 import { Policy } from "../src/auth/policy"
 import { Totp } from "../src/auth/totp"
 import { Server } from "../src/server"
-import { adminSession, seedUser, tokenFor, userSession } from "./lib/client"
+import { adminSession, cookieJar, seedUser, tokenFor, userSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -79,9 +79,9 @@ test("policy: recent and admin-recent cover the sensitive routes", () => {
   expect(Policy.MATRIX["secret.remove"]).toBe("recent")
   expect(Policy.MATRIX["secret.list"]).toBe("authenticated")
   expect(Policy.MATRIX["user.list"]).toBe("admin-recent")
-  expect(Policy.MATRIX["user.create"]).toBe("admin-recent")
+  expect(Policy.MATRIX["user.invite"]).toBe("admin-recent")
   expect(Policy.MATRIX["user.update"]).toBe("admin-recent")
-  expect(Policy.MATRIX["user.resetPassword"]).toBe("admin-recent")
+  expect(Policy.MATRIX["user.resetLink"]).toBe("admin-recent")
   expect(Policy.MATRIX["settings.update"]).toBe("admin-recent")
   expect(Policy.MATRIX["auth.reauth"]).toBe("authenticated")
   expect(Policy.MATRIX["auth.mfaEnroll"]).toBe("recent")
@@ -229,7 +229,14 @@ test("MFA enforcement blocks enrollment-scoped routes after the grace period unt
   })
 
   // Next sign-in gets a session, but only enrollment and sign-out routes work.
-  const token = await tokenFor(ctx.url, old.account.email, PASSWORD)
+  const jar = cookieJar(ctx.url)
+  const login = await jar.request("/api/auth/login", {
+    body: { email: old.account.email, password: PASSWORD },
+    origin: ctx.url,
+  })
+  expect(login.status).toBe(200)
+  const token = jar.cookie("xone_session")!
+  expect(token).toBeTruthy()
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: bearer(token) })).status).toBe(200)
   const blocked = await fetch(`${ctx.url}/api/agents`, { headers: bearer(token) })
   expect(blocked.status).toBe(403)

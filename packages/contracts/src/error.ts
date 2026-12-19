@@ -17,6 +17,7 @@ export const Info = z.object({
       "conflict",
       "forbidden",
       "not_found",
+      "rate_limited",
       "unauthorized",
       "reauth_required",
       "mfa_enrollment_required",
