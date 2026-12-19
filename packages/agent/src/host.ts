@@ -31,6 +31,8 @@ export interface Options {
   settings: (agent?: Agent.Info) => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
+  /** Long-term memory entries to inject into a run's system prompt. */
+  memory?: Engine.MemorySource
   /** Redacts live-only events before they reach listeners. */
   redactEphemeral?: (
     runID: string,
@@ -96,6 +98,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     },
     agents,
     store: options.store,
+    ...(options.memory ? { memory: options.memory } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })

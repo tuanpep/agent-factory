@@ -13,6 +13,7 @@ import { Loop } from "./loop"
 import type { Model } from "./model"
 import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
+import { Prompts } from "./prompts"
 import { Queue } from "./queue"
 import type { Store } from "./store"
 import { Title } from "./title"
@@ -33,11 +34,16 @@ export interface Behavior {
   titles?: boolean
 }
 
+/** Returns up to `limit` remembered texts for an agent run, newest first. */
+export type MemorySource = (input: { agent: Agent.Info; userID?: string; limit: number }) => Promise<readonly string[]>
+
 export interface Options {
   /** Static snapshot when `settings` is absent (mostly tests). */
   model?: Model.Info
   agents: Agent.Registry
   store: Store.Store
+  /** Long-term memory entries to inject into a run's system prompt. Absent: no injection. */
+  memory?: MemorySource
   /** The base rules. An agent's own rules are layered over them. */
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
@@ -403,26 +409,43 @@ export function create(options: Options) {
       },
       { once: true },
     )
-    const done = Loop.execute({
-      runID: info.id,
-      task: info.task,
-      agent: agent.name,
-      model: settings.model,
-      tools,
-      permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),
-      maxSteps: agent.maxSteps,
-      compaction: settings.compaction,
-      toolOutputMaxChars: settings.toolOutputMaxChars,
-      repeatLimit: settings.repeatLimit,
-      systemPrompt: agent.prompt,
-      budget: agent.budget,
-      history,
-      resume,
-      checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),
-      publishEphemeral: (event) => publishEphemeral(info.id, event),
-      publish: (event) => publish(info.id, event),
-      signal: controller.signal,
-    })
+    const systemPrompt = async () => {
+      if (!options.memory || agent.memory?.scope === "none") return agent.prompt
+      const entries = await options
+        .memory({ agent, ...(info.userID === undefined ? {} : { userID: info.userID }), limit: Prompts.MEMORY_ENTRIES })
+        .catch((cause: unknown) => {
+          console.error(`Could not load memories for agent '${agent.id}':`, cause)
+          return []
+        })
+      const section = Prompts.memory(entries)
+      return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt
+    }
+    const done = systemPrompt()
+      .then((prompt) =>
+        Loop.execute({
+          runID: info.id,
+          task: info.task,
+          agent: agent.name,
+          agentID: info.agentID,
+          ...(info.userID === undefined ? {} : { userID: info.userID }),
+          ...(agent.memory === undefined ? {} : { memory: agent.memory }),
+          model: settings.model,
+          tools,
+          permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),
+          maxSteps: agent.maxSteps,
+          compaction: settings.compaction,
+          toolOutputMaxChars: settings.toolOutputMaxChars,
+          repeatLimit: settings.repeatLimit,
+          systemPrompt: prompt,
+          budget: agent.budget,
+          history,
+          resume,
+          checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),
+          publishEphemeral: (event) => publishEphemeral(info.id, event),
+          publish: (event) => publish(info.id, event),
+          signal: controller.signal,
+        }),
+      )
       // The loop turns failures into an outcome. What is left is the store failing at the very start.
       .catch((cause: unknown): Store.Outcome => ({
         status: "failed",

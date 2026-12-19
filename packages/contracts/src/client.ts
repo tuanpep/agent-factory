@@ -123,6 +123,11 @@ export function create(options: Options = {}) {
       remove: async (name: string) => void (await send(Api.routes.secret.remove, { params: { name } })),
     },
 
+    memory: {
+      list: async () => read(await send(Api.routes.memory.list), Api.routes.memory.list.response),
+      remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
+    },
+
     agent: {
       list: async () => read(await send(Api.routes.agent.list), Api.routes.agent.list.response),
       /** Fields left out take the spec's defaults. */

@@ -93,6 +93,18 @@ describe("Toolbox contracts", () => {
     ).toBe(false)
   })
 
+  test("maps stored legacy notes tools to the scoped memory tools", () => {
+    const spec = Toolbox.Spec.parse({
+      name: "core",
+      prefix: "core",
+      sources: [{ type: "native", tools: ["save_note", "read_notes"] }],
+    })
+    expect(spec.sources[0]).toMatchObject({
+      type: "native",
+      tools: ["memory_save", "memory_search"],
+    })
+  })
+
   test("rejects bad secret references, header names, risk and prefixes", () => {
     const source = {
       type: "api",

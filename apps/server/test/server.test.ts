@@ -73,7 +73,15 @@ async function setup(
     sources: [
       {
         type: "native",
-        tools: ["list_files", "read_file", "write_file", "save_note", "read_notes", "get_current_time"],
+        tools: [
+          "list_files",
+          "read_file",
+          "write_file",
+          "memory_save",
+          "memory_search",
+          "memory_forget",
+          "get_current_time",
+        ],
       },
     ],
   })
@@ -300,6 +308,30 @@ test("always with remember saves a rule that can be listed and forgotten", async
   await ctx.client.permission.forget(rules[0]!.id)
   expect(await ctx.client.permission.rules()).toEqual([])
   await expect(ctx.client.permission.forget(rules[0]!.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("memory API lists and deletes only the signed-in user's memories", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "memory_save", arguments: { text: "Prefers window seats" } }] },
+    { text: "Saved." },
+  ])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-memory@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob-memory@example.test" })
+  const run = await alice.client.run.create({ task: "Remember my seat" })
+  await follow(alice.client, run.id, 0, (event) => event.type === "run.finished")
+
+  const memories = await alice.client.memory.list()
+  expect(memories).toMatchObject([
+    {
+      namespace: `user:${alice.account.id}/agent:${ctx.assistantID}`,
+      text: "Prefers window seats",
+    },
+  ])
+  expect(await bob.client.memory.list()).toEqual([])
+  await expect(bob.client.memory.remove(memories[0]!.id)).rejects.toMatchObject({ status: 404 })
+  await alice.client.memory.remove(memories[0]!.id)
+  expect(await alice.client.memory.list()).toEqual([])
+  await expect(alice.client.memory.remove(memories[0]!.id)).rejects.toMatchObject({ status: 404 })
 })
 
 test("only the run's user or an admin may see, answer or cancel its approvals and saved rules", async () => {

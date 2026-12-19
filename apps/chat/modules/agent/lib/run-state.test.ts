@@ -643,6 +643,41 @@ describe("currentActivity", () => {
   });
 });
 
+describe("memory events", () => {
+  it("folds saved and forgotten memories into the trace", () => {
+    const remembered = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "memory.saved",
+      id: "mem_00000000-0000-7000-8000-000000000001",
+      namespace: "user:usr_alice/agent:agt_assistant",
+      text: "Prefers window seats",
+    });
+    const forgotten = applyEvent(remembered, {
+      ...base,
+      seq: 2,
+      type: "memory.forgotten",
+      id: "mem_00000000-0000-7000-8000-000000000001",
+      namespace: "user:usr_alice/agent:agt_assistant",
+    });
+    expect(forgotten.trace).toEqual([
+      {
+        kind: "memory",
+        action: "saved",
+        id: "mem_00000000-0000-7000-8000-000000000001",
+        namespace: "user:usr_alice/agent:agt_assistant",
+        text: "Prefers window seats",
+      },
+      {
+        kind: "memory",
+        action: "forgotten",
+        id: "mem_00000000-0000-7000-8000-000000000001",
+        namespace: "user:usr_alice/agent:agt_assistant",
+      },
+    ]);
+  });
+});
+
 describe("currentPlan", () => {
   it("keeps a step's plan until the next step speaks", () => {
     const asked = asking.reduce(applyEvent, start);

@@ -48,9 +48,19 @@ describe("AgentSpec.Info", () => {
       subagents: [],
       policies: [],
       permission: {},
+      memory: { scope: "user_agent" },
       limits: {},
       mode: "primary",
     })
+  })
+
+  test("parses memory scope and readOnly, and rejects an unknown scope", () => {
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "none" } }).memory).toEqual({ scope: "none" })
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "user", readOnly: true } }).memory).toEqual({
+      scope: "user",
+      readOnly: true,
+    })
+    expect(AgentSpec.Info.safeParse({ ...minimal, memory: { scope: "world" } }).success).toBe(false)
   })
 
   test("parses a full spec", () => {

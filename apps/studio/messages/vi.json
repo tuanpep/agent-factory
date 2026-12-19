@@ -647,8 +647,9 @@
       "list_files": "Liệt kê tệp trong không gian làm việc",
       "read_file": "Đọc tệp trong không gian làm việc",
       "write_file": "Ghi tệp trong không gian làm việc",
-      "save_note": "Lưu ghi chú",
-      "read_notes": "Đọc ghi chú đã lưu",
+      "memory_save": "Lưu bộ nhớ",
+      "memory_search": "Tìm bộ nhớ đã lưu",
+      "memory_forget": "Xóa bộ nhớ đã lưu",
       "get_current_time": "Lấy thời gian hiện tại",
       "http_fetch": "Gọi một URL HTTP"
     },

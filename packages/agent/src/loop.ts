@@ -17,6 +17,12 @@ export interface Options {
   runID: string
   /** Name of the agent running, recorded on `run.started`. */
   agent: string
+  /** ID of the running agent, for tools that scope by agent. */
+  agentID?: string
+  /** Signed-in user who started the run, when there is one. */
+  userID?: string
+  /** Effective long-term memory settings for the running agent. */
+  memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
   task: string
   model: Model.Info
   tools: Tool.Registry
@@ -404,6 +410,10 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       runID: options.runID,
       callID: call.id,
       step,
+      ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
+      ...(options.userID === undefined ? {} : { userID: options.userID }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
+      publish: (event) => options.publish(event),
       signal: options.signal,
     })
   return { call, run, parallel: prepared.tool.readOnly === true, audit: { ...audit, approval: "allowed" } }

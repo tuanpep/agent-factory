@@ -1,6 +1,7 @@
 export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
+import type { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
@@ -28,6 +29,8 @@ export interface Info {
   permission?: Permission.Ruleset
   /** Tools whose `always` reply counts as `once`: never saved, never granted for the rest of the run. */
   noRemember?: string[]
+  /** Long-term memory scope and read-only switch for the agent. */
+  memory?: Memory.Settings
   maxSteps: number
   mode: AgentContract.Mode
   /** The Studio-managed model provider this agent selects; unset uses the platform default model. */

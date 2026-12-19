@@ -12,6 +12,7 @@ import { Catalog } from "./catalog"
 import { Event } from "./event"
 import { Health } from "./health"
 import { McpReview } from "./mcp-review"
+import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
 import { Preferences } from "./preferences"
@@ -66,6 +67,11 @@ export const routes = {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
     put: { method: "PUT", path: "/api/secrets/:name", body: Secret.PutInput, response: Secret.Metadata },
     remove: { method: "DELETE", path: "/api/secrets/:name" },
+  },
+  memory: {
+    /** Memories owned by the signed-in user, across their user and user-agent namespaces. */
+    list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
+    remove: { method: "DELETE", path: "/api/memory/:memoryID" },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
