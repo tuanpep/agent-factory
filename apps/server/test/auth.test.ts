@@ -197,7 +197,7 @@ test("every API route has an explicit access policy", () => {
       .filter(([, policy]) => policy === "public")
       .map(([key]) => key)
       .toSorted(),
-  ).toEqual(["auth.login", "auth.token", "health.get"])
+  ).toEqual(["auth.login", "auth.token", "health.get", "trigger.webhook"])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()
   expect(Policy.match("HEAD", "/api/toolboxes")).toEqual({ key: "toolbox.list", policy: "authenticated" })
   expect(Policy.match("head", "/api/audit/toolbox-calls")).toEqual({ key: "audit.toolboxCalls", policy: "admin" })

@@ -30,6 +30,16 @@ export const MATRIX: Record<string, Policy> = {
   "agent.remove": "admin",
   "agent.specs": "authenticated",
 
+  "trigger.list": "authenticated",
+  "trigger.create": "admin",
+  "trigger.update": "admin",
+  "trigger.remove": "admin",
+  "trigger.rotate": "admin",
+  "trigger.webhook": "public",
+  "agentKey.list": "authenticated",
+  "agentKey.create": "admin",
+  "agentKey.revoke": "admin",
+
   "provider.list": "authenticated",
   "provider.get": "authenticated",
   "provider.create": "admin",

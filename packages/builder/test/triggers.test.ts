@@ -1,0 +1,241 @@
+import { SQL } from "bun"
+import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { Store } from "@xone/agent/store"
+import { Migrations } from "@xone/agent/store/migrations"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
+
+import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { AgentStore } from "../src/agent-store"
+import { Builder } from "../src/builder"
+import { FileStore } from "../src/file-store"
+import { RegistryStore } from "../src/registry-store"
+import { TriggerStore } from "../src/trigger-store"
+import { PostgresTriggerStore } from "../src/trigger-store/postgres"
+import { adminActor } from "./lib/native"
+
+const url = process.env.XONE_TEST_DATABASE_URL
+
+async function setup(
+  options: {
+    agents?: AgentStore.Store
+    triggers?: TriggerStore.Store
+    script?: ScriptedModel.Reply[]
+    runs?: Store.Store
+    agentID?: string
+  } = {},
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-triggers-"))
+  const config = await Config.load({ directory })
+  const agents = options.agents ?? AgentStore.memory()
+  const triggers = options.triggers ?? TriggerStore.memory()
+  const runs = options.runs ?? Store.memory()
+  const scripted = ScriptedModel.create(options.script ?? [])
+  const builder = await Builder.create(config, {
+    agents,
+    registry: RegistryStore.memory(),
+    files: FileStore.memory(),
+    runs,
+    triggers,
+    native: { workspaceDir: path.join(directory, "workspace") },
+    model: scripted.model,
+  })
+  let agentID = options.agentID
+  if (agentID === undefined) {
+    const saved = await builder.agents.create(AgentSpec.Input.parse({ name: "assistant" }))
+    if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+    agentID = saved.spec.id
+  }
+  return {
+    builder,
+    agents,
+    triggers,
+    runs,
+    agentID,
+    async [Symbol.asyncDispose]() {
+      await builder.close()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
+
+const runAs = adminActor.id
+
+function created(result: Builder.SavedTrigger | undefined) {
+  if (!result || !("trigger" in result)) throw new Error(JSON.stringify(result))
+  return result
+}
+
+describe("Builder triggers", () => {
+  test("creates, updates, lists and removes triggers, returning a webhook secret only once", async () => {
+    await using ctx = await setup()
+    const createdCron = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "cron", schedule: "0 9 * * *", taskTemplate: "Morning check", runAs },
+        adminActor,
+      ),
+    )
+    expect(createdCron.secret).toBeUndefined()
+    expect(createdCron.trigger).toMatchObject({ agentID: ctx.agentID, kind: "cron", schedule: "0 9 * * *" })
+
+    const createdWebhook = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "webhook", taskTemplate: "Order {{ order.id }}", runAs },
+        adminActor,
+      ),
+    )
+    expect(createdWebhook.secret).toStartWith("xwh_")
+    const listed = await ctx.builder.triggers.list(ctx.agentID)
+    expect(listed).toHaveLength(2)
+    expect(JSON.stringify(listed)).not.toContain(createdWebhook.secret!)
+
+    const updated = created(
+      await ctx.builder.triggers.update(
+        ctx.agentID,
+        createdWebhook.trigger.id,
+        { kind: "webhook", taskTemplate: "Order {{ order.id }} for {{ customer }}", runAs },
+        adminActor,
+      ),
+    )
+    expect(updated.secret).toBeUndefined()
+    expect(updated.trigger.taskTemplate).toBe("Order {{ order.id }} for {{ customer }}")
+
+    const rotated = created(await ctx.builder.triggers.rotateSecret(ctx.agentID, createdWebhook.trigger.id, adminActor))
+    expect(rotated.secret).toStartWith("xwh_")
+    expect(rotated.secret).not.toBe(createdWebhook.secret)
+
+    expect(await ctx.builder.triggers.remove(ctx.agentID, createdCron.trigger.id, adminActor)).toBe(true)
+    expect(await ctx.builder.triggers.remove(ctx.agentID, createdCron.trigger.id, adminActor)).toBe(false)
+    expect(await ctx.builder.triggers.list(ctx.agentID)).toHaveLength(1)
+  })
+
+  test("a webhook verifies its secret, renders the body and starts a run as runAs", async () => {
+    await using ctx = await setup({ script: [{ text: "Done." }] })
+    const saved = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        {
+          kind: "webhook",
+          taskTemplate: "Handle order {{ order.id }} for {{ customer }}",
+          runAs,
+        },
+        adminActor,
+      ),
+    )
+    const triggerID = saved.trigger.id
+    const secret = saved.secret!
+    expect(await ctx.builder.triggers.webhook(triggerID, "wrong", { order: { id: 1 }, customer: "Ada" })).toEqual({
+      error: "unauthorized",
+      message: "Invalid webhook trigger or secret",
+    })
+    expect(await ctx.builder.triggers.webhook(triggerID, secret, { order: { id: 1 } })).toMatchObject({
+      error: "bad_request",
+    })
+    const outcome = await ctx.builder.triggers.webhook(triggerID, secret, { order: { id: 7 }, customer: "Ada" })
+    if (!("run" in outcome)) throw new Error(JSON.stringify(outcome))
+    expect(outcome.run).toMatchObject({
+      task: "Handle order 7 for Ada",
+      agentID: ctx.agentID,
+      userID: runAs,
+    })
+  })
+
+  test("due cron triggers are claimed by compare-and-swap so only one process starts the run", async () => {
+    const agents = AgentStore.memory()
+    const store = TriggerStore.memory()
+    const first = await setup({ agents, triggers: store, script: [{ text: "Done." }] })
+    const second = await setup({
+      agents,
+      triggers: store,
+      script: [{ text: "Done." }],
+      agentID: first.agentID,
+    })
+    try {
+      const saved = created(
+        await first.builder.triggers.create(
+          first.agentID,
+          { kind: "cron", schedule: "* * * * *", taskTemplate: "Tick", runAs },
+          adminActor,
+        ),
+      )
+      const now = new Date(Date.now() + 120_000)
+      const [left, right] = await Promise.all([first.builder.triggers.runDue(now), second.builder.triggers.runDue(now)])
+      expect(left.started.length + right.started.length).toBe(1)
+      expect([...left.failed, ...right.failed]).toEqual([])
+      const after = await first.builder.triggers.list(first.agentID)
+      expect(after[0]!.id).toBe(saved.trigger.id)
+      // The cursor moved past `now`, so a later sweep starts nothing for the same occurrence.
+      expect((await first.builder.triggers.runDue(now)).started).toEqual([])
+    } finally {
+      await first[Symbol.asyncDispose]()
+      await second[Symbol.asyncDispose]()
+    }
+  })
+
+  test("agent API keys authenticate only while active and are scoped to their agent", async () => {
+    await using ctx = await setup()
+    const createdKey = await ctx.builder.agentKeys.create(ctx.agentID, { name: "CI" }, adminActor)
+    if ("errors" in createdKey) throw new Error(JSON.stringify(createdKey))
+    expect(createdKey.key).toStartWith("xak_")
+    const resolved = await ctx.builder.agentKeys.authenticate(createdKey.key)
+    expect(resolved).toEqual({ keyID: createdKey.info.id, agentID: ctx.agentID, userID: adminActor.id })
+    expect(await ctx.builder.agentKeys.authenticate("xak_not-real")).toBeUndefined()
+    const listed = await ctx.builder.agentKeys.list(ctx.agentID)
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ name: "CI", revokedAt: null, lastUsedAt: expect.any(String) })
+    const revoked = await ctx.builder.agentKeys.revoke(ctx.agentID, createdKey.info.id, adminActor)
+    expect(revoked?.revokedAt).toEqual(expect.any(String))
+    expect(await ctx.builder.agentKeys.authenticate(createdKey.key)).toBeUndefined()
+    expect(await ctx.builder.agentKeys.list(ctx.agentID)).toMatchObject([{ revokedAt: expect.any(String) }])
+  })
+})
+
+test.skipIf(!url)("PostgreSQL trigger store: due claim compare-and-swap and agent keys persist", async () => {
+  await using database = await tmpDatabase()
+  await using sql = new SQL(database.url)
+  await Migrations.applyAll(sql, [PostgresTriggerStore.migration])
+  const store = PostgresTriggerStore.connect(sql)
+  const now = "2026-01-01T09:00:00.000Z"
+  const trigger = {
+    id: Id.create("trigger"),
+    agentID: Id.create("agent"),
+    kind: "cron" as const,
+    schedule: "* * * * *",
+    taskTemplate: "Tick",
+    runAs: Id.create("user"),
+    enabled: true,
+    createdAt: now,
+    updatedAt: now,
+  }
+  await store.create({ trigger, secretHash: null, nextRunAt: "2026-01-01T09:00:00.000Z" })
+  const due = await store.due(now)
+  expect(due).toHaveLength(1)
+  expect(await store.claim(trigger.id, due[0]!.dueAt, "2026-01-01T09:01:00.000Z", now)).toBe(true)
+  expect(await store.claim(trigger.id, due[0]!.dueAt, "2026-01-01T09:02:00.000Z", now)).toBe(false)
+  expect(await store.due(now)).toEqual([])
+
+  const keyID = Id.create("agentKey")
+  await store.createKey(
+    {
+      id: keyID,
+      agentID: trigger.agentID,
+      name: "CI",
+      createdBy: trigger.runAs,
+      createdAt: now,
+      lastUsedAt: null,
+      revokedAt: null,
+    },
+    "hash",
+  )
+  expect(await store.keyByHash("hash")).toMatchObject({ id: keyID, agentID: trigger.agentID })
+  await store.revokeKey(trigger.agentID, keyID, now)
+  expect((await store.getKey(keyID))?.revokedAt).toBe(now)
+})
