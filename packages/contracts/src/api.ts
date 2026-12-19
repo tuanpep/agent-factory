@@ -25,6 +25,27 @@ import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
 import { ToolboxReview } from "./toolbox-review"
 
+/** Re-reads a new OpenAPI document into an openapi source, keeping its overlay. */
+export const SyncInput = z.object({
+  document: z.unknown(),
+  expectedDraftVersion: z.number().int().positive().optional(),
+})
+export type SyncInput = z.infer<typeof SyncInput>
+
+/** One operation added, removed or changed by the sync. Unchanged operations are omitted. */
+export const SyncChange = z.object({
+  name: z.string(),
+  before: Toolbox.HttpOperation.nullable(),
+  after: Toolbox.HttpOperation.nullable(),
+})
+export type SyncChange = z.infer<typeof SyncChange>
+
+export const SyncResult = z.object({
+  detail: Toolbox.Detail,
+  diff: z.array(SyncChange),
+})
+export type SyncResult = z.infer<typeof SyncResult>
+
 /**
  * Every route the server answers, grouped by domain. Server handlers and the client both read these,
  * so a path or a body shape is defined once. `stream` routes answer with server-sent events whose
@@ -150,6 +171,13 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/import",
       body: OpenApi.Input,
       response: OpenApi.Result,
+    },
+    /** Re-reads an OpenAPI document into the named source, re-applies its overlay and returns the new draft and diff. */
+    sync: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sources/:sourceID/sync",
+      body: SyncInput,
+      response: SyncResult,
     },
     submit: {
       method: "POST",
