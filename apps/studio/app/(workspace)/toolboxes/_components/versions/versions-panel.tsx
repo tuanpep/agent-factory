@@ -8,12 +8,13 @@ import {
   Card,
   Group,
   List,
+  Select,
   Stack,
   Text,
   Textarea,
 } from "@mantine/core";
 import type { Auth } from "@xone/contracts/auth";
-import type { Toolbox } from "@xone/contracts/toolbox";
+import { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
@@ -30,12 +31,13 @@ import type { Issues } from "@/app/_lib/issues";
 import {
   canApprove,
   canDirectPublish,
+  canManageToolbox,
   canRollback,
   canSubmit,
   isAdmin,
   ownsToolbox,
 } from "@/app/_lib/roles";
-import { useAction, useResource } from "@/app/_lib/use-request";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   conflictFromFailure,
   decideReviewInput,
@@ -44,6 +46,15 @@ import {
   submitReviewInput,
 } from "../../_lib/review";
 import {
+  deprecateVersion,
+  diff as fetchDiff,
+  undeprecateVersion,
+  yankVersion,
+} from "../../_lib/toolbox-api";
+import {
+  bumpsAtOrAbove,
+  bumpSemver,
+  BUMP_RANK,
   diffVersions,
   hashMatchState,
   rollbackImpact,
@@ -51,6 +62,13 @@ import {
   type RollbackImpact,
 } from "../../_lib/toolbox-diff";
 import type { ExpectedVersions } from "../../_lib/toolbox-form";
+import {
+  resolveSelector,
+  selectorText,
+  usageEntries,
+  type ResolvedVersion,
+  type UsageEntry,
+} from "../../_lib/version-usage";
 
 type NavigateHandler = (event: { preventDefault: () => void }) => void;
 
@@ -75,6 +93,22 @@ function formatDate(value: string, locale: string): string {
   }).format(date);
 }
 
+function bumpColor(bump: Toolbox.Bump): string {
+  if (bump === "major") return "red";
+  if (bump === "minor") return "orange";
+  return "blue";
+}
+
+function lifecycleColor(
+  status: Toolbox.VersionStatus,
+  deprecatedAt: string | null,
+  yankedAt: string | null,
+): string {
+  if (yankedAt) return "red";
+  if (deprecatedAt) return "orange";
+  return status === "published" ? "green" : "gray";
+}
+
 function ChangeList({ changes }: { changes: FieldChange[] }) {
   return (
     <List size="sm">
@@ -90,15 +124,25 @@ function ChangeList({ changes }: { changes: FieldChange[] }) {
   );
 }
 
+type ReferenceEntry = {
+  reference: Toolbox.Reference;
+  group: string;
+};
+
 function ReferenceList({
   entries,
   emptyText,
+  usage,
+  versions,
   onNavigate,
 }: {
-  entries: { reference: Toolbox.Reference; group: string }[];
+  entries: ReferenceEntry[];
   emptyText: string;
+  usage: readonly UsageEntry[];
+  versions: readonly Toolbox.VersionSummary[];
   onNavigate?: NavigateHandler;
 }) {
+  const t = useTranslations("Toolboxes.versions");
   if (entries.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -108,20 +152,43 @@ function ReferenceList({
   }
   return (
     <List size="sm">
-      {entries.map(({ reference, group }) => (
-        <List.Item key={`${reference.agentID}:${reference.version}`}>
-          <Anchor
-            component={Link}
-            href={`/agents/${reference.agentID}`}
-            size="sm"
-            onNavigate={onNavigate}
+      {entries.map(({ reference, group }) => {
+        const matched =
+          usage.find(
+            (entry) =>
+              entry.agentID === reference.agentID &&
+              entry.resolution?.build === reference.version,
+          ) ?? usage.find((entry) => entry.agentID === reference.agentID);
+        const selector = matched?.selector ?? reference.version;
+        const resolution: ResolvedVersion | undefined =
+          matched?.resolution ?? resolveSelector(reference.version, versions);
+        return (
+          <List.Item
+            key={`${reference.agentID}:${reference.version}:${selectorText(selector)}`}
           >
-            {reference.agentName}
-          </Anchor>{" "}
-          v{reference.version} · {group}
-          {reference.tools.length > 0 ? ` · ${reference.tools.join(", ")}` : ""}
-        </List.Item>
-      ))}
+            <Anchor
+              component={Link}
+              href={`/agents/${reference.agentID}`}
+              size="sm"
+              onNavigate={onNavigate}
+            >
+              {reference.agentName}
+            </Anchor>{" "}
+            <Text span ff="monospace" size="xs">
+              {selectorText(selector)}
+            </Text>
+            {" · "}
+            {resolution
+              ? t("detail.resolvesTo", { value: resolution.semver })
+              : t("detail.unresolved")}
+            {" · "}
+            {group}
+            {reference.tools.length > 0
+              ? ` · ${reference.tools.join(", ")}`
+              : ""}
+          </List.Item>
+        );
+      })}
     </List>
   );
 }
@@ -129,13 +196,19 @@ function ReferenceList({
 function VersionDetailCard({
   version,
   previous,
+  diff,
   currentPublished,
+  usage,
+  versions,
   onClose,
   onNavigate,
 }: {
   version: Toolbox.VersionDetail;
   previous?: Toolbox.VersionDetail;
+  diff?: Toolbox.Diff;
   currentPublished: number | null;
+  usage: readonly UsageEntry[];
+  versions: readonly Toolbox.VersionSummary[];
   onClose: () => void;
   onNavigate?: NavigateHandler;
 }) {
@@ -170,15 +243,32 @@ function VersionDetailCard({
         <Group justify="space-between" align="flex-start" wrap="wrap">
           <Stack gap={4}>
             <Text fw={600}>
-              {t("detail.title", { version: version.version })}
+              {t("detail.title", {
+                value: version.semver,
+                version: version.version,
+              })}
             </Text>
             <Group gap="xs" wrap="wrap">
               <Badge
                 variant="light"
-                color={version.status === "published" ? "green" : "gray"}
+                color={lifecycleColor(
+                  version.status,
+                  version.deprecatedAt,
+                  version.yankedAt,
+                )}
               >
                 {t(`history.status.${version.status}`)}
               </Badge>
+              {version.deprecatedAt && (
+                <Badge variant="light" color="orange">
+                  {t("badges.deprecated")}
+                </Badge>
+              )}
+              {version.yankedAt && (
+                <Badge variant="light" color="red">
+                  {t("badges.yanked")}
+                </Badge>
+              )}
               {version.note && (
                 <Text size="sm">
                   {t("detail.note", { value: version.note })}
@@ -225,6 +315,24 @@ function VersionDetailCard({
               </time>
             </Text>
           )}
+          {version.deprecatedAt && (
+            <Text size="xs" c="dimmed">
+              <time dateTime={version.deprecatedAt}>
+                {t("detail.deprecatedAt", {
+                  value: formatDate(version.deprecatedAt, locale),
+                })}
+              </time>
+            </Text>
+          )}
+          {version.yankedAt && (
+            <Text size="xs" c="dimmed">
+              <time dateTime={version.yankedAt}>
+                {t("detail.yankedAt", {
+                  value: formatDate(version.yankedAt, locale),
+                })}
+              </time>
+            </Text>
+          )}
         </Stack>
         <Stack gap={4}>
           <Text size="sm" fw={600}>
@@ -243,6 +351,54 @@ function VersionDetailCard({
             {JSON.stringify(version.spec, null, 2)}
           </Text>
         </Stack>
+        {diff && (
+          <Stack gap={4}>
+            <Group gap="xs" wrap="wrap">
+              <Text size="sm" fw={600}>
+                {t("detail.bumpTitle")}
+              </Text>
+              <Badge variant="light" color={bumpColor(diff.bump)}>
+                {t(`bump.${diff.bump}`)}
+              </Badge>
+            </Group>
+            {diff.tools.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                {t("detail.noBumpReasons")}
+              </Text>
+            ) : (
+              <Stack gap="xs">
+                {diff.tools.map((tool) => (
+                  <Card key={tool.toolName} withBorder padding="xs" radius="sm">
+                    <Stack gap={4}>
+                      <Group gap="xs" wrap="wrap">
+                        <Text span ff="monospace" size="xs">
+                          {tool.toolName}
+                        </Text>
+                        <Badge
+                          size="sm"
+                          variant="light"
+                          color={bumpColor(tool.bump)}
+                        >
+                          {t(`bump.${tool.bump}`)}
+                        </Badge>
+                        <Text size="xs" c="dimmed">
+                          {t(`diffChange.${tool.change}`)}
+                        </Text>
+                      </Group>
+                      <List size="xs">
+                        {tool.reasons.map((reason, index) => (
+                          <List.Item key={`${tool.toolName}:${index}`}>
+                            {reason}
+                          </List.Item>
+                        ))}
+                      </List>
+                    </Stack>
+                  </Card>
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        )}
         <Stack gap={4}>
           <Text size="sm" fw={600}>
             {previous
@@ -336,6 +492,8 @@ function VersionDetailCard({
           <ReferenceList
             entries={references}
             emptyText={t("rollback.noReferences")}
+            usage={usage}
+            versions={versions}
             onNavigate={onNavigate}
           />
         </Stack>
@@ -398,9 +556,13 @@ function ReviewRecordDetails({ record }: { record: ToolboxReview.Record }) {
 
 function RollbackImpactList({
   impact,
+  usage,
+  versions,
   onNavigate,
 }: {
   impact: RollbackImpact;
+  usage: readonly UsageEntry[];
+  versions: readonly Toolbox.VersionSummary[];
   onNavigate?: NavigateHandler;
 }) {
   const t = useTranslations("Toolboxes.versions");
@@ -424,6 +586,8 @@ function RollbackImpactList({
     <ReferenceList
       entries={entries}
       emptyText={t("rollback.noReferences")}
+      usage={usage}
+      versions={versions}
       onNavigate={onNavigate}
     />
   );
@@ -460,22 +624,53 @@ function SavedVersionsPanel(
   const t = useTranslations("Toolboxes.versions");
   const locale = useLocale();
   const id = detail.id;
+  const directPublish = canDirectPublish(user, detail);
+  const lifecycleAllowed = canManageToolbox(user, detail.ownerID);
+  const rollbackAllowed = canRollback(user, detail);
+  const ownerContributor = !isAdmin(user) && ownsToolbox(user, detail.ownerID);
+  const canSubmitNow = canSubmit(user, detail);
+  const canDecide = detail.review !== null && canApprove(user, detail.review);
   const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
   const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
+  const loadAgents = useCallback(() => client.agent.specs(), []);
   const versions = useResource(`toolbox:${id}:versions`, loadVersions);
   const reviews = useResource(`toolbox:${id}:reviews`, loadReviews);
+  const agents = useResource("agent.specs", loadAgents);
+  const loadPublishDiff = useCallback(async () => {
+    if (!directPublish || detail.publishedVersion === null) return undefined;
+    return fetchDiff(id, detail.publishedVersion, detail.draftVersion);
+  }, [directPublish, detail.draftVersion, detail.publishedVersion, id]);
+  const publishDiff = useResource(
+    `toolbox:${id}:publish-diff:${detail.publishedVersion ?? "none"}:${detail.draftVersion}`,
+    loadPublishDiff,
+  );
 
   const [selectedVersion, setSelectedVersion] = useState<number>();
   const loadSelected = useCallback(async () => {
     if (selectedVersion === undefined) return undefined;
+    const previousPublished = (versions.data ?? [])
+      .filter(
+        (entry) =>
+          entry.status === "published" && entry.version < selectedVersion,
+      )
+      .reduce<Toolbox.VersionSummary | undefined>(
+        (latest, entry) =>
+          latest === undefined || entry.version > latest.version
+            ? entry
+            : latest,
+        undefined,
+      );
     const [version, previous] = await Promise.all([
       client.toolbox.version(id, selectedVersion),
-      selectedVersion > 1
-        ? client.toolbox.version(id, selectedVersion - 1)
+      previousPublished
+        ? client.toolbox.version(id, previousPublished.version)
         : Promise.resolve(undefined),
     ]);
-    return { version, previous };
-  }, [id, selectedVersion]);
+    const diff = previous
+      ? await fetchDiff(id, previous.version, version.version)
+      : undefined;
+    return { version, previous, diff };
+  }, [id, selectedVersion, versions.data]);
   const versionResource = useResource(
     selectedVersion === undefined
       ? `toolbox:${id}:version:none`
@@ -488,6 +683,7 @@ function SavedVersionsPanel(
   const approveAction = useAction();
   const rejectAction = useAction();
   const rollbackAction = useAction();
+  const lifecycleAction = useAction();
 
   const [publishNote, setPublishNote] = useState("");
   const [submitNote, setSubmitNote] = useState("");
@@ -498,12 +694,33 @@ function SavedVersionsPanel(
   const [rollbackTarget, setRollbackTarget] = useState<Toolbox.VersionDetail>();
   const [preparingRollback, setPreparingRollback] = useState<number>();
   const [rollbackError, setRollbackError] = useState<string>();
+  const [lifecycleError, setLifecycleError] = useState<string>();
+  const [bumpChoice, setBumpChoice] = useState<{
+    key: string;
+    bump: Toolbox.Bump;
+  }>();
 
-  const directPublish = canDirectPublish(user, detail);
-  const rollbackAllowed = canRollback(user, detail);
-  const ownerContributor = !isAdmin(user) && ownsToolbox(user, detail.ownerID);
-  const canSubmitNow = canSubmit(user, detail);
-  const canDecide = detail.review !== null && canApprove(user, detail.review);
+  const computedBump =
+    detail.publishedVersion === null ? undefined : publishDiff.data?.bump;
+  const bumpKey = `${id}:${detail.draftVersion}:${detail.publishedVersion ?? "none"}:${computedBump ?? "none"}`;
+  const selectedBump = computedBump
+    ? bumpChoice?.key === bumpKey &&
+      BUMP_RANK[bumpChoice.bump] > BUMP_RANK[computedBump]
+      ? bumpChoice.bump
+      : computedBump
+    : undefined;
+  const publishedSummary = versions.data?.find(
+    (entry) => entry.version === detail.publishedVersion,
+  );
+  const nextSemver =
+    publishedSummary && selectedBump
+      ? bumpSemver(publishedSummary.semver, selectedBump)
+      : undefined;
+  const computedNextSemver =
+    publishedSummary && computedBump
+      ? bumpSemver(publishedSummary.semver, computedBump)
+      : undefined;
+  const usage = usageEntries(id, agents.data ?? [], versions.data ?? []);
   const blocked =
     busy ||
     publishAction.pending ||
@@ -511,6 +728,7 @@ function SavedVersionsPanel(
     approveAction.pending ||
     rejectAction.pending ||
     rollbackAction.pending ||
+    lifecycleAction.pending ||
     preparingRollback !== undefined;
 
   function handleActionFailure(cause: unknown) {
@@ -533,7 +751,11 @@ function SavedVersionsPanel(
   }
 
   async function handlePublish() {
-    const found = publishInput(publishNote, expected);
+    const bump =
+      selectedBump && computedBump && selectedBump !== computedBump
+        ? selectedBump
+        : undefined;
+    const found = publishInput(publishNote, expected, bump);
     if ("issues" in found) {
       applyLocalIssues(found.issues);
       return;
@@ -548,6 +770,7 @@ function SavedVersionsPanel(
       return;
     }
     setPublishNote("");
+    setBumpChoice(undefined);
     onDetailChange(done.value);
   }
 
@@ -649,6 +872,31 @@ function SavedVersionsPanel(
     return true;
   }
 
+  async function handleLifecycle(
+    version: number,
+    action: "deprecate" | "undeprecate" | "yank",
+  ) {
+    setLifecycleError(undefined);
+    const done = await lifecycleAction.runDetailed(() =>
+      action === "deprecate"
+        ? deprecateVersion(id, version)
+        : action === "undeprecate"
+          ? undeprecateVersion(id, version)
+          : yankVersion(id, version),
+    );
+    if ("failure" in done) {
+      const conflict = conflictFromFailure(done.failure);
+      if (conflict) {
+        onConflict(conflict);
+        return;
+      }
+      setLifecycleError(mapError(done.failure).message);
+      return;
+    }
+    invalidate(`toolbox:${id}`);
+    invalidate("toolbox.list");
+  }
+
   const matchState = hashMatchState(detail);
   const versionsLoading =
     versions.data === undefined && versions.error === undefined;
@@ -660,21 +908,38 @@ function SavedVersionsPanel(
       key: "version",
       header: t("history.columns.version"),
       render: (row) => (
-        <Text size="sm" fw={500}>
-          {t("history.versionLabel", { version: row.version })}
-        </Text>
+        <Stack gap={0}>
+          <Text size="sm" fw={500}>
+            {row.semver}
+          </Text>
+          <Text size="xs" c="dimmed">
+            {t("history.buildLabel", { version: row.version })}
+          </Text>
+        </Stack>
       ),
     },
     {
       key: "status",
       header: t("history.columns.status"),
       render: (row) => (
-        <Badge
-          variant="light"
-          color={row.status === "published" ? "green" : "gray"}
-        >
-          {t(`history.status.${row.status}`)}
-        </Badge>
+        <Group gap={4} wrap="wrap">
+          <Badge
+            variant="light"
+            color={lifecycleColor(row.status, row.deprecatedAt, row.yankedAt)}
+          >
+            {t(`history.status.${row.status}`)}
+          </Badge>
+          {row.deprecatedAt && (
+            <Badge variant="light" color="orange">
+              {t("badges.deprecated")}
+            </Badge>
+          )}
+          {row.yankedAt && (
+            <Badge variant="light" color="red">
+              {t("badges.yanked")}
+            </Badge>
+          )}
+        </Group>
       ),
     },
     {
@@ -715,6 +980,24 @@ function SavedVersionsPanel(
               </time>
             </Text>
           )}
+          {row.deprecatedAt && (
+            <Text size="xs" c="dimmed">
+              <time dateTime={row.deprecatedAt}>
+                {t("history.deprecatedAt", {
+                  value: formatDate(row.deprecatedAt, locale),
+                })}
+              </time>
+            </Text>
+          )}
+          {row.yankedAt && (
+            <Text size="xs" c="dimmed">
+              <time dateTime={row.yankedAt}>
+                {t("history.yankedAt", {
+                  value: formatDate(row.yankedAt, locale),
+                })}
+              </time>
+            </Text>
+          )}
         </Stack>
       ),
     },
@@ -750,6 +1033,48 @@ function SavedVersionsPanel(
                 {t("history.rollback")}
               </Button>
             )}
+          {lifecycleAllowed && row.status === "published" && (
+            <>
+              <Button
+                type="button"
+                size="xs"
+                variant="subtle"
+                aria-label={
+                  row.deprecatedAt
+                    ? t("history.undeprecateVersion", {
+                        version: row.version,
+                      })
+                    : t("history.deprecateVersion", { version: row.version })
+                }
+                disabled={blocked}
+                onClick={() =>
+                  void handleLifecycle(
+                    row.version,
+                    row.deprecatedAt ? "undeprecate" : "deprecate",
+                  )
+                }
+              >
+                {row.deprecatedAt
+                  ? t("history.undeprecate")
+                  : t("history.deprecate")}
+              </Button>
+              {!row.yankedAt && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="subtle"
+                  color="red"
+                  aria-label={t("history.yankVersion", {
+                    version: row.version,
+                  })}
+                  disabled={blocked}
+                  onClick={() => void handleLifecycle(row.version, "yank")}
+                >
+                  {t("history.yank")}
+                </Button>
+              )}
+            </>
+          )}
         </Group>
       ),
     },
@@ -856,12 +1181,20 @@ function SavedVersionsPanel(
             <Text size="sm">{versionError}</Text>
           </Alert>
         )}
+        {lifecycleError && (
+          <Alert color="red" role="alert">
+            <Text size="sm">{lifecycleError}</Text>
+          </Alert>
+        )}
         {selectedVersion !== undefined &&
           (versionResource.data !== undefined ? (
             <VersionDetailCard
               version={versionResource.data.version}
               previous={versionResource.data.previous}
+              diff={versionResource.data.diff}
               currentPublished={detail.publishedVersion}
+              usage={usage}
+              versions={versions.data ?? []}
               onClose={() => setSelectedVersion(undefined)}
               onNavigate={onNavigate}
             />
@@ -906,6 +1239,66 @@ function SavedVersionsPanel(
               <Text size="xs" c="dimmed">
                 {t("review.publishHint")}
               </Text>
+              <Stack gap={4}>
+                {detail.publishedVersion === null ? (
+                  <Text size="sm">
+                    {t("review.firstPublish", { value: "0.1.0" })}
+                  </Text>
+                ) : computedBump ? (
+                  <>
+                    <Text size="sm">
+                      {computedNextSemver
+                        ? t("review.computedBumpNext", {
+                            name: t(`bump.${computedBump}`),
+                            value: computedNextSemver,
+                          })
+                        : t("review.computedBump", {
+                            value: t(`bump.${computedBump}`),
+                          })}
+                    </Text>
+                    <Select
+                      label={t("review.bump")}
+                      description={t("review.bumpHint")}
+                      data={bumpsAtOrAbove(computedBump).map((bump) => ({
+                        value: bump,
+                        label:
+                          publishedSummary === undefined
+                            ? t(`bump.${bump}`)
+                            : t("review.bumpOption", {
+                                name: t(`bump.${bump}`),
+                                value: bumpSemver(
+                                  publishedSummary.semver,
+                                  bump,
+                                ),
+                              }),
+                      }))}
+                      value={selectedBump ?? null}
+                      onChange={(value) => {
+                        if (value)
+                          setBumpChoice({
+                            key: bumpKey,
+                            bump: Toolbox.Bump.parse(value),
+                          });
+                      }}
+                      allowDeselect={false}
+                      clearable={false}
+                    />
+                    {nextSemver && selectedBump !== computedBump && (
+                      <Text size="xs" c="dimmed">
+                        {t("review.raisedBump", { value: nextSemver })}
+                      </Text>
+                    )}
+                  </>
+                ) : publishDiff.error !== undefined ? (
+                  <Text size="sm" c="red">
+                    {t("review.bumpFailed")}
+                  </Text>
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    {t("review.bumpLoading")}
+                  </Text>
+                )}
+              </Stack>
               <Textarea
                 label={t("review.publishNote")}
                 value={publishNote}
@@ -1098,6 +1491,8 @@ function SavedVersionsPanel(
                 detail.publishedVersion,
                 rollbackTarget.version,
               )}
+              usage={usage}
+              versions={versions.data ?? []}
               onNavigate={onNavigate}
             />
             {rollbackError && (
