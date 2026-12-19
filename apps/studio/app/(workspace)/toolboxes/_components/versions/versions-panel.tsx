@@ -27,11 +27,7 @@ export function VersionsPanel(props: VersionsPanelProps) {
   const t = useTranslations("Toolboxes.versions");
   if (!props.detail) {
     return (
-      <FormSection
-        id="versions"
-        title={t("title")}
-        description={t("description")}
-      >
+      <FormSection id="versions" title={t("title")}>
         <Text size="sm" c="dimmed">
           {t("saveFirst")}
         </Text>
@@ -132,6 +128,45 @@ function SavedVersionsPanel(
             {actions.rollbackError && (
               <Alert color="red" role="alert">
                 <Text size="sm">{actions.rollbackError}</Text>
+              </Alert>
+            )}
+          </Stack>
+        )}
+      </ConfirmModal>
+
+      <ConfirmModal
+        opened={actions.decisionTarget !== undefined}
+        onClose={() => actions.setDecisionTarget(undefined)}
+        onConfirm={actions.handleDecision}
+        title={
+          actions.decisionTarget === "approve"
+            ? t("review.approveTitle")
+            : actions.decisionTarget === "reject"
+              ? t("review.rejectTitle")
+              : ""
+        }
+        confirmLabel={
+          actions.decisionTarget === "approve"
+            ? t("review.approve")
+            : actions.decisionTarget === "reject"
+              ? t("review.reject")
+              : ""
+        }
+        color={actions.decisionTarget === "approve" ? "green" : "red"}
+        pending={actions.approvePending || actions.rejectPending}
+      >
+        {actions.decisionTarget && detail.review && (
+          <Stack gap="sm">
+            <Text size="sm">
+              {actions.decisionTarget === "approve"
+                ? t("review.approveBody", {
+                    version: detail.review.version,
+                  })
+                : t("review.rejectBody")}
+            </Text>
+            {actions.reviewError && (
+              <Alert color="red" role="alert">
+                <Text size="sm">{actions.reviewError}</Text>
               </Alert>
             )}
           </Stack>

@@ -1,14 +1,27 @@
 # @xone/studio
 
 Xone Studio: the site where people build agents. Next.js 16 + Mantine UI; depends only on `@xone/contracts` and
-`@xone/ui`.
+`@xone/ui`. All console features are implemented on the current server APIs: overview workbench, agents, toolboxes
+(draft, test, OpenAPI import, versions and review), registry (policies, skills with files, prompts and MCP servers),
+catalog, ceiling, providers, platform settings, reviews, users, secrets, audit, account settings and password change.
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.
 
-| Path     | What it is                                                                |
-| -------- | ------------------------------------------------------------------------- |
-| `/login` | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*` |
-| `/`      | Overview workbench: counts, broken agents, drafts, reviews, MCP attention |
+| Path                                             | What it is                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `/login`                                         | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`            |
+| `/`                                              | Overview workbench: catalog shortcuts, broken agents, drafts, reviews, MCP attention |
+| `/agents`, `/toolboxes`, `/registry`, `/catalog` | Browse lists. Catalog detail is `/catalog/[tool]`                                    |
+| `/users`, `/providers`, `/secrets`               | Lists. Create and edit live on `/new` and `/[id]` (secrets: `/secrets/new`)          |
+| `/reviews`                                       | Admin work queue. A pending row opens the toolbox Versions tab to decide             |
+| `/ceiling`, `/settings`, `/audit`                | Permission ceiling, platform behavior settings and toolbox-call audit                |
+
+Design language: `docs/proposals/studio-design-language.md`.
+
+Shell chrome (`app/(workspace)/_components/`) provides grouped role-aware navigation, the mobile drawer, the account
+popover with settings/password/logout, the skip link target (`#main-content`), route-change focus and live title
+announcement, and the 401 redirect to `/login?next=…`. Role checks in Studio only shape navigation and controls;
+the server enforces route policy, ownership and admin checks.
 
 The server requires a signed-in session; the first admin is created at startup from `XONE_BOOTSTRAP_ADMIN_EMAIL` and
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` when no accounts exist. The site still binds to localhost by default. `/api/*` is
@@ -17,8 +30,10 @@ cookie Origin checks and the `Host` allowlist.
 
 ## Shared UI conventions (`app/_components/`)
 
-All shared primitives take plain props, use Mantine 9.8.x defaults and the shared `@xone/ui` light/dark theme, and keep
+All shared primitives take plain props, use the shared `@xone/ui` Ant-on-Mantine light/dark theme, and keep
 validation in feature libs. Use `@xone/ui` `PageHeader` for page titles and `BaseProviders`/`RootDocument` for chrome.
+Lists are full width and sit on the page (no wrapping Card). Primary entities open on routes, not drawers or list-side
+forms.
 
 ### Widths
 
@@ -40,15 +55,16 @@ in the main column.
 ### Spacing scale (T0/T1/T2)
 
 Mantine spacing tokens in the shared theme resolve to 4px (`xs`), 8px (`sm`), 12px (`md`), 16px (`lg`) and 24px
-(`xl`). Components map them to three tiers:
+(`xl`). Components map FE DevKit tiers onto that grid:
 
-- **T0 — 4px (`xs`)**: label/description/error stacks, inline icon/text gaps, ordered-list control gaps, row action
-  gaps.
-- **T1 — 8–12px (`sm`/`md`)**: between fields within a `FormSection`, between `CollectionCard`s, `DataTable` cell
-  padding (`verticalSpacing="xs"` = 4px vertical, `horizontalSpacing="sm"` = 8px horizontal), toolbar gaps,
-  `StickyActionBar` vertical padding (12px).
-- **T2 — 16px (`lg`)**: between `FormSection`s, between `EditorPage` header and content, between `EditorGrid`
-  columns/rows, page-level `ListPage` stack gaps (12px `md` for list header/toolbar/content, 16px inside editors).
+- **T0 — 8px (`sm`)**: same visual unit — label to control, icon to text, fields in one cluster, toolbar gaps, row
+  action gaps. `xs`/`md` stay intra-component micro steps.
+- **T1 — 16px (`lg`)**: related blocks — page header to toolbar, fields within a `FormSection`, `ListPage` stack,
+  `EditorPage` header to content, `EditorGrid` columns.
+- **T2 — 24px (`xl`)**: sections — between `FormSection`s and unrelated page regions.
+
+`DataTable` keeps compact cell padding (`verticalSpacing="xs"`, `horizontalSpacing="sm"`). `StickyActionBar` keeps
+12px vertical padding plus `env(safe-area-inset-bottom)`.
 
 ### Badges and colour
 

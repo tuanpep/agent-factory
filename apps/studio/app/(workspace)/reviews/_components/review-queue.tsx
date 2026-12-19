@@ -1,44 +1,40 @@
 "use client";
 
-import { Alert, Button, Select, Stack, Text } from "@mantine/core";
-import type { ToolboxReview } from "@xone/contracts/toolbox-review";
+import { Alert, Anchor, Button, Select, Stack, Text } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 
+import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { EmptyState } from "@/app/_components/empty-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
+import { StatusBadge } from "@/app/_components/status-badge";
+import { errorMessage } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
-import { useAction } from "@/app/_lib/use-request";
 import {
+  DEFAULT_REVIEW_FILTER,
   indexToolboxes,
   isReviewFilter,
   joinReviewQueue,
   parseReviewFilter,
-  queueDecisionInput,
-  reviewToolbox,
   REVIEW_STATES,
   toReviewSearch,
   type ReviewFilter,
+  type ReviewQueueRow,
 } from "../_lib/queue";
-import {
-  approveReview,
-  invalidateReviewDecision,
-  rejectReview,
-  useReviewQueue,
-  useReviewToolboxes,
-} from "../_lib/queries";
-import {
-  ReviewDecisionModal,
-  type Decision,
-  type DecisionKind,
-} from "./review-decision-modal";
-import { ReviewQueueTable } from "./review-queue-table";
+import { useReviewQueue, useReviewToolboxes } from "../_lib/queries";
 
-/** Admin P1 queue: filter reviews by state, join toolbox summaries and decide pending ones. */
+function toolboxVersionsHref(toolboxID: string): string {
+  return `/toolboxes/${toolboxID}?tab=versions`;
+}
+
+/** Admin P1 work queue. Pending rows open the toolbox Versions tab to decide. */
 export function ReviewQueue() {
   const t = useTranslations("Reviews");
+  const format = useFormatter();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -51,14 +47,6 @@ export function ReviewQueue() {
   const queue = useReviewQueue(filter);
   const toolboxes = useReviewToolboxes();
 
-  const [notice, setNotice] = useState<string>();
-  const [decision, setDecision] = useState<Decision>();
-  const [decisionNote, setDecisionNote] = useState("");
-  const [noteError, setNoteError] = useState<string>();
-  const [decisionError, setDecisionError] = useState<MappedError>();
-  const { pending, runDetailed } = useAction();
-  const inFlight = useRef(false);
-
   const index = useMemo(
     () => indexToolboxes(toolboxes.data ?? []),
     [toolboxes.data],
@@ -70,7 +58,6 @@ export function ReviewQueue() {
 
   function updateFilter(next: ReviewFilter) {
     if (next === filter) return;
-    setNotice(undefined);
     router.replace(withQuery(pathname, toReviewSearch(next)), {
       scroll: false,
     });
@@ -81,73 +68,6 @@ export function ReviewQueue() {
     if (toolboxes.data === undefined || toolboxes.error !== undefined) {
       toolboxes.reload();
     }
-  }
-
-  function reloadData() {
-    invalidateReviewDecision();
-    queue.reload();
-    toolboxes.reload();
-  }
-
-  function openDecision(kind: DecisionKind, review: ToolboxReview.Record) {
-    setNotice(undefined);
-    setDecision({ kind, review });
-    setDecisionNote("");
-    setNoteError(undefined);
-    setDecisionError(undefined);
-  }
-
-  function closeDecision() {
-    setDecision(undefined);
-    setDecisionNote("");
-    setNoteError(undefined);
-    setDecisionError(undefined);
-  }
-
-  async function confirmDecision(): Promise<boolean> {
-    if (!decision || inFlight.current) return false;
-    const found = queueDecisionInput(decision.review, decisionNote);
-    if ("issues" in found) {
-      setNoteError(found.issues.note ?? Object.values(found.issues)[0] ?? "");
-      return false;
-    }
-    setNoteError(undefined);
-    setDecisionError(undefined);
-    inFlight.current = true;
-    try {
-      const { kind, review } = decision;
-      const done = await runDetailed(async () => {
-        if (kind === "approve") {
-          await approveReview(review.toolboxID, review.id, found.input);
-          return;
-        }
-        await rejectReview(review.toolboxID, review.id, found.input);
-      });
-      if ("failure" in done) {
-        setDecisionError(mapError(done.failure));
-        return false;
-      }
-      setDecisionNote("");
-      const toolboxName = reviewToolbox(index, review.toolboxID).name;
-      setNotice(
-        t(kind === "approve" ? "notices.approved" : "notices.rejected", {
-          name: toolboxName,
-          version: review.version,
-        }),
-      );
-      return true;
-    } finally {
-      inFlight.current = false;
-    }
-  }
-
-  function reloadAfterConflict() {
-    setDecision(undefined);
-    setDecisionNote("");
-    setNoteError(undefined);
-    setDecisionError(undefined);
-    setNotice(undefined);
-    reloadData();
   }
 
   const queueFailed = queue.data === undefined && queue.error !== undefined;
@@ -162,13 +82,174 @@ export function ReviewQueue() {
     ? errorMessage(toolboxes.error)
     : undefined;
 
-  const decisionToolboxName = decision
-    ? reviewToolbox(index, decision.review.toolboxID).name
-    : "";
+  const columns: DataTableColumn<ReviewQueueRow>[] = [
+    {
+      key: "toolbox",
+      header: t("table.columns.toolbox"),
+      render: ({ review, toolbox }) => (
+        <Stack gap={2}>
+          <Anchor
+            component={Link}
+            href={toolboxVersionsHref(review.toolboxID)}
+            size="sm"
+            fw={500}
+          >
+            {toolbox.name}
+          </Anchor>
+          <Text size="xs" c="dimmed" ff="monospace">
+            {toolbox.prefix ?? "—"}
+          </Text>
+          <Text size="xs" c="dimmed">
+            {t("table.owner")}:{" "}
+            {toolbox.summary ? (toolbox.owner ?? t("table.noOwner")) : "—"}
+          </Text>
+        </Stack>
+      ),
+    },
+    {
+      key: "draft",
+      header: t("table.columns.draft"),
+      render: ({ review }) => (
+        <Stack gap={2}>
+          <Text size="sm" fw={500}>
+            {t("draftVersion", { version: review.version })}
+          </Text>
+          <Text size="xs" ff="monospace" style={{ wordBreak: "break-all" }}>
+            {review.hash}
+          </Text>
+        </Stack>
+      ),
+    },
+    {
+      key: "submitter",
+      header: t("table.columns.submitter"),
+      render: ({ review }) => <Text size="sm">{review.submitterName}</Text>,
+    },
+    {
+      key: "submitted",
+      header: t("table.columns.submitted"),
+      render: ({ review }) => (
+        <Text size="sm" component="time" dateTime={review.createdAt}>
+          {formatDateTimeValue(review.createdAt, format.dateTime)}
+        </Text>
+      ),
+    },
+    {
+      key: "state",
+      header: t("table.columns.state"),
+      render: ({ review }) => (
+        <StatusBadge kind="toolboxReview" value={review.state} />
+      ),
+    },
+    {
+      key: "note",
+      header: t("table.columns.note"),
+      render: ({ review }) =>
+        review.note ? (
+          <Text size="sm">{review.note}</Text>
+        ) : (
+          <Text size="sm" c="dimmed">
+            —
+          </Text>
+        ),
+    },
+    {
+      key: "decision",
+      header: t("table.columns.decision"),
+      render: ({ review }) =>
+        review.state === "pending" ? (
+          <Text size="sm" c="dimmed">
+            {t("pendingDecision")}
+          </Text>
+        ) : (
+          <Stack gap={2}>
+            {review.reviewerName && (
+              <Text size="sm">
+                {t("reviewedBy", { name: review.reviewerName })}
+              </Text>
+            )}
+            {review.decidedAt && (
+              <Text size="xs" c="dimmed">
+                <time dateTime={review.decidedAt}>
+                  {t("decidedAt", {
+                    value: formatDateTimeValue(
+                      review.decidedAt,
+                      format.dateTime,
+                    ),
+                  })}
+                </time>
+              </Text>
+            )}
+            {review.decisionNote && (
+              <Text size="sm">
+                {t("decisionNoteValue", { value: review.decisionNote })}
+              </Text>
+            )}
+            {review.publishedVersion !== null && (
+              <Text size="xs" c="dimmed">
+                {t("publishedVersion", { version: review.publishedVersion })}
+              </Text>
+            )}
+          </Stack>
+        ),
+    },
+    {
+      key: "actions",
+      header: t("table.columns.actions"),
+      align: "right",
+      render: ({ review, toolbox }) =>
+        review.state === "pending" ? (
+          <Button
+            component={Link}
+            href={toolboxVersionsHref(review.toolboxID)}
+            size="xs"
+            aria-label={t("reviewLabel", {
+              name: `${toolbox.name} v${review.version}`,
+            })}
+          >
+            {t("review")}
+          </Button>
+        ) : (
+          <Button
+            component={Link}
+            href={toolboxVersionsHref(review.toolboxID)}
+            size="xs"
+            variant="subtle"
+            aria-label={t("openToolboxLabel", { name: toolbox.name })}
+          >
+            {t("openToolbox")}
+          </Button>
+        ),
+    },
+  ];
+
+  const empty =
+    rows.length === 0 && !loading && loadError === undefined ? (
+      filter === "all" ? (
+        <EmptyState
+          title={t("empty.all.title")}
+          description={t("empty.all.description")}
+          tone="global"
+        />
+      ) : filter === DEFAULT_REVIEW_FILTER ? (
+        <EmptyState
+          title={t(`empty.${filter}.title`)}
+          description={t(`empty.${filter}.description`)}
+          tone="global"
+        />
+      ) : (
+        <EmptyState
+          title={t(`empty.${filter}.title`)}
+          description={t(`empty.${filter}.description`)}
+          tone="filtered"
+          onClearFilters={() => updateFilter(DEFAULT_REVIEW_FILTER)}
+        />
+      )
+    ) : undefined;
 
   return (
     <PageContainer variant="full">
-      <Stack gap="md">
+      <Stack gap="lg">
         <PageHeader
           title={t("title")}
           actions={
@@ -191,11 +272,6 @@ export function ReviewQueue() {
             />
           }
         />
-        {notice && (
-          <Alert color="green" role="status">
-            {notice}
-          </Alert>
-        )}
         {toolboxLoadError && (
           <Alert color="yellow" title={t("toolboxLoadFailed")} role="alert">
             <Stack gap="sm">
@@ -215,29 +291,18 @@ export function ReviewQueue() {
             </Stack>
           </Alert>
         )}
-        <ReviewQueueTable
-          filter={filter}
+        <DataTable
+          ariaLabel={t("table.label")}
+          columns={columns}
           rows={rows}
+          getRowKey={(row) => row.review.id}
           loading={loading}
           error={loadError}
-          pending={pending}
           onRetry={retryLoad}
-          onDecision={openDecision}
-          onFilterChange={updateFilter}
+          minWidth={1120}
+          empty={empty}
         />
       </Stack>
-      <ReviewDecisionModal
-        decision={decision}
-        toolboxName={decisionToolboxName}
-        note={decisionNote}
-        noteError={noteError}
-        error={decisionError}
-        pending={pending}
-        onNoteChange={setDecisionNote}
-        onClose={closeDecision}
-        onConfirm={confirmDecision}
-        onReloadAfterConflict={reloadAfterConflict}
-      />
     </PageContainer>
   );
 }

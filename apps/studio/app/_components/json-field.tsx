@@ -58,6 +58,7 @@ export function JsonField({
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         error={shownError}
+        errorProps={{ role: "alert" }}
         minRows={minRows}
         disabled={disabled}
         spellCheck={false}

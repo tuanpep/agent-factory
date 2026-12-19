@@ -40,6 +40,19 @@ describe("FieldIssueSummary", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("supports an anchor prefix for forms sharing a field name", () => {
+    render(
+      <FieldIssueSummary
+        issues={{ password: "Too short" }}
+        anchorPrefix="reset-"
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Password" })).toHaveAttribute(
+      "href",
+      "#reset-field-password",
+    );
+  });
+
   it("focuses the first invalid field, including through a parent anchor", () => {
     render(
       <form>

@@ -266,6 +266,39 @@ export function useResource<T>(
   return { ...state, reload };
 }
 
+/** Loads on mount and on `reload`, keeping last data while loading again. `load` must be stable. */
+export function useLoad<T>(load: () => Promise<T>) {
+  const [state, setState] = useState<{
+    data?: T;
+    error?: string;
+    loading: boolean;
+  }>({ loading: true });
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    load().then(
+      (data) => live && setState({ data, loading: false }),
+      (cause: unknown) =>
+        live &&
+        setState((last) => ({
+          data: last.data,
+          error: errorMessage(cause),
+          loading: false,
+        })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [load, version]);
+
+  const reload = useCallback(() => {
+    setState((last) => ({ data: last.data, loading: true }));
+    setVersion((last) => last + 1);
+  }, []);
+  return { ...state, reload };
+}
+
 /** Runs a change and keeps why it failed. Resolves to undefined on failure. */
 export function useAction() {
   const [pending, setPending] = useState(false);

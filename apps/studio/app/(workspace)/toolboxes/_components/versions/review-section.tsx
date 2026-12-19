@@ -14,6 +14,7 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useTranslations } from "next-intl";
 
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { StatusBadge } from "@/app/_components/status-badge";
@@ -59,7 +60,7 @@ export function ReviewSection({
     blocked,
     handlePublish,
     handleSubmit,
-    handleDecision,
+    openDecision,
   } = actions;
 
   const directPublish = canDirectPublish(user, detail);
@@ -77,11 +78,7 @@ export function ReviewSection({
   const publishReason = dirty ? t("review.reason.dirtyPublish") : undefined;
 
   return (
-    <FormSection
-      id="versions-review"
-      title={t("review.title")}
-      description={t("review.description")}
-    >
+    <FormSection id="versions-review" title={t("review.title")}>
       <Card withBorder padding="sm" radius="sm">
         <Stack gap="sm">
           <Group gap="xs" wrap="wrap">
@@ -113,10 +110,12 @@ export function ReviewSection({
               {t("review.publishHint")}
             </Text>
             <Textarea
+              id={fieldAnchorId("publishNote")}
               label={t("review.publishNote")}
               value={publishNote}
               onChange={(event) => setPublishNote(event.currentTarget.value)}
               error={reviewIssues.note}
+              errorProps={{ role: "alert" }}
               maxLength={500}
               autosize
               minRows={2}
@@ -165,10 +164,12 @@ export function ReviewSection({
               {t("review.submitHint")}
             </Text>
             <Textarea
+              id={fieldAnchorId("submitNote")}
               label={t("review.submitNote")}
               value={submitNote}
               onChange={(event) => setSubmitNote(event.currentTarget.value)}
               error={reviewIssues.note}
+              errorProps={{ role: "alert" }}
               maxLength={500}
               autosize
               minRows={2}
@@ -209,10 +210,12 @@ export function ReviewSection({
               {t("review.decisionHint")}
             </Text>
             <Textarea
+              id={fieldAnchorId("decisionNote")}
               label={t("review.decisionNote")}
               value={decisionNote}
               onChange={(event) => setDecisionNote(event.currentTarget.value)}
               error={reviewIssues.note}
+              errorProps={{ role: "alert" }}
               maxLength={500}
               autosize
               minRows={2}
@@ -223,7 +226,7 @@ export function ReviewSection({
                 color="green"
                 loading={approvePending}
                 disabled={blocked}
-                onClick={() => void handleDecision("approve")}
+                onClick={() => openDecision("approve")}
               >
                 {t("review.approve")}
               </Button>
@@ -233,7 +236,7 @@ export function ReviewSection({
                 variant="default"
                 loading={rejectPending}
                 disabled={blocked}
-                onClick={() => void handleDecision("reject")}
+                onClick={() => openDecision("reject")}
               >
                 {t("review.reject")}
               </Button>

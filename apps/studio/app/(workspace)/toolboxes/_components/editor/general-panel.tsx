@@ -32,11 +32,7 @@ export function GeneralPanel({
   const tEditor = useTranslations("Toolboxes.editor");
 
   return (
-    <FormSection
-      id="general"
-      title={t("general.title")}
-      description={t("general.description")}
-    >
+    <FormSection id="general" title={t("general.title")}>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <TextInput
           id={fieldAnchorId("name")}

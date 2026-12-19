@@ -150,11 +150,7 @@ export function VersionList({
   ];
 
   return (
-    <FormSection
-      id="versions-history"
-      title={t("history.title")}
-      description={t("history.description")}
-    >
+    <FormSection id="versions-history" title={t("history.title")}>
       <DataTable
         caption={t("history.caption")}
         columns={versionColumns}

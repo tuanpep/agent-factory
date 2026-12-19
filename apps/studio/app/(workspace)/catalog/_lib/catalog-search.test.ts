@@ -7,6 +7,8 @@ import {
   activeCatalogFilterCount,
   catalogToolsKey,
   catalogToolsQuery,
+  catalogListHref,
+  catalogToolHref,
   EMPTY_CATALOG_SEARCH,
   findCatalogTool,
   formatDateTime,
@@ -22,6 +24,7 @@ import {
   sourceName,
   toCatalogSearch,
   toolRowKey,
+  toolsNeedingReview,
   totalCategoryCount,
 } from "./catalog-search";
 
@@ -193,6 +196,33 @@ it("keeps duplicate permission pattern rows uniquely keyed", () => {
   expect(patternRowKey(pattern, 0)).not.toBe(patternRowKey(pattern, 1));
 });
 
+it("finds tools whose review is changed or pending", () => {
+  const approved = tool();
+  const changed = tool({
+    name: "orders_update",
+    review: {
+      state: "changed",
+      baselineHash: HASH,
+      currentHash: "b".repeat(64),
+      reviewedAt: null,
+    },
+  });
+  const pending = tool({
+    name: "orders_delete",
+    review: {
+      state: "pending",
+      baselineHash: null,
+      currentHash: HASH,
+      reviewedAt: null,
+    },
+  });
+  expect(toolsNeedingReview([])).toEqual([]);
+  expect(toolsNeedingReview([approved])).toEqual([]);
+  expect(
+    toolsNeedingReview([approved, changed, pending]).map((entry) => entry.name),
+  ).toEqual(["orders_update", "orders_delete"]);
+});
+
 it("formats nullable values, parameters, totals and tool lookup", () => {
   expect(formatVersion(2)).toBe("v2");
   expect(formatVersion(null)).toBe("—");
@@ -217,4 +247,17 @@ it("formats nullable values, parameters, totals and tool lookup", () => {
   expect(findCatalogTool([tool()], "orders_list")?.name).toBe("orders_list");
   expect(findCatalogTool([tool()], "")).toBeUndefined();
   expect(findCatalogTool([tool()], "missing")).toBeUndefined();
+});
+
+it("builds detail and list hrefs that keep catalog filters", () => {
+  expect(
+    catalogToolHref("orders_list", { q: "orders", category: "sales" }),
+  ).toBe("/catalog/orders_list?q=orders&category=sales");
+  expect(catalogToolHref("gh search", { q: "", category: "" })).toBe(
+    "/catalog/gh%20search",
+  );
+  expect(catalogListHref({ q: "orders", category: "" })).toBe(
+    "/catalog?q=orders",
+  );
+  expect(catalogListHref({ q: "", category: "" })).toBe("/catalog");
 });

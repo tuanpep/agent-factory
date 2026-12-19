@@ -138,9 +138,42 @@ export function totalCategoryCount(
   return categories.reduce((total, category) => total + category.count, 0);
 }
 
+/** Detail route for a compiled tool, keeping list filters on the query string. */
+export function catalogToolHref(
+  name: string,
+  search: Pick<CatalogSearch, "q" | "category">,
+): string {
+  const query = toCatalogSearch({
+    q: search.q,
+    category: search.category,
+    tool: "",
+  });
+  const path = `/catalog/${encodeURIComponent(name)}`;
+  return query ? `${path}?${query}` : path;
+}
+
+/** List URL that restores catalog filters after leaving a detail route. */
+export function catalogListHref(
+  search: Pick<CatalogSearch, "q" | "category">,
+): string {
+  const query = toCatalogSearch({
+    q: search.q,
+    category: search.category,
+    tool: "",
+  });
+  return query ? `/catalog?${query}` : "/catalog";
+}
+
 export function findCatalogTool(
   tools: readonly Catalog.Tool[],
   name: string,
 ): Catalog.Tool | undefined {
   return name === "" ? undefined : tools.find((tool) => tool.name === name);
+}
+
+/** Tools whose MCP review definition changed or still awaits an operator. */
+export function toolsNeedingReview(
+  tools: readonly Catalog.Tool[],
+): Catalog.Tool[] {
+  return tools.filter((tool) => tool.review.state !== "approved");
 }

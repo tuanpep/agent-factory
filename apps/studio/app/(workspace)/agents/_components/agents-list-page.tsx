@@ -178,9 +178,7 @@ export function AgentsListPage() {
     !firstLoad && !loadError && visible.length === 0
       ? {
           title: filtered ? t("filteredEmptyTitle") : t("emptyTitle"),
-          description: filtered
-            ? t("filteredEmptyDescription")
-            : t("emptyDescription"),
+          ...(filtered ? { description: t("filteredEmptyDescription") } : {}),
           tone: filtered ? ("filtered" as const) : ("global" as const),
           ...(filtered
             ? { onClearFilters: clearFilters }

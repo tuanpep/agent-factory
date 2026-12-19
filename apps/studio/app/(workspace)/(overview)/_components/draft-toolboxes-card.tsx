@@ -4,6 +4,7 @@ import { Anchor, Box, Group, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { EmptyState } from "@/app/_components/empty-state";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { overviewRows, type OverviewSummary } from "../_lib/summary";
 import { AttentionList, Loaded, ModuleCard } from "./overview-module";
@@ -21,16 +22,13 @@ export function DraftToolboxesCard({
   return (
     <ModuleCard
       title={t("drafts.title")}
-      description={t("drafts.description")}
       count={resource.data === undefined ? undefined : items.length}
-      href="/toolboxes"
+      href="/toolboxes?published=unpublished"
       shortcut={t("drafts.shortcut")}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("drafts.empty")}
-          </Text>
+          <EmptyState title={t("drafts.empty")} />
         ) : (
           <AttentionList>
             {shown.map((toolbox) => (

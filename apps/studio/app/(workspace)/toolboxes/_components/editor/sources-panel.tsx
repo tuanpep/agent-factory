@@ -45,7 +45,6 @@ export function SourcesPanel({
     <FormSection
       id="sources"
       title={t("sources.title")}
-      description={t("sources.description")}
       actions={
         <Group gap="xs">
           <Button
@@ -84,9 +83,6 @@ export function SourcesPanel({
       {sources.length === 0 ? (
         <Stack gap={4} py="md">
           <Text fw={600}>{t("sources.emptyTitle")}</Text>
-          <Text size="sm" c="dimmed">
-            {t("sources.emptyDescription")}
-          </Text>
         </Stack>
       ) : (
         <Stack gap="sm">

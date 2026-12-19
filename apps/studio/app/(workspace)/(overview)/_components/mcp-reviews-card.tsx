@@ -4,6 +4,7 @@ import { Anchor, Box, Group, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { EmptyState } from "@/app/_components/empty-state";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { overviewRows, type OverviewSummary } from "../_lib/summary";
 import { AttentionList, Loaded, ModuleCard } from "./overview-module";
@@ -21,16 +22,13 @@ export function McpReviewsCard({
   return (
     <ModuleCard
       title={t("mcp.title")}
-      description={t("mcp.description")}
       count={resource.data === undefined ? undefined : items.length}
       href="/catalog"
       shortcut={t("mcp.shortcut")}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("mcp.empty")}
-          </Text>
+          <EmptyState title={t("mcp.empty")} />
         ) : (
           <AttentionList>
             {shown.map((review) => (

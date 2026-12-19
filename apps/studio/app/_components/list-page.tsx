@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, Stack } from "@mantine/core";
+import { Stack } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
 import type { ReactNode } from "react";
 
@@ -8,7 +8,7 @@ import { EmptyState, type EmptyTone } from "./empty-state";
 import { LoadState } from "./load-state";
 import { PageContainer } from "./page-container";
 
-/** Shared list chrome: header, load/empty states, bordered result region. */
+/** Shared list chrome: header, load/empty states, and the result region. */
 export function ListPage({
   title,
   actions,
@@ -36,7 +36,7 @@ export function ListPage({
 }) {
   return (
     <PageContainer variant="full">
-      <Stack gap="md">
+      <Stack gap="lg">
         <PageHeader title={title} actions={actions} />
         {toolbar}
         {loading ? (
@@ -50,9 +50,7 @@ export function ListPage({
             onClearFilters={empty.onClearFilters}
           />
         ) : (
-          <Card withBorder padding={0} radius="sm">
-            {children}
-          </Card>
+          children
         )}
       </Stack>
     </PageContainer>

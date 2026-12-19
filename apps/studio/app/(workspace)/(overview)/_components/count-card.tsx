@@ -1,18 +1,10 @@
 "use client";
 
-import {
-  Anchor,
-  Box,
-  Button,
-  Card,
-  Skeleton,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Anchor, Box, Card, Skeleton, Stack, Title } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { LoadState } from "@/app/_components/load-state";
 import { errorMessage } from "@/app/_lib/errors";
 import type { Loadable } from "./overview-resources";
 
@@ -27,34 +19,27 @@ export function CountCard({
   count: number;
   resource: Loadable;
 }) {
-  const t = useTranslations("Overview");
   const tCommon = useTranslations("Common");
   const failed = resource.data === undefined && resource.error !== undefined;
   const loading = resource.data === undefined && !failed;
 
   return (
-    <Card withBorder padding="md" radius="sm">
-      <Stack gap="xs" h="100%" justify="space-between">
-        <Text size="sm" c="dimmed" fw={500}>
+    <Card
+      component="section"
+      aria-label={title}
+      withBorder
+      padding="md"
+      radius="sm"
+    >
+      <Stack gap="sm" h="100%" justify="space-between">
+        <Anchor component={Link} href={href} size="sm" fw={500}>
           {title}
-        </Text>
+        </Anchor>
         {failed ? (
-          <Stack gap="xs">
-            <Text size="xs" fw={500}>
-              {tCommon("loadFailed")}
-            </Text>
-            <Text size="xs" c="red">
-              {errorMessage(resource.error)}
-            </Text>
-            <Button
-              variant="default"
-              size="xs"
-              w="fit-content"
-              onClick={resource.reload}
-            >
-              {tCommon("retry")}
-            </Button>
-          </Stack>
+          <LoadState
+            error={errorMessage(resource.error)}
+            onRetry={resource.reload}
+          />
         ) : loading ? (
           <Box role="status" aria-label={tCommon("loading")}>
             <Skeleton height={32} width={72} aria-hidden />
@@ -64,9 +49,6 @@ export function CountCard({
             {count}
           </Title>
         )}
-        <Anchor component={Link} href={href} size="sm">
-          {t("cards.open", { name: title })}
-        </Anchor>
       </Stack>
     </Card>
   );

@@ -24,7 +24,9 @@ describe("JsonField", () => {
     render(<Harness />);
     const field = screen.getByLabelText("Advanced JSON");
     fireEvent.change(field, { target: { value: "{ bad" } });
-    expect(screen.getByText("Enter valid JSON.")).toBeInTheDocument();
+    const error = screen.getByRole("alert");
+    expect(error).toHaveTextContent("Enter valid JSON.");
+    expect(field).toHaveAttribute("aria-describedby", error.id);
     expect(screen.getByRole("button", { name: "Format JSON" })).toBeDisabled();
   });
 

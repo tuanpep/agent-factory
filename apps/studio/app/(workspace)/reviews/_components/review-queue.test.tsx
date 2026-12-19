@@ -6,18 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@/test/render";
 import { AdminOnly } from "@/app/_components/auth/admin-only";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
-import { Keys } from "@/app/_lib/keys";
-import { clearClientCache, useResource } from "@/app/_lib/use-request";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { ReviewQueue } from "./review-queue";
 
 const mocks = vi.hoisted(() => ({
   queue: vi.fn(),
   toolboxes: vi.fn(),
-  approve: vi.fn(),
-  reject: vi.fn(),
   replace: vi.fn(),
   search: "",
-  catalog: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -33,11 +29,6 @@ vi.mock("@/app/_lib/client", () => ({
     },
     toolbox: {
       list: (...args: unknown[]) => mocks.toolboxes(...args),
-      approve: (...args: unknown[]) => mocks.approve(...args),
-      reject: (...args: unknown[]) => mocks.reject(...args),
-    },
-    catalog: {
-      tools: (...args: unknown[]) => mocks.catalog(...args),
     },
   },
 }));
@@ -124,11 +115,6 @@ function approvedReview(
   });
 }
 
-function ProbeCatalog() {
-  useResource(Keys.catalog.tools(), () => mocks.catalog());
-  return null;
-}
-
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -161,9 +147,6 @@ beforeEach(() => {
   mocks.replace.mockReset();
   mocks.queue.mockReset();
   mocks.toolboxes.mockReset().mockResolvedValue([ordersSummary]);
-  mocks.approve.mockReset();
-  mocks.reject.mockReset();
-  mocks.catalog.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => clearClientCache());
@@ -228,7 +211,10 @@ describe("ReviewQueue", () => {
     }
 
     const ordersLink = within(table).getByRole("link", { name: "orders" });
-    expect(ordersLink).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}`);
+    expect(ordersLink).toHaveAttribute(
+      "href",
+      `/toolboxes/${TOOLBOX_ID}?tab=versions`,
+    );
     expect(within(table).getAllByText("orders")).toHaveLength(2);
     expect(within(table).getByText("Owner: Alice")).toBeInTheDocument();
     expect(within(table).getByText("v3")).toBeInTheDocument();
@@ -246,28 +232,27 @@ describe("ReviewQueue", () => {
       table.querySelector(`time[datetime="${STAMP}"]`),
     ).toBeInTheDocument();
 
-    const openLinks = within(table).getAllByRole("link", {
-      name: "Open toolbox",
-    });
-    expect(openLinks[0]).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}`);
-
     expect(
-      within(table).getByRole("button", { name: "Approve orders v3" }),
-    ).toBeEnabled();
+      within(table).getByRole("link", { name: "Review orders v3" }),
+    ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
     expect(
-      within(table).getByRole("button", { name: "Reject orders v3" }),
-    ).toBeEnabled();
+      within(table).queryByRole("button", { name: "Approve orders v3" }),
+    ).toBeNull();
+    expect(
+      within(table).queryByRole("button", { name: "Reject orders v3" }),
+    ).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     const missingLink = within(table).getByRole("link", {
       name: MISSING_TOOLBOX_ID,
     });
     expect(missingLink).toHaveAttribute(
       "href",
-      `/toolboxes/${MISSING_TOOLBOX_ID}`,
+      `/toolboxes/${MISSING_TOOLBOX_ID}?tab=versions`,
     );
     expect(
-      within(table).getByRole("button", {
-        name: `Approve ${MISSING_TOOLBOX_ID} v1`,
+      within(table).getByRole("link", {
+        name: `Review ${MISSING_TOOLBOX_ID} v1`,
       }),
     ).toBeInTheDocument();
     expect(within(table).getByText("Owner: —")).toBeInTheDocument();
@@ -285,7 +270,10 @@ describe("ReviewQueue", () => {
     expect(
       within(table).queryByRole("button", { name: "Approve orders v3" }),
     ).toBeNull();
-    expect(within(table).queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(within(table).queryByRole("link", { name: /Review/ })).toBeNull();
+    expect(
+      within(table).getByRole("link", { name: "Open orders" }),
+    ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
     expect(within(table).getByText("Reviewed by Admin")).toBeInTheDocument();
     expect(
       within(table).getByText("Decision note: Looks good"),
@@ -293,6 +281,62 @@ describe("ReviewQueue", () => {
     expect(within(table).getByText("Published v4")).toBeInTheDocument();
     expect(within(table).getByText("Approved")).toBeInTheDocument();
   });
+
+  it.each([
+    ["rejected", "Rejected", "Needs more tests", "red"],
+    ["superseded", "Superseded", "Replaced by a newer draft", "gray"],
+  ] as const)(
+    "restores the %s filter and shows decided history without pending actions",
+    async (state, label, decisionNote, color) => {
+      mocks.search = `state=${state}`;
+      mocks.queue.mockResolvedValue([
+        pendingReview({
+          id: OTHER_REVIEW_ID,
+          state,
+          reviewerID: ADMIN_ID,
+          reviewerName: "Admin",
+          decisionNote,
+          decidedAt: STAMP,
+        }),
+      ]);
+      renderQueue();
+
+      const table = await screen.findByRole("table", {
+        name: "Toolbox review queue",
+      });
+      expect(mocks.queue).toHaveBeenCalledWith({ state });
+      expect(
+        within(table).queryByRole("button", { name: /Approve/ }),
+      ).toBeNull();
+      expect(
+        within(table).queryByRole("button", { name: /Reject/ }),
+      ).toBeNull();
+      const badge = within(table)
+        .getByText(label)
+        .closest("[data-status-color]");
+      expect(badge).toHaveAttribute("data-status-color", color);
+      expect(within(table).getByText("Reviewed by Admin")).toBeInTheDocument();
+      expect(
+        within(table).getByText(`Decision note: ${decisionNote}`),
+      ).toBeInTheDocument();
+      expect(within(table).queryByText(/Published v/)).toBeNull();
+    },
+  );
+
+  it.each(["rejected", "superseded"] as const)(
+    "shows the %s empty state with a clear action",
+    async (state) => {
+      mocks.search = `state=${state}`;
+      mocks.queue.mockResolvedValue([]);
+      renderQueue();
+
+      const title =
+        state === "rejected" ? "No rejected reviews" : "No superseded reviews";
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      expect(mocks.replace).toHaveBeenCalledWith("/reviews", { scroll: false });
+    },
+  );
 
   it("uses an empty query for all states and defaults unknown states to pending", async () => {
     mocks.search = "state=all";
@@ -400,210 +444,6 @@ describe("ReviewQueue", () => {
     ).toBeInTheDocument();
   });
 
-  it("approves a pending review with a trimmed note, confirm modal, payload and cache refresh", async () => {
-    mocks.queue
-      .mockResolvedValueOnce([pendingReview()])
-      .mockResolvedValueOnce([]);
-    mocks.toolboxes.mockResolvedValue([ordersSummary]);
-    const approval = deferred<unknown>();
-    mocks.approve.mockReturnValueOnce(approval.promise);
-    renderQueue(
-      admin,
-      <>
-        <ReviewQueue />
-        <ProbeCatalog />
-      </>,
-    );
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Approve orders v3" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Approve orders v3?",
-    });
-    expect(dialog).toHaveTextContent("Approving publishes orders draft v3.");
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Decision note (optional)" }),
-      { target: { value: "  looks good  " } },
-    );
-    const confirm = within(dialog).getByRole("button", {
-      name: "Approve review",
-    });
-    fireEvent.click(confirm);
-
-    await waitFor(() => expect(mocks.approve).toHaveBeenCalledTimes(1));
-    expect(mocks.approve).toHaveBeenCalledWith(TOOLBOX_ID, REVIEW_ID, {
-      note: "looks good",
-      expectedDraftVersion: 3,
-    });
-    const payload = mocks.approve.mock.calls[0]?.[2] as Record<string, unknown>;
-    expect(payload).not.toHaveProperty("expectedPublishedVersion");
-
-    await waitFor(() => expect(confirm).toBeDisabled());
-    expect(
-      within(dialog).getByRole("button", { name: "Cancel" }),
-    ).toBeDisabled();
-    fireEvent.click(confirm);
-    expect(mocks.approve).toHaveBeenCalledTimes(1);
-
-    approval.resolve({});
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: "Approve orders v3?" }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Approved orders v3.",
-    );
-    await waitFor(() => expect(mocks.queue).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(mocks.toolboxes).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("No pending reviews")).toBeInTheDocument();
-  });
-
-  it("rejects a pending review without a note and omits blank note fields", async () => {
-    mocks.queue
-      .mockResolvedValueOnce([pendingReview()])
-      .mockResolvedValueOnce([]);
-    mocks.reject.mockResolvedValue({});
-    renderQueue();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Reject orders v3" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Reject orders v3?",
-    });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Reject review" }),
-    );
-
-    await waitFor(() => expect(mocks.reject).toHaveBeenCalledTimes(1));
-    expect(mocks.reject).toHaveBeenCalledWith(TOOLBOX_ID, REVIEW_ID, {
-      expectedDraftVersion: 3,
-    });
-    const payload = mocks.reject.mock.calls[0]?.[2] as Record<string, unknown>;
-    expect(payload).not.toHaveProperty("note");
-    expect(payload).not.toHaveProperty("expectedPublishedVersion");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Rejected orders v3.",
-    );
-    await waitFor(() => expect(mocks.queue).toHaveBeenCalledTimes(2));
-  });
-
-  it("validates an over-long decision note before sending", async () => {
-    mocks.queue.mockResolvedValue([pendingReview()]);
-    renderQueue();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Approve orders v3" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Approve orders v3?",
-    });
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Decision note (optional)" }),
-      { target: { value: "x".repeat(501) } },
-    );
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Approve review" }),
-    );
-
-    expect(await within(dialog).findByText(/Too big/)).toBeInTheDocument();
-    expect(mocks.approve).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("dialog", { name: "Approve orders v3?" }),
-    ).toBeInTheDocument();
-  });
-
-  it("maps a 409 conflict to a notice with a reload action", async () => {
-    mocks.queue
-      .mockResolvedValueOnce([pendingReview()])
-      .mockResolvedValueOnce([pendingReview({ version: 4 })]);
-    mocks.approve.mockRejectedValueOnce(
-      Object.assign(
-        new Error("expectedDraftVersion: Draft is at version 4; expected 3"),
-        {
-          status: 409,
-          fields: [
-            {
-              path: ["expectedDraftVersion"],
-              message: "Draft is at version 4; expected 3",
-            },
-          ],
-        },
-      ),
-    );
-    renderQueue();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Approve orders v3" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Approve orders v3?",
-    });
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Approve review" }),
-    );
-
-    expect(
-      await within(dialog).findByText("Review changed on the server"),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(
-        "expectedDraftVersion: Draft is at version 4; expected 3",
-      ),
-    ).toBeInTheDocument();
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Reload reviews" }),
-    );
-
-    await waitFor(() => expect(mocks.queue).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    expect(
-      await screen.findByRole("button", { name: "Approve orders v4" }),
-    ).toBeInTheDocument();
-  });
-
-  it("keeps a non-conflict failure in the dialog so the decision can be retried", async () => {
-    mocks.queue.mockResolvedValue([pendingReview()]);
-    mocks.approve
-      .mockRejectedValueOnce(new Error("Temporary failure"))
-      .mockResolvedValueOnce({});
-    renderQueue();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Approve orders v3" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "Approve orders v3?",
-    });
-    const confirm = within(dialog).getByRole("button", {
-      name: "Approve review",
-    });
-    fireEvent.click(confirm);
-
-    expect(
-      await within(dialog).findByText("Could not complete the review decision"),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText("Temporary failure")).toBeInTheDocument();
-    expect(
-      within(dialog).queryByRole("button", { name: "Reload reviews" }),
-    ).toBeNull();
-
-    await waitFor(() => expect(confirm).toBeEnabled());
-    fireEvent.click(confirm);
-    await waitFor(() => expect(mocks.approve).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-  });
-
   it("refuses contributors with the AdminOnly message and no admin requests", () => {
     renderQueue(
       contributor,
@@ -629,7 +469,7 @@ describe("ReviewQueue", () => {
       await screen.findByRole("heading", { name: "Hàng chờ duyệt" }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: "Duyệt orders v3" }),
+      await screen.findByRole("link", { name: "Duyệt orders v3" }),
     ).toBeInTheDocument();
   });
 });

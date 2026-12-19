@@ -1,5 +1,5 @@
-import { PageSkeleton } from "@/app/_components/page-skeleton";
+import { LoadState } from "@/app/_components/load-state";
 
 export default function Loading() {
-  return <PageSkeleton />;
+  return <LoadState />;
 }

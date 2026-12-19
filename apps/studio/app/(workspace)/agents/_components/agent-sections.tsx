@@ -45,11 +45,7 @@ export function BasicsSection({
   const t = useTranslations("Agents");
 
   return (
-    <FormSection
-      id="basics"
-      title={t("sections.basics")}
-      description={t("basicsHint")}
-    >
+    <FormSection id="basics" title={t("sections.basics")}>
       <TextInput
         id={fieldAnchorId("name")}
         label={t("name")}
@@ -120,6 +116,8 @@ export function PromptSection({
   const t = useTranslations("Agents");
   const names = new Map(prompts.map((item) => [item.id, item.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
+  const promptsError = issueAt(issues, "prompts");
+  const promptsErrorId = `${fieldAnchorId("prompts")}-error`;
   const options = prompts
     .filter((item) => !draft.prompts.includes(item.id))
     .map((item) => ({ value: item.id, label: item.name }));
@@ -154,6 +152,7 @@ export function PromptSection({
           ) : (
             <OrderedList
               label={t("prompts")}
+              describedBy={promptsError ? promptsErrorId : undefined}
               items={draft.prompts}
               getKey={(id, index) => `${id}:${index}`}
               getLabel={(id) => nameOf(id)}
@@ -188,9 +187,9 @@ export function PromptSection({
               )}
             </OrderedList>
           )}
-          {issueAt(issues, "prompts") && (
-            <Text size="xs" c="red">
-              {issueAt(issues, "prompts")}
+          {promptsError && (
+            <Text id={promptsErrorId} size="xs" c="red" role="alert">
+              {promptsError}
             </Text>
           )}
         </Stack>
@@ -225,11 +224,7 @@ export function ToolsSection({
 }) {
   const t = useTranslations("Agents");
   return (
-    <FormSection
-      id="tools"
-      title={t("sections.tools")}
-      description={t("toolsHint")}
-    >
+    <FormSection id="tools" title={t("sections.tools")}>
       <ToolFields
         value={draft.tools}
         onChange={(tools) => onChange({ tools })}
@@ -273,17 +268,13 @@ export function ReferencesSection({
     .map(({ spec }) => spec)
     .filter((spec) => spec.id !== selfID);
   const policiesIssue = issueAt(issues, "policies");
+  const policiesErrorId = `${fieldAnchorId("policies")}-error`;
 
   return (
-    <FormSection
-      id="references"
-      title={t("sections.references")}
-      description={t("referencesHint")}
-    >
+    <FormSection id="references" title={t("sections.references")}>
       <MultiSelect
         id={fieldAnchorId("skills")}
         label={t("skills")}
-        description={t("skillsHint")}
         data={choices(skills, draft.skills)}
         value={draft.skills}
         onChange={(skills) => onChange({ skills })}
@@ -294,7 +285,6 @@ export function ReferencesSection({
       <MultiSelect
         id={fieldAnchorId("subagents")}
         label={t("subagents")}
-        description={t("subagentsHint")}
         data={choices(subagentItems, draft.subagents)}
         value={draft.subagents}
         onChange={(subagents) => onChange({ subagents })}
@@ -331,6 +321,7 @@ export function ReferencesSection({
           ) : (
             <OrderedList
               label={t("policies")}
+              describedBy={policiesIssue ? policiesErrorId : undefined}
               items={draft.policies}
               getKey={(id, index) => `${id}:${index}`}
               getLabel={(id) => policyName(id)}
@@ -368,7 +359,7 @@ export function ReferencesSection({
             </OrderedList>
           )}
           {policiesIssue && (
-            <Text size="xs" c="red">
+            <Text id={policiesErrorId} size="xs" c="red" role="alert">
               {policiesIssue}
             </Text>
           )}
@@ -458,11 +449,7 @@ export function ModelSection({
     : [];
 
   return (
-    <FormSection
-      id="model"
-      title={t("sections.model")}
-      description={t("modelDescription")}
-    >
+    <FormSection id="model" title={t("sections.model")}>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <Select
           id={fieldAnchorId("provider")}

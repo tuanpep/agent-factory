@@ -14,12 +14,13 @@ import {
 import { Permission } from "@xone/contracts/permission";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import { useId } from "react";
 
 import { ruleLabel, type RuleRow } from "../_lib/rules";
 import { OrderedList } from "./ordered-list";
 
-/** Ordered permission rules editor shared by agents and registry policies. */
-export function RulesEditor({
+/** Ordered permission rules editor shared by agents, registry policies and platform settings. */
+export function PermissionRulesEditor({
   label,
   rows,
   onChange,
@@ -37,6 +38,11 @@ export function RulesEditor({
   id?: string;
 }) {
   const t = useTranslations("Rules");
+  const generatedId = useId();
+  const baseId = id ?? generatedId;
+  const descriptionId = `${baseId}-description`;
+  const errorId = `${baseId}-error`;
+  const describedBy = error ? `${descriptionId} ${errorId}` : descriptionId;
 
   const nameOf = (row: RuleRow, index: number) =>
     ruleLabel(row, t("row", { count: index + 1 }));
@@ -62,9 +68,12 @@ export function RulesEditor({
   return (
     <Box id={id}>
       <Input.Wrapper
+        id={baseId}
         label={label}
         error={error}
         description={description ?? t("hint")}
+        descriptionProps={{ id: descriptionId }}
+        errorProps={{ id: errorId, role: "alert" }}
       >
         <Stack gap="xs" mt={4}>
           {rows.length === 0 ? (
@@ -74,6 +83,7 @@ export function RulesEditor({
           ) : (
             <OrderedList
               label={label}
+              describedBy={describedBy}
               items={rows}
               getKey={(_row, index) => `rule-${index}`}
               getLabel={nameOf}
@@ -151,3 +161,6 @@ export function RulesEditor({
     </Box>
   );
 }
+
+/** Earlier name kept for existing feature imports. */
+export const RulesEditor = PermissionRulesEditor;

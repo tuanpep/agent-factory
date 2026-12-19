@@ -1,21 +1,19 @@
 "use client";
 
 import {
-  Alert,
   Anchor,
   Badge,
-  Button,
   Card,
   Group,
   Skeleton,
   Stack,
-  Text,
   Title,
 } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { LoadState } from "@/app/_components/load-state";
 import { errorMessage } from "@/app/_lib/errors";
 import type { Loadable } from "./overview-resources";
 
@@ -35,26 +33,6 @@ function RowsSkeleton() {
   );
 }
 
-function ModuleError({
-  error,
-  onRetry,
-}: {
-  error: unknown;
-  onRetry: () => void;
-}) {
-  const t = useTranslations("Common");
-  return (
-    <Alert color="red" title={t("loadFailed")}>
-      <Stack gap="sm">
-        <Text size="sm">{errorMessage(error)}</Text>
-        <Button variant="default" size="xs" w="fit-content" onClick={onRetry}>
-          {t("retry")}
-        </Button>
-      </Stack>
-    </Alert>
-  );
-}
-
 export function Loaded({
   resource,
   children,
@@ -66,7 +44,10 @@ export function Loaded({
     return resource.error === undefined ? (
       <RowsSkeleton />
     ) : (
-      <ModuleError error={resource.error} onRetry={resource.reload} />
+      <LoadState
+        error={errorMessage(resource.error)}
+        onRetry={resource.reload}
+      />
     );
   }
   return <>{children}</>;
@@ -86,14 +67,12 @@ export function AttentionList({ children }: { children: ReactNode }) {
 
 export function ModuleCard({
   title,
-  description,
   count,
   href,
   shortcut,
   children,
 }: {
   title: string;
-  description: string;
   count?: number;
   href: string;
   shortcut: string;
@@ -109,15 +88,10 @@ export function ModuleCard({
       radius="sm"
     >
       <Stack gap="sm">
-        <Group justify="space-between" align="flex-start" gap="sm" wrap="wrap">
-          <Stack gap={4} miw={0}>
-            <Title order={2} size="h4">
-              {title}
-            </Title>
-            <Text size="sm" c="dimmed">
-              {description}
-            </Text>
-          </Stack>
+        <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+          <Title order={2} size="h4">
+            {title}
+          </Title>
           <Group gap="sm" wrap="nowrap">
             {count !== undefined && (
               <Badge variant="light" color="gray">

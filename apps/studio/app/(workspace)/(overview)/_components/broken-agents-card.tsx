@@ -4,6 +4,8 @@ import { Anchor, Box, Group, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { EmptyState } from "@/app/_components/empty-state";
+
 import { overviewRows, type OverviewSummary } from "../_lib/summary";
 import { AttentionList, Loaded, ModuleCard } from "./overview-module";
 import type { Loadable } from "./overview-resources";
@@ -20,16 +22,13 @@ export function BrokenAgentsCard({
   return (
     <ModuleCard
       title={t("agents.title")}
-      description={t("agents.description")}
       count={resource.data === undefined ? undefined : items.length}
-      href="/agents"
+      href="/agents?status=broken"
       shortcut={t("agents.shortcut")}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("agents.empty")}
-          </Text>
+          <EmptyState title={t("agents.empty")} />
         ) : (
           <AttentionList>
             {shown.map((agent) => (

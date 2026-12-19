@@ -15,11 +15,7 @@ export function VersionStatusCard({ detail }: { detail: Toolbox.Detail }) {
   const matchState = hashMatchState(detail);
 
   return (
-    <FormSection
-      id="versions-status"
-      title={t("status.title")}
-      description={t("status.description")}
-    >
+    <FormSection id="versions-status" title={t("status.title")}>
       <Card withBorder padding="sm" radius="sm">
         <Stack gap="xs">
           <Group gap="xs" wrap="wrap">

@@ -46,7 +46,7 @@ export function OverviewWorkbench({
           title={t("title")}
           actions={<QuickActions admin={admin} />}
         />
-        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
+        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="lg">
           <CountCard
             title={t("cards.agents")}
             href="/agents"
@@ -84,6 +84,7 @@ export function OverviewWorkbench({
           admin={admin}
           resource={pendingResource}
           items={summary.pendingReviews}
+          userID={user.id}
         />
         <McpReviewsCard resource={resources.tools} items={summary.mcpReviews} />
       </Stack>

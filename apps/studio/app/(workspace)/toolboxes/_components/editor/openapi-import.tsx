@@ -17,6 +17,7 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { JsonField } from "@/app/_components/json-field";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { mapError } from "@/app/_lib/errors";
@@ -99,15 +100,18 @@ export function OpenApiImportModal({
   }
 
   async function inspect() {
+    const inputID = fieldAnchorId("openapiDocument");
     if (!documentText.trim()) {
       setDocumentError(t("empty"));
+      document.getElementById(inputID)?.focus();
       return;
     }
-    let document: unknown;
+    let openapi: unknown;
     try {
-      document = JSON.parse(documentText);
+      openapi = JSON.parse(documentText);
     } catch {
       setDocumentError(t("invalidJson"));
+      document.getElementById(inputID)?.focus();
       return;
     }
     setDocumentError(undefined);
@@ -115,13 +119,13 @@ export function OpenApiImportModal({
     setResult(undefined);
     setSelected([]);
     const done = await previewAction.runDetailed(() =>
-      previewToolboxImport(toolboxID, { document }),
+      previewToolboxImport(toolboxID, { document: openapi }),
     );
     if ("failure" in done) {
       handleFailure(done.failure, t("previewFailed"));
       return;
     }
-    setParsedDocument(document);
+    setParsedDocument(openapi);
     setResult(done.value);
     setSelected(
       done.value.operations
@@ -204,6 +208,7 @@ export function OpenApiImportModal({
               {t("pasteHint")}
             </Text>
             <JsonField
+              id={fieldAnchorId("openapiDocument")}
               label={t("pasteLabel")}
               description={t("pasteDescription")}
               value={documentText}

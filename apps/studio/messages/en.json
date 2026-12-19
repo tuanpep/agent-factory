@@ -10,11 +10,21 @@
     "password": "Password",
     "submit": "Sign in",
     "invalid": "Invalid email or password.",
+    "passwordChanged": "Password changed. Sign in with your new password.",
     "sessionFailed": "Could not check your session.",
     "retry": "Try again",
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
-    "backHome": "Go home"
+    "backHome": "Go home",
+    "changePassword": {
+      "title": "Change password",
+      "hint": "Changing your password signs you out of every session.",
+      "currentPassword": "Current password",
+      "newPassword": "New password",
+      "newPasswordHint": "At least 12 characters.",
+      "submit": "Change password",
+      "failed": "Could not change password"
+    }
   },
   "Shell": {
     "nav": {
@@ -25,6 +35,7 @@
       "catalog": "Catalog",
       "ceiling": "Ceiling",
       "providers": "Providers",
+      "settings": "Platform settings",
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
@@ -37,6 +48,7 @@
       "account": "Account"
     },
     "accountMenu": "Account menu",
+    "changePassword": "Change password",
     "logout": "Log out",
     "roles": {
       "admin": "Admin",
@@ -58,6 +70,72 @@
     "filteredEmpty": "No results match the current filters.",
     "unsavedConfirm": "You have unsaved changes. Leave this page?",
     "confirm": "Confirm"
+  },
+  "Settings": {
+    "title": "Platform settings",
+    "sections": {
+      "runtime": "Runtime limits",
+      "retries": "Retries",
+      "workspace": "Workspace and artifacts",
+      "permissions": "Permissions",
+      "environment": "Environment and egress",
+      "recovery": "Recovery"
+    },
+    "fields": {
+      "maxSteps": "Max steps",
+      "defaultAgent": "Default agent",
+      "maxTokens": "Max tokens",
+      "compaction": "Compaction",
+      "triggerTokens": "Trigger tokens",
+      "keepRecent": "Recent messages to keep",
+      "toolOutputMaxChars": "Tool output max characters",
+      "repeatLimit": "Repeat limit",
+      "retry": "Retries",
+      "attempts": "Attempts",
+      "baseMs": "Base delay (ms)",
+      "maxMs": "Max delay (ms)",
+      "workspace": "Workspace folder",
+      "artifactWrites": "Allow artifact writes",
+      "permission": "Permission rules",
+      "registry": "Registry",
+      "allowEnv": "Allowed environment names",
+      "egress": "Egress",
+      "approvedInternalHosts": "Approved internal hosts",
+      "recovery": "Recovery",
+      "resume": "Resume orphaned runs",
+      "maxResumes": "Max resumes",
+      "leaseSeconds": "Lease seconds",
+      "permissionTimeoutSeconds": "Permission timeout (seconds)"
+    },
+    "hints": {
+      "defaultAgent": "Unset uses the first primary agent.",
+      "compaction": "Summarizes older steps once the estimated prompt size passes the trigger, keeping the most recent messages.",
+      "toolOutputMaxChars": "Longer output is cut in the middle before the model sees it.",
+      "repeatLimit": "Identical tool-call steps in a row before a nudge; twice this ends the run as looped.",
+      "retry": "Retries rate-limit, network and provider errors with jittered exponential backoff.",
+      "workspace": "The only folder file tools may touch, relative to the server working directory.",
+      "artifactWrites": "Save generated files to private object storage. Off still allows reading existing artifacts.",
+      "allowEnv": "Environment variable names MCP servers may fill into headers. Names only, never values.",
+      "approvedInternalHosts": "Outbound internal destinations approved by operators, separate from agent allowlists.",
+      "resume": "Continue orphaned runs from their last checkpoint. Off closes them as interrupted.",
+      "maxResumes": "A run closes as interrupted once it has been resumed this many times.",
+      "leaseSeconds": "A process silent for longer than this is treated as dead and its runs become orphans.",
+      "permissionTimeoutSeconds": "How long a run waits for a person before an ask counts as rejected."
+    },
+    "defaultAgentPlaceholder": "First primary agent",
+    "allowEnvPlaceholder": "NAME, then Enter",
+    "approvedHostsPlaceholder": "host or host:port, then Enter",
+    "actions": {
+      "save": "Save settings",
+      "discard": "Discard changes",
+      "reload": "Reload settings"
+    },
+    "failed": "Could not save platform settings",
+    "conflict": {
+      "title": "Platform settings changed elsewhere",
+      "hint": "Reload to see the latest settings before saving again. Reloading discards your unsaved changes.",
+      "diff": "Your draft differs from the server copy in:"
+    }
   },
   "Overview": {
     "title": "Overview",
@@ -133,6 +211,10 @@
         "ask": "Ask",
         "deny": "Deny"
       },
+      "enabled": {
+        "enabled": "Enabled",
+        "disabled": "Disabled"
+      },
       "projection": {
         "published": "Published",
         "unpublished": "Unpublished",
@@ -155,7 +237,9 @@
     "pairs": {
       "add": "Add row",
       "key": "Key {count}",
+      "keyPlaceholder": "key",
       "value": "Value {count}",
+      "valuePlaceholder": "value",
       "remove": "Remove row {count}"
     },
     "schema": {
@@ -197,6 +281,13 @@
   },
   "Users": {
     "title": "Users",
+    "searchLabel": "Search users",
+    "searchPlaceholder": "Search by name or email",
+    "editTitle": "Edit user",
+    "notFound": {
+      "title": "User not found",
+      "back": "Back to users"
+    },
     "create": {
       "title": "Create user",
       "submit": "Create user",
@@ -261,6 +352,7 @@
     "title": "Secrets",
     "form": {
       "title": "Add or update a secret",
+      "replaceTitle": "Replace secret",
       "submit": "Save secret",
       "failed": "Could not save secret"
     },
@@ -269,15 +361,17 @@
       "value": "Value"
     },
     "namePlaceholder": "ORDERS_TOKEN",
-    "valueHint": "Stored encrypted and never shown again.",
+    "valueHint": "Write-only: stored encrypted and never shown again.",
     "list": {
       "title": "Stored secrets",
-      "description": "Toolbox credentials reference these names.",
+      "description": "Toolbox credentials and MCP allowEnv entries reference secrets by name.",
       "label": "Secrets",
       "name": "Name",
       "updated": "Updated",
       "actions": "Actions",
       "delete": "Delete {name}",
+      "replace": "Replace {name}",
+      "replaceLabel": "Replace",
       "emptyTitle": "No secrets stored."
     },
     "delete": {
@@ -303,13 +397,14 @@
       "limit": "Limit (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
-      "toolboxIDPlaceholder": "tbx_...",
+      "toolboxPlaceholder": "All toolboxes",
       "runIDPlaceholder": "run_...",
       "limitPlaceholder": "1000"
     },
     "generate": "Generate export",
     "generating": "Generating…",
     "failed": "Could not generate the audit export",
+    "toolboxLoadFailed": "Could not load toolboxes",
     "download": "Download JSON",
     "summary": {
       "title": "Export ready",
@@ -554,7 +649,8 @@
         "review": "Review state",
         "enabled": "Enabled",
         "owner": "Owner",
-        "updatedAt": "Updated"
+        "updatedAt": "Updated",
+        "actions": "Actions"
       },
       "emptyTitle": "No toolboxes yet",
       "emptyDescription": "Create a toolbox draft to group API operations or core tools.",
@@ -681,7 +777,8 @@
     "delete": {
       "title": "Delete toolbox",
       "body": "Delete {name}? This cannot be undone.",
-      "confirm": "Delete"
+      "confirm": "Delete",
+      "failed": "Could not delete the toolbox"
     },
     "validation": {
       "ok": "Validation passed",
@@ -936,6 +1033,10 @@
         "decisionTitle": "Pending decision",
         "decisionHint": "Approving publishes this draft version. Rejecting returns it to the owner without publishing.",
         "decisionNote": "Decision note (optional)",
+        "approveTitle": "Approve review?",
+        "approveBody": "Approving publishes the reviewed draft v{version} and marks the review as approved.",
+        "rejectTitle": "Reject review?",
+        "rejectBody": "Rejecting marks the review as rejected and returns the draft to the owner without publishing.",
         "approve": "Approve",
         "reject": "Reject",
         "publishTitle": "Direct publish",
@@ -955,6 +1056,10 @@
   },
   "Catalog": {
     "title": "Catalog",
+    "reviewWarning": {
+      "title": "Reviews need attention",
+      "description": "{count, plural, one {# tool in this view has a changed or pending review.} other {# tools in this view have changed or pending reviews.}}"
+    },
     "filters": {
       "searchLabel": "Search tools",
       "searchPlaceholder": "Search by name, description or source",
@@ -1030,14 +1135,19 @@
         "empty": "No permission patterns match this tool."
       },
       "parameters": "Parameters schema",
+      "back": "Back to catalog",
       "notFoundTitle": "Tool not found",
-      "notFoundDescription": "No tool named {name} is available with the current filters."
+      "notFoundDescription": "No compiled tool named {name} is available."
     }
   },
   "Providers": {
     "title": "Providers",
     "createTitle": "Add model provider",
     "editTitle": "Edit model provider",
+    "notFound": {
+      "title": "Provider not found",
+      "back": "Back to providers"
+    },
     "fields": {
       "name": "Name",
       "models": "Models",
@@ -1088,12 +1198,13 @@
     "title": "Ceiling",
     "cardTitle": "Policy ceiling",
     "policy": "Policy",
-    "fromSettings": "Platform settings default",
+    "fromSettings": "Use platform settings",
     "hint": "The policy that caps the permission rules of every agent. Changing it recompiles every agent; runs already in progress keep their rules.",
     "viewOnly": "Only administrators can change the policy ceiling.",
     "save": "Save ceiling",
     "failed": "Could not update the ceiling",
-    "reload": "Reload ceiling"
+    "reload": "Reload ceiling",
+    "registryLink": "Manage policies in registry"
   },
   "Registry": {
     "title": "Registry",
@@ -1151,6 +1262,7 @@
       "unused": "No agent uses this item and it is not the ceiling.",
       "blockedTitle": "Delete unavailable",
       "ceilingHint": "This policy is the permission ceiling. Choose another ceiling before deleting it.",
+      "ceilingLink": "Open ceiling settings",
       "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use."
     },
     "delete": {
@@ -1292,6 +1404,9 @@
     "decisionNoteValue": "Decision note: {value}",
     "publishedVersion": "Published v{version}",
     "openToolbox": "Open toolbox",
+    "openToolboxLabel": "Open {name}",
+    "review": "Review",
+    "reviewLabel": "Review {name}",
     "approve": "Approve",
     "reject": "Reject",
     "approveLabel": "Approve {name}",

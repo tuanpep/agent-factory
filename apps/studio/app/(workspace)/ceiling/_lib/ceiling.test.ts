@@ -42,15 +42,13 @@ it("builds select options with the platform default first", () => {
     { id: POLICY_A, name: "baseline" },
     { id: POLICY_B, name: "strict" },
   ];
-  expect(policyOptions(policies, "", "Platform settings default")).toEqual([
-    { value: "", label: "Platform settings default" },
+  expect(policyOptions(policies, "", "Use platform settings")).toEqual([
+    { value: "", label: "Use platform settings" },
     { value: POLICY_A, label: "baseline" },
     { value: POLICY_B, label: "strict" },
   ]);
-  expect(
-    policyOptions(policies, POLICY_A, "Platform settings default"),
-  ).toEqual([
-    { value: "", label: "Platform settings default" },
+  expect(policyOptions(policies, POLICY_A, "Use platform settings")).toEqual([
+    { value: "", label: "Use platform settings" },
     { value: POLICY_A, label: "baseline" },
     { value: POLICY_B, label: "strict" },
   ]);
@@ -61,10 +59,10 @@ it("keeps a selected policy visible when it is missing from the list", () => {
     policyOptions(
       [{ id: POLICY_A, name: "baseline" }],
       POLICY_B,
-      "Platform settings default",
+      "Use platform settings",
     ),
   ).toEqual([
-    { value: "", label: "Platform settings default" },
+    { value: "", label: "Use platform settings" },
     { value: POLICY_A, label: "baseline" },
     { value: POLICY_B, label: POLICY_B },
   ]);

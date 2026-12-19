@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import {
@@ -96,6 +96,10 @@ it("lets an admin approve a pending contributor review and updates published sta
     target: { value: "looks good" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  const approveDialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(approveDialog).getByRole("button", { name: "Approve" }),
+  );
   await waitFor(() => expect(mocks.approve).toHaveBeenCalledTimes(1));
   expect(mocks.approve).toHaveBeenCalledWith(TOOLBOX_ID, REVIEW_ID, {
     note: "looks good",
@@ -139,6 +143,8 @@ it("lets an admin reject a pending review with a decision note", async () => {
     target: { value: "needs work" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  const rejectDialog = await screen.findByRole("dialog");
+  fireEvent.click(within(rejectDialog).getByRole("button", { name: "Reject" }));
   await waitFor(() => expect(mocks.reject).toHaveBeenCalledTimes(1));
   expect(mocks.reject).toHaveBeenCalledWith(TOOLBOX_ID, REVIEW_ID, {
     note: "needs work",

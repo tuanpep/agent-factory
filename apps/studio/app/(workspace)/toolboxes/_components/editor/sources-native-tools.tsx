@@ -28,7 +28,6 @@ export function NativeToolsField({
     <Checkbox.Group
       id={fieldAnchorId(path)}
       label={t("sources.nativeTools")}
-      description={t("sources.nativeToolsDescription")}
       value={source.tools}
       onChange={(values) => onUpdate({ tools: values as Toolbox.NativeTool[] })}
       error={issues[path]}

@@ -1,141 +1,20 @@
 "use client";
 
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  Group,
-  PasswordInput,
-  SimpleGrid,
-  Stack,
-  Text,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import type { Secret } from "@xone/contracts/secret";
+import { IconPlus } from "@tabler/icons-react";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
-import { useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
-import {
-  FieldIssueSummary,
-  fieldAnchorId,
-  focusFirstInvalid,
-} from "@/app/_components/field-issue-summary";
-import { FormSection } from "@/app/_components/form-section";
 import { PageContainer } from "@/app/_components/page-container";
 import { errorMessage, mapError } from "@/app/_lib/errors";
-import type { Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
-import { putSecret, removeSecret, useSecrets } from "../_lib/queries";
-import { validateSecretPut } from "../_lib/secret-form";
-
-function SecretForm({
-  onStart,
-  onSaved,
-}: {
-  onStart: () => void;
-  onSaved: (name: string) => void;
-}) {
-  const t = useTranslations("Secrets");
-  const tCommon = useTranslations("Common");
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
-  const [issues, setIssues] = useState<Issues>({});
-  const [error, setError] = useState<string>();
-  const formRef = useRef<HTMLFormElement>(null);
-  const { pending, runDetailed } = useAction();
-
-  function clearForm() {
-    setName("");
-    setValue("");
-  }
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    onStart();
-    setError(undefined);
-    const found = validateSecretPut({ name, value });
-    if ("issues" in found) {
-      setIssues(found.issues);
-      if (formRef.current) focusFirstInvalid(found.issues, formRef.current);
-      return;
-    }
-    setIssues({});
-    const result = await runDetailed(() => putSecret(found.name, found.input));
-    if ("failure" in result) {
-      const mapped = mapError(result.failure);
-      setIssues(mapped.issues);
-      setError(mapped.message);
-      if (formRef.current && Object.keys(mapped.issues).length > 0) {
-        focusFirstInvalid(mapped.issues, formRef.current);
-      }
-      return;
-    }
-    clearForm();
-    onSaved(found.name);
-  }
-
-  function cancel() {
-    clearForm();
-    setIssues({});
-    setError(undefined);
-  }
-
-  return (
-    <form ref={formRef} onSubmit={submit} noValidate>
-      <FormSection id="secret-form" title={t("form.title")}>
-        <FieldIssueSummary issues={issues} id="secret-issues" />
-        {error && (
-          <Alert color="red" title={t("form.failed")} role="alert">
-            {error}
-          </Alert>
-        )}
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-          <TextInput
-            id={fieldAnchorId("name")}
-            label={t("fields.name")}
-            placeholder={t("namePlaceholder")}
-            autoComplete="off"
-            value={name}
-            onChange={(event) => setName(event.currentTarget.value)}
-            error={issues.name}
-            disabled={pending}
-            required
-          />
-          <PasswordInput
-            id={fieldAnchorId("value")}
-            label={t("fields.value")}
-            description={t("valueHint")}
-            autoComplete="new-password"
-            value={value}
-            onChange={(event) => setValue(event.currentTarget.value)}
-            error={issues.value}
-            disabled={pending}
-            required
-          />
-        </SimpleGrid>
-        <Group gap="sm">
-          <Button type="submit" loading={pending}>
-            {t("form.submit")}
-          </Button>
-          <Button
-            type="button"
-            variant="default"
-            onClick={cancel}
-            disabled={pending}
-          >
-            {tCommon("cancel")}
-          </Button>
-        </Group>
-      </FormSection>
-    </form>
-  );
-}
+import { removeSecret, useSecrets } from "../_lib/queries";
 
 function DeleteSecretModal({
   name,
@@ -182,6 +61,7 @@ function DeleteSecretModal({
   );
 }
 
+/** P1 secret metadata list. Values are write-only on `/secrets/new`. */
 export function SecretsPage() {
   const t = useTranslations("Secrets");
   const tCommon = useTranslations("Common");
@@ -190,17 +70,8 @@ export function SecretsPage() {
   const [notice, setNotice] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<Secret.Metadata>();
 
-  function handleSaved(name: string) {
-    setNotice(t("notices.saved", { name }));
-  }
-
   function handleDeleted(name: string) {
     setNotice(t("notices.deleted", { name }));
-  }
-
-  function startDelete(secret: Secret.Metadata) {
-    setNotice(undefined);
-    setDeleteTarget(secret);
   }
 
   const columns: DataTableColumn<Secret.Metadata>[] = [
@@ -230,16 +101,30 @@ export function SecretsPage() {
       header: t("list.actions"),
       align: "right",
       render: (secret) => (
-        <Button
-          type="button"
-          size="xs"
-          variant="subtle"
-          color="red"
-          aria-label={t("list.delete", { name: secret.name })}
-          onClick={() => startDelete(secret)}
-        >
-          {tCommon("delete")}
-        </Button>
+        <Group gap="xs" justify="flex-end" wrap="nowrap">
+          <Button
+            component={Link}
+            href={`/secrets/new?name=${encodeURIComponent(secret.name)}`}
+            size="xs"
+            variant="default"
+            aria-label={t("list.replace", { name: secret.name })}
+          >
+            {t("list.replaceLabel")}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="subtle"
+            color="red"
+            aria-label={t("list.delete", { name: secret.name })}
+            onClick={() => {
+              setNotice(undefined);
+              setDeleteTarget(secret);
+            }}
+          >
+            {tCommon("delete")}
+          </Button>
+        </Group>
       ),
     },
   ];
@@ -252,41 +137,40 @@ export function SecretsPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
+        <PageHeader
+          title={t("title")}
+          actions={
+            <Button
+              component={Link}
+              href="/secrets/new"
+              leftSection={<IconPlus size={16} aria-hidden />}
+            >
+              {t("form.title")}
+            </Button>
+          }
+        />
         {notice && (
           <Alert color="green" role="status">
             {notice}
           </Alert>
         )}
-        <Card withBorder padding="md" radius="sm" w="100%">
-          <Box maw={760} w="100%">
-            <SecretForm
-              onStart={() => setNotice(undefined)}
-              onSaved={handleSaved}
+        <DataTable
+          ariaLabel={t("list.label")}
+          columns={columns}
+          rows={rows}
+          getRowKey={(secret) => secret.name}
+          loading={loading}
+          error={loadError}
+          onRetry={resource.reload}
+          minWidth={480}
+          empty={
+            <EmptyState
+              title={t("list.emptyTitle")}
+              description={t("list.description")}
+              action={{ label: t("form.title"), href: "/secrets/new" }}
             />
-          </Box>
-        </Card>
-        <Stack gap="sm">
-          <Stack gap={4}>
-            <Title order={2} size="h4">
-              {t("list.title")}
-            </Title>
-            <Text size="sm" c="dimmed">
-              {t("list.description")}
-            </Text>
-          </Stack>
-          <DataTable
-            ariaLabel={t("list.label")}
-            columns={columns}
-            rows={rows}
-            getRowKey={(secret) => secret.name}
-            loading={loading}
-            error={loadError}
-            onRetry={resource.reload}
-            minWidth={480}
-            empty={<EmptyState title={t("list.emptyTitle")} tone="global" />}
-          />
-        </Stack>
+          }
+        />
       </Stack>
       {deleteTarget && (
         <DeleteSecretModal

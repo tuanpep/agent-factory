@@ -89,4 +89,38 @@ describe("CollectionCard", () => {
     );
     expect(screen.getByText("Path field")).toBeInTheDocument();
   });
+
+  it("shows optional reorder buttons named after the item", () => {
+    const onMove = vi.fn();
+    render(
+      <>
+        <CollectionCard
+          title="First"
+          removeLabel="Remove First"
+          onRemove={() => {}}
+          order={{ name: "First", index: 0, count: 2, onMove }}
+        >
+          <p>One</p>
+        </CollectionCard>
+        <CollectionCard
+          title="Second"
+          removeLabel="Remove Second"
+          onRemove={() => {}}
+          order={{ name: "Second", index: 1, count: 2, onMove }}
+        >
+          <p>Two</p>
+        </CollectionCard>
+      </>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Move First up" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move First down" }));
+    expect(onMove).toHaveBeenLastCalledWith(0, 1);
+    expect(
+      screen.getByRole("button", { name: "Move Second down" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move Second up" }));
+    expect(onMove).toHaveBeenLastCalledWith(1, 0);
+  });
 });

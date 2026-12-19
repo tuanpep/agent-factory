@@ -4,6 +4,7 @@ import { Anchor, Box, Group, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
+import { EmptyState } from "@/app/_components/empty-state";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { overviewRows, type OverviewSummary } from "../_lib/summary";
 import { AttentionList, Loaded, ModuleCard } from "./overview-module";
@@ -13,28 +14,32 @@ export function PendingReviewsCard({
   admin,
   resource,
   items,
+  userID,
 }: {
   admin: boolean;
   resource: Loadable;
   items: OverviewSummary["pendingReviews"];
+  userID: string;
 }) {
   const t = useTranslations("Overview");
   const { shown, more } = overviewRows(items);
+  const href = admin
+    ? "/reviews"
+    : `/toolboxes?review=pending&owner=${encodeURIComponent(userID)}`;
   return (
     <ModuleCard
       title={t("reviews.title")}
-      description={t("reviews.description")}
       count={resource.data === undefined ? undefined : items.length}
-      href={admin ? "/reviews" : "/toolboxes"}
+      href={href}
       shortcut={t(
         admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",
       )}
     >
       <Loaded resource={resource}>
         {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t(admin ? "reviews.emptyAdmin" : "reviews.emptyContributor")}
-          </Text>
+          <EmptyState
+            title={t(admin ? "reviews.emptyAdmin" : "reviews.emptyContributor")}
+          />
         ) : (
           <AttentionList>
             {shown.map((review) => (
@@ -42,7 +47,7 @@ export function PendingReviewsCard({
                 <Group justify="space-between" gap="sm">
                   <Anchor
                     component={Link}
-                    href={`/toolboxes/${review.toolboxID}`}
+                    href={`/toolboxes/${review.toolboxID}?tab=versions`}
                     size="sm"
                     fw={500}
                   >

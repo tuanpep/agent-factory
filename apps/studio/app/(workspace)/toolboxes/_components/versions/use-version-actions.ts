@@ -4,6 +4,7 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useState } from "react";
 
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
@@ -62,6 +63,7 @@ export function useVersionActions({
   const [rollbackTarget, setRollbackTarget] = useState<Toolbox.VersionDetail>();
   const [preparingRollback, setPreparingRollback] = useState<number>();
   const [rollbackError, setRollbackError] = useState<string>();
+  const [decisionTarget, setDecisionTarget] = useState<"approve" | "reject">();
 
   const blocked =
     busy ||
@@ -85,16 +87,19 @@ export function useVersionActions({
     setReviewError(mapped.message);
   }
 
-  function applyLocalIssues(issues: Issues) {
+  function applyLocalIssues(issues: Issues, anchor?: string) {
     setReviewIssues(issues);
     const messages = Object.values(issues);
     setReviewError(issues.note ? undefined : messages.join(" "));
+    if (issues.note && anchor) {
+      document.getElementById(anchor)?.focus();
+    }
   }
 
   async function handlePublish() {
     const found = publishInput(publishNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("publishNote"));
       return;
     }
     setReviewIssues({});
@@ -113,7 +118,7 @@ export function useVersionActions({
   async function handleSubmit() {
     const found = submitReviewInput(submitNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("submitNote"));
       return;
     }
     setReviewIssues({});
@@ -129,12 +134,36 @@ export function useVersionActions({
     onReviewChange(done.value);
   }
 
-  async function handleDecision(kind: "approve" | "reject") {
-    if (!review) return;
+  function openDecision(kind: "approve" | "reject") {
     const found = decideReviewInput(decisionNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("decisionNote"));
       return;
+    }
+    setReviewIssues({});
+    setReviewError(undefined);
+    setDecisionTarget(kind);
+  }
+
+  function handleDecisionFailure(cause: unknown): boolean {
+    const conflict = conflictFromFailure(cause);
+    if (conflict) {
+      setReviewIssues({});
+      setReviewError(undefined);
+      onConflict(conflict);
+      return true;
+    }
+    handleActionFailure(cause);
+    return false;
+  }
+
+  async function handleDecision(): Promise<boolean> {
+    if (!review || !decisionTarget) return true;
+    const kind = decisionTarget;
+    const found = decideReviewInput(decisionNote, expected);
+    if ("issues" in found) {
+      applyLocalIssues(found.issues, fieldAnchorId("decisionNote"));
+      return false;
     }
     setReviewIssues({});
     setReviewError(undefined);
@@ -142,23 +171,18 @@ export function useVersionActions({
       const done = await approveAction.runDetailed(() =>
         approveToolboxReview(toolboxID, review.id, found.input),
       );
-      if ("failure" in done) {
-        handleActionFailure(done.failure);
-        return;
-      }
+      if ("failure" in done) return handleDecisionFailure(done.failure);
       setDecisionNote("");
       onDetailChange(done.value);
-      return;
+      return true;
     }
     const done = await rejectAction.runDetailed(() =>
       rejectToolboxReview(toolboxID, review.id, found.input),
     );
-    if ("failure" in done) {
-      handleActionFailure(done.failure);
-      return;
-    }
+    if ("failure" in done) return handleDecisionFailure(done.failure);
     setDecisionNote("");
     onReviewChange(done.value);
+    return true;
   }
 
   async function openRollback(version: number) {
@@ -222,6 +246,8 @@ export function useVersionActions({
     reviewIssues,
     reviewError,
     versionError,
+    decisionTarget,
+    setDecisionTarget,
     rollbackTarget,
     preparingRollback,
     rollbackError,
@@ -233,6 +259,7 @@ export function useVersionActions({
     blocked,
     handlePublish,
     handleSubmit,
+    openDecision,
     handleDecision,
     openRollback,
     handleRollback,

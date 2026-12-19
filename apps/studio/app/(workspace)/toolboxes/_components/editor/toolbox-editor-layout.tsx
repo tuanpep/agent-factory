@@ -177,7 +177,7 @@ export function ToolboxEditorLayout({
       }
     >
       <form onSubmit={onSubmit} onKeyDown={onKeyDown} noValidate>
-        <Stack gap="lg">
+        <Stack gap="xl">
           {conflict && (
             <ToolboxConflictAlert conflict={conflict} onReload={onOpenReload} />
           )}

@@ -372,6 +372,9 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   expect(
     screen.getByText(/This policy is the permission ceiling/),
   ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Open ceiling settings" }),
+  ).toHaveAttribute("href", "/ceiling");
 });
 
 it("deletes an unused item after confirmation and keeps the modal open on refusal", async () => {

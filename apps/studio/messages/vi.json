@@ -10,11 +10,21 @@
     "password": "Mật khẩu",
     "submit": "Đăng nhập",
     "invalid": "Email hoặc mật khẩu không đúng.",
+    "passwordChanged": "Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.",
     "sessionFailed": "Không kiểm tra được phiên.",
     "retry": "Thử lại",
     "adminOnly": "Cần quyền quản trị",
     "adminOnlyHint": "Trang này chỉ dành cho quản trị viên.",
-    "backHome": "Về trang chủ"
+    "backHome": "Về trang chủ",
+    "changePassword": {
+      "title": "Đổi mật khẩu",
+      "hint": "Đổi mật khẩu sẽ đăng xuất bạn khỏi mọi phiên.",
+      "currentPassword": "Mật khẩu hiện tại",
+      "newPassword": "Mật khẩu mới",
+      "newPasswordHint": "Ít nhất 12 ký tự.",
+      "submit": "Đổi mật khẩu",
+      "failed": "Không đổi được mật khẩu"
+    }
   },
   "Shell": {
     "nav": {
@@ -25,6 +35,7 @@
       "catalog": "Danh mục",
       "ceiling": "Giới hạn quyền",
       "providers": "Nhà cung cấp",
+      "settings": "Cài đặt nền tảng",
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
@@ -37,6 +48,7 @@
       "account": "Tài khoản"
     },
     "accountMenu": "Menu tài khoản",
+    "changePassword": "Đổi mật khẩu",
     "logout": "Đăng xuất",
     "roles": {
       "admin": "Quản trị",
@@ -58,6 +70,72 @@
     "filteredEmpty": "Không có kết quả khớp bộ lọc hiện tại.",
     "unsavedConfirm": "Bạn có thay đổi chưa lưu. Rời trang này?",
     "confirm": "Xác nhận"
+  },
+  "Settings": {
+    "title": "Cài đặt nền tảng",
+    "sections": {
+      "runtime": "Giới hạn khi chạy",
+      "retries": "Thử lại",
+      "workspace": "Thư mục làm việc và tệp tạo ra",
+      "permissions": "Phân quyền",
+      "environment": "Biến môi trường và mạng nội bộ",
+      "recovery": "Khôi phục"
+    },
+    "fields": {
+      "maxSteps": "Số bước tối đa",
+      "defaultAgent": "Trợ lý mặc định",
+      "maxTokens": "Token tối đa",
+      "compaction": "Nén ngữ cảnh",
+      "triggerTokens": "Ngưỡng token",
+      "keepRecent": "Số tin nhắn gần đây giữ lại",
+      "toolOutputMaxChars": "Số ký tự tối đa của kết quả công cụ",
+      "repeatLimit": "Giới hạn lặp lại",
+      "retry": "Thử lại",
+      "attempts": "Số lần thử",
+      "baseMs": "Thời gian chờ cơ sở (ms)",
+      "maxMs": "Thời gian chờ tối đa (ms)",
+      "workspace": "Thư mục làm việc",
+      "artifactWrites": "Cho phép ghi tệp tạo ra",
+      "permission": "Quy tắc phân quyền",
+      "registry": "Kho thành phần",
+      "allowEnv": "Tên biến môi trường được phép",
+      "egress": "Kết nối ra ngoài",
+      "approvedInternalHosts": "Máy chủ nội bộ đã duyệt",
+      "recovery": "Khôi phục",
+      "resume": "Tiếp tục các lượt chạy bị bỏ dở",
+      "maxResumes": "Số lần tiếp tục tối đa",
+      "leaseSeconds": "Thời hạn thuê (giây)",
+      "permissionTimeoutSeconds": "Thời gian chờ phân quyền (giây)"
+    },
+    "hints": {
+      "defaultAgent": "Để trống sẽ dùng trợ lý chính đầu tiên.",
+      "compaction": "Tóm tắt các bước cũ khi kích thước lời nhắc ước tính vượt ngưỡng, giữ lại các tin nhắn gần đây nhất.",
+      "toolOutputMaxChars": "Kết quả dài hơn sẽ bị cắt ở giữa trước khi mô hình nhìn thấy.",
+      "repeatLimit": "Số bước gọi cùng một công cụ liên tiếp trước khi nhắc; gấp đôi thì lượt chạy kết thúc là looped.",
+      "retry": "Thử lại lỗi giới hạn tốc độ, mạng và nhà cung cấp với thời gian chờ tăng dần có nhiễu.",
+      "workspace": "Thư mục duy nhất công cụ tệp được chạm, tương đối so với thư mục làm việc của máy chủ.",
+      "artifactWrites": "Lưu tệp tạo ra vào kho đối tượng riêng tư. Tắt vẫn cho phép đọc tệp tạo ra đã có.",
+      "allowEnv": "Tên biến môi trường máy chủ MCP được phép điền vào header. Chỉ tên, không bao giờ là giá trị.",
+      "approvedInternalHosts": "Đích nội bộ ra ngoài do quản trị viên duyệt, tách biệt với danh sách cho phép của trợ lý.",
+      "resume": "Tiếp tục các lượt chạy bị bỏ dở từ điểm kiểm tra cuối. Tắt sẽ đóng chúng là bị ngắt.",
+      "maxResumes": "Lượt chạy sẽ bị đóng là bị ngắt sau khi được tiếp tục số lần này.",
+      "leaseSeconds": "Tiến trình im lặng lâu hơn thời gian này bị coi là đã chết và các lượt chạy của nó thành mồ côi.",
+      "permissionTimeoutSeconds": "Thời gian một lượt chạy chờ người trước khi yêu cầu ask bị coi là từ chối."
+    },
+    "defaultAgentPlaceholder": "Trợ lý chính đầu tiên",
+    "allowEnvPlaceholder": "TÊN, rồi Enter",
+    "approvedHostsPlaceholder": "host hoặc host:port, rồi Enter",
+    "actions": {
+      "save": "Lưu cài đặt",
+      "discard": "Bỏ thay đổi",
+      "reload": "Tải lại cài đặt"
+    },
+    "failed": "Không thể lưu cài đặt nền tảng",
+    "conflict": {
+      "title": "Cài đặt nền tảng đã thay đổi ở nơi khác",
+      "hint": "Tải lại để xem cài đặt mới nhất trước khi lưu lại. Tải lại sẽ bỏ các thay đổi chưa lưu của bạn.",
+      "diff": "Bản nháp của bạn khác bản trên máy chủ ở:"
+    }
   },
   "Overview": {
     "title": "Tổng quan",
@@ -133,6 +211,10 @@
         "ask": "Hỏi",
         "deny": "Từ chối"
       },
+      "enabled": {
+        "enabled": "Đang bật",
+        "disabled": "Đang tắt"
+      },
       "projection": {
         "published": "Đã xuất bản",
         "unpublished": "Chưa xuất bản",
@@ -155,7 +237,9 @@
     "pairs": {
       "add": "Thêm dòng",
       "key": "Khóa {count}",
+      "keyPlaceholder": "khóa",
       "value": "Giá trị {count}",
+      "valuePlaceholder": "giá trị",
       "remove": "Xóa dòng {count}"
     },
     "schema": {
@@ -197,6 +281,13 @@
   },
   "Users": {
     "title": "Người dùng",
+    "searchLabel": "Tìm người dùng",
+    "searchPlaceholder": "Tìm theo tên hoặc email",
+    "editTitle": "Sửa người dùng",
+    "notFound": {
+      "title": "Không tìm thấy người dùng",
+      "back": "Quay lại danh sách người dùng"
+    },
     "create": {
       "title": "Tạo người dùng",
       "submit": "Tạo người dùng",
@@ -261,6 +352,7 @@
     "title": "Bí mật",
     "form": {
       "title": "Thêm hoặc cập nhật bí mật",
+      "replaceTitle": "Thay thế bí mật",
       "submit": "Lưu bí mật",
       "failed": "Không lưu được bí mật"
     },
@@ -269,15 +361,17 @@
       "value": "Giá trị"
     },
     "namePlaceholder": "ORDERS_TOKEN",
-    "valueHint": "Được mã hóa khi lưu và không bao giờ hiển thị lại.",
+    "valueHint": "Chỉ ghi một chiều: được mã hóa khi lưu và không bao giờ hiển thị lại.",
     "list": {
       "title": "Bí mật đã lưu",
-      "description": "Thông tin xác thực của bộ công cụ tham chiếu đến các tên này.",
+      "description": "Thông tin xác thực của bộ công cụ và mục allowEnv của MCP tham chiếu đến bí mật theo tên.",
       "label": "Bí mật",
       "name": "Tên",
       "updated": "Cập nhật",
       "actions": "Thao tác",
       "delete": "Xóa {name}",
+      "replace": "Thay thế {name}",
+      "replaceLabel": "Thay thế",
       "emptyTitle": "Chưa lưu bí mật nào."
     },
     "delete": {
@@ -303,13 +397,14 @@
       "limit": "Giới hạn (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
-      "toolboxIDPlaceholder": "tbx_...",
+      "toolboxPlaceholder": "Tất cả hộp công cụ",
       "runIDPlaceholder": "run_...",
       "limitPlaceholder": "1000"
     },
     "generate": "Tạo bản xuất",
     "generating": "Đang tạo…",
     "failed": "Không tạo được bản xuất kiểm toán",
+    "toolboxLoadFailed": "Không tải được hộp công cụ",
     "download": "Tải JSON",
     "summary": {
       "title": "Bản xuất đã sẵn sàng",
@@ -554,7 +649,8 @@
         "review": "Trạng thái duyệt",
         "enabled": "Bật",
         "owner": "Chủ sở hữu",
-        "updatedAt": "Cập nhật"
+        "updatedAt": "Cập nhật",
+        "actions": "Thao tác"
       },
       "emptyTitle": "Chưa có bộ công cụ",
       "emptyDescription": "Tạo bản nháp bộ công cụ để nhóm các thao tác API hoặc công cụ lõi.",
@@ -681,7 +777,8 @@
     "delete": {
       "title": "Xóa bộ công cụ",
       "body": "Xóa {name}? Không thể hoàn tác.",
-      "confirm": "Xóa"
+      "confirm": "Xóa",
+      "failed": "Không xóa được bộ công cụ"
     },
     "validation": {
       "ok": "Kiểm tra thành công",
@@ -936,6 +1033,10 @@
         "decisionTitle": "Chờ quyết định",
         "decisionHint": "Duyệt sẽ xuất bản phiên bản bản nháp này. Từ chối sẽ trả lại cho chủ sở hữu mà không xuất bản.",
         "decisionNote": "Ghi chú quyết định (tùy chọn)",
+        "approveTitle": "Duyệt yêu cầu?",
+        "approveBody": "Duyệt sẽ xuất bản bản nháp đã được duyệt v{version} và đánh dấu yêu cầu là đã duyệt.",
+        "rejectTitle": "Từ chối yêu cầu?",
+        "rejectBody": "Từ chối sẽ đánh dấu yêu cầu là bị từ chối và trả lại bản nháp cho chủ sở hữu mà không xuất bản.",
         "approve": "Duyệt",
         "reject": "Từ chối",
         "publishTitle": "Xuất bản trực tiếp",
@@ -955,6 +1056,10 @@
   },
   "Catalog": {
     "title": "Danh mục",
+    "reviewWarning": {
+      "title": "Bản duyệt cần xem xét",
+      "description": "{count} công cụ trong danh sách này có bản duyệt đã thay đổi hoặc đang chờ xử lý."
+    },
     "filters": {
       "searchLabel": "Tìm công cụ",
       "searchPlaceholder": "Tìm theo tên, mô tả hoặc nguồn",
@@ -1030,14 +1135,19 @@
         "empty": "Không có mẫu quyền nào khớp công cụ này."
       },
       "parameters": "Lược đồ tham số",
+      "back": "Quay lại danh mục",
       "notFoundTitle": "Không tìm thấy công cụ",
-      "notFoundDescription": "Không có công cụ nào tên {name} với bộ lọc hiện tại."
+      "notFoundDescription": "Không có công cụ đã biên dịch nào tên {name}."
     }
   },
   "Providers": {
     "title": "Nhà cung cấp",
     "createTitle": "Thêm nhà cung cấp mô hình",
     "editTitle": "Sửa nhà cung cấp mô hình",
+    "notFound": {
+      "title": "Không tìm thấy nhà cung cấp",
+      "back": "Quay lại danh sách nhà cung cấp"
+    },
     "fields": {
       "name": "Tên",
       "models": "Mô hình",
@@ -1088,12 +1198,13 @@
     "title": "Giới hạn quyền",
     "cardTitle": "Giới hạn chính sách",
     "policy": "Chính sách",
-    "fromSettings": "Mặc định từ cài đặt nền tảng",
+    "fromSettings": "Dùng cài đặt nền tảng",
     "hint": "Chính sách giới hạn các quy tắc quyền của mọi trợ lý. Khi thay đổi, mọi trợ lý sẽ được biên dịch lại; các lượt chạy đang diễn ra vẫn giữ quy tắc hiện tại.",
     "viewOnly": "Chỉ quản trị viên mới có thể thay đổi giới hạn chính sách.",
     "save": "Lưu giới hạn",
     "failed": "Không thể cập nhật giới hạn",
-    "reload": "Tải lại giới hạn"
+    "reload": "Tải lại giới hạn",
+    "registryLink": "Quản lý chính sách trong kho đăng ký"
   },
   "Registry": {
     "title": "Kho đăng ký",
@@ -1151,6 +1262,7 @@
       "unused": "Không trợ lý nào dùng mục này và mục không phải giới hạn chính sách.",
       "blockedTitle": "Không thể xóa",
       "ceilingHint": "Chính sách này là giới hạn quyền. Hãy chọn giới hạn khác trước khi xóa.",
+      "ceilingLink": "Mở cài đặt giới hạn",
       "agentsHint": "{count, plural, one {# trợ lý đang dùng mục này.} other {# trợ lý đang dùng mục này.}} Không thể xóa khi mục còn được sử dụng."
     },
     "delete": {
@@ -1292,6 +1404,9 @@
     "decisionNoteValue": "Ghi chú quyết định: {value}",
     "publishedVersion": "Đã xuất bản v{version}",
     "openToolbox": "Mở bộ công cụ",
+    "openToolboxLabel": "Mở {name}",
+    "review": "Duyệt",
+    "reviewLabel": "Duyệt {name}",
     "approve": "Duyệt",
     "reject": "Từ chối",
     "approveLabel": "Duyệt {name}",

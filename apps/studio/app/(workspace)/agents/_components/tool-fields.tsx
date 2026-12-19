@@ -220,7 +220,12 @@ export function ToolFields({
                       <TagsInput {...onlyTools} />
                     )}
                     {toolIssue && (
-                      <Text size="xs" c="red">
+                      <Text
+                        id={`${fieldAnchorId(`tools.${index}`)}-error`}
+                        size="xs"
+                        c="red"
+                        role="alert"
+                      >
                         {toolIssue}
                       </Text>
                     )}

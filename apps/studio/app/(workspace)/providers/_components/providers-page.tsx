@@ -2,17 +2,18 @@
 
 import {
   Alert,
+  Anchor,
   Badge,
   Button,
-  Card,
   Group,
   Stack,
   Text,
-  Title,
 } from "@mantine/core";
 import type { Provider } from "@xone/contracts/provider";
+import { IconPlus } from "@tabler/icons-react";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
+import Link from "next/link";
 import { useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
@@ -21,42 +22,18 @@ import { PageContainer } from "@/app/_components/page-container";
 import { mapError } from "@/app/_lib/errors";
 import { useProviders } from "../_lib/queries";
 import { DeleteProviderModal } from "./delete-provider-modal";
-import { ProviderForm } from "./provider-form";
 
-/** Admin CRUD for multi-model providers with write-only API keys. */
+/** P1 provider catalog. Create and edit live on their own routes. */
 export function ProvidersPage() {
   const t = useTranslations("Providers");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
   const resource = useProviders();
   const [notice, setNotice] = useState<string>();
-  const [editing, setEditing] = useState<Provider.Info>();
   const [deleteTarget, setDeleteTarget] = useState<Provider.Info>();
-
-  function startEdit(provider: Provider.Info) {
-    setNotice(undefined);
-    setEditing(provider);
-  }
-
-  function handleSaved(provider: Provider.Info, created: boolean) {
-    setNotice(
-      t(created ? "notices.created" : "notices.updated", {
-        name: provider.name,
-      }),
-    );
-    if (!created) setEditing(undefined);
-  }
-
-  function startDelete(provider: Provider.Info) {
-    setNotice(undefined);
-    setDeleteTarget(provider);
-  }
 
   function handleDeleted(provider: Provider.Info) {
     setNotice(t("notices.deleted", { name: provider.name }));
-    setEditing((current) =>
-      current?.id === provider.id ? undefined : current,
-    );
   }
 
   const columns: DataTableColumn<Provider.Info>[] = [
@@ -64,9 +41,14 @@ export function ProvidersPage() {
       key: "name",
       header: t("list.name"),
       render: (provider) => (
-        <Text size="sm" fw={500}>
+        <Anchor
+          component={Link}
+          href={`/providers/${provider.id}`}
+          size="sm"
+          fw={600}
+        >
           {provider.name}
-        </Text>
+        </Anchor>
       ),
     },
     {
@@ -137,12 +119,11 @@ export function ProvidersPage() {
       render: (provider) => (
         <Group gap="xs" justify="flex-end" wrap="nowrap">
           <Button
-            type="button"
+            component={Link}
+            href={`/providers/${provider.id}`}
             size="xs"
             variant="default"
             aria-label={t("list.edit", { name: provider.name })}
-            onClick={() => startEdit(provider)}
-            disabled={editing?.id === provider.id}
           >
             {t("list.editLabel")}
           </Button>
@@ -152,8 +133,10 @@ export function ProvidersPage() {
             variant="subtle"
             color="red"
             aria-label={t("list.delete", { name: provider.name })}
-            onClick={() => startDelete(provider)}
-            disabled={editing?.id === provider.id}
+            onClick={() => {
+              setNotice(undefined);
+              setDeleteTarget(provider);
+            }}
           >
             {tCommon("delete")}
           </Button>
@@ -170,48 +153,39 @@ export function ProvidersPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
+        <PageHeader
+          title={t("title")}
+          actions={
+            <Button
+              component={Link}
+              href="/providers/new"
+              leftSection={<IconPlus size={16} aria-hidden />}
+            >
+              {t("createTitle")}
+            </Button>
+          }
+        />
         {notice && (
           <Alert color="green" role="status">
             {notice}
           </Alert>
         )}
-        <Card withBorder padding="md" radius="sm" w="100%" maw={760}>
-          <ProviderForm
-            key={editing?.id ?? "new"}
-            editing={editing}
-            onStart={() => setNotice(undefined)}
-            onSaved={handleSaved}
-            onCancelEdit={() => setEditing(undefined)}
-            onReload={resource.reload}
-          />
-        </Card>
-        <Stack gap="sm">
-          <Stack gap={4}>
-            <Title order={2} size="h4">
-              {t("list.title")}
-            </Title>
-            <Text size="sm" c="dimmed">
-              {t("list.description")}
-            </Text>
-          </Stack>
-          <DataTable
-            ariaLabel={t("list.label")}
-            columns={columns}
-            rows={rows}
-            getRowKey={(provider) => provider.id}
-            loading={loading}
-            error={loadError}
-            onRetry={resource.reload}
-            minWidth={820}
-            empty={
-              <EmptyState
-                title={t("list.emptyTitle")}
-                description={t("list.emptyDescription")}
-              />
-            }
-          />
-        </Stack>
+        <DataTable
+          ariaLabel={t("list.label")}
+          columns={columns}
+          rows={rows}
+          getRowKey={(provider) => provider.id}
+          loading={loading}
+          error={loadError}
+          onRetry={resource.reload}
+          minWidth={820}
+          empty={
+            <EmptyState
+              title={t("list.emptyTitle")}
+              action={{ label: t("createTitle"), href: "/providers/new" }}
+            />
+          }
+        />
       </Stack>
       {deleteTarget && (
         <DeleteProviderModal

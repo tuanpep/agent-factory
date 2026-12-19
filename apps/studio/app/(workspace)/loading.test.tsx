@@ -7,5 +7,5 @@ import Loading from "./loading";
 it("shows a shell-safe skeleton while a workspace route loads", () => {
   render(<Loading />);
 
-  expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Loading")).toBeInTheDocument();
 });
