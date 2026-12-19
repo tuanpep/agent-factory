@@ -1374,6 +1374,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return source.type === "native" ? [...source.tools] : source.operations.map((operation) => operation.name)
   }
 
+  /** Build numbers map to stored server versions: build 1 is 1.0.0, then minor bumps for each later build. */
+  function semverOf(build: number): Toolbox.SemVer {
+    return `1.${build - 1}.0`
+  }
+
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
     const draft = draftOf(head)
     const safe = draft ? redactSpec(draft.spec, head.ownerID, head.envFallback) : undefined
@@ -1388,6 +1393,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       enabled: head.enabled,
       draftVersion: head.draftVersion,
       publishedVersion: head.publishedVersion,
+      semver: published ? semverOf(published.version) : null,
+      build: published?.version ?? null,
+      deprecatedAt: null,
+      yankedAt: null,
       publishedOperations: published ? publishedOperations(published.spec) : [],
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
@@ -1429,10 +1438,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return {
       id: record.id as Toolbox.VersionSummary["id"],
       version: record.version,
+      semver: semverOf(record.version),
+      build: record.version,
       status: record.status,
       hash: record.hash,
       note: record.note === null ? null : redactData(record.note, record.spec, record.ownerID, record.envFallback),
       revertedFrom: record.revertedFrom,
+      deprecatedAt: null,
+      yankedAt: null,
       createdAt: record.createdAt,
       publishedAt: record.publishedAt,
     }
@@ -1477,7 +1490,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             : [],
         ),
       )
-      .toSorted((a, b) => a.agentName.localeCompare(b.agentName) || a.version - b.version)
+      .toSorted(
+        (a, b) =>
+          a.agentName.localeCompare(b.agentName) ||
+          (typeof a.version === "number" && typeof b.version === "number"
+            ? a.version - b.version
+            : String(a.version).localeCompare(String(b.version))),
+      )
   }
 
   function expectedOf(head: ToolboxStore.HeadRecord): ToolboxStore.Expected {

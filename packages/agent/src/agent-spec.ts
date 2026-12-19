@@ -88,6 +88,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       return offered.map((tool) => pinTool(tool, { sourceID: ref.mcp }))
     }
     if ("toolbox" in ref) {
+      if (typeof ref.version !== "number")
+        return fail(`Toolbox '${ref.toolbox}' version range '${ref.version}' cannot be resolved`, "version")
       const found = catalog.toolbox(ref.toolbox, ref.version)
       if ("error" in found) return fail(found.error, "toolbox")
       const operationNames = new Set(Object.values(found.operations))

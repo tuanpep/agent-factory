@@ -139,6 +139,26 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/versions/:version",
       response: Toolbox.VersionDetail,
     },
+    diff: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions/:from/diff/:to",
+      response: Toolbox.Diff,
+    },
+    deprecate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/deprecate",
+      response: Toolbox.VersionDetail,
+    },
+    yank: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/yank",
+      response: Toolbox.VersionDetail,
+    },
+    undeprecate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/undeprecate",
+      response: Toolbox.VersionDetail,
+    },
     rollback: {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/rollback",
