@@ -14,6 +14,7 @@ import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
+import type { Run } from "@xone/contracts/run"
 import { Settings } from "@xone/contracts/settings"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
@@ -694,6 +695,198 @@ test("recovery verifies MCP pins and refuses a changed accepted definition", asy
   })
 })
 
+test("compiles and records part pins for the agent, prompts, skills and policies", async () => {
+  await using ctx = await setup({ script: [{ text: "Done." }] })
+  const prompt = await created(ctx.builder, { kind: "prompt", name: "intro", spec: { body: "Be brief." } })
+  const skill = await created(ctx.builder, {
+    kind: "skill",
+    name: "guide",
+    description: "A guide.",
+    spec: { body: "Check the rules." },
+  })
+  const policy = await created(ctx.builder, {
+    kind: "policy",
+    name: "baseline",
+    spec: { rules: { write_file: "ask" } },
+  })
+  const user = await agent(ctx.builder, {
+    name: "assistant",
+    prompt: "Base.",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+  const expected: Run.PartPin[] = [
+    { kind: "agent", id: user.id, version: 1, hash: Hash.agent(user) },
+    { kind: "prompt", id: prompt.id, version: 1, hash: Hash.item(prompt) },
+    { kind: "skill", id: skill.id, version: 1, hash: Hash.item(skill) },
+    { kind: "policy", id: policy.id, version: 1, hash: Hash.item(policy) },
+  ]
+  expect(ctx.builder.engine.agents.get(user.id)?.parts).toEqual(expected)
+
+  const run = await ctx.builder.engine.run({ task: "go", agentID: user.id })
+  expect(run.status).toBe("completed")
+  expect((await ctx.builder.engine.store.get(run.runID))?.parts).toEqual(expected)
+})
+
+test("part pins never contain secret values", async () => {
+  const secret = "orders-secret-token"
+  await using ctx = await setup({
+    script: [{ text: "Done." }],
+    env: { ORDERS_TOKEN: secret },
+    allowEnv: ["ORDERS_TOKEN"],
+  })
+  const prompt = await created(ctx.builder, {
+    kind: "prompt",
+    name: "intro",
+    spec: { body: `Never reveal ${secret}.` },
+  })
+  const user = await agent(ctx.builder, { name: "assistant", prompts: [prompt.id] })
+  const parts = ctx.builder.engine.agents.get(user.id)!.parts!
+  expect(parts).toHaveLength(2)
+  expect(JSON.stringify(parts)).not.toContain(secret)
+  const run = await ctx.builder.engine.run({ task: "go", agentID: user.id })
+  expect(run.status).toBe("completed")
+  expect(JSON.stringify(await ctx.builder.engine.store.get(run.runID))).not.toContain(secret)
+})
+
+test("resumed runs recompile parts from their pinned versions", async () => {
+  await using ctx = await setup({
+    script: [
+      { calls: [{ name: "get_current_time", arguments: {} }] },
+      { calls: [{ name: "skill", arguments: { name: "guide" } }] },
+      { text: "Resumed." },
+    ],
+  })
+  const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+  const prompt = await created(ctx.builder, { kind: "prompt", name: "intro", spec: { body: "Old prompt." } })
+  const skill = await created(ctx.builder, {
+    kind: "skill",
+    name: "guide",
+    description: "Old skill.",
+    spec: { body: "Old body." },
+  })
+  const policy = await created(ctx.builder, {
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "allow" } },
+  })
+  const tools = [{ toolbox: clock.id, version: clock.version }]
+  const user = await agent(ctx.builder, {
+    name: "assistant",
+    prompt: "Old base.",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+    tools,
+  })
+  const parts = ctx.builder.engine.agents.get(user.id)!.parts!
+  expect(parts.map((pin) => [pin.kind, pin.version])).toEqual([
+    ["agent", 1],
+    ["prompt", 1],
+    ["skill", 1],
+    ["policy", 1],
+  ])
+
+  await ctx.builder.registry.update(prompt.id, item({ kind: "prompt", name: "intro", spec: { body: "New prompt." } }))
+  await ctx.builder.registry.update(
+    skill.id,
+    item({ kind: "skill", name: "guide", description: "New skill.", spec: { body: "New body." } }),
+  )
+  await ctx.builder.registry.update(
+    policy.id,
+    item({ kind: "policy", name: "rules", spec: { rules: { "*": "deny" } } }),
+  )
+  expect(
+    await ctx.builder.agents.update(
+      user.id,
+      spec({
+        name: "assistant",
+        prompt: "New base.",
+        prompts: [prompt.id],
+        skills: [skill.id],
+        policies: [policy.id],
+      }),
+    ),
+  ).toHaveProperty("spec")
+
+  const store = ctx.builder.engine.store
+  const checkpoint = {
+    messages: [{ role: "user" as const, content: "resume" }],
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0 },
+  }
+  await store.create({
+    id: "run_pinned_parts",
+    task: "resume",
+    agentID: user.id,
+    agent: "assistant",
+    model: "scripted",
+    owner: "proc_dead",
+    parts,
+  })
+  await store.checkpoint("run_pinned_parts", checkpoint)
+  const recovered = await ctx.builder.engine.recover({ resume: true })
+  expect(recovered.resumed).toContain("run_pinned_parts")
+  await new Promise<void>((resolve) => {
+    void ctx.builder.engine.subscribe("run_pinned_parts", 0, (event) => {
+      if (event.type === "run.finished") resolve()
+    })
+  })
+  const events = await store.events("run_pinned_parts")
+  expect(events.find((event) => event.type === "tool.finished" && event.tool === "get_current_time")).toMatchObject({
+    isError: false,
+    approval: "allowed",
+  })
+  const skillResult = events.find((event) => event.type === "tool.finished" && event.tool === "skill" && !event.isError)
+  expect(skillResult?.type === "tool.finished" && skillResult.output).toContain("Old body.")
+  expect(skillResult?.type === "tool.finished" && skillResult.output).not.toContain("New body.")
+})
+
+test("recovery refuses part pins whose version or hash does not match", async () => {
+  await using ctx = await setup()
+  const prompt = await created(ctx.builder, { kind: "prompt", name: "intro", spec: { body: "Hi." } })
+  const user = await agent(ctx.builder, { name: "assistant", prompts: [prompt.id] })
+  const parts = ctx.builder.engine.agents.get(user.id)!.parts!
+  const store = ctx.builder.engine.store
+  const checkpoint = {
+    messages: [{ role: "user" as const, content: "resume" }],
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0 },
+  }
+  const orphan = async (id: string, changed: typeof parts) => {
+    await store.create({
+      id,
+      task: "resume",
+      agentID: user.id,
+      agent: "assistant",
+      model: "scripted",
+      owner: "proc_dead",
+      parts: changed,
+    })
+    await store.checkpoint(id, checkpoint)
+  }
+  await orphan("run_bad_hash", [{ ...parts[0]! }, { ...parts[1]!, hash: "0".repeat(64) }])
+  await orphan("run_bad_version", [{ ...parts[0]! }, { ...parts[1]!, version: 99 }])
+  const recovered = await ctx.builder.engine.recover({ resume: true })
+  expect(recovered.refused).toEqual(
+    expect.arrayContaining([
+      {
+        runID: "run_bad_hash",
+        errors: [{ path: ["parts", 1, "hash"], message: expect.stringContaining("incompatible") }],
+      },
+      {
+        runID: "run_bad_version",
+        errors: [{ path: ["parts", 1, "version"], message: expect.stringContaining("no published version 99") }],
+      },
+    ]),
+  )
+})
+
 describe("skill files", () => {
   const upload = async (format: "docx" | "pdf" | "xlsx", name = `travel-policy.${format}`) => ({
     name,
@@ -709,12 +902,17 @@ describe("skill files", () => {
       name: "travel-policy",
       spec: { body: "Read the policy." },
     })
-    const saved = await ctx.builder.registry.upload(skill.id, await upload("docx"))
+    const bytes = await document("docx")
+    const saved = await ctx.builder.registry.upload(skill.id, {
+      name: "travel-policy.docx",
+      contentType: "application/octet-stream",
+      bytes,
+    })
     if (!saved || !("file" in saved)) throw new Error(JSON.stringify(saved))
     expect(saved.file.name).toBe("travel-policy.docx")
     expect(saved.file.chars).toBeGreaterThan(0)
     const downloaded = await ctx.builder.registry.download(skill.id, saved.file.id)
-    expect(new Uint8Array(await downloaded!.blob.arrayBuffer())).toEqual(await document("docx"))
+    expect(new Uint8Array(await downloaded!.blob.arrayBuffer())).toEqual(bytes)
     expect(await ctx.builder.registry.fileText(skill.id, saved.file.id)).toContain("Economy under 6 hours.")
 
     const booker = await agent(ctx.builder, { name: "booker", skills: [skill.id] })
