@@ -45,6 +45,17 @@ export const routes = {
       body: Auth.PasswordInput,
       response: Auth.User,
     },
+    /** Public provider names only. */
+    ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
+    /** Public; requires an allowed Origin like login and builds the redirect URI from it. */
+    ssoStart: {
+      method: "POST",
+      path: "/api/auth/sso/start",
+      body: Auth.SsoStartInput,
+      response: Auth.SsoStartResult,
+    },
+    /** Public; a top-level GET redirect from the identity provider, protected by single-use server-side state. */
+    ssoCallback: { method: "GET", path: "/api/auth/sso/callback" },
   },
   user: {
     list: { method: "GET", path: "/api/users", response: z.array(Auth.User) },

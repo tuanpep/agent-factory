@@ -13,6 +13,9 @@ export const MATRIX: Record<string, Policy> = {
   "auth.token": "public",
   "auth.logout": "authenticated",
   "auth.password": "authenticated",
+  "auth.ssoProviders": "public",
+  "auth.ssoStart": "public",
+  "auth.ssoCallback": "public",
 
   "user.list": "admin",
   "user.create": "admin",

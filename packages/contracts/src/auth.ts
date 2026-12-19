@@ -64,3 +64,20 @@ export const TokenResult = z.object({
   user: User,
 })
 export type TokenResult = z.infer<typeof TokenResult>
+
+/** Public provider listing: names only. Issuer, client IDs and secret references stay on the server. */
+export const SsoProvider = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+})
+export type SsoProvider = z.infer<typeof SsoProvider>
+
+export const SsoStartInput = z.object({
+  provider: z.string().min(1),
+})
+export type SsoStartInput = z.infer<typeof SsoStartInput>
+
+export const SsoStartResult = z.object({
+  authorizationUrl: z.string().url(),
+})
+export type SsoStartResult = z.infer<typeof SsoStartResult>

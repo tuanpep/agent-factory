@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
 import { SQL } from "bun"
 
-import type { Account, Session } from "../identity-store"
+import type { Account, Identity, Session } from "../identity-store"
 import type { Store } from "../identity-store"
 
 const STEPS = [
@@ -29,6 +29,14 @@ const STEPS = [
     );
     CREATE INDEX auth_session_user ON auth_session (user_id);
     CREATE INDEX auth_session_expires ON auth_session (expires_at);`,
+  `CREATE TABLE auth_identity (
+      provider   TEXT COLLATE "C" NOT NULL,
+      subject    TEXT COLLATE "C" NOT NULL,
+      user_id    TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (provider, subject)
+    );
+    CREATE INDEX auth_identity_user ON auth_identity (user_id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -60,6 +68,12 @@ interface SessionRow {
   created_at: Date | string
 }
 
+interface IdentityRow {
+  provider: string
+  subject: string
+  user_id: string
+}
+
 function iso(value: Date | string) {
   return new Date(value).toISOString()
 }
@@ -84,6 +98,10 @@ function readSession(row: SessionRow): Session {
     expiresAt: iso(row.expires_at),
     createdAt: iso(row.created_at),
   }
+}
+
+function readIdentity(row: IdentityRow): Identity {
+  return { provider: row.provider, subject: row.subject, userID: row.user_id }
 }
 
 export function connect(sql: SQL): Store {
@@ -141,6 +159,15 @@ export function connect(sql: SQL): Store {
     },
     async deleteExpiredSessions(now = new Date().toISOString()) {
       await sql`DELETE FROM auth_session WHERE expires_at <= ${now}::timestamptz`
+    },
+    async identity(provider, subject) {
+      const rows = await sql<IdentityRow[]>`SELECT provider, subject, user_id FROM auth_identity
+        WHERE provider = ${provider} AND subject = ${subject}`
+      return rows[0] ? readIdentity(rows[0]) : undefined
+    },
+    async createIdentity(identity) {
+      await sql`INSERT INTO auth_identity (provider, subject, user_id)
+        VALUES (${identity.provider}, ${identity.subject}, ${identity.userID})`
     },
     close: async () => {},
   }
