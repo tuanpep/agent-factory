@@ -23,6 +23,7 @@ import { Secret } from "./secret"
 import { Session } from "./session"
 import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
+import { ToolboxManifest } from "./toolbox-manifest"
 import { ToolboxReview } from "./toolbox-review"
 
 /**
@@ -192,6 +193,20 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/import",
       body: OpenApi.Input,
       response: OpenApi.Result,
+    },
+    /** Create a toolbox or update the target toolbox's draft from a portable manifest. Never publishes. */
+    importManifest: {
+      method: "POST",
+      path: "/api/toolboxes/import",
+      body: ToolboxManifest.ImportInput,
+      response: Toolbox.Detail,
+    },
+    /** Export a toolbox manifest, optionally for one stored version instead of the latest draft. */
+    export: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/export",
+      query: ToolboxManifest.ExportQuery,
+      response: ToolboxManifest.Info,
     },
     submit: {
       method: "POST",

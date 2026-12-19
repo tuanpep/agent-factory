@@ -64,6 +64,8 @@ export const MATRIX: Record<string, Policy> = {
   "toolbox.undeprecate": "authenticated",
   "toolbox.rollback": "admin",
   "toolbox.import": "authenticated",
+  "toolbox.importManifest": "authenticated",
+  "toolbox.export": "authenticated",
   "toolbox.submit": "authenticated",
   "toolbox.reviews": "authenticated",
   "toolbox.approve": "admin",

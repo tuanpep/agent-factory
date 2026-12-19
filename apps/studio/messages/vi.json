@@ -708,6 +708,22 @@
       "description": "Bộ công cụ có thể đã bị xóa hoặc bạn không có quyền xem.",
       "back": "Quay lại bộ công cụ"
     },
+    "manifestImport": {
+      "open": "Nhập manifest",
+      "title": "Nhập manifest bộ công cụ",
+      "hint": "Dán manifest bộ công cụ dạng JSON hoặc chọn tệp JSON. Nhập sẽ tạo bản nháp bộ công cụ mới và không bao giờ xuất bản.",
+      "chooseFile": "Chọn tệp JSON",
+      "manifestLabel": "Manifest JSON",
+      "manifestDescription": "Dùng định dạng manifest xone.dev/toolbox/v1.",
+      "import": "Nhập",
+      "cancel": "Hủy",
+      "failed": "Không thể nhập manifest",
+      "errors": {
+        "empty": "Hãy dán manifest hoặc chọn tệp JSON trước.",
+        "invalidJson": "Nhập JSON hợp lệ.",
+        "readFile": "Không thể đọc tệp đã chọn."
+      }
+    },
     "list": {
       "caption": "Bộ công cụ",
       "searchLabel": "Tìm bộ công cụ",
@@ -1054,6 +1070,8 @@
         "publishedAt": "Xuất bản lúc {value}",
         "view": "Xem",
         "viewVersion": "Xem phiên bản {version}",
+        "export": "Xuất",
+        "exportVersion": "Xuất phiên bản {version}",
         "rollback": "Khôi phục",
         "rollbackVersion": "Khôi phục về phiên bản {version}",
         "columns": {

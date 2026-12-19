@@ -708,6 +708,22 @@
       "description": "The toolbox may have been deleted or is not available to view.",
       "back": "Back to toolboxes"
     },
+    "manifestImport": {
+      "open": "Import manifest",
+      "title": "Import toolbox manifest",
+      "hint": "Paste a JSON toolbox manifest or choose a JSON file. Import creates a new toolbox draft and never publishes.",
+      "chooseFile": "Choose JSON file",
+      "manifestLabel": "Manifest JSON",
+      "manifestDescription": "Use the xone.dev/toolbox/v1 manifest format.",
+      "import": "Import",
+      "cancel": "Cancel",
+      "failed": "Could not import the manifest",
+      "errors": {
+        "empty": "Paste a manifest or choose a JSON file first.",
+        "invalidJson": "Enter valid JSON.",
+        "readFile": "Could not read the selected file."
+      }
+    },
     "list": {
       "caption": "Toolboxes",
       "searchLabel": "Search toolboxes",
@@ -1054,6 +1070,8 @@
         "publishedAt": "Published {value}",
         "view": "View",
         "viewVersion": "View version {version}",
+        "export": "Export",
+        "exportVersion": "Export version {version}",
         "rollback": "Roll back",
         "rollbackVersion": "Roll back to version {version}",
         "columns": {

@@ -127,16 +127,17 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 
 `apps/` are deployables: thin wiring and I/O. `packages/` are libraries.
 
-| Path                 | What it is                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.    |
-| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.     |
-| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                 |
-| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.      |
-| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring). |
-| `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch. |
-| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                            |
-| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.         |
+| Path                 | What it is                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.           |
+| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.            |
+| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                        |
+| `apps/cli`           | `xone toolbox validate \| diff \| push \| pull \| test`: manifest CLI over the contracts `Client`. |
+| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.             |
+| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring).        |
+| `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch.        |
+| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                                   |
+| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.                |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 
@@ -350,6 +351,8 @@ field is the agent's name at the time, for display.
 | `POST /api/toolboxes/:toolboxID/versions/:version/undeprecate`   | Owner or admin: clear a build's deprecation.                                                                                                                                                               |
 | `POST /api/toolboxes/:toolboxID/rollback`                        | Admin: publish a new patch version copied from an older published build; existing agent references stay unchanged.                                                                                         |
 | `POST /api/toolboxes/:toolboxID/import`                          | Inspect or import selected OpenAPI operations into the draft. Never publishes.                                                                                                                             |
+| `POST /api/toolboxes/import`                               | Create a toolbox or replace a target draft from a portable manifest (JSON or YAML; bare manifest or `{ manifest, toolboxID?, expectedDraftVersion? }`). Never publishes. |
+| `GET /api/toolboxes/:toolboxID/export`                     | Export a portable manifest for the head draft, or `?version=<n>` for a published/current version, as JSON or YAML (`Accept` or `?format=`).                              |
 | `POST /api/toolboxes/:toolboxID/submit`                          | Owner or admin: submit the current draft for review (`ToolboxReview.SubmitInput`).                                                                                                                         |
 | `GET /api/toolboxes/:toolboxID/reviews`                          | Review history for a toolbox.                                                                                                                                                                              |
 | `POST /api/toolboxes/:toolboxID/reviews/:reviewID/approve`       | Admin: validate and publish the reviewed draft as a new immutable semver version.                                                                                                                          |
@@ -391,6 +394,25 @@ field is the agent's name at the time, for display.
 | `POST /api/permissions/:requestID/reply`                         | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.                                                                                                 |
 | `GET /api/permissions/rules`                                     | The caller's saved approvals (all for an admin).                                                                                                                                                           |
 | `DELETE /api/permissions/rules/:ruleID`                          | Forget a saved approval.                                                                                                                                                                                   |
+
+## Toolbox manifest CLI
+
+`apps/cli` (`bun run xone toolbox ...`) keeps portable `xone.dev/toolbox/v1` manifests in git and pushes them from a
+terminal or CI. It authenticates with a bearer token from `XONE_TOKEN`, or signs in with `XONE_EMAIL` + `XONE_PASSWORD` and
+creates a personal access token; `--url` overrides `XONE_SERVER_URL` (default `http://localhost:${XONE_PORT || 3001}`).
+
+```bash
+bun run xone toolbox validate orders.yaml            # local validation, OpenAPI documents resolved next to the manifest
+bun run xone toolbox validate orders.yaml --server   # also validate the stored draft (by --id or manifest name)
+bun run xone toolbox diff orders.yaml                # local manifest vs published export; exit 1 on differences
+bun run xone toolbox push orders.yaml --submit       # import as a draft (never publishes), optionally submit for review
+bun run xone toolbox pull orders --out orders.yaml   # export the draft, or --version <n> for a published version
+bun run xone toolbox test orders.yaml --id <tbx_id>  # run saved read-only test cases; write/destructive cases are skipped
+```
+
+`push` targets `--id` or the unique toolbox with the manifest's `name`, supports `--expected-draft-version` and
+`--note`, and returns structured output with `--json`. `pull` writes YAML by default (JSON with `--format json` or a
+`.json` output path). See [`apps/cli/README.md`](apps/cli/README.md) for all options and current manifest limitations.
 
 ## Authentication, roles and secrets
 
@@ -493,6 +515,7 @@ The default platform settings allow every tool except `write_file`, which asks. 
 | `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                |
 | `bun run dev:chat`   | Chat only                                                 |
 | `bun run dev:studio` | Studio only                                               |
+| `bun run xone`       | Toolbox manifest CLI (arguments after `bun run xone`)     |
 | `bun run build`      | Build every workspace that has a build                    |
 | `bun run typecheck`  | Typecheck every workspace                                 |
 | `bun run lint`       | Lint every workspace                                      |
