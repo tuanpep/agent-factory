@@ -41,6 +41,7 @@ import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
+import { ToolboxChanges } from "./toolbox-changes"
 import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxStore } from "./toolbox-store"
 
@@ -93,6 +94,10 @@ export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
   { review: ToolboxReview.Record } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedChange =
+  | { change: Toolbox.ChangeRequest }
+  | { errors: Toolbox.FieldError[] }
+  | { conflict: { fields: Toolbox.FieldError[]; current: Toolbox.ChangeRequest } }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -223,6 +228,40 @@ export interface Info extends Host.Info {
       actor: Auth.Actor,
     ): Promise<SavedReview | undefined>
     reviewQueue(query: ToolboxReview.ListQuery, actor: Auth.Actor): Promise<ToolboxReview.Record[]>
+    /** Change requests against published versions; with an actor, hidden when the toolbox is not readable. */
+    changes(id: string, query?: ToolboxReview.ChangeListQuery, actor?: Auth.Actor): Toolbox.ChangeRequest[] | undefined
+    change(id: string, changeID: string, actor?: Auth.Actor): Toolbox.ChangeRequest | undefined
+    openChange(id: string, input: Toolbox.OpenChangeInput, actor: Auth.Actor): Promise<SavedChange | undefined>
+    updateChange(
+      id: string,
+      changeID: string,
+      input: Toolbox.UpdateChangeInput,
+      actor: Auth.Actor,
+    ): Promise<SavedChange | undefined>
+    submitChange(
+      id: string,
+      changeID: string,
+      input: ToolboxReview.ChangeSubmitInput,
+      actor: Auth.Actor,
+    ): Promise<SavedChange | undefined>
+    approveChange(
+      id: string,
+      changeID: string,
+      input: ToolboxReview.ChangeDecideInput,
+      actor: Auth.Actor,
+    ): Promise<SavedChange | undefined>
+    rejectChange(
+      id: string,
+      changeID: string,
+      input: ToolboxReview.ChangeDecideInput,
+      actor: Auth.Actor,
+    ): Promise<SavedChange | undefined>
+    rebaseChange(
+      id: string,
+      changeID: string,
+      input: ToolboxReview.ChangeRebaseInput,
+      actor: Auth.Actor,
+    ): Promise<SavedChange | undefined>
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
@@ -287,6 +326,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     list.push(review)
     toolboxReviews.set(review.toolboxID, list)
   }
+  const toolboxChangeRequests = new Map<string, ToolboxStore.ChangeRequestRecord>()
+  for (const change of toolboxState.changeRequests ?? []) toolboxChangeRequests.set(change.id, change)
   const mcpDefinitions = new Map<string, ToolboxStore.McpDefinitionRecord>()
   const mcpKey = (serverID: string, toolName: string) => `${serverID}:${toolName}`
   for (const record of toolboxState.mcpDefinitions ?? [])
@@ -998,6 +1039,56 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .filter((record) => !query.state || record.state === query.state)
           .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
       },
+      changes: (id, query = {}, actor) => {
+        const head = activeHead(id)
+        if (!head || (actor && !canReadHead(head, actor))) return undefined
+        return changesOf(id)
+          .filter((change) => !query.state || change.state === query.state)
+          .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
+          .map(toChangeRequest)
+      },
+      change: (id, changeID, actor) => {
+        const head = activeHead(id)
+        if (!head || (actor && !canReadHead(head, actor))) return undefined
+        const change = changeByID(id, changeID)
+        return change && toChangeRequest(change)
+      },
+      openChange: (id, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          return openChangeRequest(head, input, actor)
+        }),
+      updateChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          return updateChangeRequest(head, changeID, input, actor)
+        }),
+      submitChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          return submitChangeRequest(head, changeID, input, actor)
+        }),
+      approveChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          return approveChangeRequest(head, changeID, input, actor)
+        }),
+      rejectChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          return rejectChangeRequest(head, changeID, input, actor)
+        }),
+      rebaseChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          return rebaseChangeRequest(head, changeID, input, actor)
+        }),
     },
     mcpReviews: {
       list: (serverID) => {
@@ -1256,6 +1347,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       list.push(review)
       toolboxReviews.set(review.toolboxID, list)
     }
+    toolboxChangeRequests.clear()
+    for (const change of fresh.changeRequests ?? []) toolboxChangeRequests.set(change.id, change)
     refresh()
   }
 
@@ -1315,8 +1408,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
     )
   }
 
+  function draftReviewsOf(id: string) {
+    return summariesOfReviews(id).filter((entry) => entry.changeID === undefined)
+  }
+
+  function changeReviewsOf(id: string, changeID: string) {
+    return summariesOfReviews(id).filter((entry) => entry.changeID === changeID)
+  }
+
   function latestReviewOf(id: string): ToolboxReview.Record | null {
-    return summariesOfReviews(id)[0] ?? null
+    return draftReviewsOf(id)[0] ?? null
+  }
+
+  function latestChangeReviewOf(id: string, changeID: string): ToolboxReview.Record | null {
+    return changeReviewsOf(id, changeID)[0] ?? null
   }
 
   function rememberReview(record: ToolboxReview.Record) {
@@ -1327,12 +1432,113 @@ export async function create(config: Config.Resolved, options: Options): Promise
     toolboxReviews.set(record.toolboxID, list)
   }
 
-  async function supersedePendingReviews(toolboxID: string, now: string) {
-    for (const review of summariesOfReviews(toolboxID).filter((entry) => entry.state === "pending")) {
+  async function supersedeReviews(reviews: readonly ToolboxReview.Record[], now: string) {
+    for (const review of reviews) {
       const next: ToolboxReview.Record = { ...review, state: "superseded", decidedAt: now }
       await toolboxStore.saveReview(next)
       rememberReview(next)
     }
+  }
+
+  async function supersedePendingReviews(toolboxID: string, now: string) {
+    await supersedeReviews(
+      draftReviewsOf(toolboxID).filter((entry) => entry.state === "pending"),
+      now,
+    )
+  }
+
+  async function supersedeChangePendingReviews(toolboxID: string, changeID: string, now: string) {
+    await supersedeReviews(
+      changeReviewsOf(toolboxID, changeID).filter((entry) => entry.state === "pending"),
+      now,
+    )
+  }
+
+  function changesOf(id: string) {
+    return [...toolboxChangeRequests.values()].filter((entry) => entry.toolboxID === id)
+  }
+
+  function changeByID(id: string, changeID: string) {
+    const change = toolboxChangeRequests.get(changeID)
+    return change && change.toolboxID === id ? change : undefined
+  }
+
+  function toChangeRequest(change: ToolboxStore.ChangeRequestRecord): Toolbox.ChangeRequest {
+    const head = toolboxHeads.get(change.toolboxID)
+    const ownerID = head?.ownerID ?? null
+    const envFallback = head?.envFallback ?? false
+    const values = knownSecrets(change.spec, ownerID, envFallback)
+    const review = latestChangeReviewOf(change.toolboxID, change.id)
+    return {
+      id: change.id as Toolbox.ChangeRequest["id"],
+      toolboxID: change.toolboxID as Toolbox.ChangeRequest["toolboxID"],
+      baseVersion: change.baseVersion,
+      revision: change.revision,
+      state: change.state,
+      title: redactText(change.title, values),
+      description: redactText(change.description, values),
+      spec: redactSpec(structuredClone(change.spec), ownerID, envFallback),
+      hash: change.hash,
+      authorID: change.authorID as Toolbox.ChangeRequest["authorID"],
+      authorName: change.authorName,
+      review: review ? structuredClone(review) : null,
+      ...(change.conflicts === undefined ? {} : { conflicts: structuredClone(change.conflicts) }),
+      createdAt: change.createdAt,
+      updatedAt: change.updatedAt,
+    }
+  }
+
+  function expectedChangeConflict(
+    change: ToolboxStore.ChangeRequestRecord,
+    expectedRevision: number,
+  ): SavedChange | undefined {
+    if (change.revision === expectedRevision) return undefined
+    return {
+      conflict: {
+        fields: [
+          {
+            path: ["expectedRevision"],
+            message: `Change request is at revision ${change.revision}; expected ${expectedRevision}`,
+          },
+        ],
+        current: toChangeRequest(change),
+      },
+    }
+  }
+
+  function changeConflictAfterReload(id: string, changeID: string, expectedRevision: number): SavedChange {
+    const latest = changeByID(id, changeID)
+    if (!latest) return { errors: [{ path: ["changeID"], message: `Unknown change request '${changeID}'` }] }
+    return {
+      conflict: {
+        fields: [
+          {
+            path: ["expectedRevision"],
+            message: `Change request is at revision ${latest.revision}; expected ${expectedRevision}`,
+          },
+        ],
+        current: toChangeRequest(latest),
+      },
+    }
+  }
+
+  async function persistChange(
+    record: ToolboxStore.ChangeRequestRecord,
+    expectedRevision?: number,
+  ): Promise<ToolboxStore.ChangeRequestRecord | undefined> {
+    const failed = await toolboxStore.saveChangeRequest(record, expectedRevision).then(
+      () => false,
+      (cause: unknown) => {
+        if (cause instanceof ToolboxStore.ConflictError) return true
+        throw cause
+      },
+    )
+    if (!failed) {
+      toolboxChangeRequests.set(record.id, record)
+      return record
+    }
+    await reloadToolboxState()
+    return undefined
   }
 
   function ownerNameOf(ownerID: string | null) {
@@ -2232,7 +2438,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const stale = expectedConflict(head, parsed.data)
     if (stale && "conflict" in stale) return { conflict: stale.conflict }
-    const review = summariesOfReviews(head.id).find((entry) => entry.id === reviewID)
+    const review = draftReviewsOf(head.id).find((entry) => entry.id === reviewID)
     if (!review) return { errors: [{ path: ["reviewID"], message: `Unknown review '${reviewID}'` }] }
     if (review.state !== "pending")
       return { errors: [{ path: ["state"], message: `Review is already ${review.state}` }] }
@@ -2265,7 +2471,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const stale = expectedConflict(head, parsed.data)
     if (stale) return stale
-    const review = summariesOfReviews(head.id).find((entry) => entry.id === reviewID)
+    const review = draftReviewsOf(head.id).find((entry) => entry.id === reviewID)
     if (!review) return { errors: [{ path: ["reviewID"], message: `Unknown review '${reviewID}'` }] }
     if (review.state !== "pending")
       return { errors: [{ path: ["state"], message: `Review is already ${review.state}` }] }
@@ -2289,9 +2495,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const specErrors = validateSpec(draft.spec, head.ownerID, head.envFallback)
     if (specErrors.length) return { errors: specErrors }
+    const missing = missingSecretErrors(draft.spec, head)
+    if (missing.length) return { errors: missing }
+    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback)
+    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
+  }
+
+  function missingSecretErrors(spec: Toolbox.Spec, head: ToolboxStore.HeadRecord): Toolbox.FieldError[] {
     const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
     const missingSecrets: Toolbox.FieldError[] = []
-    draft.spec.sources.forEach((source, sourceIndex) => {
+    spec.sources.forEach((source, sourceIndex) => {
       if (source.type !== "api") return
       source.credentials.forEach((credential, credentialIndex) => {
         if (secrets.has(head.ownerID, credential.secret, envFallback)) return
@@ -2301,10 +2515,340 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })
       })
     })
-    if (missingSecrets.length) return { errors: missingSecrets }
-    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback)
+    return missingSecrets
+  }
+
+  async function openChangeRequest(
+    head: ToolboxStore.HeadRecord,
+    rawInput: Toolbox.OpenChangeInput,
+    actor: Auth.Actor,
+  ): Promise<SavedChange> {
+    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    const parsed = Toolbox.OpenChangeInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const base = versionsOf(head.id).find((entry) => entry.version === parsed.data.baseVersion)
+    if (!base || base.status !== "published")
+      return {
+        errors: [{ path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` }],
+      }
+    const spec = redactSpec(base.spec, head.ownerID, head.envFallback)
+    const values = knownSecrets(spec, head.ownerID, head.envFallback)
+    const now = new Date().toISOString()
+    const change: ToolboxStore.ChangeRequestRecord = {
+      id: Id.create("changeRequest"),
+      toolboxID: head.id,
+      baseVersion: base.version,
+      revision: 1,
+      state: "open",
+      title: redactText(parsed.data.title ?? "", values),
+      description: redactText(parsed.data.description ?? "", values),
+      spec,
+      hash: Hash.sha256(spec),
+      authorID: actor.id,
+      authorName: actor.name,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const saved = await persistChange(change)
+    if (!saved) return { errors: [{ path: ["id"], message: "The change request could not be saved; retry." }] }
+    return { change: toChangeRequest(saved) }
+  }
+
+  async function updateChangeRequest(
+    head: ToolboxStore.HeadRecord,
+    changeID: string,
+    rawInput: Toolbox.UpdateChangeInput,
+    actor: Auth.Actor,
+  ): Promise<SavedChange | undefined> {
+    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    const change = changeByID(head.id, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
+    const parsed = Toolbox.UpdateChangeInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = expectedChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const parsedSpec = Toolbox.Spec.safeParse({
+      ...parsed.data,
+      description: parsed.data.description ?? change.spec.description,
+    })
+    if (!parsedSpec.success) return { errors: zodErrors(parsedSpec.error.issues) }
+    const spec = redactSpec(parsedSpec.data, head.ownerID, head.envFallback)
+    const errors: Toolbox.FieldError[] = []
+    const others = [...toolboxHeads.values()].filter((entry) => !entry.deletedAt && entry.id !== head.id)
+    if (others.some((entry) => entry.name.toLowerCase() === spec.name.toLowerCase())) {
+      errors.push({ path: ["name"], message: `A toolbox named '${spec.name}' already exists` })
+    }
+    const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
+    const stablePrefix = base?.spec.prefix ?? change.spec.prefix
+    if (spec.prefix !== stablePrefix) {
+      errors.push({ path: ["prefix"], message: "The prefix cannot change: policies name its tools by it" })
+    }
+    if (others.some((entry) => draftOf(entry)?.spec.prefix === spec.prefix)) {
+      errors.push({ path: ["prefix"], message: `Another toolbox uses the prefix '${spec.prefix}'` })
+    }
+    errors.push(...validateSpec(spec, head.ownerID, head.envFallback))
+    if (errors.length) return { errors }
+    const values = knownSecrets(spec, head.ownerID, head.envFallback)
+    const now = new Date().toISOString()
+    const next: ToolboxStore.ChangeRequestRecord = {
+      id: change.id,
+      toolboxID: change.toolboxID,
+      baseVersion: change.baseVersion,
+      revision: change.revision + 1,
+      state: change.state === "rejected" ? "open" : change.state,
+      title: parsed.data.title === undefined ? change.title : redactText(parsed.data.title, values),
+      description:
+        parsed.data.description === undefined ? change.description : redactText(parsed.data.description, values),
+      spec,
+      hash: Hash.sha256(spec),
+      authorID: change.authorID,
+      authorName: change.authorName,
+      createdAt: change.createdAt,
+      updatedAt: now,
+    }
+    const saved = await persistChange(next, change.revision)
+    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision)
+    return { change: toChangeRequest(saved) }
+  }
+
+  async function submitChangeRequest(
+    head: ToolboxStore.HeadRecord,
+    changeID: string,
+    rawInput: ToolboxReview.ChangeSubmitInput,
+    actor: Auth.Actor,
+  ): Promise<SavedChange | undefined> {
+    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    const change = changeByID(head.id, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
+    const parsed = ToolboxReview.ChangeSubmitInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = expectedChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const now = new Date().toISOString()
+    await supersedeChangePendingReviews(head.id, change.id, now)
+    const values = knownSecrets(change.spec, head.ownerID, head.envFallback)
+    const review = ToolboxReview.Record.parse({
+      id: Id.create("toolboxReview"),
+      toolboxID: head.id,
+      version: change.baseVersion,
+      hash: change.hash,
+      submitterID: actor.id,
+      submitterName: actor.name,
+      state: "pending",
+      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: null,
+      reviewerID: null,
+      reviewerName: null,
+      publishedVersion: null,
+      changeID: change.id,
+      revision: change.revision,
+      createdAt: now,
+      decidedAt: null,
+    })
+    const next: ToolboxStore.ChangeRequestRecord = {
+      ...change,
+      state: "submitted",
+      updatedAt: now,
+    }
+    const saved = await persistChange(next, change.revision)
+    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision)
+    await toolboxStore.saveReview(review)
+    rememberReview(review)
+    return { change: toChangeRequest(saved) }
+  }
+
+  async function approveChangeRequest(
+    head: ToolboxStore.HeadRecord,
+    changeID: string,
+    rawInput: ToolboxReview.ChangeDecideInput,
+    actor: Auth.Actor,
+  ): Promise<SavedChange | undefined> {
+    Access.requireMaintain(maintainersOf(head), actor)
+    const change = changeByID(head.id, changeID)
+    if (!change) return undefined
+    if (change.authorID === actor.id && !Access.isAdmin(actor))
+      throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
+    const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = expectedChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state !== "submitted")
+      return {
+        errors: [
+          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be approved` },
+        ],
+      }
+    const review = latestChangeReviewOf(head.id, change.id)
+    if (!review || review.state !== "pending")
+      return { errors: [{ path: ["review"], message: "Submit the change request for review before approving" }] }
+    if (review.revision !== change.revision || review.hash !== change.hash)
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message:
+              "The change request changed since this review was submitted; submit the current revision for review",
+          },
+        ],
+      }
+    const published = publishedOf(head)
+    if (!published || change.baseVersion !== published.version)
+      return {
+        errors: [
+          {
+            path: ["baseVersion"],
+            message: `The change request is based on version ${change.baseVersion}; rebase onto the published version first`,
+          },
+        ],
+      }
+    if (change.conflicts && change.conflicts.length)
+      return {
+        errors: [
+          { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
+        ],
+      }
+    const specErrors = validateSpec(change.spec, head.ownerID, head.envFallback)
+    if (specErrors.length) return { errors: specErrors }
+    const missing = missingSecretErrors(change.spec, head)
+    if (missing.length) return { errors: missing }
+    const values = knownSecrets(change.spec, head.ownerID, head.envFallback)
     const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
-    return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
+    const target: ToolboxStore.VersionRecord = {
+      id: head.id,
+      version: change.baseVersion,
+      spec: change.spec,
+      hash: change.hash,
+      status: "draft",
+      note: null,
+      revertedFrom: null,
+      ownerID: head.ownerID,
+      envFallback: head.envFallback,
+      createdAt: change.createdAt,
+      publishedAt: null,
+    }
+    const result = await publishVersion(head, target, decisionNote, null, { review, actor, decisionNote })
+    if ("errors" in result) return { errors: result.errors }
+    if ("conflict" in result) {
+      const latest = changeByID(head.id, change.id)
+      return latest
+        ? { conflict: { fields: result.conflict.fields, current: toChangeRequest(latest) } }
+        : { errors: [{ path: ["conflicts"], message: "The toolbox changed while publishing; reload and retry." }] }
+    }
+    const now = new Date().toISOString()
+    const next: ToolboxStore.ChangeRequestRecord = { ...change, state: "approved", updatedAt: now }
+    const saved = await persistChange(next, change.revision)
+    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision)
+    return { change: toChangeRequest(saved) }
+  }
+
+  async function rejectChangeRequest(
+    head: ToolboxStore.HeadRecord,
+    changeID: string,
+    rawInput: ToolboxReview.ChangeDecideInput,
+    actor: Auth.Actor,
+  ): Promise<SavedChange | undefined> {
+    Access.requireMaintain(maintainersOf(head), actor)
+    const change = changeByID(head.id, changeID)
+    if (!change) return undefined
+    const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = expectedChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state !== "submitted")
+      return {
+        errors: [
+          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be rejected` },
+        ],
+      }
+    const review = latestChangeReviewOf(head.id, change.id)
+    if (!review || review.state !== "pending")
+      return { errors: [{ path: ["review"], message: "Submit the change request for review before rejecting" }] }
+    if (review.revision !== change.revision)
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message:
+              "The change request changed since this review was submitted; submit the current revision for review",
+          },
+        ],
+      }
+    const values = knownSecrets(change.spec, head.ownerID, head.envFallback)
+    const now = new Date().toISOString()
+    const updated = ToolboxReview.Record.parse({
+      ...review,
+      state: "rejected",
+      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      reviewerID: actor.id,
+      reviewerName: actor.name,
+      decidedAt: now,
+    })
+    await toolboxStore.saveReview(updated)
+    rememberReview(updated)
+    const next: ToolboxStore.ChangeRequestRecord = { ...change, state: "rejected", updatedAt: now }
+    const saved = await persistChange(next, change.revision)
+    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision)
+    return { change: toChangeRequest(saved) }
+  }
+
+  async function rebaseChangeRequest(
+    head: ToolboxStore.HeadRecord,
+    changeID: string,
+    rawInput: ToolboxReview.ChangeRebaseInput,
+    actor: Auth.Actor,
+  ): Promise<SavedChange | undefined> {
+    const change = changeByID(head.id, changeID)
+    if (!change) return undefined
+    if (change.authorID === actor.id) Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    else Access.requireMaintain(maintainersOf(head), actor)
+    const parsed = ToolboxReview.ChangeRebaseInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = expectedChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const latest = publishedOf(head)
+    if (!latest)
+      return { errors: [{ path: ["baseVersion"], message: "The toolbox has no published version to rebase onto" }] }
+    const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
+    if (!base)
+      return {
+        errors: [{ path: ["baseVersion"], message: `Base version ${change.baseVersion} does not exist` }],
+      }
+    if (base.version === latest.version) return { change: toChangeRequest(change) }
+    const merged = ToolboxChanges.merge(base.spec, change.spec, latest.spec)
+    const spec = redactSpec(merged.spec, head.ownerID, head.envFallback)
+    const hash = Hash.sha256(spec)
+    const conflicts = merged.conflicts
+    const conflictsChanged = JSON.stringify(change.conflicts ?? []) !== JSON.stringify(conflicts)
+    if (change.baseVersion === latest.version && change.hash === hash && !conflictsChanged)
+      return { change: toChangeRequest(change) }
+    const now = new Date().toISOString()
+    const next: ToolboxStore.ChangeRequestRecord = {
+      id: change.id,
+      toolboxID: change.toolboxID,
+      baseVersion: latest.version,
+      revision: change.revision + 1,
+      state: change.state,
+      title: change.title,
+      description: change.description,
+      spec,
+      hash,
+      authorID: change.authorID,
+      authorName: change.authorName,
+      conflicts,
+      createdAt: change.createdAt,
+      updatedAt: now,
+    }
+    const saved = await persistChange(next, change.revision)
+    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision)
+    return { change: toChangeRequest(saved) }
   }
 
   function toolboxCatalog(
