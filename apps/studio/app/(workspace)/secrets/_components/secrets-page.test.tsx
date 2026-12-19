@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { Keys } from "@/app/_lib/keys";
 import { clearClientCache, resourceCache } from "@/app/_lib/use-request";
 import { SecretsPage } from "./secrets-page";
 
@@ -82,9 +83,9 @@ it("saves a secret, clears the value and reloads metadata", async () => {
   expect((screen.getByLabelText(/^Value/) as HTMLInputElement).value).toBe("");
   expect(screen.queryByDisplayValue("secret-value-123")).toBeNull();
   expect(screen.queryByText("secret-value-123")).toBeNull();
-  expect(JSON.stringify(resourceCache.snapshot("secret.list"))).not.toContain(
-    "secret-value-123",
-  );
+  expect(
+    JSON.stringify(resourceCache.snapshot(Keys.secret.list)),
+  ).not.toContain("secret-value-123");
   await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(document.querySelector("time")).toHaveAttribute("datetime", updated),

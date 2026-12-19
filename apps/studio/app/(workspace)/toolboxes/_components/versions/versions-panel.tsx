@@ -35,6 +35,7 @@ import {
   isAdmin,
   ownsToolbox,
 } from "@/app/_lib/roles";
+import { Keys } from "@/app/_lib/keys";
 import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   conflictFromFailure,
@@ -54,14 +55,23 @@ import type { ExpectedVersions } from "../../_lib/toolbox-form";
 
 type NavigateHandler = (event: { preventDefault: () => void }) => void;
 
+export type DetailChangeEvent =
+  "toolbox.published" | "toolbox.rolledBack" | "toolbox.reviewDecided";
+
+export type ReviewChangeEvent =
+  "toolbox.reviewSubmitted" | "toolbox.reviewDecided";
+
 export type VersionsPanelProps = {
   detail?: Toolbox.Detail;
   user: Auth.User;
   expected: ExpectedVersions;
   dirty: boolean;
   busy?: boolean;
-  onDetailChange: (detail: Toolbox.Detail) => void;
-  onReviewChange: (record: ToolboxReview.Record) => void;
+  onDetailChange: (detail: Toolbox.Detail, event: DetailChangeEvent) => void;
+  onReviewChange: (
+    record: ToolboxReview.Record,
+    event: ReviewChangeEvent,
+  ) => void;
   onConflict: (conflict: Toolbox.Conflict) => void;
   onNavigate?: NavigateHandler;
 };
@@ -466,8 +476,8 @@ function SavedVersionsPanel(
   const id = detail.id;
   const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
   const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
-  const versions = useResource(`toolbox:${id}:versions`, loadVersions);
-  const reviews = useResource(`toolbox:${id}:reviews`, loadReviews);
+  const versions = useResource(Keys.toolbox.versions(id), loadVersions);
+  const reviews = useResource(Keys.toolbox.reviews(id), loadReviews);
 
   const [selectedVersion, setSelectedVersion] = useState<number>();
   const loadSelected = useCallback(async () => {
@@ -481,9 +491,7 @@ function SavedVersionsPanel(
     return { version, previous };
   }, [id, selectedVersion]);
   const versionResource = useResource(
-    selectedVersion === undefined
-      ? `toolbox:${id}:version:none`
-      : `toolbox:${id}:version:${selectedVersion}`,
+    Keys.toolbox.version(id, selectedVersion ?? "none"),
     loadSelected,
   );
 
@@ -552,7 +560,7 @@ function SavedVersionsPanel(
       return;
     }
     setPublishNote("");
-    onDetailChange(done.value);
+    onDetailChange(done.value, "toolbox.published");
   }
 
   async function handleSubmit() {
@@ -571,7 +579,7 @@ function SavedVersionsPanel(
       return;
     }
     setSubmitNote("");
-    onReviewChange(done.value);
+    onReviewChange(done.value, "toolbox.reviewSubmitted");
   }
 
   async function handleDecision(kind: "approve" | "reject") {
@@ -593,7 +601,7 @@ function SavedVersionsPanel(
         return;
       }
       setDecisionNote("");
-      onDetailChange(done.value);
+      onDetailChange(done.value, "toolbox.reviewDecided");
       return;
     }
     const done = await rejectAction.runDetailed(() =>
@@ -604,7 +612,7 @@ function SavedVersionsPanel(
       return;
     }
     setDecisionNote("");
-    onReviewChange(done.value);
+    onReviewChange(done.value, "toolbox.reviewDecided");
   }
 
   async function openRollback(version: number) {
@@ -649,7 +657,7 @@ function SavedVersionsPanel(
       return false;
     }
     setRollbackError(undefined);
-    onDetailChange(done.value);
+    onDetailChange(done.value, "toolbox.rolledBack");
     return true;
   }
 

@@ -32,7 +32,8 @@ import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   updateUserChanged,
   validateCreateUser,
@@ -252,7 +253,7 @@ function UsersTable({
 }) {
   const t = useTranslations("Users");
   const tCommon = useTranslations("Common");
-  const resource = useResource<Auth.User[]>("user.list", loadUsers);
+  const resource = useResource<Auth.User[]>(Keys.user.list, loadUsers);
   const [editingID, setEditingID] = useState<string>();
   const [draft, setDraft] = useState<UpdateUserForm>();
   const [issues, setIssues] = useState<Issues>({});
@@ -491,17 +492,17 @@ export function UsersPage() {
 
   function handleCreated(name: string) {
     setNotice(t("notices.created", { name }));
-    invalidate("user.list");
+    invalidateEvent("user.saved");
   }
 
   function handleUpdated(name: string) {
     setNotice(t("notices.updated", { name }));
-    invalidate("user.list");
+    invalidateEvent("user.saved");
   }
 
   function handleReset(name: string) {
     setNotice(t("notices.passwordReset", { name }));
-    invalidate("user.list");
+    invalidateEvent("user.saved");
   }
 
   function startReset(user: Auth.User) {

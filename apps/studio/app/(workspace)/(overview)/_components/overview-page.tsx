@@ -32,6 +32,7 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
+import { Keys } from "@/app/_lib/keys";
 import { useResource, type ResourceState } from "@/app/_lib/use-request";
 import { summarizeOverview, type OverviewSummary } from "../_lib/summary";
 
@@ -576,7 +577,7 @@ function AdminOverview({
   user: Auth.User;
   resources: OverviewResources;
 }) {
-  const pending = useResource("review.queue:pending", loadPendingReviews);
+  const pending = useResource(Keys.review.pending, loadPendingReviews);
   return (
     <OverviewWorkbench
       user={user}
@@ -589,10 +590,10 @@ function AdminOverview({
 /** Signed-in landing workbench built from the existing list endpoints. */
 export function OverviewPage() {
   const { user } = useAuth();
-  const agents = useResource("agent.specs", loadAgents);
-  const toolboxes = useResource("toolbox.list", loadToolboxes);
-  const registry = useResource("registry.list", loadRegistry);
-  const tools = useResource("catalog.tools", loadCatalog);
+  const agents = useResource(Keys.agent.specs, loadAgents);
+  const toolboxes = useResource(Keys.toolbox.list, loadToolboxes);
+  const registry = useResource(Keys.registry.list(), loadRegistry);
+  const tools = useResource(Keys.catalog.tools(), loadCatalog);
   const resources: OverviewResources = { agents, toolboxes, registry, tools };
 
   return isAdmin(user) ? (

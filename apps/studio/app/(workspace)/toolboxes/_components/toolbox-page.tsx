@@ -8,13 +8,14 @@ import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage, isNotFound } from "@/app/_lib/errors";
+import { Keys } from "@/app/_lib/keys";
 import { useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "./editor/toolbox-editor";
 
 function EditToolbox({ id }: { id: string }) {
   const t = useTranslations("Toolboxes");
   const load = useCallback(() => client.toolbox.get(id), [id]);
-  const resource = useResource(`toolbox:${id}`, load);
+  const resource = useResource(Keys.toolbox.detail(id), load);
 
   if (resource.data !== undefined) {
     return <ToolboxEditor key={id} detail={resource.data} />;

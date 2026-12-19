@@ -15,6 +15,7 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
+import { Keys } from "@/app/_lib/keys";
 import { useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
@@ -48,7 +49,7 @@ export function ToolboxList() {
     () => parseToolboxListQuery(new URLSearchParams(searchString)),
     [searchString],
   );
-  const resource = useResource("toolbox.list", loadToolboxes);
+  const resource = useResource(Keys.toolbox.list, loadToolboxes);
   const data = resource.data;
 
   function update(patch: Partial<ToolboxListQuery>) {

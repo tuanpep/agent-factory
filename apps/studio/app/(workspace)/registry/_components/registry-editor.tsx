@@ -34,7 +34,8 @@ import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidateEvent } from "@/app/_lib/keys";
+import { useAction } from "@/app/_lib/use-request";
 import {
   emptyDraft,
   isLegacyStdio,
@@ -180,7 +181,7 @@ export function RegistryEditor({
     setConflict(undefined);
     setSaveError(undefined);
     setIssues({});
-    invalidate("registry");
+    invalidateEvent("registry.saved");
     if (!id) router.push(`/registry/${savedItem.id}`);
   }
 
@@ -206,7 +207,7 @@ export function RegistryEditor({
       setDeleteError(errorMessage(result.failure));
       return false;
     }
-    invalidate("registry");
+    invalidateEvent("registry.deleted");
     router.push("/registry");
     return true;
   }

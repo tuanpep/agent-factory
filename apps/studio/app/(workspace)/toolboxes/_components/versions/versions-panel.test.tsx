@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { Keys } from "@/app/_lib/keys";
 import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "../editor/toolbox-editor";
 import { VersionsPanel } from "./versions-panel";
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   approve: vi.fn(),
   reject: vi.fn(),
+  catalog: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -52,6 +54,9 @@ vi.mock("@/app/_lib/client", () => ({
     },
     secret: {
       list: (...args: unknown[]) => mocks.secretList(...args),
+    },
+    catalog: {
+      tools: (...args: unknown[]) => mocks.catalog(...args),
     },
   },
 }));
@@ -240,18 +245,24 @@ function renderEditor({
     <AuthProvider value={{ user, logout: vi.fn() }}>
       {probe && <ProbeList />}
       {probe && <ProbeDetail id={initial.id} />}
+      {probe && <ProbeCatalog />}
       <ToolboxEditor detail={initial} />
     </AuthProvider>,
   );
 }
 
 function ProbeList() {
-  useResource("toolbox.list", () => mocks.list());
+  useResource(Keys.toolbox.list, () => mocks.list());
   return null;
 }
 
 function ProbeDetail({ id }: { id: string }) {
-  useResource(`toolbox:${id}`, () => mocks.get(id));
+  useResource(Keys.toolbox.detail(id), () => mocks.get(id));
+  return null;
+}
+
+function ProbeCatalog() {
+  useResource(Keys.catalog.tools(), () => mocks.catalog());
   return null;
 }
 
@@ -318,6 +329,7 @@ beforeEach(() => {
   mocks.submit.mockReset();
   mocks.approve.mockReset();
   mocks.reject.mockReset();
+  mocks.catalog.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -511,6 +523,7 @@ it("confirms rollback with deduplicated impact and refreshes hashes and caches",
   await waitFor(() =>
     expect(mocks.list.mock.calls.length).toBeGreaterThanOrEqual(2),
   );
+  await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
 });
 
 it("lets a contributor owner submit for review and disables repeat submissions", async () => {
@@ -574,6 +587,7 @@ it("lets an admin approve a pending contributor review and updates published sta
       reviewState: "pending",
       review: pending,
     }),
+    probe: true,
   });
   expect(await screen.findByText("Pending decision")).toBeInTheDocument();
   expect(
@@ -602,6 +616,7 @@ it("lets an admin approve a pending contributor review and updates published sta
       "This toolbox belongs to a contributor. Ask the owner to submit the draft for review.",
     ),
   ).toBeInTheDocument();
+  await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
 });
 
 it("lets an admin reject a pending review with a decision note", async () => {
@@ -679,6 +694,7 @@ it("lets an admin publish a legacy toolbox with a note and refreshes hashes and 
   await waitFor(() =>
     expect(mocks.reviews.mock.calls.length).toBeGreaterThanOrEqual(2),
   );
+  await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
 });
 
 it("disables publish and submit with reasons while the draft is dirty", async () => {

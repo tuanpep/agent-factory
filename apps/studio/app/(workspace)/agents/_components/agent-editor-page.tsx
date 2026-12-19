@@ -15,6 +15,7 @@ import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage, isNotFound } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
+import { Keys } from "@/app/_lib/keys";
 import { useResource } from "@/app/_lib/use-request";
 import { AgentEditor } from "./agent-editor";
 
@@ -35,10 +36,10 @@ function useEditorOptions(): {
   error?: string;
   onRetry: () => void;
 } {
-  const specs = useResource("agent.specs", loadAgentSpecs);
-  const registry = useResource("registry.list", loadRegistry);
-  const toolboxes = useResource("toolbox.list", loadToolboxes);
-  const providers = useResource("provider.list", loadProviders);
+  const specs = useResource(Keys.agent.specs, loadAgentSpecs);
+  const registry = useResource(Keys.registry.list(), loadRegistry);
+  const toolboxes = useResource(Keys.toolbox.list, loadToolboxes);
+  const providers = useResource(Keys.provider.list, loadProviders);
   const resources = [specs, registry, toolboxes, providers];
   const failed = resources.find(
     (resource) => resource.data === undefined && resource.error !== undefined,
@@ -89,7 +90,7 @@ function ExistingAgent({
 }) {
   const t = useTranslations("Agents");
   const loadDetail = useCallback(() => client.agent.get(id), [id]);
-  const detail = useResource(`agent.detail:${id}`, loadDetail);
+  const detail = useResource(Keys.agent.detail(id), loadDetail);
 
   if (!detail.data) {
     if (detail.error && isNotFound(detail.error)) {

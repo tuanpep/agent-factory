@@ -31,7 +31,8 @@ import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   createProviderInput,
   updateProviderInput,
@@ -267,7 +268,10 @@ export function ProvidersPage() {
   const t = useTranslations("Providers");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
-  const resource = useResource<Provider.Info[]>("provider.list", loadProviders);
+  const resource = useResource<Provider.Info[]>(
+    Keys.provider.list,
+    loadProviders,
+  );
   const [notice, setNotice] = useState<string>();
   const [editing, setEditing] = useState<Provider.Info>();
   const [deleteTarget, setDeleteTarget] = useState<Provider.Info>();
@@ -284,7 +288,7 @@ export function ProvidersPage() {
       }),
     );
     if (!created) setEditing(undefined);
-    invalidate("provider.list");
+    invalidateEvent("provider.saved");
   }
 
   function startDelete(provider: Provider.Info) {
@@ -297,7 +301,7 @@ export function ProvidersPage() {
     setEditing((current) =>
       current?.id === provider.id ? undefined : current,
     );
-    invalidate("provider.list");
+    invalidateEvent("provider.deleted");
   }
 
   const columns: DataTableColumn<Provider.Info>[] = [

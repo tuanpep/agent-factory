@@ -27,6 +27,7 @@ import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
+import { Keys } from "@/app/_lib/keys";
 import { useResource } from "@/app/_lib/use-request";
 import {
   activeRegistryFilterCount,
@@ -73,7 +74,7 @@ export function RegistryListPage() {
   const list = useResource(registryListKey(query), () =>
     client.registry.list(serverQuery),
   );
-  const categories = useResource("registry.categories", loadCategories);
+  const categories = useResource(Keys.registry.categories, loadCategories);
 
   const update = useCallback(
     (patch: Partial<RegistryListQuery>) => {

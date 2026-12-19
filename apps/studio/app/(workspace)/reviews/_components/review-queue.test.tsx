@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@/test/render";
 import { AdminOnly } from "@/app/_components/auth/admin-only";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
-import { clearClientCache } from "@/app/_lib/use-request";
+import { Keys } from "@/app/_lib/keys";
+import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { ReviewQueue } from "./review-queue";
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   reject: vi.fn(),
   replace: vi.fn(),
   search: "",
+  catalog: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -33,6 +35,9 @@ vi.mock("@/app/_lib/client", () => ({
       list: (...args: unknown[]) => mocks.toolboxes(...args),
       approve: (...args: unknown[]) => mocks.approve(...args),
       reject: (...args: unknown[]) => mocks.reject(...args),
+    },
+    catalog: {
+      tools: (...args: unknown[]) => mocks.catalog(...args),
     },
   },
 }));
@@ -119,6 +124,11 @@ function approvedReview(
   });
 }
 
+function ProbeCatalog() {
+  useResource(Keys.catalog.tools(), () => mocks.catalog());
+  return null;
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -153,6 +163,7 @@ beforeEach(() => {
   mocks.toolboxes.mockReset().mockResolvedValue([ordersSummary]);
   mocks.approve.mockReset();
   mocks.reject.mockReset();
+  mocks.catalog.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => clearClientCache());
@@ -396,7 +407,13 @@ describe("ReviewQueue", () => {
     mocks.toolboxes.mockResolvedValue([ordersSummary]);
     const approval = deferred<unknown>();
     mocks.approve.mockReturnValueOnce(approval.promise);
-    renderQueue();
+    renderQueue(
+      admin,
+      <>
+        <ReviewQueue />
+        <ProbeCatalog />
+      </>,
+    );
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Approve orders v3" }),
@@ -440,6 +457,7 @@ describe("ReviewQueue", () => {
     );
     await waitFor(() => expect(mocks.queue).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(mocks.toolboxes).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("No pending reviews")).toBeInTheDocument();
   });
 

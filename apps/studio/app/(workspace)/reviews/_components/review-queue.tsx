@@ -25,7 +25,8 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   DEFAULT_REVIEW_FILTER,
   indexToolboxes,
@@ -75,8 +76,8 @@ export function ReviewQueue() {
     () => client.review.queue(reviewQueueQuery(filter)),
     [filter],
   );
-  const queue = useResource(`review.queue:${filter}`, loadQueue);
-  const toolboxes = useResource("toolbox.list", loadToolboxes);
+  const queue = useResource(Keys.review.queue(filter), loadQueue);
+  const toolboxes = useResource(Keys.toolbox.list, loadToolboxes);
 
   const [notice, setNotice] = useState<string>();
   const [decision, setDecision] = useState<Decision>();
@@ -111,8 +112,7 @@ export function ReviewQueue() {
   }
 
   function reloadData() {
-    invalidate("review.queue");
-    invalidate("toolbox.list");
+    invalidateEvent("toolbox.reviewDecided");
     queue.reload();
     toolboxes.reload();
   }
@@ -160,8 +160,7 @@ export function ReviewQueue() {
         return false;
       }
       setDecisionNote("");
-      invalidate("review.queue");
-      invalidate("toolbox.list");
+      invalidateEvent("toolbox.reviewDecided");
       const toolboxName = index.get(review.toolboxID)?.name ?? review.toolboxID;
       setNotice(
         t(kind === "approve" ? "notices.approved" : "notices.rejected", {

@@ -27,7 +27,8 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   disallowedEnvReferences,
   headersFromRows,
@@ -56,7 +57,7 @@ export function McpSection({
 }) {
   const t = useTranslations("Registry");
   const tCommon = useTranslations("Common");
-  const settings = useResource("settings.info", loadSettings);
+  const settings = useResource(Keys.settings.info, loadSettings);
   const loadReviews = useCallback(
     () =>
       itemID
@@ -65,7 +66,7 @@ export function McpSection({
     [itemID],
   );
   const reviews = useResource(
-    `registry.reviews:${itemID ?? "new"}`,
+    Keys.registry.reviews(itemID ?? "new"),
     loadReviews,
   );
   const [testResult, setTestResult] = useState<Registry.McpTest>();
@@ -123,7 +124,7 @@ export function McpSection({
     setAcceptedTool(toolName);
     setAcceptTarget(undefined);
     setAcceptNote("");
-    invalidate(`registry.reviews:${itemID}`);
+    invalidateEvent("registry.reviewAccepted");
     return true;
   }
 
