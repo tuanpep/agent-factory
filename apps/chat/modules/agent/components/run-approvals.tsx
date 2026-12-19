@@ -7,6 +7,7 @@ import type { OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { ApprovalPrompt } from "./approval-prompt";
+import { ConnectPrompt } from "./connect-prompt";
 import { DecisionMark, useDecisionLabel } from "./tool-marks";
 
 /** The calls waiting for the user. */
@@ -18,20 +19,32 @@ export function RunApprovals({
   onReply: OnReply;
 }) {
   if (run.status !== "running") return null;
-  return run.trace.map(
-    (item) =>
-      item.kind === "tool" &&
-      item.permission?.state === "pending" && (
-        <ApprovalPrompt
-          key={`${item.step}:${item.callID}`}
-          tool={item.tool}
-          agentName={run.agent}
-          request={item.permission.request}
-          arguments={item.arguments}
-          onReply={onReply}
-        />
-      ),
-  );
+  return run.trace.flatMap((item) => {
+    if (item.kind !== "tool") return [];
+    const key = `${item.step}:${item.callID}`;
+    return [
+      ...(item.permission?.state === "pending"
+        ? [
+            <ApprovalPrompt
+              key={`permission:${key}`}
+              tool={item.tool}
+              agentName={run.agent}
+              request={item.permission.request}
+              arguments={item.arguments}
+              onReply={onReply}
+            />,
+          ]
+        : []),
+      ...(item.connection?.state === "pending"
+        ? [
+            <ConnectPrompt
+              key={`connection:${key}`}
+              request={item.connection.request}
+            />,
+          ]
+        : []),
+    ];
+  });
 }
 
 /** A delegated run's steps are not in the conversation, so its past decisions are listed here. */

@@ -5,6 +5,7 @@ import type { z } from "zod"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
+import type { Connection } from "./connection"
 import type { Model } from "./model"
 import { Parameters } from "./tool/parameters"
 
@@ -15,6 +16,11 @@ export interface Context {
   /** Model reply number; a provider can reuse a call ID in a later reply. */
   step: number
   signal?: AbortSignal
+  /**
+   * Pauses the call until the run's user connects a missing auth scheme. Present when the engine has a connection
+   * gate; the signal is the call's own, so a tool timeout also ends the wait.
+   */
+  connection?: (need: Connection.Need, signal?: AbortSignal) => Promise<Connection.Decision>
 }
 
 export interface Info<Input = unknown> {
@@ -116,7 +122,8 @@ export function registry(tools: Info[]): Registry {
     /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
     prepare(name: string, raw: string): Prepared | { error: string } {
       const tool = byName.get(name)
-      if (!tool) return { error: `Unknown tool '${name}'. Available tools: ${ordered.map((entry) => entry.name).join(", ")}.` }
+      if (!tool)
+        return { error: `Unknown tool '${name}'. Available tools: ${ordered.map((entry) => entry.name).join(", ")}.` }
       const json = parseJson(raw)
       if (json === undefined) return { error: `Arguments for '${name}' are not valid JSON.` }
       const parsed = tool.input.safeParse(json)
@@ -134,7 +141,12 @@ export function registry(tools: Info[]): Registry {
       const signal = timer
         ? AbortSignal.any([...(context.signal ? [context.signal] : []), timer.signal])
         : context.signal
-      const run = tool.execute(prepared.input, { ...context, signal }).then(
+      const executeContext: Context = {
+        ...context,
+        signal,
+        ...(context.connection ? { connection: (need) => context.connection!(need, signal) } : {}),
+      }
+      const run = tool.execute(prepared.input, executeContext).then(
         (result): Outcome => {
           if (typeof result === "string") return { output: result, isError: false }
           const presentation = Presentation.Optional.parse(result.presentation)
