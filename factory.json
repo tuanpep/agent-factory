@@ -1,5 +1,6 @@
 {
   "test": ["bun", "test", "--config", "/dev/null", "{test}"],
+  "setup": ["bun", "install", "--frozen-lockfile"],
   "runner": "opencode",
   "concurrency": 1,
   "maxAttempts": 2,
@@ -16,5 +17,5 @@
     "requireChecks": true,
     "watchMinutes": 60
   },
-  "maxRuns": 2
+  "maxRuns": 5
 }
