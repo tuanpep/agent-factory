@@ -17,6 +17,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
+import { CopyButton } from "@/app/_components/copy-button";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
@@ -194,6 +195,10 @@ export function UsersPage() {
               >
                 {issued.link}
               </Text>
+              <CopyButton
+                text={issued.link}
+                label={t("actions.copyResetLink")}
+              />
             </Stack>
           </Alert>
         )}

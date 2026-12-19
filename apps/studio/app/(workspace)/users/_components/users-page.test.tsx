@@ -62,7 +62,10 @@ beforeEach(() => {
   mocks.resetLink.mockReset();
 });
 
-afterEach(() => clearClientCache());
+afterEach(() => {
+  clearClientCache();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
 
 it("lists users as a P1 catalog with create and edit routes", async () => {
   mocks.list.mockResolvedValue([admin, alice]);
@@ -112,7 +115,12 @@ it("writes a new search to the URL", async () => {
   );
 });
 
-it("issues a one-time reset link from the row action and shows it", async () => {
+it("issues a one-time reset link from the row action and copies it", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
   mocks.list.mockResolvedValue([admin, alice]);
   mocks.resetLink.mockResolvedValue({
     user: alice,
@@ -131,5 +139,14 @@ it("issues a one-time reset link from the row action and shows it", async () => 
   );
   expect(
     screen.getByText("http://localhost/reset-password?token=raw-token"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Copy reset link" }));
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      "http://localhost/reset-password?token=raw-token",
+    ),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Copied" }),
   ).toBeInTheDocument();
 });
