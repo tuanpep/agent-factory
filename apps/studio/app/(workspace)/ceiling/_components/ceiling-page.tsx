@@ -15,11 +15,11 @@ import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { SaveStatus } from "@/app/_components/save-status";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { isAdmin } from "@/app/_lib/roles";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import { saveCeiling, useCeiling } from "../_lib/queries";
 import {
   ceilingChanged,
   ceilingValue,
@@ -27,25 +27,12 @@ import {
   validateCeilingValue,
 } from "../_lib/ceiling";
 
-type CeilingData = {
-  ceiling: Registry.Ceiling;
-  policies: Registry.Summary[];
-};
-
-const loadCeiling = async (): Promise<CeilingData> => {
-  const [ceiling, policies] = await Promise.all([
-    client.settings.ceiling(),
-    client.registry.list({ kind: "policy" }),
-  ]);
-  return { ceiling, policies };
-};
-
 /** The policy that caps every agent's rules; both roles view, admins save. */
 export function CeilingPage() {
   const t = useTranslations("Ceiling");
   const { user } = useAuth();
   const admin = isAdmin(user);
-  const resource = useResource<CeilingData>("settings.ceiling", loadCeiling);
+  const resource = useCeiling();
   const [picked, setPicked] = useState<string>();
   const [baseline, setBaseline] = useState<Registry.Ceiling>();
   const [issues, setIssues] = useState<Issues>({});
@@ -91,9 +78,7 @@ export function CeilingPage() {
       setIssues(parsed.issues);
       return;
     }
-    const result = await runDetailed(() =>
-      client.settings.setCeiling(parsed.input),
-    );
+    const result = await runDetailed(() => saveCeiling(parsed.input));
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
@@ -105,7 +90,6 @@ export function CeilingPage() {
     setIssues({});
     setError(undefined);
     setJustSaved(true);
-    invalidate("settings.ceiling");
   }
 
   function submit(event: FormEvent) {

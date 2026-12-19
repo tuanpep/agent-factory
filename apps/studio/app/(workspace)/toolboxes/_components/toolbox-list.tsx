@@ -12,11 +12,9 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { ListPage } from "@/app/_components/list-page";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
-import { useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   EMPTY_TOOLBOX_LIST_QUERY,
@@ -26,8 +24,7 @@ import {
   toToolboxListSearch,
   type ToolboxListQuery,
 } from "../_lib/list-query";
-
-const loadToolboxes = () => client.toolbox.list();
+import { useToolboxList } from "../_lib/queries";
 
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
@@ -40,7 +37,7 @@ export function ToolboxList() {
     () => parseToolboxListQuery(new URLSearchParams(searchString)),
     [searchString],
   );
-  const resource = useResource("toolbox.list", loadToolboxes);
+  const resource = useToolboxList();
   const data = resource.data;
 
   function update(patch: Partial<ToolboxListQuery>) {

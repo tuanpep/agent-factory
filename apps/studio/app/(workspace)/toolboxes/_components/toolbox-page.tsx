@@ -1,20 +1,17 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useCallback } from "react";
 
 import { EmptyState } from "@/app/_components/empty-state";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage, isNotFound } from "@/app/_lib/errors";
-import { useResource } from "@/app/_lib/use-request";
+import { useToolbox } from "../_lib/queries";
 import { ToolboxEditor } from "./editor/toolbox-editor";
 
 function EditToolbox({ id }: { id: string }) {
   const t = useTranslations("Toolboxes");
-  const load = useCallback(() => client.toolbox.get(id), [id]);
-  const resource = useResource(`toolbox:${id}`, load);
+  const resource = useToolbox(id);
 
   if (resource.data !== undefined) {
     return <ToolboxEditor key={id} detail={resource.data} />;

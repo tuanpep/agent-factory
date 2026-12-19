@@ -3,17 +3,16 @@
 import type { Auth } from "@xone/contracts/auth";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
-import { client } from "@/app/_lib/client";
 import { isAdmin } from "@/app/_lib/roles";
-import { useResource } from "@/app/_lib/use-request";
+import {
+  useOverviewAgents,
+  useOverviewCatalog,
+  useOverviewRegistry,
+  useOverviewToolboxes,
+  usePendingReviews,
+} from "../_lib/queries";
 import type { OverviewResources } from "./overview-resources";
 import { OverviewWorkbench } from "./overview-workbench";
-
-const loadAgents = () => client.agent.specs();
-const loadToolboxes = () => client.toolbox.list();
-const loadRegistry = () => client.registry.list();
-const loadCatalog = () => client.catalog.tools();
-const loadPendingReviews = () => client.review.queue({ state: "pending" });
 
 function AdminOverview({
   user,
@@ -22,7 +21,7 @@ function AdminOverview({
   user: Auth.User;
   resources: OverviewResources;
 }) {
-  const pending = useResource("review.queue:pending", loadPendingReviews);
+  const pending = usePendingReviews();
   return (
     <OverviewWorkbench
       user={user}
@@ -35,10 +34,10 @@ function AdminOverview({
 /** Signed-in landing workbench built from the existing list endpoints. */
 export function OverviewPage() {
   const { user } = useAuth();
-  const agents = useResource("agent.specs", loadAgents);
-  const toolboxes = useResource("toolbox.list", loadToolboxes);
-  const registry = useResource("registry.list", loadRegistry);
-  const tools = useResource("catalog.tools", loadCatalog);
+  const agents = useOverviewAgents();
+  const toolboxes = useOverviewToolboxes();
+  const registry = useOverviewRegistry();
+  const tools = useOverviewCatalog();
   const resources: OverviewResources = { agents, toolboxes, registry, tools };
 
   return isAdmin(user) ? (

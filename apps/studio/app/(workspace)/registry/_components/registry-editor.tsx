@@ -25,10 +25,9 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
-import { client } from "@/app/_lib/client";
 import { useEditorSession } from "@/app/_lib/editor-session";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
 import {
   emptyDraft,
   isLegacyStdio,
@@ -38,6 +37,12 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import {
+  createRegistryItem,
+  fetchRegistryItem,
+  removeRegistryItem,
+  updateRegistryItem,
+} from "../_lib/queries";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
@@ -138,8 +143,8 @@ export function RegistryEditor({
     dispatch({ type: "saveStarted" });
     const result = await runDetailed(() =>
       id
-        ? client.registry.update(id, found.input)
-        : client.registry.create(found.input),
+        ? updateRegistryItem(id, found.input)
+        : createRegistryItem(found.input),
     );
     if ("failure" in result) {
       const foundConflict = conflictOf(result.failure);
@@ -168,7 +173,6 @@ export function RegistryEditor({
     const savedItem = result.value;
     dispatch({ type: "saved", draft: toDraft(savedItem) });
     if (savedItem.kind === "skill") setFiles(savedItem.spec.files);
-    invalidate("registry");
     if (!id) router.push(`/registry/${savedItem.id}`);
   }
 
@@ -187,14 +191,11 @@ export function RegistryEditor({
   async function remove(): Promise<boolean> {
     if (!id || !canDelete) return false;
     setDeleteError(undefined);
-    const result = await deleteAction.runDetailed(() =>
-      client.registry.remove(id),
-    );
+    const result = await deleteAction.runDetailed(() => removeRegistryItem(id));
     if ("failure" in result) {
       setDeleteError(errorMessage(result.failure));
       return false;
     }
-    invalidate("registry");
     router.push("/registry");
     return true;
   }
@@ -203,7 +204,7 @@ export function RegistryEditor({
     let current = conflict?.current;
     if (!current && id) {
       try {
-        current = await client.registry.get(id);
+        current = await fetchRegistryItem(id);
       } catch (cause) {
         dispatch({
           type: "failed",

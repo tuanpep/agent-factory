@@ -27,10 +27,10 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery } from "@/app/_lib/list-search";
 import { useAction } from "@/app/_lib/use-request";
+import { fetchToolboxCalls } from "../_lib/queries";
 import {
   callRowKey,
   emptyFilters,
@@ -146,9 +146,7 @@ export function AuditPage() {
     }
     replaceUrl(parsed.filters);
     setExported(undefined);
-    const result = await runDetailed(() =>
-      client.audit.toolboxCalls(parsed.query),
-    );
+    const result = await runDetailed(() => fetchToolboxCalls(parsed.query));
     if ("failure" in result) return;
     setExported(result.value);
   }

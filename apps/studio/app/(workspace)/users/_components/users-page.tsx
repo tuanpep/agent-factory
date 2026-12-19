@@ -7,7 +7,6 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { PageContainer } from "@/app/_components/page-container";
-import { invalidate } from "@/app/_lib/use-request";
 import { CreateUserCard } from "./create-user-card";
 import { ResetPasswordModal } from "./reset-password-modal";
 import { UsersTable } from "./users-table";
@@ -19,17 +18,14 @@ export function UsersPage() {
 
   function handleCreated(name: string) {
     setNotice(t("notices.created", { name }));
-    invalidate("user.list");
   }
 
   function handleUpdated(name: string) {
     setNotice(t("notices.updated", { name }));
-    invalidate("user.list");
   }
 
   function handleReset(name: string) {
     setNotice(t("notices.passwordReset", { name }));
-    invalidate("user.list");
   }
 
   function startReset(user: Auth.User) {

@@ -28,13 +28,11 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import { putSecret, removeSecret, useSecrets } from "../_lib/queries";
 import { validateSecretPut } from "../_lib/secret-form";
-
-const loadSecrets = () => client.secret.list();
 
 function SecretForm({
   onStart,
@@ -68,9 +66,7 @@ function SecretForm({
       return;
     }
     setIssues({});
-    const result = await runDetailed(() =>
-      client.secret.put(found.name, found.input),
-    );
+    const result = await runDetailed(() => putSecret(found.name, found.input));
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
@@ -156,7 +152,7 @@ function DeleteSecretModal({
 
   async function confirm() {
     setError(undefined);
-    const result = await runDetailed(() => client.secret.remove(name));
+    const result = await runDetailed(() => removeSecret(name));
     if ("failure" in result) {
       setError(mapError(result.failure).message);
       return false;
@@ -190,18 +186,16 @@ export function SecretsPage() {
   const t = useTranslations("Secrets");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
-  const resource = useResource<Secret.Metadata[]>("secret.list", loadSecrets);
+  const resource = useSecrets();
   const [notice, setNotice] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<Secret.Metadata>();
 
   function handleSaved(name: string) {
     setNotice(t("notices.saved", { name }));
-    invalidate("secret.list");
   }
 
   function handleDeleted(name: string) {
     setNotice(t("notices.deleted", { name }));
-    invalidate("secret.list");
   }
 
   function startDelete(secret: Secret.Metadata) {

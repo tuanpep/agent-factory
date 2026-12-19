@@ -1,5 +1,7 @@
 {
   "runner": "opencode",
+  "test": ["bun", "apps/studio/node_modules/vitest/vitest.mjs", "run", "--root", "apps/studio", "{test}"],
+  "setup": ["bun", "install", "--frozen-lockfile"],
   "integrate": ["bun", "run", "check"],
   "autoConcurrency": 3
 }

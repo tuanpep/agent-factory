@@ -20,7 +20,6 @@ import {
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
-import { client } from "@/app/_lib/client";
 import { mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
@@ -28,6 +27,7 @@ import {
   createProviderInput,
   updateProviderInput,
 } from "../_lib/provider-form";
+import { createProvider, updateProvider } from "../_lib/queries";
 
 export function ProviderForm({
   editing,
@@ -87,7 +87,7 @@ export function ProviderForm({
       }
       setIssues({});
       const result = await runDetailed(() =>
-        client.provider.update(editing.id, found.input),
+        updateProvider(editing.id, found.input),
       );
       if ("failure" in result) {
         fail(result.failure);
@@ -103,7 +103,7 @@ export function ProviderForm({
       return;
     }
     setIssues({});
-    const result = await runDetailed(() => client.provider.create(found.input));
+    const result = await runDetailed(() => createProvider(found.input));
     if ("failure" in result) {
       fail(result.failure);
       return;

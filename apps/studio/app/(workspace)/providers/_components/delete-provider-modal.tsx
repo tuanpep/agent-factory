@@ -6,9 +6,9 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import { useAction } from "@/app/_lib/use-request";
+import { removeProvider } from "../_lib/queries";
 
 export function DeleteProviderModal({
   provider,
@@ -25,7 +25,7 @@ export function DeleteProviderModal({
 
   async function confirm() {
     setError(undefined);
-    const result = await runDetailed(() => client.provider.remove(provider.id));
+    const result = await runDetailed(() => removeProvider(provider.id));
     if ("failure" in result) {
       setError(mapError(result.failure).message);
       return false;

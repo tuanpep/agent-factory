@@ -13,15 +13,12 @@ import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { useResource } from "@/app/_lib/use-request";
+import { useCatalogCategories, useCatalogTools } from "../_lib/queries";
 import { CatalogDetailDrawer } from "./catalog-detail";
 import {
   activeCatalogFilterCount,
-  catalogToolsKey,
-  catalogToolsQuery,
   findCatalogTool,
   formatSourceDetail,
   parseCatalogSearch,
@@ -32,8 +29,6 @@ import {
   totalCategoryCount,
   type CatalogSearch,
 } from "../_lib/catalog-search";
-
-const loadCategories = () => client.catalog.categories();
 
 /** Compiled tool catalog: server-filtered list plus a read-only detail drawer. */
 export function CatalogPage() {
@@ -46,11 +41,8 @@ export function CatalogPage() {
     () => parseCatalogSearch(new URLSearchParams(searchString)),
     [searchString],
   );
-  const serverQuery = useMemo(() => catalogToolsQuery(search), [search]);
-  const tools = useResource(catalogToolsKey(search), () =>
-    client.catalog.tools(serverQuery),
-  );
-  const categories = useResource("catalog.categories", loadCategories);
+  const tools = useCatalogTools(search);
+  const categories = useCatalogCategories();
 
   const update = useCallback(
     (patch: Partial<CatalogSearch>) => {

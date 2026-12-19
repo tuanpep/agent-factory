@@ -6,10 +6,10 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
+import { resetUserPassword } from "../_lib/queries";
 import { validateResetPassword } from "../_lib/user-forms";
 
 export function ResetPasswordModal({
@@ -46,7 +46,7 @@ export function ResetPasswordModal({
     }
     setIssues({});
     const result = await runDetailed(() =>
-      client.user.resetPassword(user.id, found.input),
+      resetUserPassword(user.id, found.input),
     );
     if ("failure" in result) {
       const mapped = mapError(result.failure);
