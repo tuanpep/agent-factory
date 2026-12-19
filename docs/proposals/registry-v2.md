@@ -313,14 +313,38 @@ New steps at the end of each store's `STEPS`; no shipped step is edited.
 ## 10. Open questions
 
 1. Should `staging` be protected by default, or open to every maintainer? Proposal: open; only `production` is
-   protected.
-2. Default for new skill and prompt refs: follow `production` (proposed) or pin? Policies pin (4.2).
+   protected. **Decided, see Decisions.**
+2. Default for new skill and prompt refs: follow `production` (proposed) or pin? Policies pin (4.2). **Decided, see
+   Decisions.**
 3. Who may approve promotion of an item maintained by another team when their agents follow it? Proposal: the item's
    maintainers; consuming teams who need stability pin.
 4. Retention: versions are small, but skill files can be 25 MiB. Keep every version, or garbage-collect file blobs of
    deprecated versions no run pin or label references after N days?
 5. Should a session pin the resolved parts too, not only the agent version, so a promotion never changes a session
    mid-conversation? Proposal: yes for policies (permissions must not shift mid-session), label-follow for the rest.
+   **Decided, see Decisions.**
+
+## Decisions
+
+Decisions for open questions 1, 2 and 5, plus how labels may be moved while writes are admin-only:
+
+1. **Integer versions, never semver ranges, for prose.** Skills, prompts, policies and agents use integer versions
+   starting at 1 plus movable labels (4.1). They never use semver ranges; semver stays on toolboxes only, where
+   compatibility is machine-checkable (9).
+2. **Default refs for new agents.** New skill and prompt refs follow the `production` label. New policy refs pin an
+   exact integer version. The policy ceiling is the exception: it follows `production` so it applies everywhere.
+3. **`registry.autoPromote` defaults to on**, matching today's behavior; teams turn it off when they adopt staging
+   (7.4).
+4. **Sessions pin permissions, follow labels for the rest.** A Chat session pins the resolved agent version and the
+   resolved policy versions at its first run. Skills and prompts in that session follow their labels, so a prompt or
+   skill promotion reaches later runs in an open session; a policy promotion does not change a session's permissions
+   mid-conversation.
+5. **Label movement while writes are admin-only.** Registry and agent writes stay admin-only for now
+   (`apps/server/src/auth/policy.ts`: `registry.create`, `registry.update`, `registry.remove`, `registry.upload`,
+   `registry.removeFile`, `registry.acceptReview`, `registry.test`, `agent.create`, `agent.update`, `agent.remove`
+   are all `admin`; readers are `authenticated`). There are no maintainer roles yet, so both `production` and
+   `staging` labels are moved by admins until maintainers and change requests land in phase 6. Once maintainers
+   land, only `production` stays protected and `staging` is open to every maintainer (open question 1).
 
 ## Sources
 
