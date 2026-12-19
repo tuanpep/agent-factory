@@ -40,7 +40,8 @@ import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import { fieldLabel, type Issues } from "@/app/_lib/issues";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidateEvent } from "@/app/_lib/keys";
+import { useAction } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
   emptyDraft,
@@ -163,10 +164,10 @@ export function AgentEditor({
       setSaved(true);
       setConflict(undefined);
       setSaveError(undefined);
-      invalidate("agent");
+      invalidateEvent("agent.saved");
       return;
     }
-    invalidate("agent");
+    invalidateEvent("agent.saved");
     router.push(`/agents/${savedInfo.id}`);
   }
 
@@ -189,7 +190,7 @@ export function AgentEditor({
       setSaveError(errorMessage(result.failure));
       return false;
     }
-    invalidate("agent");
+    invalidateEvent("agent.deleted");
     router.push("/agents");
     return true;
   }

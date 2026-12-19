@@ -20,7 +20,8 @@ import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { FormSection } from "@/app/_components/form-section";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidateEvent } from "@/app/_lib/keys";
+import { useAction } from "@/app/_lib/use-request";
 import {
   downloadSkillFile,
   formatFileSize,
@@ -100,7 +101,7 @@ export function SkillFilesSection({
       return;
     }
     onFilesChange([...files, result.value.file]);
-    invalidate("registry");
+    invalidateEvent("registry.filesChanged");
   }
 
   async function handleView(file: Registry.SkillFile) {
@@ -162,7 +163,7 @@ export function SkillFilesSection({
     });
     if (viewing === removedID) setViewing(undefined);
     setRemoveTarget(undefined);
-    invalidate("registry");
+    invalidateEvent("registry.filesChanged");
     return true;
   }
 

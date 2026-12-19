@@ -20,6 +20,7 @@ import { EmptyState } from "@/app/_components/empty-state";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
+import { Keys } from "@/app/_lib/keys";
 import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   updateUserChanged,
@@ -40,7 +41,7 @@ export function UsersTable({
 }) {
   const t = useTranslations("Users");
   const tCommon = useTranslations("Common");
-  const resource = useResource<Auth.User[]>("user.list", loadUsers);
+  const resource = useResource<Auth.User[]>(Keys.user.list, loadUsers);
   const [editingID, setEditingID] = useState<string>();
   const [draft, setDraft] = useState<UpdateUserForm>();
   const [issues, setIssues] = useState<Issues>({});

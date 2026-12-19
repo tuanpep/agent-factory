@@ -31,7 +31,8 @@ import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import { validateSecretPut } from "../_lib/secret-form";
 
 const loadSecrets = () => client.secret.list();
@@ -190,18 +191,21 @@ export function SecretsPage() {
   const t = useTranslations("Secrets");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
-  const resource = useResource<Secret.Metadata[]>("secret.list", loadSecrets);
+  const resource = useResource<Secret.Metadata[]>(
+    Keys.secret.list,
+    loadSecrets,
+  );
   const [notice, setNotice] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<Secret.Metadata>();
 
   function handleSaved(name: string) {
     setNotice(t("notices.saved", { name }));
-    invalidate("secret.list");
+    invalidateEvent("secret.saved");
   }
 
   function handleDeleted(name: string) {
     setNotice(t("notices.deleted", { name }));
-    invalidate("secret.list");
+    invalidateEvent("secret.deleted");
   }
 
   function startDelete(secret: Secret.Metadata) {

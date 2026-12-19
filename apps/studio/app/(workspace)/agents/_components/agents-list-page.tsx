@@ -26,7 +26,8 @@ import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
-import { invalidate, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   agentCategories,
@@ -54,7 +55,7 @@ export function AgentsListPage() {
     [searchParams],
   );
   const query = useMemo(() => parseAgentListQuery(params), [params]);
-  const resource = useResource("agent.specs", loadAgentSpecs);
+  const resource = useResource(Keys.agent.specs, loadAgentSpecs);
   const [deleteError, setDeleteError] = useState<string>();
 
   const agents = useMemo(() => resource.data ?? [], [resource.data]);
@@ -88,7 +89,7 @@ export function AgentsListPage() {
     setDeleteError(undefined);
     try {
       await client.agent.remove(agentID);
-      invalidate("agent");
+      invalidateEvent("agent.deleted");
       return true;
     } catch (cause) {
       setDeleteError(errorMessage(cause));

@@ -1,5 +1,6 @@
 import { Registry } from "@xone/contracts/registry";
 
+import { Keys } from "@/app/_lib/keys";
 import { readParam } from "@/app/_lib/list-search";
 
 export const KINDS: readonly Registry.Kind[] = Registry.Kind.options;
@@ -63,7 +64,7 @@ export function registryListKey(query: RegistryListQuery): string {
   const params = new URLSearchParams();
   if (server.kind) params.set("kind", server.kind);
   if (server.category) params.set("category", server.category);
-  return `registry.list:${params.toString()}`;
+  return Keys.registry.list(params.toString());
 }
 
 export function activeRegistryFilterCount(query: RegistryListQuery): number {

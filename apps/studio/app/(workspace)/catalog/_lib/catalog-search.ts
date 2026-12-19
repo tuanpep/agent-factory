@@ -1,5 +1,6 @@
 import { Catalog } from "@xone/contracts/catalog";
 
+import { Keys } from "@/app/_lib/keys";
 import { readParam } from "@/app/_lib/list-search";
 
 export { formatDateTime } from "@/app/_lib/format";
@@ -77,7 +78,7 @@ export function catalogToolsKey(search: CatalogSearch): string {
   const params = new URLSearchParams();
   if (query.q !== undefined) params.set("q", query.q);
   if (query.category !== undefined) params.set("category", query.category);
-  return `catalog.tools:${params.toString()}`;
+  return Keys.catalog.tools(params.toString());
 }
 
 export function activeCatalogFilterCount(search: CatalogSearch): number {

@@ -19,7 +19,8 @@ import { client } from "@/app/_lib/client";
 import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { isAdmin } from "@/app/_lib/roles";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { invalidateEvent, Keys } from "@/app/_lib/keys";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   ceilingChanged,
   ceilingValue,
@@ -45,7 +46,7 @@ export function CeilingPage() {
   const t = useTranslations("Ceiling");
   const { user } = useAuth();
   const admin = isAdmin(user);
-  const resource = useResource<CeilingData>("settings.ceiling", loadCeiling);
+  const resource = useResource<CeilingData>(Keys.settings.ceiling, loadCeiling);
   const [picked, setPicked] = useState<string>();
   const [baseline, setBaseline] = useState<Registry.Ceiling>();
   const [issues, setIssues] = useState<Issues>({});
@@ -105,7 +106,7 @@ export function CeilingPage() {
     setIssues({});
     setError(undefined);
     setJustSaved(true);
-    invalidate("settings.ceiling");
+    invalidateEvent("settings.ceilingSaved");
   }
 
   function submit(event: FormEvent) {

@@ -1,4 +1,6 @@
 import { Catalog } from "@xone/contracts/catalog";
+
+import { Keys } from "@/app/_lib/keys";
 import { expect, it } from "vitest";
 
 import {
@@ -146,7 +148,7 @@ it("builds server query and stable cache keys without tool selection", () => {
   expect(
     catalogToolsKey({ q: "orders", category: "sales", tool: "" }),
   ).not.toBe(catalogToolsKey({ q: "orders", category: "common", tool: "" }));
-  expect(catalogToolsKey(EMPTY_CATALOG_SEARCH)).toBe("catalog.tools:");
+  expect(catalogToolsKey(EMPTY_CATALOG_SEARCH)).toBe(Keys.catalog.tools());
 });
 
 it("counts active search and category filters but not tool selection", () => {

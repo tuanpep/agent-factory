@@ -16,6 +16,7 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
+import { Keys } from "@/app/_lib/keys";
 import { useResource } from "@/app/_lib/use-request";
 import { CatalogDetailDrawer } from "./catalog-detail";
 import {
@@ -50,7 +51,7 @@ export function CatalogPage() {
   const tools = useResource(catalogToolsKey(search), () =>
     client.catalog.tools(serverQuery),
   );
-  const categories = useResource("catalog.categories", loadCategories);
+  const categories = useResource(Keys.catalog.categories, loadCategories);
 
   const update = useCallback(
     (patch: Partial<CatalogSearch>) => {
