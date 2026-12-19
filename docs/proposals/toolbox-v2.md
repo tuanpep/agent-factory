@@ -170,12 +170,14 @@ store; OAuth tokens are stored the same way and refreshed at the edge that sends
 ```
 
 - `shared`: every run uses the org connection (today's behavior, minus the tie to the version owner).
-- `per-user`: each run uses the connection of the user who started it. With no connection, the first call pauses the
-  run with an event that asks the user to connect (this needs a new event type, handled in Chat's `run-state.ts`),
-  the same way a permission ask pauses it now.
+- `per-user`: each interactive run uses the connection of the user who started it. With no connection, the first call
+  pauses the run with an event that asks the user to connect (this needs a new event type, handled in Chat's
+  `run-state.ts`), the same way a permission ask pauses it now. A run without an interactive user (for example a
+  background or scheduled run) fails with a clear error unless the agent explicitly allows the shared connection.
 
 Security rules stay as they are: contributors resolve only their own secrets, env names only for admin toolboxes,
-redaction covers every resolved value, values are never returned.
+redaction covers every resolved value, values are never returned. The full connections, OAuth, per-user and
+origin/host security design is `toolbox-v2-auth-security.md`; phase 5 children must follow it.
 
 ### 4.4 Versioning
 
@@ -321,7 +323,7 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 | **2. Manifest** | Export/import, `apiVersion`, validator, CLI (`validate`, `diff`, `push`, `pull`) | Unlocks git review and moving toolboxes between installs |
 | **3. Change requests** | Maintainers, change requests, checks, saved test cases, lint, rebase, fork | Opens contribution without weakening review |
 | **4. Operation v2 + OpenAPI overlay** | `bind`, output schema and path selection, examples, idempotent, `openapi` source with overlay and re-sync | Makes more real APIs definable without workarounds |
-| **5. Auth and connections** | Auth schemes, shared and personal connections, OAuth 2 (auth code, client credentials), per-user runs, connect event | Largest security change; needs its own review like phase 4 auth |
+| **5. Auth and connections** | Auth schemes, shared and personal connections, OAuth 2 (auth code, client credentials), per-user runs, connect event; security design in `toolbox-v2-auth-security.md` | Largest security change; needs its own review like phase 4 auth |
 | **6. MCP as a source** | `mcp` source, snapshots and drift as drafts, migrate registry MCP items and `McpRef` | Unifies the model; depends on 1 and 3 |
 | **7. Later** | Composite tools, toolboxes served over MCP with Server Cards | Only with a named use case |
 
@@ -346,8 +348,8 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 1. Default range for new agents: `^` (more automatic) or `~` (safer)? Proposal: `^`, since a major bump is computed,
    not guessed.
 2. Should a range ever cross a `risk` increase, which counts as major? Proposal: no; that is why it is major.
-3. Per-user OAuth for background or scheduled runs with no interactive user: fail, or fall back to shared? Proposal:
-   fail with a clear error unless the agent allows the shared connection explicitly.
+3. **Decided:** a per-user scheme in a run without an interactive user fails with a clear error unless the agent
+   explicitly allows the shared connection. See `toolbox-v2-auth-security.md`.
 4. Who may approve a change request: any maintainer, or a maintainer other than the author? Proposal: another
    maintainer or an admin.
 5. Retention for saved fixtures and test records (README already notes `toolbox_test` grows without bound).
