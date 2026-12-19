@@ -1,7 +1,11 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 
 import { conflictOf } from "@/app/_lib/errors";
-import { type Issues, toIssues } from "@/app/_lib/issues";
+import {
+  type Issues,
+  toIssues,
+  type PathLabelOptions,
+} from "@/app/_lib/issues";
 
 export type CredentialDraft = {
   secret: string;
@@ -676,6 +680,32 @@ function toStringRecord(value: Record<string, unknown> | undefined) {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [key, String(item)]),
   );
+}
+
+/** Readable labels for toolbox field paths, used by issue summaries and validation alerts. */
+export function toolboxFieldLabels(
+  sources: readonly SourceDraft[],
+  t: (key: string, values?: Record<string, string | number>) => string,
+): PathLabelOptions {
+  const items: Record<string, string> = {};
+  sources.forEach((source, index) => {
+    items[`sources.${index}`] =
+      source.name.trim() || t("sources.untitled", { count: index + 1 });
+    if (source.type !== "api") return;
+    source.credentials.forEach((credential, credentialIndex) => {
+      const at = `sources.${index}.credentials.${credentialIndex}`;
+      items[at] =
+        credential.secret ||
+        t("credentials.untitled", { count: credentialIndex + 1 });
+    });
+    source.operations.forEach((operation, operationIndex) => {
+      const at = `sources.${index}.operations.${operationIndex}`;
+      items[at] =
+        operation.name ||
+        t("operations.untitled", { count: operationIndex + 1 });
+    });
+  });
+  return { items };
 }
 
 /** The credential card title: secret name or untitled, header and host. */
