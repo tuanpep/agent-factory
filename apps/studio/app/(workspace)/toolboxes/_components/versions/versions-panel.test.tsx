@@ -586,12 +586,20 @@ it("lets an admin approve a pending contributor review and updates published sta
     target: { value: "looks good" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Approve review?")).toBeInTheDocument();
+  expect(dialog).toHaveTextContent(
+    "Approving publishes the reviewed draft v3 and marks the review as approved.",
+  );
+  expect(mocks.approve).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(mocks.approve).toHaveBeenCalledTimes(1));
   expect(mocks.approve).toHaveBeenCalledWith(TOOLBOX_ID, REVIEW_ID, {
     note: "looks good",
     expectedDraftVersion: 3,
     expectedPublishedVersion: 2,
   });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
     (await screen.findAllByText("Published version v4")).length,
   ).toBeGreaterThan(0);
@@ -628,18 +636,89 @@ it("lets an admin reject a pending review with a decision note", async () => {
     target: { value: "needs work" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Reject review?")).toBeInTheDocument();
+  expect(dialog).toHaveTextContent(
+    "Rejecting marks the review as rejected and returns the draft to the owner without publishing.",
+  );
+  expect(mocks.reject).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
   await waitFor(() => expect(mocks.reject).toHaveBeenCalledTimes(1));
   expect(mocks.reject).toHaveBeenCalledWith(TOOLBOX_ID, REVIEW_ID, {
     note: "needs work",
     expectedDraftVersion: 3,
     expectedPublishedVersion: 2,
   });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
     await screen.findByText("Decision note: needs work"),
   ).toBeInTheDocument();
   expect(screen.queryByText("Pending decision")).toBeNull();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.getAllByText("Rejected").length).toBeGreaterThan(0);
+});
+
+it("cancels a pending decision without calling approve or reject", async () => {
+  const pending = reviewRecord({ note: "ready" });
+  renderEditor({
+    user: admin,
+    initial: detail({
+      ownerID: ALICE_ID,
+      reviewState: "pending",
+      review: pending,
+    }),
+  });
+  await screen.findByText("Pending decision");
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mocks.approve).not.toHaveBeenCalled();
+  expect(mocks.reject).not.toHaveBeenCalled();
+  expect(screen.getByText("Pending decision")).toBeInTheDocument();
+});
+
+it("closes the decision confirmation on a conflict and shows the reload notice", async () => {
+  const pending = reviewRecord({ note: "ready" });
+  const current = detail({
+    ownerID: ALICE_ID,
+    draftVersion: 4,
+    draftHash: "e".repeat(64),
+    publishedVersion: 3,
+    publishedHash: "d".repeat(64),
+    reviewState: "pending",
+    review: reviewRecord({ version: 4 }),
+  });
+  mocks.approve.mockRejectedValueOnce(
+    new Client.Error(
+      409,
+      "Conflict on approve",
+      [{ path: ["expectedDraftVersion"], message: "Draft is at version 4" }],
+      current,
+    ),
+  );
+  renderEditor({
+    user: admin,
+    initial: detail({
+      ownerID: ALICE_ID,
+      reviewState: "pending",
+      review: pending,
+    }),
+  });
+  await screen.findByText("Pending decision");
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
+  expect(
+    await screen.findByText("Latest server state: draft v4, published v3."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getAllByText("This toolbox changed on the server").length,
+  ).toBeGreaterThan(0);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    screen.getByRole("button", { name: "Reload latest" }),
+  ).toBeInTheDocument();
 });
 
 it("lets an admin publish a legacy toolbox with a note and refreshes hashes and caches", async () => {
