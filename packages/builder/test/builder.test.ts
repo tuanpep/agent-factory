@@ -10,9 +10,11 @@ import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
+import type { Run } from "@xone/contracts/run"
 import { Settings } from "@xone/contracts/settings"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
@@ -21,6 +23,7 @@ import { PostgresAgentStore } from "../src/agent-store/postgres"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { S3FileStore } from "../src/file-store/s3"
+import { Hash } from "../src/hash"
 import { ProviderStore } from "../src/provider-store"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
 import { PostgresSecretStore } from "../src/secret-store/postgres"
@@ -29,7 +32,7 @@ import { PostgresRegistryStore } from "../src/registry-store/postgres"
 import { SecretBox } from "../src/secret-box"
 import { document } from "./lib/documents"
 import { httpMcp } from "./lib/http-mcp"
-import { publishNative } from "./lib/native"
+import { adminActor, publishNative } from "./lib/native"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
 
@@ -75,6 +78,7 @@ async function setup(
   return {
     builder,
     config,
+    registry,
     async [Symbol.asyncDispose]() {
       await builder.close()
       await rm(directory, { recursive: true, force: true })
@@ -354,10 +358,10 @@ describe("registry", () => {
     const strict = await created(ctx.builder, {
       kind: "policy",
       name: "strict",
-      spec: { rules: { "*": "ask", get_current_time: "allow" }, noRemember: ["save_note"] },
+      spec: { rules: { "*": "ask", get_current_time: "allow" }, noRemember: ["memory_save"] },
     })
     const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
-    const notes = await publishNative(ctx.builder, { name: "notes", tools: ["save_note", "read_notes"] })
+    const notes = await publishNative(ctx.builder, { name: "memory", tools: ["memory_save", "memory_search"] })
     const open = await agent(ctx.builder, {
       name: "open",
       tools: [
@@ -370,7 +374,7 @@ describe("registry", () => {
     expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id })
     const capped = ctx.builder.engine.agents.get(open.id)!
     expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow", write_file: "ask" })
-    expect(capped.noRemember).toEqual(["save_note"])
+    expect(capped.noRemember).toEqual(["memory_save"])
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "registry", name: "strict" })
     expect(ctx.builder.registry.usage(strict.id)?.ceiling).toBe(true)
     expect(await ctx.builder.registry.remove(strict.id)).toHaveProperty("errors")
@@ -586,6 +590,22 @@ describe("registry", () => {
   })
 })
 
+test("a deprecated toolbox match compiles with a warning and stays runnable", async () => {
+  await using ctx = await setup()
+  const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+  const saved = await agent(ctx.builder, {
+    name: "clock-user",
+    tools: [{ toolbox: clock.id, version: clock.version }],
+  })
+  const deprecated = await ctx.builder.toolboxes.deprecate(clock.id, clock.version, adminActor)
+  if (!deprecated || !("version" in deprecated)) throw new Error(JSON.stringify(deprecated))
+  expect(ctx.builder.agents.get(saved.id)).toMatchObject({
+    errors: [],
+    warnings: [{ path: ["tools", 0, "version"], message: expect.stringContaining("deprecated") }],
+  })
+  expect(ctx.builder.engine.agents.get(saved.id)?.tools.map((tool) => tool.name)).toEqual(["get_current_time"])
+})
+
 test("recovery verifies native toolbox pins against the compiled definition", async () => {
   await using ctx = await setup({ script: [{ text: "Resumed." }] })
   const files = await publishNative(ctx.builder, { name: "files", tools: ["read_file"] })
@@ -611,7 +631,7 @@ test("recovery verifies native toolbox pins against the compiled definition", as
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
   }
   await orphan("run_pack_ok", pin.definitionHash)
@@ -661,7 +681,7 @@ test("recovery verifies MCP pins and refuses a changed accepted definition", asy
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
   }
   await orphan("run_mcp_ok")
@@ -691,6 +711,198 @@ test("recovery verifies MCP pins and refuses a changed accepted definition", asy
   })
 })
 
+test("compiles and records part pins for the agent, prompts, skills and policies", async () => {
+  await using ctx = await setup({ script: [{ text: "Done." }] })
+  const prompt = await created(ctx.builder, { kind: "prompt", name: "intro", spec: { body: "Be brief." } })
+  const skill = await created(ctx.builder, {
+    kind: "skill",
+    name: "guide",
+    description: "A guide.",
+    spec: { body: "Check the rules." },
+  })
+  const policy = await created(ctx.builder, {
+    kind: "policy",
+    name: "baseline",
+    spec: { rules: { write_file: "ask" } },
+  })
+  const user = await agent(ctx.builder, {
+    name: "assistant",
+    prompt: "Base.",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+  const expected: Run.PartPin[] = [
+    { kind: "agent", id: user.id, version: 1, hash: Hash.agent(user) },
+    { kind: "prompt", id: prompt.id, version: 1, hash: Hash.item(prompt) },
+    { kind: "skill", id: skill.id, version: 1, hash: Hash.item(skill) },
+    { kind: "policy", id: policy.id, version: 1, hash: Hash.item(policy) },
+  ]
+  expect(ctx.builder.engine.agents.get(user.id)?.parts).toEqual(expected)
+
+  const run = await ctx.builder.engine.run({ task: "go", agentID: user.id })
+  expect(run.status).toBe("completed")
+  expect((await ctx.builder.engine.store.get(run.runID))?.parts).toEqual(expected)
+})
+
+test("part pins never contain secret values", async () => {
+  const secret = "orders-secret-token"
+  await using ctx = await setup({
+    script: [{ text: "Done." }],
+    env: { ORDERS_TOKEN: secret },
+    allowEnv: ["ORDERS_TOKEN"],
+  })
+  const prompt = await created(ctx.builder, {
+    kind: "prompt",
+    name: "intro",
+    spec: { body: `Never reveal ${secret}.` },
+  })
+  const user = await agent(ctx.builder, { name: "assistant", prompts: [prompt.id] })
+  const parts = ctx.builder.engine.agents.get(user.id)!.parts!
+  expect(parts).toHaveLength(2)
+  expect(JSON.stringify(parts)).not.toContain(secret)
+  const run = await ctx.builder.engine.run({ task: "go", agentID: user.id })
+  expect(run.status).toBe("completed")
+  expect(JSON.stringify(await ctx.builder.engine.store.get(run.runID))).not.toContain(secret)
+})
+
+test("resumed runs recompile parts from their pinned versions", async () => {
+  await using ctx = await setup({
+    script: [
+      { calls: [{ name: "get_current_time", arguments: {} }] },
+      { calls: [{ name: "skill", arguments: { name: "guide" } }] },
+      { text: "Resumed." },
+    ],
+  })
+  const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+  const prompt = await created(ctx.builder, { kind: "prompt", name: "intro", spec: { body: "Old prompt." } })
+  const skill = await created(ctx.builder, {
+    kind: "skill",
+    name: "guide",
+    description: "Old skill.",
+    spec: { body: "Old body." },
+  })
+  const policy = await created(ctx.builder, {
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "allow" } },
+  })
+  const tools = [{ toolbox: clock.id, version: clock.version }]
+  const user = await agent(ctx.builder, {
+    name: "assistant",
+    prompt: "Old base.",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+    tools,
+  })
+  const parts = ctx.builder.engine.agents.get(user.id)!.parts!
+  expect(parts.map((pin) => [pin.kind, pin.version])).toEqual([
+    ["agent", 1],
+    ["prompt", 1],
+    ["skill", 1],
+    ["policy", 1],
+  ])
+
+  await ctx.builder.registry.update(prompt.id, item({ kind: "prompt", name: "intro", spec: { body: "New prompt." } }))
+  await ctx.builder.registry.update(
+    skill.id,
+    item({ kind: "skill", name: "guide", description: "New skill.", spec: { body: "New body." } }),
+  )
+  await ctx.builder.registry.update(
+    policy.id,
+    item({ kind: "policy", name: "rules", spec: { rules: { "*": "deny" } } }),
+  )
+  expect(
+    await ctx.builder.agents.update(
+      user.id,
+      spec({
+        name: "assistant",
+        prompt: "New base.",
+        prompts: [prompt.id],
+        skills: [skill.id],
+        policies: [policy.id],
+      }),
+    ),
+  ).toHaveProperty("spec")
+
+  const store = ctx.builder.engine.store
+  const checkpoint = {
+    messages: [{ role: "user" as const, content: "resume" }],
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  }
+  await store.create({
+    id: "run_pinned_parts",
+    task: "resume",
+    agentID: user.id,
+    agent: "assistant",
+    model: "scripted",
+    owner: "proc_dead",
+    parts,
+  })
+  await store.checkpoint("run_pinned_parts", checkpoint)
+  const recovered = await ctx.builder.engine.recover({ resume: true })
+  expect(recovered.resumed).toContain("run_pinned_parts")
+  await new Promise<void>((resolve) => {
+    void ctx.builder.engine.subscribe("run_pinned_parts", 0, (event) => {
+      if (event.type === "run.finished") resolve()
+    })
+  })
+  const events = await store.events("run_pinned_parts")
+  expect(events.find((event) => event.type === "tool.finished" && event.tool === "get_current_time")).toMatchObject({
+    isError: false,
+    approval: "allowed",
+  })
+  const skillResult = events.find((event) => event.type === "tool.finished" && event.tool === "skill" && !event.isError)
+  expect(skillResult?.type === "tool.finished" && skillResult.output).toContain("Old body.")
+  expect(skillResult?.type === "tool.finished" && skillResult.output).not.toContain("New body.")
+})
+
+test("recovery refuses part pins whose version or hash does not match", async () => {
+  await using ctx = await setup()
+  const prompt = await created(ctx.builder, { kind: "prompt", name: "intro", spec: { body: "Hi." } })
+  const user = await agent(ctx.builder, { name: "assistant", prompts: [prompt.id] })
+  const parts = ctx.builder.engine.agents.get(user.id)!.parts!
+  const store = ctx.builder.engine.store
+  const checkpoint = {
+    messages: [{ role: "user" as const, content: "resume" }],
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  }
+  const orphan = async (id: string, changed: typeof parts) => {
+    await store.create({
+      id,
+      task: "resume",
+      agentID: user.id,
+      agent: "assistant",
+      model: "scripted",
+      owner: "proc_dead",
+      parts: changed,
+    })
+    await store.checkpoint(id, checkpoint)
+  }
+  await orphan("run_bad_hash", [{ ...parts[0]! }, { ...parts[1]!, hash: "0".repeat(64) }])
+  await orphan("run_bad_version", [{ ...parts[0]! }, { ...parts[1]!, version: 99 }])
+  const recovered = await ctx.builder.engine.recover({ resume: true })
+  expect(recovered.refused).toEqual(
+    expect.arrayContaining([
+      {
+        runID: "run_bad_hash",
+        errors: [{ path: ["parts", 1, "hash"], message: expect.stringContaining("incompatible") }],
+      },
+      {
+        runID: "run_bad_version",
+        errors: [{ path: ["parts", 1, "version"], message: expect.stringContaining("no published version 99") }],
+      },
+    ]),
+  )
+})
+
 describe("skill files", () => {
   const upload = async (format: "docx" | "pdf" | "xlsx", name = `travel-policy.${format}`) => ({
     name,
@@ -706,12 +918,17 @@ describe("skill files", () => {
       name: "travel-policy",
       spec: { body: "Read the policy." },
     })
-    const saved = await ctx.builder.registry.upload(skill.id, await upload("docx"))
+    const bytes = await document("docx")
+    const saved = await ctx.builder.registry.upload(skill.id, {
+      name: "travel-policy.docx",
+      contentType: "application/octet-stream",
+      bytes,
+    })
     if (!saved || !("file" in saved)) throw new Error(JSON.stringify(saved))
     expect(saved.file.name).toBe("travel-policy.docx")
     expect(saved.file.chars).toBeGreaterThan(0)
     const downloaded = await ctx.builder.registry.download(skill.id, saved.file.id)
-    expect(new Uint8Array(await downloaded!.blob.arrayBuffer())).toEqual(await document("docx"))
+    expect(new Uint8Array(await downloaded!.blob.arrayBuffer())).toEqual(bytes)
     expect(await ctx.builder.registry.fileText(skill.id, saved.file.id)).toContain("Economy under 6 hours.")
 
     const booker = await agent(ctx.builder, { name: "booker", skills: [skill.id] })
@@ -747,6 +964,390 @@ describe("skill files", () => {
     expect(await ctx.builder.registry.removeFile(skill.id, pdf.file.id)).toBe(false)
     const policy = await created(ctx.builder, { kind: "policy", name: "p", spec: { rules: {} } })
     expect(await ctx.builder.registry.upload(policy.id, await upload("xlsx"))).toBeUndefined()
+  })
+
+  test("a file's blob is content-addressed and kept while any version references it", async () => {
+    const files = FileStore.memory()
+    await using ctx = await setup({ files })
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      spec: { body: "Read the policy." },
+      changelog: "Initial",
+    })
+    expect(await ctx.registry.versions(skill.id)).toMatchObject([
+      { version: 1, changelog: "Initial", author: "system" },
+    ])
+
+    const uploaded = await ctx.builder.registry.upload(skill.id, await upload("docx"))
+    if (!uploaded || !("file" in uploaded)) throw new Error(JSON.stringify(uploaded))
+    const file = uploaded.file
+    const hash = Hash.file(file)
+    const [originalKey, textKey] = FileStore.contentKeys(hash)
+    expect(hash).toBe(Hash.sha256(file))
+    expect((await files.get(originalKey))?.size).toBe(file.size)
+    expect(await (await files.get(textKey))!.text()).toContain("Economy under 6 hours.")
+    expect(await files.get(`skills/${skill.id}/${file.id}/original`)).toBeUndefined()
+
+    // Upload publishes the version that lists the file's id, name, size and content hash.
+    const uploadedVersion = await ctx.registry.version(skill.id, 2)
+    expect(uploadedVersion?.spec.files).toEqual([file])
+    expect(uploadedVersion?.spec.files).toMatchObject([{ id: file.id, name: file.name, size: file.size }])
+    expect(Hash.file((uploadedVersion!.spec.files as Registry.SkillFile[])[0]!)).toBe(hash)
+
+    // Removing it from the current item publishes a new version but keeps the blob an older version references.
+    expect(await ctx.builder.registry.removeFile(skill.id, file.id)).toBe(true)
+    expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { files: [] } })
+    expect((await ctx.registry.version(skill.id, 3))?.spec.files).toEqual([])
+    expect((await ctx.registry.version(skill.id, 2))?.spec.files).toEqual([file])
+    expect(await files.get(originalKey)).toBeDefined()
+    expect(await files.get(textKey)).toBeDefined()
+    expect(await ctx.builder.registry.fileText(skill.id, file.id)).toBeUndefined()
+    expect(await ctx.builder.registry.download(skill.id, file.id)).toBeUndefined()
+
+    // Removing the whole skill removes its versions, so nothing references the blob anymore.
+    expect(await ctx.builder.registry.remove(skill.id)).toBe(true)
+    expect(await files.get(originalKey)).toBeUndefined()
+    expect(await files.get(textKey)).toBeUndefined()
+  })
+
+  test("body saves publish versions with their changelog and keep files on the item", async () => {
+    await using ctx = await setup()
+    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: { body: "One." } })
+    const pdf = await ctx.builder.registry.upload(skill.id, await upload("pdf"))
+    if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
+    const saved = await ctx.builder.registry.update(
+      skill.id,
+      item({ kind: "skill", name: "travel-policy", spec: { body: "Two." }, changelog: "Rewrite body" }),
+    )
+    expect(saved).toMatchObject({ item: { spec: { body: "Two.", files: [pdf.file] } } })
+    expect(saved && "item" in saved && saved.item).not.toHaveProperty("changelog")
+    const versions = await ctx.registry.versions(skill.id)
+    expect(versions.map((version) => version.version)).toEqual([1, 2, 3])
+    expect(versions[2]).toMatchObject({ changelog: "Rewrite body", author: "system" })
+    expect(versions[2]?.spec).toMatchObject({ body: "Two.", files: [pdf.file] })
+    expect(versions[1]?.spec).toMatchObject({ body: "One.", files: [pdf.file] })
+  })
+
+  test("legacy skill-scoped file keys migrate to content-addressed keys referenced from version 1", async () => {
+    const registry = RegistryStore.memory()
+    const files = FileStore.memory()
+    const now = new Date().toISOString()
+    const bytes = new TextEncoder().encode("Legacy policy text.")
+    const text = "Legacy policy text."
+    const file = Registry.SkillFile.parse({
+      id: Id.create("file"),
+      name: "legacy-policy.pdf",
+      contentType: "text/plain",
+      size: bytes.byteLength,
+      chars: text.length,
+      uploadedAt: now,
+    })
+    const skill = Registry.Item.parse({
+      id: Id.create("skill"),
+      kind: "skill",
+      name: "legacy-policy",
+      description: "Read first",
+      spec: { body: "Old body.", files: [file] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    if (skill.kind !== "skill") throw new Error("Expected a skill")
+    await registry.create(skill)
+    const version = await registry.publish(skill.id, { author: "system", changelog: "Initial" })
+    const [oldOriginal, oldText] = FileStore.legacyKeys(skill.id, file.id)
+    await files.put(oldOriginal, bytes, file.contentType)
+    await files.put(oldText, text, "text/plain; charset=utf-8")
+
+    await using ctx = await setup({ registry, files })
+    const [originalKey, textKey] = FileStore.contentKeys(Hash.file(file))
+    expect(await files.get(oldOriginal)).toBeUndefined()
+    expect(await files.get(oldText)).toBeUndefined()
+    expect(new Uint8Array(await (await files.get(originalKey))!.arrayBuffer())).toEqual(bytes)
+    expect(await (await files.get(textKey))!.text()).toBe(text)
+    expect(await registry.version(skill.id, 1)).toEqual(version)
+    expect((await ctx.builder.registry.download(skill.id, file.id))?.file).toEqual(file)
+    expect(await ctx.builder.registry.fileText(skill.id, file.id)).toBe(text)
+
+    const reader = await agent(ctx.builder, { name: "legacy-reader", skills: [skill.id] })
+    const skillTool = ctx.builder.engine.agents.get(reader.id)!.tools.find((tool) => tool.name === "skill")!
+    expect(
+      await skillTool.execute(
+        { name: "legacy-policy", file: "legacy-policy.pdf" },
+        { runID: "r", callID: "c", step: 1 },
+      ),
+    ).toContain(text)
+  })
+})
+
+describe("version history", () => {
+  const author = (id = "usr_00000000-0000-7000-8000-000000000001"): Auth.Actor => ({
+    id: id as Auth.Actor["id"],
+    email: "author@example.com",
+    name: "Author",
+    role: "admin",
+  })
+
+  test("registry saves publish versions with author and changelog, skip unchanged content, and diff snapshots", async () => {
+    await using ctx = await setup()
+    const persona = author()
+    const createdPrompt = await ctx.builder.registry.create(
+      item({ kind: "prompt", name: "tone", spec: { body: "Be brief." }, changelog: "Initial" }),
+      persona,
+    )
+    if (!("item" in createdPrompt)) throw new Error(JSON.stringify(createdPrompt))
+    const prompt = createdPrompt.item
+    expect(prompt).not.toHaveProperty("changelog")
+    const firstVersions = (await ctx.builder.registry.versions(prompt.id))!
+    expect(firstVersions).toEqual([
+      {
+        itemID: prompt.id,
+        version: 1,
+        hash: Hash.item(prompt),
+        changelog: "Initial",
+        author: persona.id,
+        createdAt: expect.any(String),
+      },
+    ])
+    expect(await ctx.builder.registry.version(prompt.id, 1)).toEqual({
+      ...firstVersions[0]!,
+      spec: { body: "Be brief." },
+    })
+    expect(await ctx.builder.registry.version(prompt.id, 2)).toBeUndefined()
+
+    // An unchanged save keeps the latest version as is; metadata edits with the same hash publish nothing new.
+    const same = await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "tone", spec: { body: "Be brief." }, changelog: "Again" }),
+      author("usr_00000000-0000-7000-8000-000000000002"),
+    )
+    expect(same).toMatchObject({ item: { name: "tone", spec: { body: "Be brief." } } })
+    expect(await ctx.builder.registry.versions(prompt.id)).toEqual(firstVersions)
+    const renamed = await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Be brief." } }),
+    )
+    expect(renamed).toMatchObject({ item: { name: "voice", spec: { body: "Be brief." } } })
+    expect(await ctx.builder.registry.versions(prompt.id)).toEqual(firstVersions)
+
+    const updated = await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Be kind." }, changelog: "Rewrite" }),
+    )
+    expect(updated).toMatchObject({ item: { spec: { body: "Be kind." } } })
+    const secondVersions = (await ctx.builder.registry.versions(prompt.id))!
+    expect(secondVersions.map((entry) => entry.version)).toEqual([1, 2])
+    expect(secondVersions[1]).toMatchObject({
+      hash: Hash.sha256({ body: "Be kind." }),
+      changelog: "Rewrite",
+      author: "system",
+    })
+    await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Be kind." }, changelog: "No-op" }),
+    )
+    expect(await ctx.builder.registry.versions(prompt.id)).toEqual(secondVersions)
+    expect(await ctx.builder.registry.version(prompt.id, 2)).toEqual({
+      ...secondVersions[1]!,
+      spec: { body: "Be kind." },
+    })
+    expect(await ctx.builder.registry.diff(prompt.id, 1, 2)).toEqual({
+      fields: [{ path: "body", before: "Be brief.", after: "Be kind." }],
+      files: [],
+    })
+    expect(await ctx.builder.registry.versions("prm_00000000-0000-7000-8000-000000000099")).toBeUndefined()
+    expect(await ctx.builder.registry.version(prompt.id, 99)).toBeUndefined()
+    expect(await ctx.builder.registry.diff(prompt.id, 1, 99)).toBeUndefined()
+
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "base",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+      changelog: "Policy v1",
+    })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "base", spec: { rules: { "*": "deny" }, noRemember: ["write_file"] } }),
+    )
+    const policyVersions = (await ctx.builder.registry.versions(policy.id))!
+    expect(policyVersions.map((entry) => entry.version)).toEqual([1, 2])
+    expect(policyVersions[0]).toMatchObject({ changelog: "Policy v1", author: "system" })
+    expect(await ctx.builder.registry.version(policy.id, 1)).toMatchObject({
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    const policyDiff = await ctx.builder.registry.diff(policy.id, 1, 2)
+    expect(policyDiff?.files).toEqual([])
+    expect(policyDiff?.fields).toEqual([
+      { path: "noRemember", before: [], after: undefined },
+      { path: "noRemember[0]", before: undefined, after: "write_file" },
+      { path: "rules.*", before: "ask", after: "deny" },
+    ])
+  })
+
+  test("skill body saves and file changes publish versions, and diffs report fields and files", async () => {
+    await using ctx = await setup()
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      description: "Read first",
+      spec: { body: "Old body." },
+      changelog: "Initial",
+    })
+    const firstVersions = (await ctx.builder.registry.versions(skill.id))!
+    expect(firstVersions[0]).toMatchObject({
+      version: 1,
+      hash: Hash.item(skill),
+      changelog: "Initial",
+    })
+    const pdf = await ctx.builder.registry.upload(skill.id, {
+      name: "policy.pdf",
+      contentType: "application/pdf",
+      bytes: await document("pdf"),
+    })
+    if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
+    expect((await ctx.builder.registry.versions(skill.id))?.map((entry) => entry.version)).toEqual([1, 2])
+    expect((await ctx.builder.registry.version(skill.id, 2))?.spec).toEqual({
+      description: "Read first",
+      body: "Old body.",
+      files: [pdf.file],
+    })
+    expect(await ctx.builder.registry.diff(skill.id, 1, 2)).toEqual({
+      fields: [],
+      files: [{ name: "policy.pdf", before: null, after: Hash.file(pdf.file) }],
+    })
+
+    await ctx.builder.registry.update(
+      skill.id,
+      item({
+        kind: "skill",
+        name: "travel-policy",
+        description: "Read second",
+        spec: { body: "New body." },
+        changelog: "Rewrite",
+      }),
+    )
+    expect((await ctx.builder.registry.version(skill.id, 3))?.spec).toEqual({
+      description: "Read second",
+      body: "New body.",
+      files: [pdf.file],
+    })
+    expect(await ctx.builder.registry.diff(skill.id, 2, 3)).toEqual({
+      fields: [
+        { path: "body", before: "Old body.", after: "New body." },
+        { path: "description", before: "Read first", after: "Read second" },
+      ],
+      files: [],
+    })
+    expect(await ctx.builder.registry.removeFile(skill.id, pdf.file.id)).toBe(true)
+    expect((await ctx.builder.registry.version(skill.id, 4))?.spec).toEqual({
+      description: "Read second",
+      body: "New body.",
+      files: [],
+    })
+  })
+
+  test("MCP saves stay unversioned and expose no history", async () => {
+    await using remote = httpMcp()
+    const registry = RegistryStore.memory()
+    await using ctx = await setup({ registry })
+    const server = await created(ctx.builder, {
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
+      changelog: "Ignored",
+    })
+    expect(server).not.toHaveProperty("changelog")
+    expect(await ctx.builder.registry.versions(server.id)).toEqual([])
+    expect(await ctx.builder.registry.version(server.id, 1)).toBeUndefined()
+    expect(await ctx.builder.registry.diff(server.id, 1, 2)).toBeUndefined()
+    expect(await registry.versions(server.id)).toEqual([])
+    const updated = await ctx.builder.registry.update(
+      server.id,
+      item({
+        kind: "mcp",
+        name: "renamed",
+        spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
+        changelog: "Still ignored",
+      }),
+    )
+    expect(updated).toMatchObject({ item: { name: "renamed" } })
+    if (updated && "item" in updated) expect(updated.item).not.toHaveProperty("changelog")
+    expect(await registry.versions(server.id)).toEqual([])
+  })
+
+  test("agent saves publish versions with author and changelog, skip unchanged specs, and diff snapshots", async () => {
+    await using ctx = await setup()
+    const persona = author()
+    const saved = await ctx.builder.agents.create(
+      spec({ name: "worker", prompt: "First.", changelog: "Initial" }),
+      persona,
+    )
+    if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+    const worker = saved.spec
+    expect(worker).not.toHaveProperty("changelog")
+    const versions = (await ctx.builder.agents.versions(worker.id))!
+    expect(versions).toEqual([
+      {
+        agentID: worker.id,
+        version: 1,
+        hash: Hash.agent(worker),
+        changelog: "Initial",
+        author: persona.id,
+        createdAt: expect.any(String),
+      },
+    ])
+    expect(await ctx.builder.agents.version(worker.id, 1)).toEqual({ ...versions[0]!, spec: worker })
+    expect(await ctx.builder.agents.version(worker.id, 99)).toBeUndefined()
+
+    const same = await ctx.builder.agents.update(
+      worker.id,
+      spec({ name: "worker", prompt: "First.", changelog: "Again" }),
+      author("usr_00000000-0000-7000-8000-000000000002"),
+    )
+    expect(same).toMatchObject({ spec: { prompt: "First." } })
+    expect(await ctx.builder.agents.versions(worker.id)).toEqual(versions)
+
+    await ctx.builder.agents.update(worker.id, spec({ name: "worker", prompt: "Second.", changelog: "Rewrite" }))
+    const updatedVersions = (await ctx.builder.agents.versions(worker.id))!
+    expect(updatedVersions.map((entry) => entry.version)).toEqual([1, 2])
+    expect(updatedVersions[1]).toMatchObject({
+      hash: Hash.sha256({ ...worker, prompt: "Second." }),
+      changelog: "Rewrite",
+      author: "system",
+    })
+    expect(await ctx.builder.agents.version(worker.id, 2)).toMatchObject({ spec: { prompt: "Second." } })
+    expect(await ctx.builder.agents.diff(worker.id, 1, 2)).toEqual({
+      fields: [{ path: "prompt", before: "First.", after: "Second." }],
+      files: [],
+    })
+    expect(await ctx.builder.agents.versions("agt_00000000-0000-7000-8000-000000000099")).toBeUndefined()
+    expect(await ctx.builder.agents.diff(worker.id, 1, 99)).toBeUndefined()
+  })
+
+  test("with registry.autoPromote on, agents keep resolving the newest published content", async () => {
+    await using ctx = await setup()
+    expect(ctx.builder.settings.get().registry.autoPromote).toBe(true)
+    const voice = await created(ctx.builder, {
+      kind: "prompt",
+      name: "voice",
+      spec: { body: "First." },
+    })
+    const worker = await agent(ctx.builder, { name: "worker", prompts: [voice.id] })
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("First.")
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Second." }, changelog: "Change" }),
+    )
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Second.")
+    expect((await ctx.builder.registry.versions(voice.id))?.map((entry) => entry.version)).toEqual([1, 2])
+    const updated = await ctx.builder.agents.update(
+      worker.id,
+      spec({ name: "worker", prompts: [voice.id], prompt: "Own prompt", changelog: "Agent v2" }),
+      author(),
+    )
+    expect(updated).toMatchObject({ spec: { prompt: "Own prompt" } })
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Own prompt")
+    expect((await ctx.builder.agents.versions(worker.id))?.map((entry) => entry.version)).toEqual([1, 2])
   })
 })
 
@@ -798,6 +1399,51 @@ adapters.forEach(([name, skip, open]) => {
       })
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
+    })
+
+    test("publishes immutable agent versions with hashes, changelogs and stale-revision conflicts", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const info = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      const created = await store.create(info)
+      expect(await store.versions(id)).toEqual([])
+
+      const first = await store.publish(id, { author: "usr_author", changelog: "Initial" })
+      expect(first).toMatchObject({
+        agentID: id,
+        version: 1,
+        hash: Hash.sha256(info),
+        changelog: "Initial",
+        author: "usr_author",
+      })
+      expect(first.spec).toEqual(info)
+      expect(Number.isNaN(Date.parse(first.createdAt))).toBe(false)
+
+      const updated = await store.update({ ...info, prompt: "second" }, created.revision)
+      expect(await store.version(id, 1)).toEqual(first)
+      const second = await store.publish(id, {
+        author: "usr_other",
+        changelog: null,
+        expectedRevision: updated.revision,
+      })
+      expect(second).toMatchObject({
+        agentID: id,
+        version: 2,
+        hash: Hash.sha256({ ...info, prompt: "second" }),
+        changelog: null,
+        author: "usr_other",
+      })
+      expect((await store.versions(id)).map((entry) => [entry.version, entry.hash])).toEqual([
+        [1, first.hash],
+        [2, second.hash],
+      ])
+      expect(await store.version(id, 3)).toBeUndefined()
+      await expect(
+        store.publish(id, { author: "usr_author", expectedRevision: created.revision }),
+      ).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { id, prompt: "second" }, revision: 2 },
+      })
     })
   })
 })
@@ -885,6 +1531,125 @@ registryAdapters.forEach(([name, skip, open]) => {
       await store.remove(id)
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
     })
+
+    test("publishes immutable versions for skill, prompt and policy items but never MCP servers", async () => {
+      await using store = await open()
+      const now = new Date().toISOString()
+      const skillHash = (description: string, body: string, files: Registry.SkillFile[]) =>
+        Hash.sha256({
+          description,
+          body,
+          files: files
+            .map((entry) => ({ name: entry.name, hash: Hash.sha256(entry) }))
+            .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+        })
+
+      const file = Registry.SkillFile.parse({
+        id: Id.create("file"),
+        name: "travel-policy.pdf",
+        contentType: "application/pdf",
+        size: 120,
+        chars: 40,
+        uploadedAt: now,
+      })
+      const skill = Registry.Item.parse({
+        id: Id.create("skill"),
+        kind: "skill",
+        name: "travel-policy",
+        description: "Read first",
+        spec: { body: "Old body.", files: [file] },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (skill.kind !== "skill") throw new Error("Expected a skill")
+      await store.create(skill)
+      expect(await store.versions(skill.id)).toEqual([])
+      const skillVersion = await store.publish(skill.id, { author: "usr_author", changelog: "Initial" })
+      expect(skillVersion).toMatchObject({
+        itemID: skill.id,
+        version: 1,
+        hash: skillHash("Read first", "Old body.", [file]),
+        changelog: "Initial",
+        author: "usr_author",
+        spec: { description: "Read first", body: "Old body.", files: [file] },
+      })
+      expect(Number.isNaN(Date.parse(skillVersion.createdAt))).toBe(false)
+
+      const prompt = Registry.Item.parse({
+        id: Id.create("prompt"),
+        kind: "prompt",
+        name: "welcome",
+        spec: { body: "Hello" },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (prompt.kind !== "prompt") throw new Error("Expected a prompt")
+      const promptCreated = await store.create(prompt)
+      const first = await store.publish(prompt.id, { author: "usr_author", changelog: "Initial" })
+      expect(first).toMatchObject({
+        itemID: prompt.id,
+        version: 1,
+        hash: Hash.sha256(prompt.spec),
+        spec: prompt.spec,
+      })
+      const promptUpdated = await store.update({ ...prompt, spec: { body: "Hello again" } }, promptCreated.revision)
+      expect(await store.version(prompt.id, 1)).toEqual(first)
+      const second = await store.publish(prompt.id, {
+        author: "usr_other",
+        changelog: null,
+        expectedRevision: promptUpdated.revision,
+      })
+      expect(second).toMatchObject({
+        itemID: prompt.id,
+        version: 2,
+        hash: Hash.sha256({ body: "Hello again" }),
+        changelog: null,
+        author: "usr_other",
+        spec: { body: "Hello again" },
+      })
+      expect((await store.versions(prompt.id)).map((entry) => [entry.version, entry.hash])).toEqual([
+        [1, first.hash],
+        [2, second.hash],
+      ])
+      expect(await store.version(prompt.id, 3)).toBeUndefined()
+      await expect(
+        store.publish(prompt.id, { author: "usr_author", expectedRevision: promptCreated.revision }),
+      ).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { id: prompt.id, spec: { body: "Hello again" } }, revision: 2 },
+      })
+
+      const policy = Registry.Item.parse({
+        id: Id.create("policy"),
+        kind: "policy",
+        name: "baseline",
+        spec: { rules: { "*": "ask" }, noRemember: [] },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (policy.kind !== "policy") throw new Error("Expected a policy")
+      await store.create(policy)
+      const policyVersion = await store.publish(policy.id, { author: "usr_author" })
+      expect(policyVersion).toMatchObject({
+        itemID: policy.id,
+        version: 1,
+        hash: Hash.sha256(policy.spec),
+        changelog: null,
+        spec: policy.spec,
+      })
+
+      const mcp = Registry.Item.parse({
+        id: Id.create("mcp"),
+        kind: "mcp",
+        name: "remote",
+        spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
+        createdAt: now,
+        updatedAt: now,
+      })
+      await store.create(mcp)
+      await expect(store.publish(mcp.id, { author: "usr_author" })).rejects.toThrow("MCP")
+      expect(await store.versions(mcp.id)).toEqual([])
+    })
   })
 })
 
@@ -956,10 +1721,138 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     expect(await versions()).toEqual(plans.map(({ scope, steps }) => ({ scope, version: steps.length })))
     expect(await types()).toEqual({ agent: "json", registry: "json", setting: "json" })
     expect(await read()).toEqual(before)
+    expect(await agents.versions(spec.id)).toMatchObject([
+      { agentID: spec.id, version: 1, hash: Hash.sha256(spec), changelog: null, author: "system" },
+    ])
+    expect(await registry.versions(policy.id)).toMatchObject([
+      {
+        itemID: policy.id,
+        version: 1,
+        hash: Hash.sha256(policy.spec),
+        changelog: null,
+        author: "system",
+        spec: { rules, noRemember: [] },
+      },
+    ])
   } finally {
     await sql.close()
   }
 })
+
+test.skipIf(!url)(
+  "PostgreSQL backfills v1 versions for existing skill, prompt, policy and agent rows but not MCP",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    const plans = [PostgresAgentStore.migration, PostgresRegistryStore.migration]
+    const now = new Date().toISOString()
+    const file = Registry.SkillFile.parse({
+      id: "fil_00000000-0000-7000-8000-000000000001",
+      name: "policy.pdf",
+      contentType: "application/pdf",
+      size: 10,
+      chars: 12,
+      uploadedAt: now,
+    })
+    const skill = Registry.Item.parse({
+      id: "skl_00000000-0000-7000-8000-000000000001",
+      kind: "skill",
+      name: "travel-policy",
+      description: "Read before booking",
+      spec: { body: "Economy only.", files: [file] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const prompt = Registry.Item.parse({
+      id: "prm_00000000-0000-7000-8000-000000000001",
+      kind: "prompt",
+      name: "intro",
+      spec: { body: "Hello." },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const policy = Registry.Item.parse({
+      id: "pol_00000000-0000-7000-8000-000000000001",
+      kind: "policy",
+      name: "baseline",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const mcp = Registry.Item.parse({
+      id: "mcp_00000000-0000-7000-8000-000000000001",
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const spec = AgentSpec.Info.parse({
+      id: "agt_00000000-0000-7000-8000-000000000001",
+      name: "legacy",
+      prompt: "Legacy prompt",
+    })
+    if (skill.kind !== "skill" || prompt.kind !== "prompt" || policy.kind !== "policy") {
+      throw new Error("Expected a versioned registry item")
+    }
+    const skillHash = Hash.sha256({
+      description: skill.description,
+      body: skill.spec.body,
+      files: [{ name: file.name, hash: Hash.sha256(file) }],
+    })
+    try {
+      await Migrations.applyAll(
+        sql,
+        plans.map(({ scope, steps }) => ({ scope, steps: steps.slice(0, 1) })),
+      )
+      await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
+      (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb),
+      (${prompt.id}, ${prompt.kind}, ${prompt.name}, ${prompt.category}, ${JSON.stringify(prompt)}::text::jsonb),
+      (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb),
+      (${mcp.id}, ${mcp.kind}, ${mcp.name}, ${mcp.category}, ${JSON.stringify(mcp)}::text::jsonb)`
+      await sql`INSERT INTO agent (id, name, spec) VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::jsonb)`
+
+      await Migrations.applyAll(sql, plans)
+      const registry = PostgresRegistryStore.connect(sql)
+      const agents = PostgresAgentStore.connect(sql)
+
+      expect(await registry.versions(skill.id)).toEqual([
+        {
+          itemID: skill.id,
+          version: 1,
+          hash: skillHash,
+          changelog: null,
+          author: "system",
+          createdAt: expect.any(String),
+          spec: { description: skill.description, body: skill.spec.body, files: [file] },
+        },
+      ])
+      expect(await registry.versions(prompt.id)).toMatchObject([
+        { itemID: prompt.id, version: 1, hash: Hash.sha256(prompt.spec), spec: prompt.spec },
+      ])
+      expect(await registry.versions(policy.id)).toMatchObject([
+        { itemID: policy.id, version: 1, hash: Hash.sha256(policy.spec), spec: policy.spec },
+      ])
+      expect(await registry.versions(mcp.id)).toEqual([])
+      const [mcpVersions] =
+        await sql`SELECT count(*)::int AS count FROM registry_item_version WHERE item_id = ${mcp.id}`
+      expect(mcpVersions).toEqual({ count: 0 })
+      expect(await agents.versions(spec.id)).toEqual([
+        {
+          agentID: spec.id,
+          version: 1,
+          hash: Hash.sha256(spec),
+          changelog: null,
+          author: "system",
+          createdAt: expect.any(String),
+          spec,
+        },
+      ])
+    } finally {
+      await sql.close()
+    }
+  },
+)
 
 test.skipIf(!url)("PostgreSQL reopens agent and registry rules with last-match order intact", async () => {
   await using database = await tmpDatabase()

@@ -64,6 +64,9 @@ const STEPS = [
   `ALTER TABLE session ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT FALSE;
    ALTER TABLE session ADD COLUMN archived BOOLEAN NOT NULL DEFAULT FALSE;
    CREATE INDEX session_listing ON session (archived, pinned DESC, updated_at DESC, id DESC);`,
+  `ALTER TABLE session ADD COLUMN user_id TEXT;
+   CREATE INDEX session_owner ON session (user_id);`,
+  `ALTER TABLE run ADD COLUMN parts JSON;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -132,6 +135,39 @@ export function connect(sql: SQL): Store.Store {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run ORDER BY id DESC LIMIT ${limit}`
       return rows.map(readInfo)
     },
+    async listByUser(userID) {
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE info->>'userID' = ${userID} ORDER BY id DESC`
+      return rows.map(readInfo)
+    },
+    async children(parentRunID) {
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE info->>'parentRunID' = ${parentRunID} ORDER BY id`
+      return rows.map(readInfo)
+    },
+    async costSince(query) {
+      const excluded = query.excludeRunID ?? null
+      const user = query.userID ?? null
+      const agent = query.agentID ?? null
+      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE (${excluded}::text IS NULL OR id <> ${excluded}::text)
+          AND (${user}::text IS NULL OR info->>'userID' = ${user}::text)
+          AND (${agent}::text IS NULL OR info->>'agentID' = ${agent}::text)
+          AND COALESCE(info->>'finishedAt', info->>'createdAt') >= ${query.since}`
+      const matched = rows.map(readInfo)
+      if (!matched.length) return 0
+      const ids = JSON.stringify(matched.map((run) => run.id))
+      const childRows: InfoRow[] = await sql`SELECT info::text AS info FROM run
+        WHERE info->>'parentRunID' IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
+      // Children of matched runs may also be matched themselves, so keep one copy before reading folded usage.
+      const all = new Map(matched.map((run) => [run.id, run]))
+      for (const row of childRows) {
+        const child = readInfo(row)
+        all.set(child.id, child)
+      }
+      const own = Store.ownUsage([...all.values()])
+      return matched.reduce((sum, run) => sum + (own.get(run.id)?.cost ?? 0), 0)
+    },
     async events(runID, after = 0) {
       const rows: EventRow[] = await sql`SELECT seq::int AS seq, time, data::text AS data FROM run_event
         WHERE run_id = ${runID} AND seq > ${after} ORDER BY run_event.seq`
@@ -160,8 +196,9 @@ export function connect(sql: SQL): Store.Store {
       return rows.length === 1
     },
     async createSession(input) {
-      const rows: SessionRow[] = await sql`INSERT INTO session (id, agent_id, agent, title)
-        VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${printable(input.title)}) RETURNING *`
+      const rows: SessionRow[] = await sql`INSERT INTO session (id, agent_id, agent, title, user_id)
+        VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${printable(input.title)},
+          ${input.userID ?? null}) RETURNING *`
       return readSession(rows[0]!)
     },
     async getSession(sessionID) {
@@ -199,10 +236,13 @@ export function connect(sql: SQL): Store.Store {
       const hasAgents = (query.agentIDs?.length ?? 0) > 0
       const archived = query.archived === undefined ? null : query.archived
       const since = query.since ?? null
+      const owner = query.userID ?? null
+      const owned = () => sql`( ${owner}::text IS NULL OR user_id = ${owner} )`
       const where = () => sql`( ${archived}::boolean IS NULL OR archived = ${archived ?? false} )
         AND ( ${!term} OR strpos(lower(title), ${term}) > 0 OR strpos(lower(agent), ${term}) > 0 )
         AND ( ${!hasAgents} OR agent_id IN (SELECT jsonb_array_elements_text(${agentIDs}::text::jsonb)) )
-        AND ( ${since}::timestamptz IS NULL OR updated_at >= ${since}::timestamptz )`
+        AND ( ${since}::timestamptz IS NULL OR updated_at >= ${since}::timestamptz )
+        AND ${owned()}`
       const offset = query.offset ?? 0
       const limit = query.limit ?? 50
       // The three read-only queries are independent, so run them together instead of serially.
@@ -210,7 +250,7 @@ export function connect(sql: SQL): Store.Store {
         sql<{ total: number }[]>`SELECT count(*)::int AS total FROM session WHERE ${where()}`,
         sql<{ active: number; archived: number }[]>`SELECT
           count(*) FILTER (WHERE NOT archived)::int AS active,
-          count(*) FILTER (WHERE archived)::int AS archived FROM session`,
+          count(*) FILTER (WHERE archived)::int AS archived FROM session WHERE ${owned()}`,
         sql<SessionRow[]>`SELECT * FROM session WHERE ${where()}
           ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
       ])
@@ -252,8 +292,9 @@ export function connect(sql: SQL): Store.Store {
 }
 
 async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
-  await sql`INSERT INTO run (id, owner, session_id, status, info)
-    VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json)`
+  await sql`INSERT INTO run (id, owner, session_id, status, info, parts)
+    VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json,
+      ${info.parts ? json(info.parts) : null}::text::json)`
 }
 
 /** Takes the next `seq` and stores the event in one statement; the run's row lock makes other writers wait. */
@@ -292,6 +333,7 @@ function readSession(row: SessionRow) {
     id: row.id,
     agentID: row.agent_id,
     agent: row.agent,
+    ...(row.user_id ? { userID: row.user_id } : {}),
     title: row.title,
     pinned: row.pinned,
     archived: row.archived,
@@ -315,6 +357,7 @@ interface SessionRow {
   id: string
   agent_id: string
   agent: string
+  user_id: string | null
   title: string
   pinned: boolean
   archived: boolean

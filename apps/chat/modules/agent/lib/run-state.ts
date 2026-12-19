@@ -28,6 +28,7 @@ export type TraceItem =
             timedOut: boolean;
             message?: string;
             remembered?: true;
+            edit?: { original: string; edited: string };
           }
         | null;
       /** A connect ask pauses the call like a permission ask and can outlive its run. */
@@ -40,6 +41,16 @@ export type TraceItem =
             connectionID?: string;
           }
         | null;
+      /** A built-in `ask_user` question asked through this call. */
+      input?:
+        | { state: "pending"; request: Permission.Question }
+        | {
+            state: "answered";
+            requestID: string;
+            answer: string | null;
+            timedOut: boolean;
+          }
+        | { state: "unanswered"; request: Permission.Question };
       output?: string;
       isError?: boolean;
       durationMs?: number;
@@ -71,9 +82,16 @@ export type TraceItem =
       action: "nudged" | "stopped";
     }
   | {
+      kind: "memory";
+      action: "saved" | "forgotten";
+      id: string;
+      namespace: string;
+      text?: string;
+    }
+  | {
       kind: "budget";
       step: number;
-      limit: "tokens";
+      limit: "tokens" | "cost" | "quota";
       used: number;
       max: number;
     };
@@ -153,8 +171,12 @@ export type ToolState =
   "running" | "waiting" | "interrupted" | "done" | "error" | "rejected";
 
 export function toolState(item: ToolItem): ToolState {
-  if (item.permission?.state === "pending") return "waiting";
-  if (item.connection?.state === "pending") return "waiting";
+  if (
+    item.permission?.state === "pending" ||
+    item.connection?.state === "pending" ||
+    item.input?.state === "pending"
+  )
+    return "waiting";
   if (item.permission?.state === "reject") return "rejected";
   if (
     item.connection?.state === "rejected" ||
@@ -205,11 +227,13 @@ export function currentPlan(run: RunView) {
   );
 }
 
-/** How many tool calls in this run wait for a person to approve them. */
+/** How many tool calls in this run wait for a person to approve them or answer a question. */
 export function pendingApprovals(run: RunView): number {
   if (run.status !== "running") return 0;
   return run.trace.filter(
-    (item) => item.kind === "tool" && item.permission?.state === "pending",
+    (item) =>
+      item.kind === "tool" &&
+      (item.permission?.state === "pending" || item.input?.state === "pending"),
   ).length;
 }
 
@@ -257,33 +281,41 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         ...next,
         resumedAtSeq: event.seq,
         trace: [
-          ...next.trace.map((item) =>
-            item.kind === "tool" &&
-            item.step === event.fromStep &&
-            interrupted.has(item.callID) &&
-            (item.permission?.state === "pending" ||
-              item.connection?.state === "pending")
-              ? {
-                  ...item,
-                  ...(item.permission?.state === "pending"
-                    ? {
-                        permission: {
-                          state: "reject" as const,
-                          timedOut: true,
-                        },
-                      }
-                    : {}),
-                  ...(item.connection?.state === "pending"
-                    ? {
-                        connection: {
-                          state: "unanswered" as const,
-                          request: item.connection.request,
-                        },
-                      }
-                    : {}),
-                }
-              : item,
-          ),
+          ...next.trace.map((item) => {
+            if (
+              item.kind !== "tool" ||
+              item.step !== event.fromStep ||
+              !interrupted.has(item.callID)
+            )
+              return item;
+            const permission =
+              item.permission?.state === "pending"
+                ? { state: "reject" as const, timedOut: true }
+                : item.permission;
+            const connection =
+              item.connection?.state === "pending"
+                ? {
+                    state: "unanswered" as const,
+                    request: item.connection.request,
+                  }
+                : item.connection;
+            const input =
+              item.input?.state === "pending"
+                ? { state: "unanswered" as const, request: item.input.request }
+                : item.input;
+            if (
+              permission === item.permission &&
+              connection === item.connection &&
+              input === item.input
+            )
+              return item;
+            return {
+              ...item,
+              permission,
+              ...(connection === undefined ? {} : { connection }),
+              ...(input === undefined ? {} : { input }),
+            };
+          }),
           { kind: "resumed", step: event.fromStep },
         ],
       };
@@ -355,6 +387,37 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
               timedOut: event.timedOut,
               ...(event.message ? { message: event.message } : {}),
               ...(event.remembered ? { remembered: true } : {}),
+              ...(event.edit ? { edit: event.edit } : {}),
+            },
+          }),
+        ),
+      };
+    case "input.requested": {
+      return {
+        ...next,
+        trace: patchTool(
+          next.trace,
+          (item) => item.callID === event.request.callID,
+          () => ({
+            input: { state: "pending", request: event.request },
+          }),
+        ),
+      };
+    }
+    case "input.replied":
+      return {
+        ...next,
+        trace: patchTool(
+          next.trace,
+          (item) =>
+            item.input?.state === "pending" &&
+            item.input.request.id === event.requestID,
+          () => ({
+            input: {
+              state: "answered",
+              requestID: event.requestID,
+              answer: event.answer,
+              timedOut: event.timedOut,
             },
           }),
         ),
@@ -409,6 +472,33 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         trace,
       };
     }
+    case "memory.saved":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "memory",
+            action: "saved",
+            id: event.id,
+            namespace: event.namespace,
+            text: event.text,
+          },
+        ],
+      };
+    case "memory.forgotten":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "memory",
+            action: "forgotten",
+            id: event.id,
+            namespace: event.namespace,
+          },
+        ],
+      };
     case "context.compacted":
       return {
         ...next,
@@ -487,11 +577,12 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         ...next,
         trace: next.trace.map((item) => {
           if (item.kind !== "tool") return item;
-          const { permission, connection } = item;
+          const { permission, connection, input } = item;
           if (
             item.output !== undefined &&
             permission?.state !== "pending" &&
-            connection?.state !== "pending"
+            connection?.state !== "pending" &&
+            input?.state !== "pending"
           )
             return item;
           return {
@@ -509,6 +600,10 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
                   },
                 }
               : {}),
+            input:
+              input?.state === "pending"
+                ? { state: "unanswered", request: input.request }
+                : input,
           };
         }),
         typing: null,

@@ -68,6 +68,39 @@ describe("sessions", () => {
     expect(await ctx.engine.store.get(second.runID)).toMatchObject({ sessionID: session.id })
   })
 
+  test("a message sent to a running session is queued and appended before the next step", async () => {
+    const ctx = setup([
+      { calls: [{ name: "ask_user", arguments: { question: "Ready?" } }] },
+      { text: "Queued answer." },
+    ])
+    const session = await ctx.engine.createSession()
+    const finished = new Promise<Event.Info>((resolve) =>
+      ctx.engine.subscribeAll((event) => {
+        if (event.type === "run.finished" && event.runID) resolve(event)
+      }),
+    )
+    let queued: Promise<void> | undefined
+    ctx.engine.subscribeAll((event) => {
+      if (event.type !== "input.requested") return
+      queued ??= (async () => {
+        const info = await ctx.engine.start({ task: "Also explain.", sessionID: session.id })
+        expect(info.task).toBe("Ask me first")
+        expect(ctx.engine.send(event.runID, "And be brief.")).toBe(true)
+        await ctx.engine.permission.answerQuestion(event.request.id, "Yes")
+      })()
+    })
+    const first = await ctx.engine.start({ task: "Ask me first", sessionID: session.id })
+    await finished
+    await queued
+    const request = ctx.scripted.requests[1]!
+    expect(request.messages.slice(-3).map((message) => [message.role, message.content])).toEqual([
+      ["tool", "Yes"],
+      ["user", "Also explain."],
+      ["user", "And be brief."],
+    ])
+    expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.id])
+  })
+
   test("the first task names a session that has the default title, cut to 80 characters", async () => {
     const ctx = setup([{ text: "ok" }, { text: "ok" }])
     const session = await ctx.engine.createSession()
@@ -215,13 +248,13 @@ describe("sessions", () => {
     await expect(ctx.engine.start({ task: "t", sessionID: "session_missing" })).rejects.toThrow(Engine.UnknownError)
   })
 
-  test("a session's run starts only after the previous one finished", async () => {
+  test("a session's next run starts after the previous one finished", async () => {
     const ctx = setup([{ text: "one" }, { text: "two" }])
     const session = await ctx.engine.createSession()
-    const first = await ctx.engine.start({ task: "a", sessionID: session.id })
-    await expect(ctx.engine.start({ task: "b", sessionID: session.id })).rejects.toThrow("wait for the previous run")
-    await finished(ctx.engine, first.id)
-    expect((await ctx.engine.start({ task: "b", sessionID: session.id })).sessionID).toBe(session.id)
+    const first = await ctx.engine.run({ task: "a", sessionID: session.id })
+    expect(first.status).toBe("completed")
+    const second = await ctx.engine.run({ task: "b", sessionID: session.id })
+    expect(second.status).toBe("completed")
   })
 
   test("listSessions is newest first", async () => {
@@ -264,7 +297,13 @@ describe("recover", () => {
     { role: "user", content: "Add things" },
     { role: "assistant", content: "Thinking." },
   ]
-  const checkpoint = { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage: { input: 10, output: 5, total: 15 } }
+  const checkpoint = {
+    messages,
+    steps: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0 },
+  }
 
   async function orphan(store: Store.Store, withCheckpoint: boolean) {
     await store.create({

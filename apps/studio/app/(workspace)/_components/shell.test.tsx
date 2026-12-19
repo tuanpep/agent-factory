@@ -84,16 +84,18 @@ it("renders grouped role-aware navigation for contributors", () => {
       href,
     );
   }
+  const account = screen.getByRole("group", { name: "Account" });
   expect(
-    within(screen.getByRole("group", { name: "Account" })).getByRole("link", {
-      name: "Secrets",
-    }),
+    within(account).getByRole("link", { name: "Security" }),
+  ).toHaveAttribute("href", "/security");
+  expect(
+    within(account).getByRole("link", { name: "Secrets" }),
   ).toHaveAttribute("href", "/secrets");
   expect(screen.getByRole("link", { name: "Ceiling" })).toHaveAttribute(
     "href",
     "/ceiling",
   );
-  for (const hidden of ["Providers", "Reviews", "Users", "Audit"]) {
+  for (const hidden of ["Providers", "Reviews", "Users", "Audit", "Settings"]) {
     expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
 });
@@ -108,6 +110,7 @@ it("shows admin-only govern links to admins", () => {
     ["Reviews", "/reviews"],
     ["Users", "/users"],
     ["Audit", "/audit"],
+    ["Settings", "/settings"],
   ] as const) {
     expect(within(govern).getByRole("link", { name })).toHaveAttribute(
       "href",

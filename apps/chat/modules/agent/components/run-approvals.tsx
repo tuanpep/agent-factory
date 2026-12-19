@@ -3,10 +3,10 @@
 import { Group, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 
-import type { OnReply } from "../lib/reply";
+import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
-import { ApprovalPrompt } from "./approval-prompt";
+import { ApprovalPrompt, QuestionPrompt } from "./approval-prompt";
 import { ConnectPrompt } from "./connect-prompt";
 import { DecisionMark, useDecisionLabel } from "./tool-marks";
 
@@ -14,9 +14,11 @@ import { DecisionMark, useDecisionLabel } from "./tool-marks";
 export function RunApprovals({
   run,
   onReply,
+  onAnswer,
 }: {
   run: RunView;
   onReply: OnReply;
+  onAnswer: OnAnswer;
 }) {
   if (run.status !== "running") return null;
   return run.trace.flatMap((item) => {
@@ -40,6 +42,18 @@ export function RunApprovals({
             <ConnectPrompt
               key={`connection:${key}`}
               request={item.connection.request}
+            />,
+          ]
+        : []),
+      ...(item.input?.state === "pending"
+        ? [
+            <QuestionPrompt
+              key={`${item.step}:${item.callID}:input`}
+              agentName={run.agent}
+              request={item.input.request}
+              onAnswer={(requestID, answer) =>
+                onAnswer(run.runID, requestID, answer)
+              }
             />,
           ]
         : []),

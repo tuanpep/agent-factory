@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Agent } from "./agent"
 import { Id } from "./id"
+import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
 import { Toolbox } from "./toolbox"
@@ -22,10 +23,11 @@ export const McpRef = z.strictObject({
 })
 export type McpRef = z.infer<typeof McpRef>
 
-/** One published version of a toolbox, with the operations it offers (all when unset), named by operation. */
+/** One toolbox version or range, with the operations it offers (all when unset), named by operation. */
 export const ToolboxRef = z.strictObject({
   toolbox: Id.Toolbox,
-  version: z.number().int().positive(),
+  /** An integer build keeps stored specs working; new specs select an exact semver, range or channel. */
+  version: z.union([z.number().int().positive(), Toolbox.VersionRange]),
   tools: z.array(z.string().min(1)).optional(),
   /** When true, the model gets one `tool_search` tool and matched tool definitions are activated on demand. */
   discover: z.boolean().optional(),
@@ -43,7 +45,13 @@ export type ToolRef = z.infer<typeof ToolRef>
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
-  budget: z.object({ maxTokens: z.number().int().positive().optional() }).optional(),
+  budget: z
+    .object({
+      maxTokens: z.number().int().positive().optional(),
+      /** US-dollar cost limit for one run. */
+      maxCost: z.number().positive().optional(),
+    })
+    .optional(),
 })
 export type Limits = z.infer<typeof Limits>
 
@@ -66,6 +74,8 @@ export const Info = z.object({
   policies: z.array(Id.Policy).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
+  /** Long-term memory scope for this agent; default per-user and per-agent. */
+  memory: Memory.Settings.default({ scope: "user_agent" }),
   limits: Limits.default({}),
   mode: Agent.Mode.default("primary"),
   /** A Studio-managed model provider; unset uses the platform default model. */
@@ -75,9 +85,29 @@ export const Info = z.object({
 })
 export type Info = z.infer<typeof Info>
 
-/** Create or replace an agent. The ID comes from the server or the path. */
-export const Input = Info.omit({ id: true })
+/**
+ * Create or replace an agent. The ID comes from the server or the path. An optional `changelog` describes the
+ * version this save publishes; it is not stored on the spec.
+ */
+export const Input = Info.omit({ id: true }).extend({ changelog: z.string().trim().max(500).optional() })
 export type Input = z.infer<typeof Input>
+
+const versionFields = {
+  agentID: Id.Agent,
+  version: z.number().int().positive(),
+  hash: z.string(),
+  changelog: z.string().nullable(),
+  author: z.string(),
+  createdAt: z.string(),
+}
+
+/** One published version of an agent in a history list, without its spec snapshot. */
+export const VersionSummary = z.object(versionFields)
+export type VersionSummary = z.infer<typeof VersionSummary>
+
+/** An immutable published agent version: its spec snapshot and content hash. */
+export const Version = VersionSummary.extend({ spec: Info })
+export type Version = z.infer<typeof Version>
 
 /** One problem in a spec, at a path such as `["tools", 0, "mcp"]`. */
 export const FieldError = z.object({

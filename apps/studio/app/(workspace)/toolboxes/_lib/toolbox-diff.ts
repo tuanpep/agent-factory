@@ -1,5 +1,33 @@
 import type { Toolbox } from "@xone/contracts/toolbox";
 
+export const BUMP_RANK: Record<Toolbox.Bump, number> = {
+  patch: 0,
+  minor: 1,
+  major: 2,
+};
+
+const BUMPS: readonly Toolbox.Bump[] = ["patch", "minor", "major"];
+
+/** The requested bump and every higher one, in ascending order. */
+export function bumpsAtOrAbove(computed: Toolbox.Bump): Toolbox.Bump[] {
+  return BUMPS.filter((bump) => BUMP_RANK[bump] >= BUMP_RANK[computed]);
+}
+
+/** Applies a semver bump to an exact published version. */
+export function bumpSemver(
+  semver: Toolbox.SemVer,
+  bump: Toolbox.Bump,
+): Toolbox.SemVer {
+  const [major, minor, patch] = semver.split(".").map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  if (bump === "major") return `${major + 1}.0.0`;
+  if (bump === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+
 export type FieldChange = {
   path: string;
   before: string;

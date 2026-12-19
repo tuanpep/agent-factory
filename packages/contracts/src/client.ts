@@ -18,6 +18,7 @@ import type { Session } from "./session"
 import type { Settings } from "./settings"
 import { Sse } from "./sse"
 import type { ToolboxReview } from "./toolbox-review"
+import type { Usage } from "./usage"
 
 export interface Options {
   /** Server origin. Empty means the current site, which is how the sites reach it through Next. */
@@ -96,24 +97,42 @@ export function create(options: Options = {}) {
       me: async () => read(await send(Api.routes.auth.me), Api.routes.auth.me.response),
       login: async (input: z.input<typeof Api.routes.auth.login.body>) =>
         read(await send(Api.routes.auth.login, { body: input }), Api.routes.auth.login.response),
-      token: async (input: z.input<typeof Api.routes.auth.token.body>) =>
-        read(await send(Api.routes.auth.token, { body: input }), Api.routes.auth.token.response),
       logout: async () => void (await send(Api.routes.auth.logout)),
+      sessions: async () => read(await send(Api.routes.auth.sessions), Api.routes.auth.sessions.response),
+      revokeSession: async (sessionID: string) =>
+        void (await send(Api.routes.auth.revokeSession, { params: { sessionID } })),
+      revokeOtherSessions: async () => void (await send(Api.routes.auth.revokeOtherSessions)),
       password: async (input: z.input<typeof Api.routes.auth.password.body>) =>
         read(await send(Api.routes.auth.password, { body: input }), Api.routes.auth.password.response),
+      ssoProviders: async () => read(await send(Api.routes.auth.ssoProviders), Api.routes.auth.ssoProviders.response),
+      ssoStart: async (input: z.input<typeof Api.routes.auth.ssoStart.body>) =>
+        read(await send(Api.routes.auth.ssoStart, { body: input }), Api.routes.auth.ssoStart.response),
+      identities: async () => read(await send(Api.routes.auth.identities), Api.routes.auth.identities.response),
+      unlinkIdentity: async (provider: string, subject: string) =>
+        void (await send(Api.routes.auth.unlinkIdentity, { body: { provider, subject } })),
+      forgotPassword: async (input: z.input<typeof Api.routes.auth.forgotPassword.body>) =>
+        read(await send(Api.routes.auth.forgotPassword, { body: input }), Api.routes.auth.forgotPassword.response),
+      acceptInvite: async (input: z.input<typeof Api.routes.auth.acceptInvite.body>) =>
+        read(await send(Api.routes.auth.acceptInvite, { body: input }), Api.routes.auth.acceptInvite.response),
+      acceptReset: async (input: z.input<typeof Api.routes.auth.acceptReset.body>) =>
+        read(await send(Api.routes.auth.acceptReset, { body: input }), Api.routes.auth.acceptReset.response),
+    },
+
+    token: {
+      list: async () => read(await send(Api.routes.token.list), Api.routes.token.list.response),
+      create: async (input: z.input<typeof Api.routes.token.create.body>) =>
+        read(await send(Api.routes.token.create, { body: input }), Api.routes.token.create.response),
+      revoke: async (tokenID: string) => void (await send(Api.routes.token.revoke, { params: { tokenID } })),
     },
 
     user: {
       list: async () => read(await send(Api.routes.user.list), Api.routes.user.list.response),
-      create: async (input: z.input<typeof Api.routes.user.create.body>) =>
-        read(await send(Api.routes.user.create, { body: input }), Api.routes.user.create.response),
+      invite: async (input: z.input<typeof Api.routes.user.invite.body>) =>
+        read(await send(Api.routes.user.invite, { body: input }), Api.routes.user.invite.response),
       update: async (userID: string, input: z.input<typeof Api.routes.user.update.body>) =>
         read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
-      resetPassword: async (userID: string, input: z.input<typeof Api.routes.user.resetPassword.body>) =>
-        read(
-          await send(Api.routes.user.resetPassword, { params: { userID }, body: input }),
-          Api.routes.user.resetPassword.response,
-        ),
+      resetLink: async (userID: string) =>
+        read(await send(Api.routes.user.resetLink, { params: { userID } }), Api.routes.user.resetLink.response),
     },
 
     secret: {
@@ -121,6 +140,11 @@ export function create(options: Options = {}) {
       put: async (name: string, input: z.input<typeof Api.routes.secret.put.body>) =>
         read(await send(Api.routes.secret.put, { params: { name }, body: input }), Api.routes.secret.put.response),
       remove: async (name: string) => void (await send(Api.routes.secret.remove, { params: { name } })),
+    },
+
+    memory: {
+      list: async () => read(await send(Api.routes.memory.list), Api.routes.memory.list.response),
+      remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
     },
 
     agent: {
@@ -137,6 +161,43 @@ export function create(options: Options = {}) {
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
+    },
+
+    trigger: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.trigger.list, { params: { agentID } }), Api.routes.trigger.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.trigger.create.body>) =>
+        read(
+          await send(Api.routes.trigger.create, { params: { agentID }, body: input }),
+          Api.routes.trigger.create.response,
+        ),
+      update: async (agentID: string, triggerID: string, input: z.input<typeof Api.routes.trigger.update.body>) =>
+        read(
+          await send(Api.routes.trigger.update, { params: { agentID, triggerID }, body: input }),
+          Api.routes.trigger.update.response,
+        ),
+      remove: async (agentID: string, triggerID: string) =>
+        void (await send(Api.routes.trigger.remove, { params: { agentID, triggerID } })),
+      rotate: async (agentID: string, triggerID: string) =>
+        read(
+          await send(Api.routes.trigger.rotate, { params: { agentID, triggerID } }),
+          Api.routes.trigger.rotate.response,
+        ),
+    },
+
+    agentKey: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentKey.list, { params: { agentID } }), Api.routes.agentKey.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentKey.create.body>) =>
+        read(
+          await send(Api.routes.agentKey.create, { params: { agentID }, body: input }),
+          Api.routes.agentKey.create.response,
+        ),
+      revoke: async (agentID: string, keyID: string) =>
+        read(
+          await send(Api.routes.agentKey.revoke, { params: { agentID, keyID } }),
+          Api.routes.agentKey.revoke.response,
+        ),
     },
 
     provider: {
@@ -217,6 +278,85 @@ export function create(options: Options = {}) {
           await send(Api.routes.toolbox.reject, { params: { toolboxID, reviewID }, body: input }),
           Api.routes.toolbox.reject.response,
         ),
+      changes: async (toolboxID: string, query: ToolboxReview.ChangeListQuery = {}) =>
+        read(
+          await send(Api.routes.toolbox.changes, { params: { toolboxID }, query: defined(query) }),
+          Api.routes.toolbox.changes.response,
+        ),
+      openChange: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.openChange.body>) =>
+        read(
+          await send(Api.routes.toolbox.openChange, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.openChange.response,
+        ),
+      change: async (toolboxID: string, changeID: string) =>
+        read(
+          await send(Api.routes.toolbox.change, { params: { toolboxID, changeID } }),
+          Api.routes.toolbox.change.response,
+        ),
+      updateChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.updateChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.updateChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.updateChange.response,
+        ),
+      runChecks: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.runChecks.body> = {},
+      ) =>
+        read(
+          await send(Api.routes.toolbox.runChecks, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.runChecks.response,
+        ),
+      submitChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.submitChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.submitChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.submitChange.response,
+        ),
+      approveChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.approveChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.approveChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.approveChange.response,
+        ),
+      rejectChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.rejectChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.rejectChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.rejectChange.response,
+        ),
+      rebaseChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.rebaseChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.rebaseChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.rebaseChange.response,
+        ),
+      maintainers: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.maintainers.body>) =>
+        read(
+          await send(Api.routes.toolbox.maintainers, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.maintainers.response,
+        ),
+      fork: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.fork.body>) =>
+        read(
+          await send(Api.routes.toolbox.fork, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.fork.response,
+        ),
     },
 
     review: {
@@ -230,6 +370,8 @@ export function create(options: Options = {}) {
           await send(Api.routes.audit.toolboxCalls, { query: definedNumbers(query) }),
           Api.routes.audit.toolboxCalls.response,
         ),
+      auth: async (query: Audit.AuthQuery = {}) =>
+        read(await send(Api.routes.audit.auth, { query: definedNumbers(query) }), Api.routes.audit.auth.response),
     },
 
     registry: {
@@ -279,6 +421,11 @@ export function create(options: Options = {}) {
         void (await send(Api.routes.registry.removeFile, { params: { itemID, fileID } })),
     },
 
+    usage: {
+      get: async (query: Partial<Usage.Query> = {}) =>
+        read(await send(Api.routes.usage.get, { query: defined(query) }), Api.routes.usage.get.response),
+    },
+
     settings: {
       get: async () => read(await send(Api.routes.settings.get), Api.routes.settings.get.response),
       update: async (input: Settings.Info) =>
@@ -312,6 +459,9 @@ export function create(options: Options = {}) {
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
       cancel: async (runID: string) => void (await send(Api.routes.run.cancel, { params: { runID } })),
+      /** Answers a pending `ask_user` question, or queues a follow-up message for a running run. */
+      input: async (runID: string, input: z.input<typeof Api.routes.run.input.body>) =>
+        void (await send(Api.routes.run.input, { params: { runID }, body: input })),
 
       /**
        * Calls `onEvent` for every event after `after` (0 = from the start), then for live ones, until the run
@@ -355,12 +505,27 @@ export function create(options: Options = {}) {
           Api.routes.session.update.response,
         ),
       remove: async (sessionID: string) => void (await send(Api.routes.session.remove, { params: { sessionID } })),
+      /** Uploads a file into the session workspace; use the returned artifact ID as a run attachment. */
+      upload: async (sessionID: string, file: Blob, name: string) =>
+        read(
+          await send(Api.routes.session.upload, { params: { sessionID }, file, fileName: name }),
+          Api.routes.session.upload.response,
+        ),
     },
 
     permission: {
       list: async () => read(await send(Api.routes.permission.list), Api.routes.permission.list.response),
-      reply: async (requestID: string, reply: Permission.Reply, message?: string, remember?: boolean) =>
-        void (await send(Api.routes.permission.reply, { params: { requestID }, body: { reply, message, remember } })),
+      reply: async (
+        requestID: string,
+        reply: Permission.Reply,
+        message?: string,
+        remember?: boolean,
+        edit?: Permission.Edit,
+      ) =>
+        void (await send(Api.routes.permission.reply, {
+          params: { requestID },
+          body: { reply, message, remember, edit },
+        })),
       rules: async () => read(await send(Api.routes.permission.rules), Api.routes.permission.rules.response),
       forget: async (ruleID: string) => void (await send(Api.routes.permission.forget, { params: { ruleID } })),
     },

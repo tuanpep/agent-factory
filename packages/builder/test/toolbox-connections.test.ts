@@ -1002,3 +1002,105 @@ test("connection writes through the injected store refresh redaction for toolbox
     api.server.stop(true)
   }
 })
+
+test("change requests and checks resolve auth connections per actor and redact their secret values", async () => {
+  const api = serve()
+  const sharedSecret = "change-shared-connection-secret"
+  const aliceSecret = "change-alice-personal-secret"
+  await using ctx = await setup()
+  try {
+    const scheme: Toolbox.AuthScheme = {
+      id: "orders_auth",
+      type: "bearer",
+      hosts: [new URL(api.url).host],
+      scheme: "http",
+    }
+    const tests = [{ operation: "get_order", arguments: { id: "42" }, assertions: [{ status: "2xx" }] }]
+    const boxInput = (description: string) =>
+      toolboxInput(api.url, scheme, { description, tests })
+    const box = await published(ctx.builder, boxInput(`Uses ${sharedSecret}.`))
+    await ctx.builder.toolboxes.maintainers(
+      box.id,
+      { maintainers: [admin.id, alice.id], visibility: "org" },
+      admin,
+    )
+    await ctx.builder.secrets.put(admin.id, "SHARED_CHANGE", sharedSecret)
+    await ctx.builder.secrets.put(alice.id, "ALICE_CHANGE", aliceSecret)
+    await ctx.connections.create(
+      connectionRecord(box.id, scheme, { secretOwnerID: admin.id, secret: "SHARED_CHANGE" }),
+    )
+    await ctx.connections.create(
+      connectionRecord(box.id, scheme, {
+        scope: "personal",
+        ownerID: alice.id,
+        secretOwnerID: alice.id,
+        secret: "ALICE_CHANGE",
+      }),
+    )
+    const opened = await ctx.builder.toolboxes.openChange(
+      box.id,
+      {
+        baseVersion: box.version,
+        title: `Update ${sharedSecret}`,
+        description: `Uses ${aliceSecret} and ${sharedSecret}`,
+      },
+      alice,
+    )
+    if (!opened || !("change" in opened)) throw new Error(JSON.stringify(opened))
+    expect(JSON.stringify(opened)).not.toContain(sharedSecret)
+    expect(JSON.stringify(opened)).not.toContain(aliceSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.changes(box.id, {}, alice))).not.toContain(sharedSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.changes(box.id, {}, admin))).not.toContain(aliceSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.change(box.id, opened.change.id, admin))).not.toContain(aliceSecret)
+    expect(JSON.stringify(ctx.builder.toolboxes.change(box.id, opened.change.id, alice))).not.toContain(sharedSecret)
+
+    const updated = await ctx.builder.toolboxes.updateChange(
+      box.id,
+      opened.change.id,
+      {
+        ...boxInput(`Uses ${aliceSecret}.`),
+        expectedRevision: 1,
+        title: `Updated ${sharedSecret}`,
+      },
+      alice,
+    )
+    if (!updated || !("change" in updated)) throw new Error(JSON.stringify(updated))
+    expect(JSON.stringify(updated)).not.toContain(sharedSecret)
+    expect(JSON.stringify(updated)).not.toContain(aliceSecret)
+
+    const aliceChecks = await ctx.builder.toolboxes.runChecks(box.id, opened.change.id, { confirm: false }, alice)
+    if (!Array.isArray(aliceChecks)) throw new Error(JSON.stringify(aliceChecks))
+    expect(aliceChecks.find((check) => check.kind === "test")).toMatchObject({ state: "passed" })
+    expect(api.seen.at(-1)?.auth).toBe(`Bearer ${aliceSecret}`)
+    expect(aliceChecks.find((check) => check.kind === "test")?.tests[0]?.result?.request?.headers.Authorization).toBe(
+      "Bearer ${secret:orders_auth}",
+    )
+    expect(JSON.stringify(aliceChecks)).not.toContain(aliceSecret)
+    expect(JSON.stringify(aliceChecks)).not.toContain(sharedSecret)
+
+    const adminChecks = await ctx.builder.toolboxes.runChecks(box.id, opened.change.id, { confirm: false }, admin)
+    if (!Array.isArray(adminChecks)) throw new Error(JSON.stringify(adminChecks))
+    expect(adminChecks.find((check) => check.kind === "test")).toMatchObject({ state: "passed" })
+    expect(api.seen.at(-1)?.auth).toBe(`Bearer ${sharedSecret}`)
+    expect(JSON.stringify(adminChecks)).not.toContain(sharedSecret)
+
+    const submitted = await ctx.builder.toolboxes.submitChange(
+      box.id,
+      opened.change.id,
+      { expectedRevision: 2, note: `Review ${sharedSecret} ${aliceSecret}` },
+      alice,
+    )
+    expect(JSON.stringify(submitted)).not.toContain(sharedSecret)
+    expect(JSON.stringify(submitted)).not.toContain(aliceSecret)
+    const approved = await ctx.builder.toolboxes.approveChange(
+      box.id,
+      opened.change.id,
+      { expectedRevision: 2, note: `Approved ${sharedSecret}` },
+      admin,
+    )
+    expect(JSON.stringify(approved)).not.toContain(sharedSecret)
+    expect(JSON.stringify(approved)).not.toContain(aliceSecret)
+  } finally {
+    api.server.stop(true)
+  }
+})

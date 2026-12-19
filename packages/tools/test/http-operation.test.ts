@@ -9,6 +9,8 @@ import { call } from "./lib/project"
 
 const token = "orders-secret-token"
 const otherSecret = "other-known-secret"
+const quotedSecret = 'abc"def\\ghi'
+const syntaxSecret = '","'
 
 function api(baseUrl: string, operations: object[], overrides: object = {}) {
   return Toolbox.ApiSource.parse({
@@ -91,15 +93,36 @@ function operation(input: object) {
 }
 
 function serve() {
-  const seen: { method: string; url: string; auth: string | null; body: string }[] = []
+  const seen: {
+    method: string
+    url: string
+    auth: string | null
+    headers: Record<string, string>
+    body: string
+  }[] = []
   let flaky = 0
+  const flakyWrites = new Map<string, number>()
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
       const url = new URL(request.url)
       const body = request.method === "GET" ? "" : await request.text()
-      seen.push({ method: request.method, url: request.url, auth: request.headers.get("authorization"), body })
+      seen.push({
+        method: request.method,
+        url: request.url,
+        auth: request.headers.get("authorization"),
+        headers: Object.fromEntries(request.headers),
+        body,
+      })
+      if (url.pathname === "/echo") {
+        return Response.json({
+          method: request.method,
+          query: url.search,
+          headers: Object.fromEntries(request.headers),
+          body,
+        })
+      }
       if (url.pathname === "/orders" && request.method === "POST") {
         const parsed = JSON.parse(body) as { title: string }
         return Response.json({ id: "new", title: parsed.title, seenToken: request.headers.get("authorization") })
@@ -127,14 +150,25 @@ function serve() {
         flaky++
         return flaky < 3 ? new Response("nope", { status: 500 }) : Response.json({ ok: true })
       }
+      if (url.pathname.startsWith("/flaky-write")) {
+        const count = (flakyWrites.get(url.pathname) ?? 0) + 1
+        flakyWrites.set(url.pathname, count)
+        return count < 3 ? new Response("nope", { status: 500 }) : Response.json({ ok: true })
+      }
+      if (url.pathname === "/dotted")
+        return Response.json({ "@odata.context": "ctx", "a.b": "dotted", "a[b]": "bracket", id: "1" })
       if (url.pathname === "/html") return new Response("<html>not json</html>")
       if (url.pathname === "/missing") return new Response("no", { status: 404 })
-      if (url.pathname === "/field-secret")
-        return Response.json({ id: "1", token, other: otherSecret })
-      if (url.pathname === "/status-secret")
-        return new Response("no", { status: 400, statusText: `bad ${token}` })
-      if (url.pathname === "/redirect-secret")
-        return Response.redirect(`http://127.0.0.1:1/${token}`, 302)
+      if (url.pathname === "/field-secret") return Response.json({ id: "1", token, other: otherSecret })
+      if (url.pathname === "/escape-secret")
+        return Response.json({
+          id: "1",
+          echo: quotedSecret,
+          nested: { value: `x${quotedSecret}y` },
+          syntax: syntaxSecret,
+        })
+      if (url.pathname === "/status-secret") return new Response("no", { status: 400, statusText: `bad ${token}` })
+      if (url.pathname === "/redirect-secret") return Response.redirect(`http://127.0.0.1:1/${token}`, 302)
       return new Response("ok")
     },
   })
@@ -744,13 +778,7 @@ describe("HttpOperation", () => {
       try {
         const address = custom.address()
         if (!address || typeof address === "string") throw new Error("expected a port")
-        const statusTools = compile(
-          `http://127.0.0.1:${address.port}`,
-          [status],
-          {},
-          "redactstatus",
-          { knownSecrets },
-        )
+        const statusTools = compile(`http://127.0.0.1:${address.port}`, [status], {}, "redactstatus", { knownSecrets })
         const failedStatus = await call(statusTools, "redactstatus_status", {})
         expect(failedStatus.isError).toBe(true)
         expect(failedStatus.output).toContain("***")
@@ -838,6 +866,492 @@ describe("HttpOperation", () => {
       ctx.server.stop(true)
     }
   })
+
+  test("returns structured responses and replays a recorded response without sending a request", async () => {
+    const ctx = serve()
+    try {
+      const source = api(ctx.url, [
+        operation({
+          name: "field",
+          path: "/field-secret",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id"],
+            properties: { id: { type: "string" } },
+          },
+          fixed: { query: {} },
+          response: { select: ["id", "token"], maxBytes: 2000 },
+        }),
+      ])
+      const options = {
+        prefix: "orders",
+        source,
+        operation: source.operations[0]!,
+        resolveSecret: () => token,
+        approvedInternalHosts: ["127.0.0.1"],
+        knownSecrets: [token, otherSecret],
+      }
+      const live = await HttpOperation.call(options, { id: "42" })
+      expect(live.status).toBe(200)
+      expect(live.failureKind).toBeUndefined()
+      expect(JSON.parse(live.output)).toEqual({ id: "1", token: "***" })
+      expect(live.body).not.toContain(token)
+      expect(live.body).not.toContain(otherSecret)
+      expect(live.request).toMatchObject({
+        method: "GET",
+        url: `${ctx.url}/field-secret?id=42`,
+        headers: { Authorization: "Bearer ${secret:ORDERS_TOKEN}" },
+      })
+      expect(ctx.seen).toHaveLength(1)
+
+      const replayed = await HttpOperation.call(
+        options,
+        { id: "42" },
+        {
+          status: 200,
+          body: JSON.stringify({ id: "42", token, other: otherSecret, hidden: true }),
+        },
+      )
+      expect(replayed.status).toBe(200)
+      expect(replayed.failureKind).toBeUndefined()
+      expect(ctx.seen).toHaveLength(1)
+      expect(JSON.parse(replayed.output)).toEqual({ id: "42", token: "***" })
+      expect(replayed.body).not.toContain(token)
+      expect(replayed.body).not.toContain(otherSecret)
+      expect(replayed.body).toContain('"token":"***"')
+      expect(replayed.request).toEqual(live.request)
+
+      const missing = await HttpOperation.call(
+        options,
+        { id: "42" },
+        { status: 404, body: JSON.stringify({ id: "missing" }) },
+      )
+      expect(missing.status).toBe(404)
+      expect(missing.failureKind).toBe("http")
+      expect(missing.error).toContain("404")
+      expect(missing.body).toBe("")
+      expect(missing.output).toBe("")
+      expect(ctx.seen).toHaveLength(1)
+
+      const missingEmpty = await HttpOperation.call(options, { id: "42" }, { status: 404, body: "" })
+      expect(missingEmpty.status).toBe(404)
+      expect(missingEmpty.failureKind).toBe("http")
+      expect(missingEmpty.error).toContain("404")
+      expect(missingEmpty.body).toBe("")
+      expect(missingEmpty.output).toBe("")
+      expect(ctx.seen).toHaveLength(1)
+
+      const missingSource = api(ctx.url, [
+        operation({
+          name: "missing",
+          path: "/missing",
+          parameters: { type: "object", additionalProperties: false, properties: {} },
+          fixed: { query: {} },
+          response: { maxBytes: 2000 },
+        }),
+      ])
+      const liveMissing = await HttpOperation.call(
+        {
+          ...options,
+          source: missingSource,
+          operation: missingSource.operations[0]!,
+        },
+        {},
+      )
+      expect(liveMissing.status).toBe(404)
+      expect(liveMissing.failureKind).toBe("http")
+      expect(liveMissing.error).toContain("404")
+      expect(ctx.seen).toHaveLength(2)
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("redacts JSON-escaped and syntax-character secrets by value in live and replayed bodies", async () => {
+    const ctx = serve()
+    try {
+      const source = api(ctx.url, [
+        operation({
+          name: "escape",
+          path: "/escape-secret",
+          parameters: { type: "object", additionalProperties: false, properties: {} },
+          fixed: { query: {} },
+          response: { select: ["id", "echo", "nested", "syntax"], maxBytes: 2000 },
+        }),
+      ])
+      const knownSecrets = [quotedSecret, syntaxSecret]
+      const options = {
+        prefix: "orders",
+        source,
+        operation: source.operations[0]!,
+        resolveSecret: () => token,
+        approvedInternalHosts: ["127.0.0.1"],
+        knownSecrets,
+      }
+      const escaped = JSON.stringify(quotedSecret).slice(1, -1)
+      const live = await HttpOperation.call(options, {})
+      expect(live.status).toBe(200)
+      expect(live.failureKind).toBeUndefined()
+      expect(JSON.parse(live.body)).toEqual({
+        id: "1",
+        echo: "***",
+        nested: { value: "x***y" },
+        syntax: "***",
+      })
+      expect(live.body).not.toContain(escaped)
+      expect(JSON.parse(live.output)).toEqual({
+        id: "1",
+        echo: "***",
+        nested: { value: "x***y" },
+        syntax: "***",
+      })
+      expect(live.output).not.toContain(escaped)
+
+      const replayed = await HttpOperation.call(
+        options,
+        {},
+        {
+          status: 200,
+          body: JSON.stringify({
+            id: "1",
+            echo: quotedSecret,
+            nested: { value: `x${quotedSecret}y` },
+            syntax: syntaxSecret,
+          }),
+        },
+      )
+      expect(replayed.failureKind).toBeUndefined()
+      expect(JSON.parse(replayed.body)).toEqual({
+        id: "1",
+        echo: "***",
+        nested: { value: "x***y" },
+        syntax: "***",
+      })
+      expect(replayed.body).not.toContain(escaped)
+      expect(JSON.parse(replayed.output)).toEqual({
+        id: "1",
+        echo: "***",
+        nested: { value: "x***y" },
+        syntax: "***",
+      })
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("validates a response value against an output schema", () => {
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "status"],
+      properties: {
+        id: { type: "string" },
+        status: { type: "string" },
+        items: { type: "array", items: { type: "object", additionalProperties: false, properties: {} } },
+      },
+    }
+    expect(HttpOperation.validateOutput(schema, { id: "1", status: "paid", items: [] })).toEqual([])
+    const missing = HttpOperation.validateOutput(schema, { id: "1" })
+    expect(missing).toHaveLength(1)
+    expect(missing[0]).toContain("status")
+    const wrong = HttpOperation.validateOutput(schema, { id: 1, status: "paid" })
+    expect(wrong).toHaveLength(1)
+    expect(wrong[0]).toContain("id")
+  })
+
+  test("maps explicit bind targets for path, query styles, headers, form and body pointers", async () => {
+    const ctx = serve()
+    try {
+      const query = operation({
+        name: "bound_query",
+        path: "/echo/{id}",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: { type: "string" },
+            tags: { type: "array", items: { type: "string" } },
+            filters: {
+              type: "object",
+              additionalProperties: false,
+              required: ["state"],
+              properties: { state: { type: "string" } },
+            },
+            note: { type: "string" },
+          },
+        },
+        bind: {
+          id: "path",
+          tags: { in: "query", style: "form", explode: false },
+          filters: { in: "query", style: "deepObject" },
+          note: { in: "header", name: "X-Order-Note" },
+        },
+        fixed: { query: {} },
+        response: { maxBytes: 2000 },
+        risk: "read",
+      })
+      const form = operation({
+        name: "bound_form",
+        method: "POST",
+        path: "/echo",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            note: { type: "string" },
+            tags: { type: "array", items: { type: "string" } },
+          },
+        },
+        bind: {
+          note: { in: "form", style: "form", explode: true },
+          tags: { in: "form", style: "form", explode: false },
+        },
+        fixed: { query: {} },
+        response: { select: ["method"], maxBytes: 2000 },
+        risk: "write",
+      })
+      const pointer = operation({
+        name: "bound_pointer",
+        method: "POST",
+        path: "/echo",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          required: ["title", "quantity"],
+          properties: {
+            title: { type: "string" },
+            quantity: { type: "integer" },
+          },
+        },
+        bind: {
+          title: { in: "body", pointer: "/order/title" },
+          quantity: { in: "body", pointer: "/order/quantity" },
+        },
+        fixed: { query: {} },
+        response: { select: ["method"], maxBytes: 2000 },
+        risk: "write",
+      })
+      const tools = compile(ctx.url, [query, form, pointer])
+      const queried = await call(tools, "orders_bound_query", {
+        id: "42",
+        tags: ["a", "b"],
+        filters: { state: "open" },
+        note: "hello",
+      })
+      expect(queried.isError).toBe(false)
+      const seenQuery = ctx.seen.at(-1)!
+      expect(new URL(seenQuery.url).pathname).toBe("/echo/42")
+      const params = new URL(seenQuery.url).searchParams
+      expect(params.get("tags")).toBe("a,b")
+      expect(params.get("filters[state]")).toBe("open")
+      expect(seenQuery.headers["x-order-note"]).toBe("hello")
+      expect(seenQuery.auth).toBe(`Bearer ${token}`)
+
+      const formed = await call(tools, "orders_bound_form", { note: "hi there", tags: ["a", "b"] })
+      expect(formed.isError).toBe(false)
+      const seenForm = ctx.seen.at(-1)!
+      expect(seenForm.headers["content-type"]).toBe("application/x-www-form-urlencoded")
+      const formParams = new URLSearchParams(seenForm.body)
+      expect(formParams.get("note")).toBe("hi there")
+      expect(formParams.get("tags")).toBe("a,b")
+
+      const placed = await call(tools, "orders_bound_pointer", { title: "Book", quantity: 2 })
+      expect(placed.isError).toBe(false)
+      const seenPointer = ctx.seen.at(-1)!
+      expect(seenPointer.headers["content-type"]).toBe("application/json")
+      expect(JSON.parse(seenPointer.body)).toEqual({ order: { title: "Book", quantity: 2 } })
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("refuses header binds for reserved and credential headers", async () => {
+    const ctx = serve()
+    try {
+      const reserved = operation({
+        name: "reserved_header",
+        path: "/echo",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: { host: { type: "string" } },
+        },
+        bind: { host: { in: "header", name: "Host" } },
+        fixed: { query: {} },
+        response: { maxBytes: 2000 },
+      })
+      const credential = operation({
+        name: "credential_header",
+        path: "/echo",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: { authorization: { type: "string" } },
+        },
+        bind: { authorization: { in: "header", name: "Authorization" } },
+        fixed: { query: {} },
+        response: { maxBytes: 2000 },
+      })
+      const source = api(ctx.url, [reserved, credential])
+      const errors = HttpOperation.validateSpec({
+        name: "orders",
+        description: "",
+        category: "common",
+        prefix: "orders",
+        enabled: true,
+        sources: [source],
+      })
+      expect(errors.map((error) => error.path.join("."))).toEqual(
+        expect.arrayContaining([
+          "sources.0.operations.0.bind.host.name",
+          "sources.0.operations.1.bind.authorization.name",
+        ]),
+      )
+      const tools = compile(ctx.url, [reserved, credential])
+      const refusedReserved = await call(tools, "orders_reserved_header", { host: "evil.example" })
+      expect(refusedReserved.isError).toBe(true)
+      expect(refusedReserved.output).toContain("controlled by the client")
+      const refusedCredential = await call(tools, "orders_credential_header", { authorization: "other" })
+      expect(refusedCredential.isError).toBe(true)
+      expect(refusedCredential.output).toContain("bound to a credential")
+      expect(ctx.seen).toEqual([])
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("selects nested output paths with array wildcards", async () => {
+    const ctx = serve()
+    try {
+      const nested = operation({
+        name: "nested",
+        path: "/orders/42",
+        parameters: { type: "object", additionalProperties: false, properties: {} },
+        fixed: { query: {} },
+        response: { maxBytes: 2000 },
+        output: { select: ["id", "items[*].sku"] },
+      })
+      const tools = compile(ctx.url, [nested])
+      const outcome = await call(tools, "orders_nested", {})
+      expect(outcome.isError).toBe(false)
+      expect(JSON.parse(outcome.output)).toEqual({ id: "42", items: [{ sku: "a" }] })
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("rejects prototype-sensitive body pointers without polluting Object.prototype", async () => {
+    const ctx = serve()
+    try {
+      const pointers = ["/__proto__/polluted", "/constructor/prototype/polluted", "/prototype/polluted"]
+      const operations = pointers.map((pointer, index) =>
+        operation({
+          name: `bad_pointer_${index}`,
+          method: "POST",
+          path: "/echo",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["value"],
+            properties: { value: { type: "string" } },
+          },
+          bind: { value: { in: "body", pointer } },
+          fixed: { query: {} },
+          response: { maxBytes: 2000 },
+          risk: "write",
+        }),
+      )
+      const tools = compile(ctx.url, operations, { credentials: [] })
+      for (const index of operations.keys()) {
+        const outcome = await call(tools, `orders_bad_pointer_${index}`, { value: "x" })
+        expect(outcome.isError).toBe(true)
+        expect(outcome.output).toContain("prototype property")
+      }
+      expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false)
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+      expect(ctx.seen).toEqual([])
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("keeps legacy response.select keys with dots or brackets literal", async () => {
+    const ctx = serve()
+    try {
+      const dotted = operation({
+        name: "dotted",
+        path: "/dotted",
+        parameters: { type: "object", additionalProperties: false, properties: {} },
+        fixed: { query: {} },
+        response: { select: ["@odata.context", "a.b", "a[b]"], maxBytes: 2000 },
+      })
+      const tools = compile(ctx.url, [dotted])
+      const outcome = await call(tools, "orders_dotted", {})
+      expect(outcome.isError).toBe(false)
+      expect(JSON.parse(outcome.output)).toEqual({
+        "@odata.context": "ctx",
+        "a.b": "dotted",
+        "a[b]": "bracket",
+      })
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
+
+  test("retries idempotent non-GET operations but not ordinary writes", async () => {
+    const ctx = serve()
+    try {
+      const idempotent = operation({
+        name: "idempotent_write",
+        method: "POST",
+        path: "/flaky-write-idempotent",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: { value: { type: "string" } },
+        },
+        fixed: { query: {} },
+        response: { select: ["ok"], maxBytes: 2000 },
+        risk: "write",
+        idempotent: true,
+      })
+      const plain = operation({
+        name: "plain_write",
+        method: "POST",
+        path: "/flaky-write-plain",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: { value: { type: "string" } },
+        },
+        fixed: { query: {} },
+        response: { select: ["ok"], maxBytes: 2000 },
+        risk: "write",
+      })
+      const tools = compile(ctx.url, [idempotent, plain], {
+        limits: {
+          timeoutMs: 1000,
+          maxRequestBytes: 4096,
+          maxResponseBytes: 2000,
+          maxRedirects: 3,
+          retries: 2,
+          rateLimitPerMinute: 0,
+        },
+        credentials: [],
+      })
+      const retried = await call(tools, "orders_idempotent_write", { value: "a" })
+      expect(retried.isError).toBe(false)
+      expect(JSON.parse(retried.output)).toEqual({ ok: true })
+      expect(ctx.seen.filter((entry) => new URL(entry.url).pathname === "/flaky-write-idempotent")).toHaveLength(3)
+      const failed = await call(tools, "orders_plain_write", { value: "a" })
+      expect(failed.isError).toBe(true)
+      expect(ctx.seen.filter((entry) => new URL(entry.url).pathname === "/flaky-write-plain")).toHaveLength(1)
+    } finally {
+      ctx.server.stop(true)
+    }
+  })
 })
 
 describe("HttpOperation.validateSpec", () => {
@@ -880,10 +1394,7 @@ describe("HttpOperation.validateSpec", () => {
     }
     const errors = HttpOperation.validateSpec(spec as never)
     expect(errors.map((error) => error.path.join("."))).toEqual(
-      expect.arrayContaining([
-        "sources.0.operations.0.path",
-        "sources.0.operations.0.parameters.additionalProperties",
-      ]),
+      expect.arrayContaining(["sources.0.operations.0.path", "sources.0.operations.0.parameters.additionalProperties"]),
     )
   })
 
@@ -1021,6 +1532,45 @@ describe("HttpOperation.validateSpec", () => {
         "auth.3.type",
         "auth.4.name",
       ]),
+    )
+  })
+
+  test("validates saved test cases: known operation and usable assertions", () => {
+    const spec = base()
+    spec.sources[0] = { ...spec.sources[0]!, operations: [operation({})] }
+    const valid = HttpOperation.validateSpec({
+      ...spec,
+      tests: [
+        { operation: "get_order", arguments: { id: "1" }, assertions: [{ status: "2xx" }] },
+        { operation: "get_order", arguments: { id: "1" }, assertions: [{ matchesOutputSchema: true }] },
+        { operation: "get_order", arguments: { id: "1" }, assertions: [{ path: "$.id", equals: "1" }] },
+        { operation: "get_order", arguments: { id: "1" }, assertions: [{ path: "$.id", exists: true }] },
+      ],
+    } as never)
+    expect(valid).toEqual([])
+
+    const invalid = HttpOperation.validateSpec({
+      ...spec,
+      tests: [
+        { operation: "missing_op", arguments: {}, assertions: [] },
+        {
+          operation: "get_order",
+          arguments: { id: "1" },
+          assertions: [{ path: "$.id" }, {}, { path: "$.id", equals: "1", exists: true }],
+        },
+      ],
+    } as never)
+    const paths = invalid.map((error) => error.path.join("."))
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "tests.0.operation",
+        "tests.1.assertions.0.path",
+        "tests.1.assertions.1",
+        "tests.1.assertions.2",
+      ]),
+    )
+    expect(invalid.find((error) => error.path.join(".") === "tests.0.operation")?.message).toContain(
+      "Unknown operation",
     )
   })
 })
