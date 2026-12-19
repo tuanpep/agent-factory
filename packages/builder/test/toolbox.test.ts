@@ -1113,7 +1113,7 @@ test("recovery recompiles the original pin and refuses a disabled, missing or in
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       })
     }
 
@@ -1223,7 +1223,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
 
     // Publish a newer definition and point the agent at it.
@@ -1302,7 +1302,7 @@ test("recovery refuses a run when the live agent no longer includes the pinned t
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
     const updated = await ctx.builder.agents.update(
       agent.spec.id,

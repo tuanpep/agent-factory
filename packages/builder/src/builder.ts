@@ -7,7 +7,7 @@ import { Engine } from "@xone/agent/engine"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
-import type { Store } from "@xone/agent/store"
+import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
@@ -26,9 +26,11 @@ import type { Registry } from "@xone/contracts/registry"
 import type { Run } from "@xone/contracts/run"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
+import { TokenUsage } from "@xone/contracts/token-usage"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
+import { Usage } from "@xone/contracts/usage"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
 
@@ -281,6 +283,8 @@ export interface Info extends Host.Info {
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
+  /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
+  usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
   /** Operator review of discovered MCP tool definition changes. */
   mcpReviews: {
     /** Undefined when there is no such MCP server. */
@@ -535,12 +539,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const apiKey = providerKeys.get(agent.provider)
       const model = agent.model ?? record?.info.models[0]
       if (!record || apiKey === undefined || model === undefined) return base
+      const price = record.info.pricing?.[model]
       return {
         ...base,
         provider: {
           model,
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+          ...(price ? { price } : {}),
         },
       }
     },
@@ -549,8 +555,39 @@ export async function create(config: Config.Resolved, options: Options): Promise
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
+  const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
+    const groupBy = Usage.Query.parse(query ?? {}).groupBy
+    const source = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
+    const own = Store.ownUsage(source)
+    const buckets = new Map<string, Usage.Row>()
+    for (const run of source) {
+      const key = groupBy === "user" ? (run.userID ?? "unowned") : groupBy === "agent" ? run.agentID : run.model
+      const existing = buckets.get(key) ?? {
+        key,
+        ...(groupBy === "agent" ? { label: run.agent } : {}),
+        runs: 0,
+        usage: TokenUsage.empty(),
+      }
+      buckets.set(key, {
+        ...existing,
+        runs: existing.runs + 1,
+        usage: TokenUsage.add(existing.usage, own.get(run.id) ?? TokenUsage.empty()),
+      })
+    }
+    const rows = [...buckets.values()].toSorted(
+      (a, b) => b.usage.cost - a.usage.cost || b.runs - a.runs || a.key.localeCompare(b.key),
+    )
+    return {
+      groupBy,
+      rows,
+      totals: rows.reduce((sum, row) => TokenUsage.add(sum, row.usage), TokenUsage.empty()),
+      generatedAt: new Date().toISOString(),
+    }
+  }
+
   return {
     ...host,
+    usage: usageReport,
     memory: {
       listOwned: (userID) => memoryStore.listOwned(userID),
       removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
@@ -638,6 +675,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name: data.name,
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
+            ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
             createdAt: now,
             updatedAt: now,
           }
@@ -683,6 +721,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name: data.name,
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
+            ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
             createdAt: previous.info.createdAt,
             updatedAt: new Date().toISOString(),
           }

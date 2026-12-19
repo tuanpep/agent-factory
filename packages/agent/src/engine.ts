@@ -6,6 +6,7 @@ import { Id } from "@xone/contracts/id"
 import type { Run } from "@xone/contracts/run"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import type { Session } from "@xone/contracts/session"
+import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
@@ -29,6 +30,7 @@ export interface Behavior {
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
+  quotas?: SettingsContract.Info["quotas"]
   leaseMs?: number
   maxResumes?: number
   titles?: boolean
@@ -52,6 +54,7 @@ export interface Options {
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
+  quotas?: SettingsContract.Info["quotas"]
   /** Live behavior provider; each new run and recovery snapshot current values for its agent. */
   settings?: (agent?: Agent.Info) => Behavior
   /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
@@ -103,6 +106,8 @@ type Launch = {
   history?: Model.Message[]
   attachments?: readonly string[]
   resume?: Loop.Checkpoint
+  /** Usage of direct children that finished before a crash, folded back into a resumed run. */
+  delegatedUsage?: TokenUsage.Info
   settings: Behavior
 }
 
@@ -416,7 +421,7 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     agent: Agent.Info,
-    { tools, parent, history, attachments, resume, settings }: Launch,
+    { tools, parent, history, attachments, resume, delegatedUsage, settings }: Launch,
   ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
@@ -424,6 +429,7 @@ export function create(options: Options) {
     rulesets.set(info.id, rules)
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
+    if (delegatedUsage) childUsage.set(info.id, delegatedUsage)
     // A parent that ended meanwhile is not in `active`: `delegate` stops the child itself.
     if (parent && active.has(parent.runID)) {
       children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
@@ -466,8 +472,18 @@ export function create(options: Options) {
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
           repeatLimit: settings.repeatLimit,
+          quotas: settings.quotas,
+          quotaSpent: ({ scope, since }) => {
+            if (scope === "user" && info.userID === undefined) return Promise.resolve(0)
+            return options.store.costSince({
+              since,
+              excludeRunID: info.id,
+              ...(scope === "user" ? { userID: info.userID } : { agentID: info.agentID }),
+            })
+          },
           systemPrompt: prompt,
           budget: agent.budget,
+          delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
@@ -642,9 +658,16 @@ export function create(options: Options) {
         const exhausted = resumes >= maxResumes
         const checkpoint = await options.store.lastCheckpoint(runID)
         const messages = (await options.store.messages(runID)) ?? checkpoint?.messages ?? []
+        const resumable = recovery.resume && !exhausted && checkpoint !== undefined && info.parentRunID === null
+        // A resumed parent's in-memory child totals are gone; recover the children that finished before the crash.
+        const delegatedUsage = resumable
+          ? (await options.store.children(runID)).reduce(
+              (sum, child) => TokenUsage.add(sum, child.usage),
+              TokenUsage.empty(),
+            )
+          : undefined
         // Another process may have found the same orphan, and only one may continue or close it.
         if (!(await options.store.adopt(runID, stale, owner))) continue
-        const resumable = recovery.resume && !exhausted && checkpoint !== undefined && info.parentRunID === null
         if (resumable) {
           const resolved = options.agents.recover ? options.agents.recover(info) : options.agents.get(info.agentID)
           if (resolved && "errors" in resolved) {
@@ -667,6 +690,7 @@ export function create(options: Options) {
             void launch(info, resolved, {
               tools: toolsFor(resolved),
               resume: checkpoint,
+              ...(delegatedUsage ? { delegatedUsage } : {}),
               settings: snapshot(options, resolved),
             })
             resumed.push(runID)
@@ -707,6 +731,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     compaction: options.compaction,
     toolOutputMaxChars: options.toolOutputMaxChars,
     repeatLimit: options.repeatLimit,
+    quotas: options.quotas,
     leaseMs: options.leaseMs,
     maxResumes: options.maxResumes,
     titles: options.titles,

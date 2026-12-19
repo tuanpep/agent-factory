@@ -297,7 +297,13 @@ describe("recover", () => {
     { role: "user", content: "Add things" },
     { role: "assistant", content: "Thinking." },
   ]
-  const checkpoint = { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage: { input: 10, output: 5, total: 15 } }
+  const checkpoint = {
+    messages,
+    steps: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0 },
+  }
 
   async function orphan(store: Store.Store, withCheckpoint: boolean) {
     await store.create({

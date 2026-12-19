@@ -31,7 +31,13 @@ export type ToolRef = z.infer<typeof ToolRef>
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
-  budget: z.object({ maxTokens: z.number().int().positive().optional() }).optional(),
+  budget: z
+    .object({
+      maxTokens: z.number().int().positive().optional(),
+      /** US-dollar cost limit for one run. */
+      maxCost: z.number().positive().optional(),
+    })
+    .optional(),
 })
 export type Limits = z.infer<typeof Limits>
 

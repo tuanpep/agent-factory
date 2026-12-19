@@ -50,13 +50,7 @@ export function create(options: Options): Model.Info {
       return {
         message: fromWire(choice.message),
         finishReason: choice.finish_reason ?? null,
-        usage: response.usage
-          ? {
-              input: response.usage.prompt_tokens,
-              output: response.usage.completion_tokens,
-              total: response.usage.total_tokens,
-            }
-          : null,
+        usage: response.usage ? fromUsage(response.usage) : null,
       }
     },
     async stream(request, onDelta) {
@@ -78,13 +72,7 @@ export function create(options: Options): Model.Info {
           { signal: request.signal },
         )
         for await (const chunk of chunks) {
-          if (chunk.usage) {
-            state.usage = {
-              input: chunk.usage.prompt_tokens,
-              output: chunk.usage.completion_tokens,
-              total: chunk.usage.total_tokens,
-            }
-          }
+          if (chunk.usage) state.usage = fromUsage(chunk.usage)
           const choice = chunk.choices[0]
           if (!choice) continue
           state.finishReason = choice.finish_reason ?? state.finishReason
@@ -245,6 +233,21 @@ function fromWire(message: OpenAI.Chat.ChatCompletionMessage): Model.AssistantMe
     content: message.content,
     ...(calls.length ? { toolCalls: calls } : {}),
     ...(extra ? { extraContent: extra } : {}),
+  }
+}
+
+function fromUsage(usage: {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  prompt_tokens_details?: { cached_tokens?: number | null } | null
+}): Model.Usage {
+  const cached = usage.prompt_tokens_details?.cached_tokens
+  return {
+    input: usage.prompt_tokens,
+    output: usage.completion_tokens,
+    total: usage.total_tokens,
+    cached: typeof cached === "number" && cached >= 0 ? cached : 0,
   }
 }
 

@@ -26,6 +26,7 @@ import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
 import { ToolboxReview } from "./toolbox-review"
 import { Trigger } from "./trigger"
+import { Usage } from "./usage"
 
 /**
  * Every route the server answers, grouped by domain. Server handlers and the client both read these,
@@ -275,6 +276,9 @@ export const routes = {
     download: { method: "GET", path: "/api/registry/:itemID/files/:fileID" },
     fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
+  },
+  usage: {
+    get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
   },
   settings: {
     get: { method: "GET", path: "/api/settings", response: Settings.Info },

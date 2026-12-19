@@ -38,7 +38,7 @@ const start = fromInfo({
   steps: 0,
   toolCalls: 0,
   toolErrors: 0,
-  usage: { input: 0, output: 0, total: 0 },
+  usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
 });
 
 const asking: Event.Info[] = [
@@ -102,7 +102,7 @@ const finishing: Event.Info[] = [
     steps: 2,
     toolCalls: 1,
     toolErrors: 0,
-    usage: { input: 1, output: 1, total: 2 },
+    usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
   },
 ];
 
@@ -159,7 +159,7 @@ describe("applyEvent", () => {
         steps: 3,
         toolCalls: 3,
         toolErrors: 0,
-        usage: { input: 1, output: 1, total: 2 },
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
       },
     ] as Event.Info[];
     const run = folded.reduce(applyEvent, start);
@@ -223,18 +223,18 @@ describe("new events", () => {
       callID: "c1",
       childRunID: "run_2",
       status: "completed",
-      usage: { input: 1, output: 1, total: 2 },
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
     });
     expect(toolOf(finished)?.subagent).toEqual({
       childRunID: "run_2",
       agent: "researcher",
       status: "completed",
-      usage: { input: 1, output: 1, total: 2 },
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
     });
   });
 
   it("keeps child links, results and permission replies separate when steps reuse a call ID", () => {
-    const usage = { input: 1, output: 1, total: 2 };
+    const usage = { input: 1, output: 1, total: 2, cached: 0, cost: 0 };
     const events: Event.Info[] = [1, 2].flatMap((step): Event.Info[] => {
       const childRunID = `run_child_${step}`;
       const requestID = `per_${step}`;
@@ -339,7 +339,7 @@ describe("new events", () => {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       },
     ];
     const run = events.reduce(applyEvent, start);
@@ -358,7 +358,7 @@ describe("new events", () => {
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     });
     expect(run.error).toBeNull();
     expect(run.answer).toBe("The run failed: connection lost");
@@ -384,7 +384,7 @@ describe("new events", () => {
         steps: 2,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 1, output: 1, total: 2 },
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
       },
     ] as Event.Info[];
     const run = events.reduce(applyEvent, start);
@@ -430,7 +430,7 @@ describe("new events", () => {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       }),
     ).toMatchObject({ typing: null, answer: "Hello" });
     expect(
@@ -492,7 +492,7 @@ describe("toolState", () => {
       steps: 1,
       toolCalls: 1,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     });
 
     expect(pendingApprovals(asked)).toBe(1);
@@ -530,7 +530,7 @@ describe("toolState", () => {
         steps: 1,
         toolCalls: 1,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       });
       expect(toolState(tool(finished))).toBe("interrupted");
       expect(tool(finished).permission).toEqual(tool(running).permission);

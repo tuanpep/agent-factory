@@ -43,6 +43,23 @@ export interface Options {
   repeatLimit?: number
   systemPrompt?: string
   budget?: Agent.Budget
+  /**
+   * Usage of delegated child runs finished so far, which is folded into this run's recorded total. Budget checks add
+   * it to the open run's own usage. Defaults to zero.
+   */
+  delegatedUsage?: () => TokenUsage.Info
+  /** Platform cost quotas for this run's user and agent, checked at start and between steps. */
+  quotas?: {
+    user?: { daily?: number; monthly?: number }
+    agent?: { daily?: number; monthly?: number }
+  }
+  /**
+   * Recorded cost already spent for a scope since `since` (ISO), excluding the current run. The loop adds the open
+   * run's own cost. Defaults to zero when unset.
+   */
+  quotaSpent?: (input: { scope: "user" | "agent"; since: string }) => Promise<number>
+  /** Clock for quota day/month windows. Defaults to the current time. */
+  now?: () => Date
   /** Earlier conversation (a session's previous run), without its system prompt. Goes before the task. */
   history?: Model.Message[]
   /** Continue an interrupted run from its last checkpoint instead of starting from the task. */
@@ -138,6 +155,9 @@ export async function execute(options: Options): Promise<Store.Outcome> {
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
+    // Also covers the start of the run (step 0): no model call starts once a quota is already over.
+    const quota = await overQuota(options, state)
+    if (quota) return end("budget_exceeded", quota.message)
     await appendQueued(options, state)
     state.steps++
     const outcome = await step(options, state, memory)
@@ -367,7 +387,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   if (calls.length === 0) return { kind: "done", presentation }
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
-  const exceeded = await overBudget(options, state)
+  const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
   if (exceeded) return exceeded
   await answerCalls(options, state, calls)
   return guard(options, state, memory, calls)
@@ -377,7 +397,8 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
 async function overBudget(options: Options, state: State): Promise<StepOutcome | undefined> {
   const budget = options.budget
   if (!budget) return undefined
-  const tokens = state.usage.total
+  const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
+  const tokens = usage.total
   if (budget.maxTokens !== undefined && tokens > budget.maxTokens) {
     await options.publish({
       type: "budget.exceeded",
@@ -391,7 +412,59 @@ async function overBudget(options: Options, state: State): Promise<StepOutcome |
       message: `Stopped: the run used ${tokens} tokens, over its budget of ${budget.maxTokens}.`,
     }
   }
+  const cost = usage.cost
+  if (budget.maxCost !== undefined && cost > budget.maxCost) {
+    await options.publish({
+      type: "budget.exceeded",
+      step: state.steps,
+      limit: "cost",
+      used: cost,
+      max: budget.maxCost,
+    })
+    return {
+      kind: "budget",
+      message: `Stopped: the run cost $${cost.toFixed(4)}, over its budget of $${budget.maxCost}.`,
+    }
+  }
   return undefined
+}
+
+/** Ends the run when the user's or the agent's daily/monthly cost quota is passed. */
+async function overQuota(options: Options, state: State): Promise<{ kind: "budget"; message: string } | undefined> {
+  if (!options.quotas) return undefined
+  const now = options.now?.() ?? new Date()
+  for (const scope of ["user", "agent"] as const) {
+    if (scope === "user" && options.userID === undefined) continue
+    const limits = options.quotas[scope]
+    if (!limits) continue
+    for (const window of ["day", "month"] as const) {
+      const max = window === "day" ? limits.daily : limits.monthly
+      if (max === undefined) continue
+      const since = windowStart(window, now)
+      const prior = options.quotaSpent ? await options.quotaSpent({ scope, since }) : 0
+      const used = prior + state.usage.cost
+      if (used > max) {
+        await options.publish({
+          type: "budget.exceeded",
+          step: state.steps,
+          limit: "quota",
+          used,
+          max,
+        })
+        return {
+          kind: "budget",
+          message: `Stopped: the ${scope} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+function windowStart(window: "day" | "month", now: Date): string {
+  return window === "day"
+    ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
+    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
 }
 
 /**
@@ -451,9 +524,10 @@ async function generate(options: Options, state: State, memory: Memory) {
           prefix = undefined
         })
       : await model.generate(request)
-  if (response.usage) {
-    state.usage = TokenUsage.add(state.usage, response.usage)
-    memory.measured = { tokens: response.usage.input, messageCount: sent }
+  const usage = response.usage ? TokenUsage.of(response.usage) : null
+  if (usage) {
+    state.usage = TokenUsage.add(state.usage, usage)
+    memory.measured = { tokens: usage.input, messageCount: sent }
   }
   const { message } = response
   const control = message.content === Presentation.USE
@@ -472,7 +546,7 @@ async function generate(options: Options, state: State, memory: Memory) {
     step: state.steps,
     text: content,
     finishReason: response.finishReason,
-    usage: response.usage,
+    usage,
   })
   return { response, presentation: selected?.presentation }
 }

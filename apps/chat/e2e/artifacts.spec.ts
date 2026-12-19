@@ -13,7 +13,7 @@ test("artifact list retry and download errors preserve the conversation and draf
 }) => {
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
   const time = "2026-01-01T00:00:00.000Z";
-  const usage = { input: 0, output: 0, total: 0 };
+  const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 };
   const agent = {
     id: "agt_artifact",
     name: "Assistant",

@@ -28,6 +28,7 @@
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
+      "usage": "Usage",
       "secrets": "Secrets"
     },
     "groups": {
@@ -484,6 +485,7 @@
     "rules": "Own rules",
     "maxSteps": "Step limit",
     "maxTokens": "Token budget",
+    "maxCost": "Cost budget (USD)",
     "serverDefault": "Server default",
     "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
     "provider": "Model provider",
@@ -1098,8 +1100,11 @@
       "name": "Name",
       "models": "Models",
       "baseUrl": "Base URL",
+      "pricing": "Model prices",
       "apiKey": "API key"
     },
+    "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok and optional cachedPerMTok.",
+    "pricingPlaceholder": "Enter model prices as JSON",
     "modelsHint": "Add at least one model. The first model is the default.",
     "modelsPlaceholder": "Type a model name and press Enter",
     "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
@@ -1397,5 +1402,37 @@
     "toolboxLoadFailed": "Could not load toolbox summaries",
     "toolboxLoadHint": "Showing toolbox IDs instead of names.",
     "toolboxRetry": "Reload toolboxes"
+  },
+  "Usage": {
+    "title": "Usage",
+    "hint": "Token and cost usage across runs. Contributors see only their own runs.",
+    "groupBy": "Group by",
+    "groups": {
+      "user": "User",
+      "agent": "Agent",
+      "model": "Model"
+    },
+    "totals": {
+      "runs": "Runs",
+      "tokens": "Total tokens",
+      "cached": "Cached tokens",
+      "cost": "Total cost"
+    },
+    "columns": {
+      "key": "Group",
+      "runs": "Runs",
+      "input": "Input tokens",
+      "output": "Output tokens",
+      "cached": "Cached tokens",
+      "total": "Total tokens",
+      "cost": "Cost"
+    },
+    "table": {
+      "label": "Usage by group"
+    },
+    "empty": {
+      "title": "No usage yet",
+      "description": "Runs record token and cost usage here."
+    }
   }
 }
