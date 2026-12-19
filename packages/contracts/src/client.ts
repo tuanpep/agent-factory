@@ -144,6 +144,43 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
     },
 
+    trigger: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.trigger.list, { params: { agentID } }), Api.routes.trigger.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.trigger.create.body>) =>
+        read(
+          await send(Api.routes.trigger.create, { params: { agentID }, body: input }),
+          Api.routes.trigger.create.response,
+        ),
+      update: async (agentID: string, triggerID: string, input: z.input<typeof Api.routes.trigger.update.body>) =>
+        read(
+          await send(Api.routes.trigger.update, { params: { agentID, triggerID }, body: input }),
+          Api.routes.trigger.update.response,
+        ),
+      remove: async (agentID: string, triggerID: string) =>
+        void (await send(Api.routes.trigger.remove, { params: { agentID, triggerID } })),
+      rotate: async (agentID: string, triggerID: string) =>
+        read(
+          await send(Api.routes.trigger.rotate, { params: { agentID, triggerID } }),
+          Api.routes.trigger.rotate.response,
+        ),
+    },
+
+    agentKey: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentKey.list, { params: { agentID } }), Api.routes.agentKey.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentKey.create.body>) =>
+        read(
+          await send(Api.routes.agentKey.create, { params: { agentID }, body: input }),
+          Api.routes.agentKey.create.response,
+        ),
+      revoke: async (agentID: string, keyID: string) =>
+        read(
+          await send(Api.routes.agentKey.revoke, { params: { agentID, keyID } }),
+          Api.routes.agentKey.revoke.response,
+        ),
+    },
+
     provider: {
       list: async () => read(await send(Api.routes.provider.list), Api.routes.provider.list.response),
       create: async (input: z.input<typeof Api.routes.provider.create.body>) =>

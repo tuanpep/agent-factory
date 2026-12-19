@@ -32,6 +32,7 @@ import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
 import { toolboxHandlers } from "./handlers/toolbox"
+import { triggerHandlers } from "./handlers/trigger"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { Unique } from "./unique"
@@ -145,13 +146,14 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(Middleware.authenticate({ identity, allowedHosts }))
+      .use(Middleware.authenticate({ identity, allowedHosts, agentKeys: app.agentKeys }))
       .route("/", healthHandlers(app))
       .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure }))
       .route("/", userHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", memoryHandlers(app))
       .route("/", agentHandlers(app))
+      .route("/", triggerHandlers(app, identity))
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts))
       .route("/", runHandlers(app, artifacts))

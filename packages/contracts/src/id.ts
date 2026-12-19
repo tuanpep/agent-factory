@@ -24,6 +24,8 @@ export const prefixes = {
   toolboxReview: "tbr",
   provider: "prv",
   memory: "mem",
+  trigger: "trg",
+  agentKey: "aak",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -46,6 +48,8 @@ export const User = schema(prefixes.user)
 export const ToolboxReview = schema(prefixes.toolboxReview)
 export const Provider = schema(prefixes.provider)
 export const Memory = schema(prefixes.memory)
+export const Trigger = schema(prefixes.trigger)
+export const AgentKey = schema(prefixes.agentKey)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

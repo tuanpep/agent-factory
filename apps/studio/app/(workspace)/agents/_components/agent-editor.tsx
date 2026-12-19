@@ -34,6 +34,7 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
+import { SectionTabs } from "@/app/_components/section-tabs";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
@@ -56,6 +57,7 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { TriggersPanel } from "./triggers-panel";
 
 export type AgentDetail = AgentSpec.Detail & {
   effective?: Agent.Effective;
@@ -82,10 +84,12 @@ export function AgentEditor({
   onReload,
 }: AgentEditorProps) {
   const t = useTranslations("Agents");
+  const tTabs = useTranslations("Agents.tabs");
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
   const id = detail?.spec.id;
+  const [tab, setTab] = useState<"editor" | "triggers">("editor");
   const [draft, setDraft] = useState<AgentDraft>(() =>
     detail ? toDraft(detail.spec) : emptyDraft(),
   );
@@ -274,98 +278,120 @@ export function AgentEditor({
           ) : undefined
         }
       >
-        <EditorGrid
-          main={
-            <Stack gap="xl">
-              {readOnly && (
-                <Alert color="blue" title={t("readOnlyTitle")}>
-                  {t("readOnlyHint")}
-                </Alert>
-              )}
-              {conflict && (
-                <Alert color="red" title={t("conflictTitle")} role="alert">
-                  <Stack gap="sm">
-                    <Text size="sm">{t("conflictHint")}</Text>
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="xs"
-                      w="fit-content"
-                      onClick={() => setReloadOpen(true)}
-                    >
-                      {t("reload")}
-                    </Button>
-                  </Stack>
-                </Alert>
-              )}
-              <FieldIssueSummary issues={issues} labels={labels} />
-              <BasicsSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                disabled={fieldDisabled}
-              />
-              <PromptSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                prompts={ofKind("prompt")}
-                disabled={fieldDisabled}
-              />
-              <ToolsSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                servers={ofKind("mcp")}
-                toolboxes={toolboxes}
-                disabled={fieldDisabled}
-              />
-              <ReferencesSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                items={items}
-                agents={agents}
-                selfID={id}
-                disabled={fieldDisabled}
-              />
-              <PermissionsSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                disabled={fieldDisabled}
-              />
-              <ModelSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                providers={providers}
-                disabled={fieldDisabled}
-              />
-            </Stack>
-          }
-          aside={
-            <Stack gap="xl">
-              {detail && detail.errors.length > 0 && (
-                <Alert color="red" title={t("cannotRun")} role="alert">
-                  <List size="sm">
-                    {detail.errors.map((error, index) => (
-                      <List.Item key={index}>
-                        {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
-                        {error.message}
-                      </List.Item>
-                    ))}
-                  </List>
-                </Alert>
-              )}
-              <EffectiveConfiguration
-                effective={detail?.effective}
-                saved={Boolean(detail)}
-              />
-            </Stack>
-          }
-        />
-        {!readOnly && (
+        <Stack gap="md">
+          {id && detail && (
+            <SectionTabs
+              ariaLabel={tTabs("label")}
+              value={tab}
+              onChange={(next) =>
+                setTab(next === "triggers" ? "triggers" : "editor")
+              }
+              items={[
+                { value: "editor", label: tTabs("editor") },
+                { value: "triggers", label: tTabs("triggers") },
+              ]}
+            />
+          )}
+          {tab === "triggers" && id && detail ? (
+            <TriggersPanel agentID={id} readOnly={readOnly} />
+          ) : (
+            <EditorGrid
+              main={
+                <Stack gap="xl">
+                  {readOnly && (
+                    <Alert color="blue" title={t("readOnlyTitle")}>
+                      {t("readOnlyHint")}
+                    </Alert>
+                  )}
+                  {conflict && (
+                    <Alert color="red" title={t("conflictTitle")} role="alert">
+                      <Stack gap="sm">
+                        <Text size="sm">{t("conflictHint")}</Text>
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="xs"
+                          w="fit-content"
+                          onClick={() => setReloadOpen(true)}
+                        >
+                          {t("reload")}
+                        </Button>
+                      </Stack>
+                    </Alert>
+                  )}
+                  <FieldIssueSummary issues={issues} labels={labels} />
+                  <BasicsSection
+                    draft={draft}
+                    onChange={update}
+                    issues={issues}
+                    disabled={fieldDisabled}
+                  />
+                  <PromptSection
+                    draft={draft}
+                    onChange={update}
+                    issues={issues}
+                    prompts={ofKind("prompt")}
+                    disabled={fieldDisabled}
+                  />
+                  <ToolsSection
+                    draft={draft}
+                    onChange={update}
+                    issues={issues}
+                    servers={ofKind("mcp")}
+                    toolboxes={toolboxes}
+                    disabled={fieldDisabled}
+                  />
+                  <ReferencesSection
+                    draft={draft}
+                    onChange={update}
+                    issues={issues}
+                    items={items}
+                    agents={agents}
+                    selfID={id}
+                    disabled={fieldDisabled}
+                  />
+                  <PermissionsSection
+                    draft={draft}
+                    onChange={update}
+                    issues={issues}
+                    disabled={fieldDisabled}
+                  />
+                  <ModelSection
+                    draft={draft}
+                    onChange={update}
+                    issues={issues}
+                    providers={providers}
+                    disabled={fieldDisabled}
+                  />
+                </Stack>
+              }
+              aside={
+                <Stack gap="xl">
+                  {detail && detail.errors.length > 0 && (
+                    <Alert color="red" title={t("cannotRun")} role="alert">
+                      <List size="sm">
+                        {detail.errors.map((error, index) => (
+                          <List.Item key={index}>
+                            {fieldLabel(
+                              error.path.map(String).join("."),
+                              labels,
+                            )}
+                            : {error.message}
+                          </List.Item>
+                        ))}
+                      </List>
+                    </Alert>
+                  )}
+                  <EffectiveConfiguration
+                    effective={detail?.effective}
+                    saved={Boolean(detail)}
+                  />
+                </Stack>
+              }
+            />
+          )}
+        </Stack>
+        {!readOnly && tab === "editor" && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}
