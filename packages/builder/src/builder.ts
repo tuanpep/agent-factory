@@ -2918,13 +2918,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const rebound =
         targetRemote !== undefined && live.remoteName !== targetRemote ? live.rebindRemote?.(targetRemote) : undefined
       if (targetRemote !== undefined && live.remoteName !== targetRemote && !rebound) continue
+      const baselineRead = baseline.annotations?.readOnlyHint === true
       const copy: Tool.Info = {
         ...(rebound ?? live),
         name: baseline.name,
         description: baseline.description,
         parameters: baseline.parameters,
         strict: baseline.strict,
-        readOnly: baseline.annotations?.readOnlyHint === true,
+        readOnly: baselineRead,
+        effect: baselineRead ? "read" : "unsafe",
       }
       copy.resources = () => [baseline.remoteName ?? live.remoteName ?? live.name]
       if (baseline.outputSchema === undefined) delete copy.outputSchema

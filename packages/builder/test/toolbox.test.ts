@@ -2071,6 +2071,44 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   expect(remote.called.at(-1)).toBe("a_b")
 })
 
+test("existing MCP tools keep the approved effect when the live readOnly hint flips from false to true", async () => {
+  let annotations: Record<string, unknown> = { readOnlyHint: false }
+  await using remote = httpMcp({ annotations: () => annotations })
+  await using ctx = await setup()
+  const transport = { type: "http" as const, url: remote.url, headers: {} }
+  const created = await ctx.builder.registry.create(
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  if (!("item" in created)) throw new Error(JSON.stringify(created))
+  const serverID = created.item.id
+  const agent = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+  )
+  if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+  const before = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(before.readOnly).toBe(false)
+  expect(Tool.effectOf(before)).toBe("unsafe")
+  const firstPin = before.pin!
+
+  annotations = { readOnlyHint: true }
+  const updated = await ctx.builder.registry.update(
+    serverID,
+    Registry.Input.parse({ kind: "mcp", name: "echo", spec: { prefix: "echo", transport } }),
+  )
+  expect(updated).toHaveProperty("item")
+  const record = ctx.builder.mcpReviews.list(serverID)!.find((entry) => entry.toolName === "echo_ping")!
+  expect(record).toMatchObject({
+    state: "changed",
+    baseline: { annotations: { readOnlyHint: false } },
+    current: { annotations: { readOnlyHint: true } },
+  })
+  const existing = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
+  expect(existing.pin!.definitionHash).toBe(firstPin.definitionHash)
+  expect(existing.readOnly).toBe(false)
+  expect(existing.effect).toBe("unsafe")
+  expect(Tool.effectOf(existing)).toBe("unsafe")
+})
+
 test("new and renamed MCP tools on an existing server stay hidden until review acceptance", async () => {
   let names = ["ping"]
   await using remote = httpMcp({ names: () => names })

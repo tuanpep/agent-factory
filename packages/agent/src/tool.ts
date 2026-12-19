@@ -10,10 +10,18 @@ import type { Toolbox } from "@xone/contracts/toolbox"
 import type { Model } from "./model"
 import { Parameters } from "./tool/parameters"
 
+/**
+ * What repeating a call means: `read` changes nothing and may run beside other reads; `idempotent` changes things
+ * but running it again has the same effect; `unsafe` may already have had its side effect after a crash.
+ */
+export type Effect = "read" | "idempotent" | "unsafe"
+
 /** What the engine passes to every call. Product state (folders, clients) is closed over when the tool is made. */
 export interface Context {
   runID: string
   callID: string
+  /** Stable across retries and resumes: `runID:callID`. The registry fills it when a direct caller omits it. */
+  idempotencyKey?: string
   /** Model reply number; a provider can reuse a call ID in a later reply. */
   step: number
   /** Signed-in user who started the run, when there is one. */
@@ -38,7 +46,12 @@ export interface Info<Input = unknown> {
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
   execute: (input: Input, context: Context) => Promise<Result>
-  /** Never changes anything, so calls to it in one reply may run at the same time. */
+  /** Drives parallel scheduling, retry safety and whether a resumed call needs permission. */
+  effect: Effect
+  /**
+   * @deprecated Use `effect: "read"`. Kept while older tool definitions migrate; `Tool.define` derives it from
+   * `effect`, and `Tool.effectOf` still understands a `readOnly` set on a copied tool.
+   */
   readOnly?: boolean
   /** The call fails with a timeout error if it has not settled by then. */
   timeoutMs?: number
@@ -66,13 +79,21 @@ export class Error extends globalThis.Error {
 }
 
 /** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
-export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict"> &
-  ({ parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false })
+export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect"> & { effect?: Effect } & (
+    { parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false }
+  )
 
 /** Keeps the tool's input type while it is checked, then erases it for the registry. */
 export function define<Input>(definition: Definition<Input>): Info {
   const parameters = definition.parameters ?? Parameters.strict(definition.name, definition.input)
-  return { ...definition, parameters } as Info
+  const effect = definition.effect ?? (definition.readOnly === true ? "read" : "unsafe")
+  return { ...definition, effect, readOnly: effect === "read", parameters } as Info
+}
+
+/** The tool's effect, including `readOnly` on tools copied after `define` before effects existed. */
+export function effectOf(tool: Pick<Info, "effect" | "readOnly">): Effect {
+  if (tool.readOnly === true) return "read"
+  return tool.effect ?? "unsafe"
 }
 
 export type Prepared = { tool: Info; input: unknown; resources: string[] }
@@ -144,20 +165,26 @@ export function registry(tools: Info[]): Registry {
       const signal = timer
         ? AbortSignal.any([...(context.signal ? [context.signal] : []), timer.signal])
         : context.signal
-      const run = tool.execute(prepared.input, { ...context, signal }).then(
-        (result): Outcome => {
-          if (typeof result === "string") return { output: result, isError: false }
-          const presentation = Presentation.Optional.parse(result.presentation)
-          const fallback = result.presentation ? result.fallback.trim() : ""
-          const visual = presentation && fallback ? { presentation, fallback } : undefined
-          return { output: result.output, isError: false, ...(visual && { visual }) }
-        },
-        (cause: unknown): Outcome => {
-          if (cause instanceof Error) return failure(cause.message)
-          console.error(`[tool:${tool.name}]`, cause)
-          return failure(`Tool '${tool.name}' failed unexpectedly. Try again or tell the user.`)
-        },
-      )
+      const run = tool
+        .execute(prepared.input, {
+          ...context,
+          idempotencyKey: context.idempotencyKey ?? `${context.runID}:${context.callID}`,
+          signal,
+        })
+        .then(
+          (result): Outcome => {
+            if (typeof result === "string") return { output: result, isError: false }
+            const presentation = Presentation.Optional.parse(result.presentation)
+            const fallback = result.presentation ? result.fallback.trim() : ""
+            const visual = presentation && fallback ? { presentation, fallback } : undefined
+            return { output: result.output, isError: false, ...(visual && { visual }) }
+          },
+          (cause: unknown): Outcome => {
+            if (cause instanceof Error) return failure(cause.message)
+            console.error(`[tool:${tool.name}]`, cause)
+            return failure(`Tool '${tool.name}' failed unexpectedly. Try again or tell the user.`)
+          },
+        )
       return Promise.race([run, ...(timer ? [timer.expired] : [])]).finally(() => timer?.clear())
     },
   }
