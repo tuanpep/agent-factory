@@ -610,12 +610,11 @@
     },
     "general": {
       "title": "General",
-      "description": "Name, category and whether the toolbox is available to agents.",
+      "description": "Description",
       "name": "Name",
       "namePlaceholder": "orders",
       "prefix": "Prefix",
       "prefixPlaceholder": "orders",
-      "description": "Description",
       "category": "Category",
       "categoryPlaceholder": "common",
       "enabled": "Enabled",
@@ -641,7 +640,8 @@
       "apiAllowHostsHint": "Author restriction: when set, the destination host must match. Internal hosts still need operator approval.",
       "nativeAllowHostsHint": "Restriction for http_fetch; internal destinations still need operator approval.",
       "nativeTools": "Core tools",
-      "nativeToolsDescription": "Built-in tools this source offers to agents."
+      "nativeToolsDescription": "Built-in tools this source offers to agents.",
+      "openapi": "OpenAPI"
     },
     "nativeTools": {
       "list_files": "List workspace files",
@@ -716,10 +716,14 @@
       "removeButton": "Remove operation",
       "sections": {
         "basics": "Basics",
+        "flags": "Behavior",
         "risk": "Risk & permission",
         "parameters": "Parameters",
+        "bindings": "Bindings",
         "fixedQuery": "Fixed query",
-        "response": "Response"
+        "response": "Response",
+        "output": "Output",
+        "examples": "Examples"
       },
       "fields": {
         "name": "Name",
@@ -730,7 +734,9 @@
         "pathHint": "Use path placeholders for parameters such as the item id; declare each one in Parameters.",
         "category": "Category",
         "categoryPlaceholder": "orders",
-        "categoryHint": "Lowercase letters, digits and -."
+        "categoryHint": "Lowercase letters, digits and -.",
+        "title": "Title",
+        "titleHint": "Optional short label shown to the model instead of the operation name."
       },
       "risk": {
         "description": "How this operation is treated by permission checks.",
@@ -798,7 +804,49 @@
         "failed": "Could not import the OpenAPI document",
         "conflictTitle": "Toolbox changed on the server",
         "conflict": "The toolbox changed on the server. Reload the latest version before importing again."
-      }
+      },
+      "flags": {
+        "idempotent": "Idempotent",
+        "idempotentHint": "Repeating this call with the same arguments has no extra effect. Allows retries for non-GET methods.",
+        "deprecated": "Deprecated",
+        "deprecatedHint": "Still callable, but hidden from new agent pickers."
+      },
+      "bindings": {
+        "hint": "Map each argument to where it is sent. Without bindings the implicit path, query and body rule applies.",
+        "empty": "No explicit bindings.",
+        "add": "Add binding",
+        "argument": "Argument",
+        "location": "Location",
+        "name": "Wire name",
+        "pointer": "JSON pointer",
+        "style": "Style",
+        "explode": "Explode",
+        "argumentLabel": "Binding {count} argument",
+        "locationLabel": "Binding {count} location",
+        "nameLabel": "Binding {count} wire name",
+        "pointerLabel": "Binding {count} JSON pointer",
+        "styleLabel": "Binding {count} style",
+        "explodeLabel": "Binding {count} explode",
+        "argumentPlaceholder": "order_id",
+        "namePlaceholder": "X-Header-Name",
+        "pointerPlaceholder": "/customer/name",
+        "default": "Default",
+        "true": "True",
+        "false": "False",
+        "actions": "Binding actions",
+        "remove": "Remove binding {count}"
+      },
+      "output": {
+        "schema": "Output schema (JSON)",
+        "schemaHint": "Optional JSON Schema describing the tool output.",
+        "select": "Output select paths",
+        "selectHint": "Optional paths such as id, items[*].sku. Separate paths with commas."
+      },
+      "examples": {
+        "label": "Examples (JSON)",
+        "hint": "Optional JSON array of examples, each with an arguments object."
+      },
+      "openapiCurated": "Operations from an OpenAPI source are compiled from the document and its overlay. Edit the overlay in Source & credentials."
     },
     "test": {
       "title": "Test",
@@ -960,6 +1008,62 @@
           "dirtySubmit": "Save the draft before submitting for review.",
           "reviewPending": "A review is already pending."
         }
+      }
+    },
+    "openapi": {
+      "ownerHint": "Only the toolbox owner or an admin can sync this source.",
+      "untitled": "OpenAPI source #{count}",
+      "saveFirst": "Save the draft before syncing the OpenAPI document.",
+      "document": "Stored document",
+      "hash": "SHA-256",
+      "upload": "Upload / replace document",
+      "overlay": {
+        "title": "Curation overlay",
+        "description": "OpenAPI Overlay 1.0 actions that include, exclude, rename or curate compiled operations.",
+        "empty": "No overlay actions. Every compatible operation in the document is included.",
+        "add": "Add overlay action",
+        "action": "Overlay action {count}",
+        "target": "Target",
+        "targetPlaceholder": "$.paths['/items'].get",
+        "remove": "Remove overlay action {count}",
+        "removeButton": "Remove action",
+        "include": "Inclusion",
+        "includeDefault": "Default",
+        "includeTrue": "Include",
+        "includeFalse": "Exclude",
+        "risk": "Risk",
+        "riskDefault": "Default",
+        "name": "Operation name",
+        "namePlaceholder": "browse_items",
+        "select": "Selected response paths",
+        "selectHint": "Comma separated response paths such as id, items[*].sku."
+      },
+      "operations": {
+        "title": "Compiled operations",
+        "empty": "No operations compiled from this document."
+      },
+      "sync": {
+        "title": "Upload / replace OpenAPI document",
+        "hint": "Upload a JSON file or paste the new document for {name}. The document is stored and compiled with the current overlay.",
+        "fileLabel": "OpenAPI file",
+        "pasteLabel": "OpenAPI JSON",
+        "pasteDescription": "Paste an OpenAPI 3.x JSON document.",
+        "empty": "Choose a file or paste an OpenAPI JSON document first.",
+        "invalidJson": "Enter a valid OpenAPI JSON document.",
+        "cancel": "Cancel",
+        "sync": "Sync document",
+        "done": "Done",
+        "failedTitle": "Could not sync the OpenAPI document",
+        "conflictTitle": "Toolbox changed on the server",
+        "conflict": "The toolbox changed on the server. Reload the latest version before syncing again.",
+        "resultTitle": "Sync complete",
+        "summary": "{count, plural, one {# operation changed.} other {# operations changed.}}",
+        "noChanges": "No operation changes.",
+        "added": "Added",
+        "removed": "Removed",
+        "changed": "Changed",
+        "before": "Before",
+        "after": "After"
       }
     }
   },
