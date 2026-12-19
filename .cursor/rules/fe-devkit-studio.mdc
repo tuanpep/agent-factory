@@ -10,8 +10,8 @@ alwaysApply: false
 
 1. Read `apps/studio/AGENTS.md` and `apps/studio/.cursor/skills/project-binding.md`.
 2. Profile is `next-app`. Placement is `@fe-next` via hub `@fe-kit`.
-3. Keep pages thin under `app/`; put screens and logic in `modules/<feature>/`.
+3. Keep pages thin under `app/`; put screens in `app/(workspace)/<feature>/_components/` and pure logic in `_lib/` beside the route; shared code in `app/_components/` and `app/_lib/`.
 4. Do not add `src/`, Nx projects, or enterprise `api/` / `data/` / `domain/` / `ui` slice folders.
-5. Map UI to Mantine (`@mantine/core`) and shared chrome in `@xone/ui`. Use `@fe-mantine` for props.
+5. Map UI to Mantine (`@mantine/core`) and shared chrome in `@xone/ui`. Use `@fe-components` (`references/mantine-docs.md`) for props.
 6. Do not invent TanStack Query, `nuqs`, `@mantine/form`, or Playwright — Studio does not use them.
 7. Never apply this binding to `apps/chat`, `apps/server`, or `packages/*`.
