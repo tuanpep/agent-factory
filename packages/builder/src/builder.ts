@@ -1,6 +1,7 @@
 export * as Builder from "./builder"
 
 import { AsyncLocalStorage } from "node:async_hooks"
+import { isIP } from "node:net"
 
 import type { Agent } from "@xone/agent/agent"
 import { AgentSpec } from "@xone/agent/agent-spec"
@@ -12,9 +13,11 @@ import type { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog } from "@xone/contracts/catalog"
+import type { Connection } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import type { McpReview } from "@xone/contracts/mcp-review"
@@ -27,6 +30,7 @@ import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
+import { Egress } from "@xone/tools/egress"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
 
@@ -38,6 +42,7 @@ import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
+import { OAuth } from "./oauth"
 import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { Revision } from "./revision"
@@ -81,6 +86,10 @@ export interface Options {
   isAdminOwner?: (userID: string) => boolean
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
+  /** How long a pending OAuth authorization attempt stays valid. Defaults to ten minutes. */
+  oauthPendingTtlMs?: number
+  /** Refresh an OAuth token when it expires within this window. Defaults to sixty seconds. */
+  oauthRefreshSkewMs?: number
   /** In place of the model the config names, for tests. */
   model?: Model.Info
 }
@@ -100,6 +109,9 @@ export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
   { review: ToolboxReview.Record } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedConnection =
+  { connection: Connection.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Connection.Metadata> }
+export type OAuthStartResult = { authorizationUrl: string } | { errors: Toolbox.FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -195,6 +207,19 @@ export interface Info extends Host.Info {
       value: string,
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
     remove(ownerID: string, name: string): Promise<boolean>
+  }
+  /** Personal and shared auth connections, OAuth authorization-code attempts and org client registrations. */
+  connections: {
+    list(actor: Auth.Actor): Promise<Connection.Metadata[]>
+    /** Undefined when there is no such connection or the actor may not see it. */
+    get(id: string, actor: Auth.Actor): Promise<Connection.Metadata | undefined>
+    create(input: Connection.CreateInput, actor: Auth.Actor): Promise<SavedConnection>
+    /** Undefined when there is no such connection or the actor may not change it. */
+    update(id: string, input: Connection.UpdateInput, actor: Auth.Actor): Promise<SavedConnection | undefined>
+    remove(id: string, actor: Auth.Actor): Promise<boolean>
+    oauthStart(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult>
+    /** Consumes one pending attempt atomically; never trusts a user or connection ID from the query. */
+    oauthCallback(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean }>
   }
   /** Versioned toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
   toolboxes: {
@@ -310,7 +335,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
+  const connectionRevisions = new Map<string, number>()
   const connectionTokens = new Map<string, string>()
+  const oauthPending = new Map<string, PendingOAuth>()
+  const refreshInFlight = new Map<string, Promise<string>>()
+  const oauthPendingTtlMs = options.oauthPendingTtlMs ?? 10 * 60_000
+  const oauthRefreshSkewMs = options.oauthRefreshSkewMs ?? 60_000
   const secretNames = () => [
     ...state.settings.registry.allowEnv,
     ...[...toolboxVersions.values()]
@@ -389,10 +419,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function refreshConnections() {
     const entries = await connectionStore.entries()
     const records = new Map<string, ConnectionStore.Record>()
+    const revisions = new Map<string, number>()
     const tokens = new Map<string, string>()
     for (const entry of entries) {
       const record = entry.value
       records.set(record.id, record)
+      revisions.set(record.id, entry.revision)
       if (!record.sealed.accessToken || !secretBox) continue
       try {
         tokens.set(record.id, await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken))
@@ -401,8 +433,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     }
     connectionRecords.clear()
+    connectionRevisions.clear()
     connectionTokens.clear()
     for (const [id, record] of records) connectionRecords.set(id, record)
+    for (const [id, revision] of revisions) connectionRevisions.set(id, revision)
     for (const [id, token] of tokens) connectionTokens.set(id, token)
   }
   const unwatchConnections = watchConnectionWrites(connectionStore, refreshConnections)
@@ -906,6 +940,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .map(({ name, updatedAt }) => ({ name, updatedAt })),
       put: (ownerID, name, value) => serialize(() => putSecret(ownerID, name, value)),
       remove: (ownerID, name) => serialize(() => removeSecret(ownerID, name)),
+    },
+    connections: {
+      list: (actor) => listConnections(actor),
+      get: (id, actor) => getConnection(id, actor),
+      create: (input, actor) => serialize(() => createConnection(input, actor)),
+      update: (id, input, actor) => serialize(() => updateConnection(id, input, actor)),
+      remove: (id, actor) => serialize(() => removeConnection(id, actor)),
+      oauthStart: (input, actor) => serialize(() => startOAuth(input, actor)),
+      oauthCallback: (query) => serialize(() => finishOAuth(query)),
     },
     toolboxes: {
       list: () =>
@@ -1735,13 +1778,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  function matchesFingerprint(record: ConnectionStore.Record, toolboxID: string, scheme: Toolbox.AuthScheme) {
-    const fingerprint = record.fingerprint
+  function matchesFingerprint(
+    record: ConnectionStore.Record,
+    toolboxID: string,
+    scheme: Toolbox.AuthScheme,
+    clientRegistrationID: string | null,
+  ) {
+    return matchesSchemeFingerprint(record.fingerprint, toolboxID, scheme, clientRegistrationID)
+  }
+
+  function matchesSchemeFingerprint(
+    fingerprint: Connection.Fingerprint,
+    toolboxID: string,
+    scheme: Toolbox.AuthScheme,
+    clientRegistrationID: string | null,
+  ) {
     const expected = {
       flow: scheme.type === "oauth2" ? scheme.flow : null,
       authorizationUrl: scheme.type === "oauth2" ? (scheme.authorizationUrl ?? null) : null,
       tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : null,
       scopes: scheme.type === "oauth2" ? scheme.scopes : [],
+      clientRegistrationID: scheme.type === "oauth2" ? clientRegistrationID : null,
     }
     const sameList = (left: readonly string[], right: readonly string[]) =>
       left.length === right.length && left.every((value, index) => value === right[index])
@@ -1754,8 +1811,264 @@ export async function create(config: Config.Resolved, options: Options): Promise
       fingerprint.flow === expected.flow &&
       fingerprint.authorizationUrl === expected.authorizationUrl &&
       fingerprint.tokenUrl === expected.tokenUrl &&
-      sameList(fingerprint.scopes, expected.scopes)
+      sameList(fingerprint.scopes, expected.scopes) &&
+      fingerprint.clientRegistrationID === expected.clientRegistrationID
     )
+  }
+
+  function fingerprintFor(
+    toolboxID: string,
+    scheme: Toolbox.AuthScheme,
+    clientRegistrationID: string | null,
+  ): Connection.Fingerprint {
+    return {
+      toolboxID,
+      authSchemeID: scheme.id,
+      type: scheme.type,
+      hosts: [...scheme.hosts],
+      scheme: scheme.scheme,
+      flow: scheme.type === "oauth2" ? scheme.flow : null,
+      authorizationUrl: scheme.type === "oauth2" ? (scheme.authorizationUrl ?? null) : null,
+      tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : null,
+      scopes: scheme.type === "oauth2" ? [...scheme.scopes] : [],
+      clientRegistrationID: scheme.type === "oauth2" ? clientRegistrationID : null,
+    }
+  }
+
+  async function connectionEntry(id: string): Promise<Revision.Entry<ConnectionStore.Record> | undefined> {
+    return (await connectionStore.entries()).find((entry) => entry.value.id === id)
+  }
+
+  function needsRefresh(record: ConnectionStore.Record) {
+    if (!record.sealed.accessToken) return true
+    if (record.tokenExpiresAt === null) return false
+    const expiresAt = Date.parse(record.tokenExpiresAt)
+    return !Number.isFinite(expiresAt) || expiresAt <= Date.now() + oauthRefreshSkewMs
+  }
+
+  async function openAccessToken(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
+    if (!secretBox)
+      throw new Tool.Error(
+        `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be decrypted: no secret keyring is configured`,
+      )
+    if (!record.sealed.accessToken)
+      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no access token`)
+    try {
+      return await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken)
+    } catch (cause) {
+      throw new Tool.Error(
+        `Connection '${record.id}' for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
+      )
+    }
+  }
+
+  /** Adds freshly resolved token values to the active run's redaction set before they can reach any output. */
+  function rememberRunTokens(values: readonly string[]) {
+    const runID = sessionScoped.getStore()?.runID
+    if (!runID) return
+    const cached = runSecrets.get(runID)
+    if (!cached) return
+    const next = [...new Set([...cached, ...values])]
+      .filter((value) => value.length > 0)
+      .toSorted((a, b) => b.length - a.length)
+    runSecrets.set(runID, next)
+  }
+
+  async function markNeedsAuthorization(id: string) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const entry = await connectionEntry(id)
+      if (!entry) break
+      if (
+        entry.value.status === "needs_authorization" &&
+        !entry.value.sealed.accessToken &&
+        !entry.value.sealed.refreshToken
+      )
+        break
+      const next: ConnectionStore.Record = {
+        ...entry.value,
+        status: "needs_authorization",
+        sealed: { ...entry.value.sealed, accessToken: null, refreshToken: null },
+        tokenExpiresAt: null,
+        updatedAt: new Date().toISOString(),
+      }
+      try {
+        await connectionStore.update(next, entry.revision)
+        break
+      } catch (cause) {
+        if (!(cause instanceof Revision.ConflictError)) throw cause
+      }
+    }
+    await refreshConnections()
+  }
+
+  async function refreshOAuthToken(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
+    const running = refreshInFlight.get(record.id)
+    if (running) return running
+    const work = performTokenRefresh(record, scheme)
+    refreshInFlight.set(record.id, work)
+    try {
+      return await work
+    } finally {
+      if (refreshInFlight.get(record.id) === work) refreshInFlight.delete(record.id)
+    }
+  }
+
+  async function performTokenRefresh(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
+    if (!secretBox)
+      throw new Tool.Error(
+        `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be refreshed: no secret keyring is configured`,
+      )
+    const entries = await connectionStore.entries()
+    const entry = entries.find((candidate) => candidate.value.id === record.id)
+    if (!entry) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' no longer exists`)
+    const fresh = entry.value
+    if (fresh.disabled) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' is disabled`)
+    if (fresh.status !== "authorized")
+      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`)
+    if (!needsRefresh(fresh)) return openAccessToken(fresh, scheme)
+    const personal = fresh.scope === "personal"
+    const registration =
+      scheme.type === "oauth2" && personal
+        ? entries.find(
+            (candidate) =>
+              candidate.value.toolboxID === fresh.toolboxID &&
+              candidate.value.authSchemeID === scheme.id &&
+              candidate.value.scope === "shared",
+          )?.value
+        : fresh
+    const clientID = scheme.type === "oauth2" && personal ? (registration?.clientID ?? null) : (fresh.clientID ?? null)
+    if (!registration || !clientID)
+      throw new Tool.Error(
+        `Connection '${record.id}' for auth scheme '${scheme.id}' has no OAuth client registration to refresh with`,
+      )
+    if (registration.disabled)
+      throw new Tool.Error(`The OAuth client registration for auth scheme '${scheme.id}' is disabled`)
+    if (fresh.fingerprint.clientRegistrationID !== clientID)
+      throw new Tool.Error(`Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`)
+    if (!registration.sealed.clientSecret)
+      throw new Tool.Error(`The OAuth client registration for auth scheme '${scheme.id}' has no client secret`)
+    let clientSecret: string
+    try {
+      clientSecret = await ConnectionStore.open(
+        secretBox,
+        registration,
+        "clientSecret",
+        registration.sealed.clientSecret,
+      )
+    } catch (cause) {
+      throw new Tool.Error(
+        `The OAuth client registration for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
+      )
+    }
+    const params: Record<string, string> =
+      scheme.type === "oauth2" && scheme.flow === "authorizationCode"
+        ? await (async () => {
+            if (!fresh.sealed.refreshToken) {
+              await markNeedsAuthorization(record.id)
+              throw new Tool.Error(
+                `Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization: no refresh token is stored`,
+              )
+            }
+            let refreshToken: string
+            try {
+              refreshToken = await ConnectionStore.open(secretBox, fresh, "refreshToken", fresh.sealed.refreshToken)
+            } catch (cause) {
+              throw new Tool.Error(
+                `Connection '${record.id}' for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
+              )
+            }
+            return {
+              grant_type: "refresh_token",
+              refresh_token: refreshToken,
+              client_id: clientID,
+              client_secret: clientSecret,
+            }
+          })()
+        : {
+            grant_type: "client_credentials",
+            client_id: clientID,
+            client_secret: clientSecret,
+            ...(scheme.type === "oauth2" && scheme.scopes.length ? { scope: scheme.scopes.join(" ") } : {}),
+          }
+    let token: OAuth.TokenResponse
+    try {
+      token = await OAuth.requestToken({
+        tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : "",
+        params,
+        approvedInternalHosts: approvedInternalHosts(),
+      })
+    } catch (cause) {
+      if (cause instanceof OAuth.TokenError && cause.rejected) {
+        // A second process may have rotated the refresh token first: use its newer access token if still valid.
+        const latest = await connectionEntry(record.id)
+        if (
+          latest &&
+          JSON.stringify(latest.value.sealed.accessToken) !== JSON.stringify(fresh.sealed.accessToken) &&
+          latest.value.status === "authorized" &&
+          latest.value.sealed.accessToken &&
+          !needsRefresh(latest.value)
+        ) {
+          await refreshConnections()
+          return openAccessToken(latest.value, scheme)
+        }
+        await markNeedsAuthorization(record.id)
+        throw new Tool.Error(
+          `Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization: token refresh was rejected`,
+        )
+      }
+      const detail = cause instanceof Error ? cause.message : "token endpoint request failed"
+      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' token refresh failed: ${detail}`)
+    }
+    const sealedAccess = await ConnectionStore.seal(secretBox, fresh, "accessToken", token.accessToken)
+    const sealedRefresh =
+      token.refreshToken === undefined
+        ? fresh.sealed.refreshToken
+        : await ConnectionStore.seal(secretBox, fresh, "refreshToken", token.refreshToken)
+    const next: ConnectionStore.Record = {
+      ...fresh,
+      status: "authorized",
+      sealed: {
+        clientSecret: fresh.sealed.clientSecret,
+        accessToken: sealedAccess,
+        refreshToken: sealedRefresh,
+      },
+      scopes: token.scopes ?? fresh.scopes,
+      tokenExpiresAt:
+        token.expiresInSeconds === undefined
+          ? null
+          : new Date(Date.now() + token.expiresInSeconds * 1000).toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    try {
+      await connectionStore.update(next, entry.revision)
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const latest = await connectionEntry(record.id)
+      if (
+        latest &&
+        latest.value.status === "authorized" &&
+        latest.value.sealed.accessToken &&
+        !needsRefresh(latest.value)
+      ) {
+        await refreshConnections()
+        return openAccessToken(latest.value, scheme)
+      }
+      throw new Tool.Error(
+        `Connection '${record.id}' for auth scheme '${scheme.id}' changed while refreshing its token; try again`,
+      )
+    }
+    await refreshConnections()
+    rememberRunTokens([token.accessToken, ...(token.refreshToken === undefined ? [] : [token.refreshToken])])
+    return token.accessToken
+  }
+
+  async function resolveOAuthValue(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
+    if (!secretBox)
+      throw new Tool.Error(
+        `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be decrypted: no secret keyring is configured`,
+      )
+    if (needsRefresh(record)) return refreshOAuthToken(record, scheme)
+    return openAccessToken(record, scheme)
   }
 
   async function resolveConnectionValue(
@@ -1767,21 +2080,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (record.ownerID === null || (context.userID != null && context.userID !== record.ownerID))
         throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
     }
-    if (scheme.type === "oauth2") {
-      if (!record.sealed.accessToken)
-        throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no access token`)
-      if (!secretBox)
-        throw new Tool.Error(
-          `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be decrypted: no secret keyring is configured`,
-        )
-      try {
-        return await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken)
-      } catch (cause) {
-        throw new Tool.Error(
-          `Connection '${record.id}' for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
-        )
-      }
-    }
+    if (scheme.type === "oauth2") return resolveOAuthValue(record, scheme)
     if (!record.secret)
       throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no secret reference`)
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID)
@@ -1807,7 +2106,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           : `No connection is configured for auth scheme '${scheme.id}'`,
       )
     if (record.disabled) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' is disabled`)
-    if (!matchesFingerprint(record, toolboxID, scheme))
+    const clientRegistrationID = scheme.type === "oauth2" ? (record.clientID ?? null) : null
+    if (!matchesFingerprint(record, toolboxID, scheme, clientRegistrationID))
       throw new Tool.Error(`Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`)
     if (record.status !== "authorized")
       throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`)
@@ -1847,7 +2147,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (personal) {
         if (personal.disabled)
           throw new Tool.Error(`Connection '${personal.id}' for auth scheme '${scheme.id}' is disabled`)
-        if (!matchesFingerprint(personal, toolboxID, scheme))
+        let registrationClientID: string | null = null
+        if (scheme.type === "oauth2") {
+          const registration = await connectionStore.find({
+            toolboxID,
+            authSchemeID: scheme.id,
+            scope: "shared",
+          })
+          if (!registration?.clientID)
+            throw new Tool.Error(`No OAuth client registration is configured for auth scheme '${scheme.id}'`)
+          if (registration.disabled)
+            throw new Tool.Error(`The OAuth client registration for auth scheme '${scheme.id}' is disabled`)
+          registrationClientID = registration.clientID
+        }
+        if (!matchesFingerprint(personal, toolboxID, scheme, registrationClientID))
           throw new Tool.Error(
             `Connection '${personal.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
           )
@@ -1866,6 +2179,647 @@ export async function create(config: Config.Resolved, options: Options): Promise
         `Auth scheme '${scheme.id}' requires the signed-in user's personal connection; shared fallback is only for runs without a signed-in user`,
       )
     throw new Tool.Error(`No connection is configured for auth scheme '${scheme.id}' and user '${userID}'`)
+  }
+
+  function connectionMetadata(record: ConnectionStore.Record): Connection.Metadata {
+    return {
+      id: record.id,
+      toolboxID: record.toolboxID,
+      authSchemeID: record.authSchemeID,
+      scope: record.scope,
+      status: record.status,
+      ownerID: record.ownerID,
+      ownerName: record.ownerID === null ? null : (options.userName?.(record.ownerID) ?? null),
+      scopes: record.scopes,
+      tokenExpiresAt: record.tokenExpiresAt,
+      fingerprint: record.fingerprint,
+      disabled: record.disabled,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+  }
+
+  function schemeOf(
+    toolboxID: string,
+    authSchemeID: string,
+    source: "draft" | "published" = "draft",
+  ): { scheme: Toolbox.AuthScheme } | { error: string } {
+    const head = activeHead(toolboxID)
+    if (!head) return { error: `Unknown toolbox '${toolboxID}'` }
+    const spec =
+      source === "published" ? publishedOf(head)?.spec : (draftOf(head)?.spec ?? versionsOf(toolboxID).at(-1)?.spec)
+    if (!spec)
+      return {
+        error:
+          source === "published"
+            ? `Toolbox '${head.name}' has no published version`
+            : `Toolbox '${head.name}' has no auth scheme '${authSchemeID}'`,
+      }
+    const scheme = spec.auth?.find((entry) => entry.id === authSchemeID)
+    if (!scheme) return { error: `Toolbox '${head.name}' has no auth scheme '${authSchemeID}'` }
+    return { scheme }
+  }
+
+  function expiresAtFrom(seconds: number | undefined): string | null {
+    return seconds === undefined ? null : new Date(Date.now() + seconds * 1000).toISOString()
+  }
+
+  async function requestClientCredentials(
+    scheme: Toolbox.OAuth2Scheme,
+    clientID: string,
+    clientSecret: string,
+  ): Promise<OAuth.TokenResponse> {
+    return OAuth.requestToken({
+      tokenUrl: scheme.tokenUrl,
+      params: {
+        grant_type: "client_credentials",
+        client_id: clientID,
+        client_secret: clientSecret,
+        ...(scheme.scopes.length ? { scope: scheme.scopes.join(" ") } : {}),
+      },
+      approvedInternalHosts: approvedInternalHosts(),
+    })
+  }
+
+  async function listConnections(actor: Auth.Actor): Promise<Connection.Metadata[]> {
+    await refreshConnections()
+    return [...connectionRecords.values()]
+      .filter((record) => (Access.isAdmin(actor) ? true : record.scope === "personal" && record.ownerID === actor.id))
+      .map(connectionMetadata)
+      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
+  }
+
+  async function getConnection(id: string, actor: Auth.Actor): Promise<Connection.Metadata | undefined> {
+    const record = await connectionStore.get(id)
+    if (!record || !Access.canManage(record.ownerID, actor)) return undefined
+    return connectionMetadata(record)
+  }
+
+  async function createConnection(input: Connection.CreateInput, actor: Auth.Actor): Promise<SavedConnection> {
+    await refreshConnections()
+    if (!secretBox)
+      return { errors: [{ path: ["scope"], message: "No secret keyring is configured for connection writes" }] }
+    const found = schemeOf(input.toolboxID, input.authSchemeID)
+    if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
+    const scheme = found.scheme
+    if (input.scope === "shared") Access.requireAdmin(actor)
+    const ownerID = input.scope === "personal" ? actor.id : null
+    const existing = await connectionStore.find({
+      toolboxID: input.toolboxID,
+      authSchemeID: input.authSchemeID,
+      scope: input.scope,
+      ownerID,
+    })
+    if (existing)
+      return {
+        errors: [{ path: ["authSchemeID"], message: `A ${input.scope} connection for this scheme already exists` }],
+      }
+    const id = Id.create("connection")
+    const now = new Date().toISOString()
+    const base = { id, ownerID }
+    let status: Connection.Status = "authorized"
+    let clientID: string | null = null
+    let fingerprintClientID: string | null = null
+    let clientSecretSealed: SecretBox.Sealed | null = null
+    let accessSealed: SecretBox.Sealed | null = null
+    let refreshSealed: SecretBox.Sealed | null = null
+    let scopes: string[] = []
+    let tokenExpiresAt: string | null = null
+    let secretName: string | null = null
+    let secretOwnerID: string | null = ownerID
+    if (scheme.type === "oauth2") {
+      if (input.secret !== undefined)
+        return { errors: [{ path: ["secret"], message: "OAuth connections do not use a stored secret name" }] }
+      if (input.scope === "personal") {
+        if (input.clientID !== undefined || input.clientSecret !== undefined)
+          return {
+            errors: [
+              { path: ["clientID"], message: "Only shared OAuth connections manage the org client registration" },
+            ],
+          }
+        if (scheme.flow === "clientCredentials")
+          return { errors: [{ path: ["scope"], message: "Client-credentials connections must be shared" }] }
+        const registration = await connectionStore.find({
+          toolboxID: input.toolboxID,
+          authSchemeID: input.authSchemeID,
+          scope: "shared",
+        })
+        if (!registration?.clientID)
+          return {
+            errors: [
+              {
+                path: ["authSchemeID"],
+                message: "An admin must configure the shared OAuth client registration first",
+              },
+            ],
+          }
+        if (registration.disabled)
+          return {
+            errors: [{ path: ["authSchemeID"], message: "The shared OAuth client registration is disabled" }],
+          }
+        if (!registration.sealed.clientSecret)
+          return {
+            errors: [{ path: ["authSchemeID"], message: "The shared OAuth client registration has no client secret" }],
+          }
+        try {
+          await ConnectionStore.open(secretBox, registration, "clientSecret", registration.sealed.clientSecret)
+        } catch (cause) {
+          return {
+            errors: [
+              {
+                path: ["authSchemeID"],
+                message: `The shared OAuth client registration could not be decrypted: ${message(cause)}`,
+              },
+            ],
+          }
+        }
+        fingerprintClientID = registration.clientID
+        status = "needs_authorization"
+      } else {
+        if (!input.clientID)
+          return { errors: [{ path: ["clientID"], message: "Shared OAuth connections need a client ID" }] }
+        if (!input.clientSecret)
+          return { errors: [{ path: ["clientSecret"], message: "Shared OAuth connections need a client secret" }] }
+        clientID = input.clientID
+        fingerprintClientID = input.clientID
+        clientSecretSealed = await ConnectionStore.seal(secretBox, base, "clientSecret", input.clientSecret)
+        if (scheme.flow === "clientCredentials") {
+          try {
+            const token = await requestClientCredentials(scheme, clientID, input.clientSecret)
+            accessSealed = await ConnectionStore.seal(secretBox, base, "accessToken", token.accessToken)
+            refreshSealed =
+              token.refreshToken === undefined
+                ? null
+                : await ConnectionStore.seal(secretBox, base, "refreshToken", token.refreshToken)
+            scopes = token.scopes ?? scheme.scopes
+            tokenExpiresAt = expiresAtFrom(token.expiresInSeconds)
+            status = "authorized"
+          } catch (cause) {
+            const detail = cause instanceof Error ? cause.message : "token request failed"
+            return { errors: [{ path: ["clientSecret"], message: `Token request failed: ${detail}` }] }
+          }
+        } else {
+          status = "needs_authorization"
+        }
+      }
+      secretOwnerID = ownerID
+    } else {
+      if (input.clientID !== undefined || input.clientSecret !== undefined)
+        return {
+          errors: [{ path: ["clientID"], message: "Client registration applies only to OAuth connections" }],
+        }
+      if (!input.secret)
+        return { errors: [{ path: ["secret"], message: "Choose a stored secret for this connection" }] }
+      secretName = input.secret
+      secretOwnerID = input.scope === "personal" ? ownerID : actor.id
+      if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false))
+        return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
+    }
+    const record: ConnectionStore.Record = {
+      id,
+      toolboxID: input.toolboxID,
+      authSchemeID: input.authSchemeID,
+      scope: input.scope,
+      status,
+      ownerID,
+      secretOwnerID,
+      envFallback: false,
+      secret: secretName,
+      clientID,
+      sealed: { clientSecret: clientSecretSealed, accessToken: accessSealed, refreshToken: refreshSealed },
+      scopes,
+      tokenExpiresAt,
+      fingerprint: fingerprintFor(input.toolboxID, scheme, fingerprintClientID),
+      disabled: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await connectionStore.create(record)
+    await refreshConnections()
+    return { connection: connectionMetadata(record) }
+  }
+
+  async function updateConnection(
+    id: string,
+    input: Connection.UpdateInput,
+    actor: Auth.Actor,
+  ): Promise<SavedConnection | undefined> {
+    await refreshConnections()
+    if (!secretBox)
+      return { errors: [{ path: ["disabled"], message: "No secret keyring is configured for connection writes" }] }
+    const entry = await connectionEntry(id)
+    if (!entry) return undefined
+    const record = entry.value
+    if (!Access.canManage(record.ownerID, actor)) return undefined
+    if (record.disabled && input.disabled === false && !Access.isAdmin(actor))
+      throw new Access.ForbiddenError("Only an admin may re-enable a disabled connection")
+    const found = schemeOf(record.toolboxID, record.authSchemeID)
+    if ("error" in found) return { errors: [{ path: ["authSchemeID"], message: found.error }] }
+    const scheme = found.scheme
+    let next: ConnectionStore.Record = { ...record, updatedAt: new Date().toISOString() }
+    if (input.disabled !== undefined) next.disabled = input.disabled
+    if (scheme.type === "oauth2") {
+      if (input.secret !== undefined)
+        return { errors: [{ path: ["secret"], message: "OAuth connections do not use a stored secret name" }] }
+      if (record.scope === "personal") {
+        if (input.clientID !== undefined || input.clientSecret !== undefined)
+          return {
+            errors: [
+              { path: ["clientID"], message: "Only shared OAuth connections manage the org client registration" },
+            ],
+          }
+      } else {
+        const clientID = input.clientID ?? record.clientID
+        if (!clientID) return { errors: [{ path: ["clientID"], message: "Shared OAuth connections need a client ID" }] }
+        const clientIDChanged = input.clientID !== undefined && input.clientID !== record.clientID
+        const sealedClientSecret =
+          input.clientSecret === undefined
+            ? record.sealed.clientSecret
+            : await ConnectionStore.seal(
+                secretBox,
+                { id: record.id, ownerID: null },
+                "clientSecret",
+                input.clientSecret,
+              )
+        let clientSecretPlain = input.clientSecret
+        if (clientSecretPlain === undefined && clientIDChanged && sealedClientSecret) {
+          try {
+            clientSecretPlain = await ConnectionStore.open(secretBox, record, "clientSecret", sealedClientSecret)
+          } catch (cause) {
+            return {
+              errors: [
+                {
+                  path: ["clientSecret"],
+                  message: `The OAuth client secret could not be decrypted: ${message(cause)}`,
+                },
+              ],
+            }
+          }
+        }
+        next.clientID = clientID
+        next.sealed = { ...next.sealed, clientSecret: sealedClientSecret }
+        if (clientIDChanged) {
+          next.fingerprint = fingerprintFor(record.toolboxID, scheme, clientID)
+          if (scheme.flow === "authorizationCode") {
+            next.status = "needs_authorization"
+            next.sealed = { ...next.sealed, accessToken: null, refreshToken: null }
+            next.tokenExpiresAt = null
+          }
+        }
+        if (scheme.flow === "clientCredentials" && (clientIDChanged || input.clientSecret !== undefined)) {
+          if (!clientSecretPlain)
+            return { errors: [{ path: ["clientSecret"], message: "Shared OAuth connections need a client secret" }] }
+          try {
+            const token = await requestClientCredentials(scheme, clientID, clientSecretPlain)
+            next.sealed = {
+              ...next.sealed,
+              accessToken: await ConnectionStore.seal(secretBox, next, "accessToken", token.accessToken),
+              refreshToken:
+                token.refreshToken === undefined
+                  ? null
+                  : await ConnectionStore.seal(secretBox, next, "refreshToken", token.refreshToken),
+            }
+            next.status = "authorized"
+            next.scopes = token.scopes ?? scheme.scopes
+            next.tokenExpiresAt = expiresAtFrom(token.expiresInSeconds)
+          } catch (cause) {
+            const detail = cause instanceof Error ? cause.message : "token request failed"
+            return { errors: [{ path: ["clientSecret"], message: `Token request failed: ${detail}` }] }
+          }
+        }
+      }
+    } else {
+      if (input.clientID !== undefined || input.clientSecret !== undefined)
+        return {
+          errors: [{ path: ["clientID"], message: "Client registration applies only to OAuth connections" }],
+        }
+      if (input.secret !== undefined) {
+        const secretOwnerID = record.scope === "personal" ? record.ownerID : actor.id
+        if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false))
+          return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
+        next.secret = input.secret
+        next.secretOwnerID = secretOwnerID
+      }
+    }
+    try {
+      await connectionStore.update(next, entry.revision)
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<ConnectionStore.Record> | undefined
+      return {
+        conflict: {
+          fields: conflictFields("The connection changed in storage; reload and retry."),
+          current: current ? connectionMetadata(current.value) : undefined,
+        },
+      }
+    }
+    await refreshConnections()
+    return { connection: connectionMetadata(next) }
+  }
+
+  async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
+    const record = await connectionStore.get(id)
+    if (!record || !Access.canManage(record.ownerID, actor)) return false
+    const removed = await connectionStore.remove(id)
+    if (removed) await refreshConnections()
+    return removed
+  }
+
+  async function startOAuth(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult> {
+    await refreshConnections()
+    if (!secretBox)
+      return { errors: [{ path: ["authSchemeID"], message: "No secret keyring is configured for OAuth attempts" }] }
+    const approvedOnly = !Access.isAdmin(actor) && input.scope === "personal"
+    const found = schemeOf(input.toolboxID, input.authSchemeID, approvedOnly ? "published" : "draft")
+    if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
+    const scheme = found.scheme
+    if (scheme.type !== "oauth2" || scheme.flow !== "authorizationCode")
+      return {
+        errors: [{ path: ["authSchemeID"], message: "OAuth start needs an authorization-code auth scheme" }],
+      }
+    if (input.scope === "shared") Access.requireAdmin(actor)
+    const configuredOrigin = options.env?.XONE_PUBLIC_ORIGIN?.trim()
+    if (!configuredOrigin)
+      return {
+        errors: [
+          {
+            path: ["toolboxID"],
+            message: "Set XONE_PUBLIC_ORIGIN to the configured server origin to build the OAuth redirect URI",
+          },
+        ],
+      }
+    let origin: URL
+    try {
+      origin = new URL(configuredOrigin)
+    } catch {
+      return { errors: [{ path: ["toolboxID"], message: "XONE_PUBLIC_ORIGIN is not a valid URL" }] }
+    }
+    if (
+      (origin.protocol !== "http:" && origin.protocol !== "https:") ||
+      !origin.host ||
+      origin.username !== "" ||
+      origin.password !== "" ||
+      origin.search !== "" ||
+      origin.hash !== ""
+    )
+      return {
+        errors: [
+          { path: ["toolboxID"], message: "XONE_PUBLIC_ORIGIN must be an absolute http or https server origin" },
+        ],
+      }
+    const redirectURI = `${origin.origin}${Api.routes.connection.oauthCallback.path}`
+    const ownerID = input.scope === "personal" ? actor.id : null
+    let target: ConnectionStore.Record | undefined
+    let registration: ConnectionStore.Record | undefined
+    let targetOwnerID: string | null = null
+    if (input.scope === "personal") {
+      if (input.connectionID) {
+        target = await connectionStore.get(input.connectionID)
+        if (
+          !target ||
+          target.scope !== "personal" ||
+          target.toolboxID !== input.toolboxID ||
+          target.authSchemeID !== input.authSchemeID ||
+          target.ownerID === null ||
+          !Access.canManage(target.ownerID, actor)
+        )
+          return { errors: [{ path: ["connectionID"], message: "No matching personal connection to authorize" }] }
+        targetOwnerID = target.ownerID
+      } else {
+        target = await connectionStore.find({
+          toolboxID: input.toolboxID,
+          authSchemeID: input.authSchemeID,
+          scope: "personal",
+          ownerID: ownerID!,
+        })
+        targetOwnerID = ownerID
+      }
+      registration = await connectionStore.find({
+        toolboxID: input.toolboxID,
+        authSchemeID: input.authSchemeID,
+        scope: "shared",
+      })
+    } else {
+      const shared = input.connectionID
+        ? await connectionStore.get(input.connectionID)
+        : await connectionStore.find({
+            toolboxID: input.toolboxID,
+            authSchemeID: input.authSchemeID,
+            scope: "shared",
+          })
+      if (
+        !shared ||
+        shared.scope !== "shared" ||
+        shared.toolboxID !== input.toolboxID ||
+        shared.authSchemeID !== input.authSchemeID
+      )
+        return {
+          errors: [
+            {
+              path: ["connectionID"],
+              message: "Create the shared OAuth connection with its client registration first",
+            },
+          ],
+        }
+      target = shared
+      registration = shared
+      targetOwnerID = null
+    }
+    if (target?.disabled) return { errors: [{ path: ["connectionID"], message: "This connection is disabled" }] }
+    if (!registration?.clientID || !registration.sealed.clientSecret)
+      return {
+        errors: [
+          {
+            path: ["authSchemeID"],
+            message: "An admin must configure the shared OAuth client registration first",
+          },
+        ],
+      }
+    if (registration.disabled)
+      return {
+        errors: [{ path: ["authSchemeID"], message: "The OAuth client registration is disabled" }],
+      }
+    if (!matchesSchemeFingerprint(registration.fingerprint, input.toolboxID, scheme, registration.clientID))
+      return {
+        errors: [
+          {
+            path: ["authSchemeID"],
+            message: `The OAuth client registration no longer matches auth scheme '${input.authSchemeID}'`,
+          },
+        ],
+      }
+    try {
+      await ConnectionStore.open(secretBox, registration, "clientSecret", registration.sealed.clientSecret)
+    } catch (cause) {
+      return {
+        errors: [
+          {
+            path: ["authSchemeID"],
+            message: `The OAuth client registration could not be decrypted: ${message(cause)}`,
+          },
+        ],
+      }
+    }
+    const fresh = OAuth.attempt()
+    const stateHash = OAuth.hashState(fresh.state)
+    const sealedVerifier = await secretBox.seal(stateHash, "oauth:verifier", fresh.verifier)
+    const now = Date.now()
+    const pending: PendingOAuth = {
+      stateHash,
+      userID: targetOwnerID,
+      toolboxID: input.toolboxID,
+      authSchemeID: input.authSchemeID,
+      scope: input.scope,
+      approvedOnly,
+      connectionID: target?.id ?? null,
+      fingerprint: fingerprintFor(input.toolboxID, scheme, registration.clientID),
+      redirectURI,
+      clientID: registration.clientID,
+      clientConnectionID: registration.id,
+      sealedVerifier,
+      expiresAt: new Date(now + oauthPendingTtlMs).toISOString(),
+      createdAt: new Date(now).toISOString(),
+    }
+    oauthPending.set(stateHash, pending)
+    for (const [key, entry] of oauthPending) if (Date.parse(entry.expiresAt) <= now) oauthPending.delete(key)
+    return {
+      authorizationUrl: OAuth.authorizationUrl(scheme, {
+        clientID: registration.clientID,
+        redirectURI,
+        state: fresh.state,
+        codeChallenge: fresh.challenge,
+      }),
+    }
+  }
+
+  async function finishOAuth(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean }> {
+    const stateHash = OAuth.hashState(query.state)
+    const pending = oauthPending.get(stateHash)
+    if (!pending) return { ok: false }
+    oauthPending.delete(stateHash)
+    if (Date.parse(pending.expiresAt) <= Date.now()) return { ok: false }
+    if (query.error || !query.code) return { ok: false }
+    await refreshConnections()
+    if (!secretBox) return { ok: false }
+    const found = schemeOf(pending.toolboxID, pending.authSchemeID, pending.approvedOnly ? "published" : "draft")
+    if ("error" in found) return { ok: false }
+    const scheme = found.scheme
+    if (scheme.type !== "oauth2" || scheme.flow !== "authorizationCode") return { ok: false }
+    if (
+      !matchesSchemeFingerprint(
+        pending.fingerprint,
+        pending.toolboxID,
+        scheme,
+        pending.fingerprint.clientRegistrationID,
+      )
+    )
+      return { ok: false }
+    const registration = await connectionStore.get(pending.clientConnectionID)
+    if (
+      !registration ||
+      registration.clientID !== pending.clientID ||
+      !registration.sealed.clientSecret ||
+      registration.disabled ||
+      !matchesSchemeFingerprint(registration.fingerprint, pending.toolboxID, scheme, registration.clientID)
+    )
+      return { ok: false }
+    let clientSecret: string
+    try {
+      clientSecret = await ConnectionStore.open(
+        secretBox,
+        registration,
+        "clientSecret",
+        registration.sealed.clientSecret,
+      )
+    } catch {
+      return { ok: false }
+    }
+    let verifier: string
+    try {
+      verifier = await secretBox.open(stateHash, "oauth:verifier", pending.sealedVerifier)
+    } catch {
+      return { ok: false }
+    }
+    let token: OAuth.TokenResponse
+    try {
+      token = await OAuth.requestToken({
+        tokenUrl: scheme.tokenUrl,
+        params: {
+          grant_type: "authorization_code",
+          code: query.code,
+          redirect_uri: pending.redirectURI,
+          client_id: pending.clientID,
+          client_secret: clientSecret,
+          code_verifier: verifier,
+        },
+        approvedInternalHosts: approvedInternalHosts(),
+      })
+    } catch {
+      return { ok: false }
+    }
+    const ownerID = pending.scope === "personal" ? pending.userID : null
+    if (pending.scope === "personal" && ownerID === null) return { ok: false }
+    let entry = pending.connectionID ? await connectionEntry(pending.connectionID) : undefined
+    if (!entry && pending.scope === "personal" && ownerID) {
+      const existing = await connectionStore.find({
+        toolboxID: pending.toolboxID,
+        authSchemeID: pending.authSchemeID,
+        scope: "personal",
+        ownerID,
+      })
+      if (existing) entry = await connectionEntry(existing.id)
+    }
+    if (
+      entry &&
+      (entry.value.disabled ||
+        entry.value.scope !== pending.scope ||
+        entry.value.ownerID !== ownerID ||
+        entry.value.toolboxID !== pending.toolboxID ||
+        entry.value.authSchemeID !== pending.authSchemeID)
+    )
+      return { ok: false }
+    const now = new Date().toISOString()
+    const base: ConnectionStore.Record = entry?.value ?? {
+      id: Id.create("connection"),
+      toolboxID: pending.toolboxID,
+      authSchemeID: pending.authSchemeID,
+      scope: pending.scope,
+      status: "needs_authorization",
+      ownerID,
+      secretOwnerID: ownerID,
+      envFallback: false,
+      secret: null,
+      clientID: null,
+      sealed: { clientSecret: null, accessToken: null, refreshToken: null },
+      scopes: [],
+      tokenExpiresAt: null,
+      fingerprint: pending.fingerprint,
+      disabled: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const sealedAccess = await ConnectionStore.seal(secretBox, base, "accessToken", token.accessToken)
+    const sealedRefresh =
+      token.refreshToken === undefined
+        ? null
+        : await ConnectionStore.seal(secretBox, base, "refreshToken", token.refreshToken)
+    const next: ConnectionStore.Record = {
+      ...base,
+      status: "authorized",
+      sealed: { clientSecret: base.sealed.clientSecret, accessToken: sealedAccess, refreshToken: sealedRefresh },
+      scopes: token.scopes ?? scheme.scopes,
+      tokenExpiresAt: expiresAtFrom(token.expiresInSeconds),
+      fingerprint: pending.fingerprint,
+      updatedAt: now,
+    }
+    try {
+      if (entry) await connectionStore.update(next, entry.revision)
+      else await connectionStore.create(next)
+    } catch {
+      return { ok: false }
+    }
+    await refreshConnections()
+    return { ok: true }
   }
 
   interface CompileContext {
@@ -1940,6 +2894,36 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = spec.sources[0]
     const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
     if (errors.length) return errors
+    const endpointErrors: Toolbox.FieldError[] = []
+    const approved = approvedInternalHosts()
+    const endpointAllowed = (value: string) => {
+      try {
+        const url = new URL(value)
+        const host = url.hostname
+          .replace(/^\[|\]$/g, "")
+          .replace(/\.$/, "")
+          .toLowerCase()
+        const allowedInternal = approved.some((pattern) => Egress.matches(pattern, host))
+        if (host === "localhost" || host.endsWith(".localhost")) return allowedInternal
+        return !(isIP(host) !== 0 && Egress.blocked(host)) || allowedInternal
+      } catch {
+        return false
+      }
+    }
+    ;(spec.auth ?? []).forEach((scheme, index) => {
+      if (scheme.type !== "oauth2") return
+      if (scheme.authorizationUrl && !endpointAllowed(scheme.authorizationUrl))
+        endpointErrors.push({
+          path: ["auth", index, "authorizationUrl"],
+          message: "Use a public https URL, or ask the operator to approve the internal host",
+        })
+      if (!endpointAllowed(scheme.tokenUrl))
+        endpointErrors.push({
+          path: ["auth", index, "tokenUrl"],
+          message: "Use a public https URL, or ask the operator to approve the internal host",
+        })
+    })
+    if (endpointErrors.length) return endpointErrors
     try {
       compileTools(spec, { ownerID, envFallback, ...(toolboxID === undefined ? {} : { toolboxID }) })
     } catch (cause) {
@@ -3167,6 +4151,24 @@ function sameAllowEnv(a: readonly string[], b: readonly string[]) {
 
 function inUse(path: FieldError["path"], label: string, users: { name: string }[]) {
   return { errors: [{ path, message: `${label}: ${users.map((user) => user.name).join(", ")}` }] }
+}
+
+/** One pending OAuth attempt: only the state digest, metadata and a sealed verifier; the opaque state is never stored. */
+interface PendingOAuth {
+  stateHash: string
+  userID: string | null
+  toolboxID: string
+  authSchemeID: string
+  scope: Connection.Scope
+  approvedOnly: boolean
+  connectionID: string | null
+  fingerprint: Connection.Fingerprint
+  redirectURI: string
+  clientID: string
+  clientConnectionID: string
+  sealedVerifier: SecretBox.Sealed
+  expiresAt: string
+  createdAt: string
 }
 
 type ConnectionListener = () => Promise<void>
