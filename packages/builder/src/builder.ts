@@ -109,10 +109,16 @@ export interface Info extends Host.Info {
     get(id: string): (AgentSpecContract.Detail & { effective?: AgentContract.Effective }) | undefined
     /** Every stored agent, broken ones included, by name. */
     list(): AgentSpecContract.Detail[]
-    create(input: AgentSpecContract.Input): Promise<Saved>
+    create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
-    update(id: string, input: AgentSpecContract.Input): Promise<Saved | undefined>
+    update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
     remove(id: string): Promise<Removed>
+    /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
+    versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
+    /** One published version. Undefined when the agent or version does not exist. */
+    version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
+    /** Differences between two published versions. Undefined when the agent or either version does not exist. */
+    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -138,9 +144,15 @@ export interface Info extends Host.Info {
   registry: {
     list(query?: Registry.ListQuery): Registry.Summary[]
     get(id: string): Registry.Item | undefined
-    create(input: Registry.Input): Promise<SavedItem>
+    create(input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem>
     /** Undefined when there is no such item. */
-    update(id: string, input: Registry.Input): Promise<SavedItem | undefined>
+    update(id: string, input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Published versions, oldest first; empty for MCP items. Undefined when there is no such item. */
+    versions(id: string): Promise<Registry.VersionSummary[] | undefined>
+    /** One published version. Undefined when the item or version does not exist, or the item is an MCP server. */
+    version(id: string, version: number): Promise<Registry.Version | undefined>
+    /** Differences between two published versions. Undefined when the item or either version does not exist. */
+    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -151,6 +163,7 @@ export interface Info extends Host.Info {
     upload(
       id: string,
       upload: Upload,
+      actor?: Auth.Actor,
     ): Promise<
       { file: Registry.SkillFile } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> } | undefined
     >
@@ -159,7 +172,7 @@ export interface Info extends Host.Info {
     /** The text the model reads. Undefined when the skill or file does not exist. */
     fileText(id: string, fileID: string): Promise<string | undefined>
     /** False when the skill or file does not exist. */
-    removeFile(id: string, fileID: string): Promise<boolean | { conflict: Conflict<Registry.Item> }>
+    removeFile(id: string, fileID: string, actor?: Auth.Actor): Promise<boolean | { conflict: Conflict<Registry.Item> }>
   }
   ceiling: {
     get(): Registry.Ceiling
@@ -516,9 +529,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         [...specs.values()]
           .map((spec) => ({ spec, errors: broken.get(spec.id) ?? [] }))
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
-      create: (input) => serialize(() => save({ ...input, id: Id.agent() })),
-      update: (id, input) =>
-        serialize(async () => (specs.has(id) ? save({ ...input, id }, specRevisions.get(id) ?? 0) : undefined)),
+      create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
+      update: (id, input, actor) =>
+        serialize(async () =>
+          specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
+        ),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
@@ -530,6 +545,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
           refresh()
           return true
         }),
+      versions: async (id) =>
+        specs.has(id) ? (await options.agents.versions(id)).map(agentVersionSummary) : undefined,
+      version: async (id, version) => {
+        if (!specs.has(id)) return undefined
+        const record = await options.agents.version(id, version)
+        return record && agentVersion(record)
+      },
+      diff: async (id, from, to) => {
+        if (!specs.has(id)) return undefined
+        const [before, after] = await Promise.all([options.agents.version(id, from), options.agents.version(id, to)])
+        if (!before || !after) return undefined
+        return Revision.diffAgent(before.spec, after.spec)
+      },
     },
     providers: {
       list: () =>
@@ -677,8 +705,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt,
           })),
       get: (id) => items.get(id),
-      create: (input) => serialize(() => saveItem(input)),
-      update: (id, input) => serialize(async () => (items.has(id) ? saveItem(input, items.get(id)) : undefined)),
+      create: (input, actor) => serialize(() => saveItem(input, undefined, actor)),
+      update: (id, input, actor) =>
+        serialize(async () => (items.has(id) ? saveItem(input, items.get(id), actor) : undefined)),
+      versions: async (id) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        if (item.kind === "mcp") return []
+        return (await options.registry.versions(id)).map(itemVersionSummary)
+      },
+      version: async (id, version) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const record = await options.registry.version(id, version)
+        return record && itemVersion(record)
+      },
+      diff: async (id, from, to) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const [before, after] = await Promise.all([
+          options.registry.version(id, from),
+          options.registry.version(id, to),
+        ])
+        if (!before || !after) return undefined
+        return Revision.diffItem(item.kind, before.spec, after.spec)
+      },
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -722,7 +773,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }))
           .toSorted((a, b) => a.name.localeCompare(b.name))
       },
-      upload: (id, upload) =>
+      upload: (id, upload, actor) =>
         serialize(async () => {
           const skill = items.get(id)
           if (skill?.kind !== "skill") return undefined
@@ -742,7 +793,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const [original, extracted] = keys(skill.id, file.id)
           await options.files.put(original!, upload.bytes, upload.contentType)
           await options.files.put(extracted!, text, "text/plain; charset=utf-8")
-          const replaced = await replaceItem({ ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } })
+          const replaced = await replaceItem(
+            { ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } },
+            actor,
+          )
           if (!replaced.ok) {
             await options.files.remove(keys(skill.id, file.id))
             return { conflict: replaced.conflict }
@@ -758,14 +812,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!fileOf(id, fileID)) return undefined
         return (await options.files.get(keys(id, fileID)[1]!))?.text()
       },
-      removeFile: (id, fileID) =>
+      removeFile: (id, fileID, actor) =>
         serialize(async () => {
           const skill = items.get(id)
           if (skill?.kind !== "skill" || !fileOf(id, fileID)) return false
-          const replaced = await replaceItem({
-            ...skill,
-            spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
-          })
+          const replaced = await replaceItem(
+            {
+              ...skill,
+              spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
+            },
+            actor,
+          )
           if (!replaced.ok) return { conflict: replaced.conflict }
           await options.files.remove(keys(id, fileID))
           return true
@@ -1046,7 +1103,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     close: () => mcp.closeAll(),
   }
 
-  async function save(spec: AgentSpecContract.Info, expectedRevision?: number): Promise<Saved> {
+  async function saveAgent(
+    input: AgentSpecContract.Input,
+    existing: { id: string; expectedRevision: number } | undefined,
+    actor?: Auth.Actor,
+  ): Promise<Saved> {
+    const { changelog, ...fields } = input
+    const spec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -1058,52 +1121,100 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
+    let entry: Revision.Entry<AgentSpecContract.Info>
     try {
-      const entry =
-        expectedRevision === undefined
+      entry =
+        existing === undefined
           ? await options.agents.create(spec)
-          : await options.agents.update(spec, expectedRevision)
-      specs.set(entry.value.id, entry.value)
-      specRevisions.set(entry.value.id, entry.revision)
+          : await options.agents.update(spec, existing.expectedRevision)
     } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
-      if (current) {
-        specs.set(spec.id, current.value)
-        specRevisions.set(spec.id, current.revision)
-      } else {
-        specs.delete(spec.id)
-        specRevisions.delete(spec.id)
-      }
-      refresh()
-      return {
-        conflict: {
-          fields: conflictFields("The agent changed in storage; reload and retry."),
-          current: current?.value,
-        },
+      return agentConflict(cause, spec.id)
+    }
+    specs.set(entry.value.id, entry.value)
+    specRevisions.set(entry.value.id, entry.revision)
+    const latest = (await options.agents.versions(entry.value.id)).at(-1)
+    if (latest?.hash !== Hash.agent(entry.value)) {
+      try {
+        await options.agents.publish(entry.value.id, {
+          author: actor?.id ?? "system",
+          changelog: changelog ?? null,
+          expectedRevision: entry.revision,
+        })
+      } catch (cause) {
+        return agentConflict(cause, entry.value.id)
       }
     }
     refresh()
-    return { spec }
+    return { spec: entry.value }
+  }
+
+  function agentConflict(cause: unknown, id: string): Saved {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
+    if (current) {
+      specs.set(id, current.value)
+      specRevisions.set(id, current.revision)
+    } else {
+      specs.delete(id)
+      specRevisions.delete(id)
+    }
+    refresh()
+    return {
+      conflict: {
+        fields: conflictFields("The agent changed in storage; reload and retry."),
+        current: current?.value,
+      },
+    }
+  }
+
+  function agentVersionSummary(record: AgentStore.VersionRecord): AgentSpecContract.VersionSummary {
+    return {
+      agentID: record.agentID,
+      version: record.version,
+      hash: record.hash,
+      changelog: record.changelog,
+      author: record.author,
+      createdAt: record.createdAt,
+    }
+  }
+
+  function agentVersion(record: AgentStore.VersionRecord): AgentSpecContract.Version {
+    return { ...agentVersionSummary(record), spec: structuredClone(record.spec) }
+  }
+
+  function itemVersionSummary(record: RegistryStore.VersionRecord): Registry.VersionSummary {
+    return {
+      itemID: record.itemID,
+      version: record.version,
+      hash: record.hash,
+      changelog: record.changelog,
+      author: record.author,
+      createdAt: record.createdAt,
+    }
+  }
+
+  function itemVersion(record: RegistryStore.VersionRecord): Registry.Version {
+    return { ...itemVersionSummary(record), spec: structuredClone(record.spec) }
   }
 
   /**
    * Creates an item, or replaces `previous`. An MCP server must connect before it is stored. Agents using the item are
    * recompiled; one that no longer compiles reports why through `agents.get`.
    */
-  async function saveItem(input: Registry.Input, previous?: Registry.Item): Promise<SavedItem> {
+  async function saveItem(input: Registry.Input, previous?: Registry.Item, actor?: Auth.Actor): Promise<SavedItem> {
     const fail = (path: FieldError["path"], text: string) => ({ errors: [{ path, message: text }] })
-    if (previous && previous.kind !== input.kind)
-      return fail(["kind"], `Cannot change '${previous.kind}' to '${input.kind}'`)
-    const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === input.kind)
-    if (others.some((item) => item.name.toLowerCase() === input.name.toLowerCase()))
-      return fail(["name"], `A ${input.kind} named '${input.name}' already exists`)
-    if (input.kind === "mcp") {
-      if (previous?.kind === "mcp" && previous.spec.prefix !== input.spec.prefix)
+    const { changelog, ...fields } = input
+    if (previous && previous.kind !== fields.kind)
+      return fail(["kind"], `Cannot change '${previous.kind}' to '${fields.kind}'`)
+    const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
+    if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
+      return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    if (fields.kind === "mcp") {
+      if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
-      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === input.spec.prefix))
-        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${input.spec.prefix}'`)
-      const [name] = McpServers.refused(input.spec.transport, state.settings.registry.allowEnv)
+      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === fields.spec.prefix))
+        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${fields.spec.prefix}'`)
+      const [name] = McpServers.refused(fields.spec.transport, state.settings.registry.allowEnv)
       if (name)
         return fail(
           ["spec", "transport", "headers"],
@@ -1113,12 +1224,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const now = new Date().toISOString()
     // The input passed its schema at the boundary, and the ID is made for its kind, so this is an item.
     const item = {
-      ...input,
+      ...fields,
       // Files change only through uploads, so a skill keeps the ones it has.
-      ...(input.kind === "skill"
-        ? { spec: { ...input.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
+      ...(fields.kind === "skill"
+        ? { spec: { ...fields.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
         : {}),
-      id: previous?.id ?? Id.create(input.kind),
+      id: previous?.id ?? Id.create(fields.kind),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     } as Registry.Item
@@ -1131,32 +1242,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
     }
-    try {
-      const entry = previous
-        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
-        : await options.registry.create(item)
-      items.set(item.id, entry.value)
-      itemRevisions.set(item.id, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<Registry.Item> | undefined
-      if (current) {
-        items.set(item.id, current.value)
-        itemRevisions.set(item.id, current.revision)
-      } else {
-        items.delete(item.id)
-        itemRevisions.delete(item.id)
-      }
-      refresh()
-      return {
-        conflict: {
-          fields: conflictFields("The registry item changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
-    }
-    refresh()
-    return { item }
+    const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
+    return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
   }
 
   function compile(spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) {
@@ -2729,32 +2816,67 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
   async function replaceItem(
     item: Registry.Item,
+    actor?: Auth.Actor,
   ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
+    const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
+    return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
+  }
+
+  /**
+   * Stores an item and publishes its immutable version when the content hash differs from the latest one. MCP servers
+   * are never versioned. A publish conflict leaves the cached item at the store's latest state.
+   */
+  async function persistItem(
+    item: Registry.Item,
+    previous: Registry.Item | undefined,
+    meta: { changelog?: string; author?: string } = {},
+  ): Promise<{ ok: true; item: Registry.Item } | { ok: false; conflict: Conflict<Registry.Item> }> {
+    let entry: Revision.Entry<Registry.Item>
     try {
-      const entry = await options.registry.update(updated, itemRevisions.get(updated.id) ?? 0)
-      items.set(updated.id, entry.value)
-      itemRevisions.set(updated.id, entry.revision)
-      refresh()
-      return { ok: true }
+      entry = previous
+        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
+        : await options.registry.create(item)
     } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<Registry.Item> | undefined
-      if (current) {
-        items.set(updated.id, current.value)
-        itemRevisions.set(updated.id, current.revision)
-      } else {
-        items.delete(updated.id)
-        itemRevisions.delete(updated.id)
+      return itemConflict(cause, item.id)
+    }
+    items.set(item.id, entry.value)
+    itemRevisions.set(item.id, entry.revision)
+    if (entry.value.kind !== "mcp") {
+      const latest = (await options.registry.versions(entry.value.id)).at(-1)
+      if (latest?.hash !== Hash.item(entry.value)) {
+        try {
+          await options.registry.publish(entry.value.id, {
+            author: meta.author ?? "system",
+            changelog: meta.changelog ?? null,
+            expectedRevision: entry.revision,
+          })
+        } catch (cause) {
+          return itemConflict(cause, entry.value.id)
+        }
       }
-      refresh()
-      return {
-        ok: false,
-        conflict: {
-          fields: conflictFields("The registry item changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
+    }
+    refresh()
+    return { ok: true, item: entry.value }
+  }
+
+  function itemConflict(cause: unknown, id: string): { ok: false; conflict: Conflict<Registry.Item> } {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<Registry.Item> | undefined
+    if (current) {
+      items.set(id, current.value)
+      itemRevisions.set(id, current.revision)
+    } else {
+      items.delete(id)
+      itemRevisions.delete(id)
+    }
+    refresh()
+    return {
+      ok: false,
+      conflict: {
+        fields: conflictFields("The registry item changed in storage; reload and retry."),
+        current: current?.value,
+      },
     }
   }
 
