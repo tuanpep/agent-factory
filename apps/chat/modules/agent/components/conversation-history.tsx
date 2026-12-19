@@ -24,6 +24,7 @@ import {
   IconSelector,
   IconSettings,
   IconShieldCheck,
+  IconUserCircle,
   IconDots,
   IconEdit,
   IconPin,
@@ -519,6 +520,13 @@ export function ConversationHistory({
               onClick={onSettings}
             >
               {shell("settings")}
+            </Menu.Item>
+            <Menu.Item
+              component="a"
+              href="/account"
+              leftSection={<IconUserCircle size={16} aria-hidden />}
+            >
+              {t("menuAccount")}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
