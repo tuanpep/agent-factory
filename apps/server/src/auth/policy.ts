@@ -10,14 +10,23 @@ export const MATRIX: Record<string, Policy> = {
 
   "auth.me": "authenticated",
   "auth.login": "public",
-  "auth.token": "public",
   "auth.logout": "authenticated",
+  "auth.sessions": "authenticated",
+  "auth.revokeSession": "authenticated",
+  "auth.revokeOtherSessions": "authenticated",
   "auth.password": "authenticated",
+  "auth.forgotPassword": "public",
+  "auth.acceptInvite": "public",
+  "auth.acceptReset": "public",
+
+  "token.list": "authenticated",
+  "token.create": "authenticated",
+  "token.revoke": "authenticated",
 
   "user.list": "admin",
-  "user.create": "admin",
+  "user.invite": "admin",
   "user.update": "admin",
-  "user.resetPassword": "admin",
+  "user.resetLink": "admin",
 
   "secret.list": "authenticated",
   "secret.put": "authenticated",
@@ -59,6 +68,7 @@ export const MATRIX: Record<string, Policy> = {
   "review.queue": "admin",
 
   "audit.toolboxCalls": "admin",
+  "audit.auth": "admin",
 
   "registry.list": "authenticated",
   "registry.create": "admin",

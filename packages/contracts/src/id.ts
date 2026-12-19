@@ -23,6 +23,8 @@ export const prefixes = {
   user: "usr",
   toolboxReview: "tbr",
   provider: "prv",
+  pat: "pat",
+  authToken: "atk",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -44,6 +46,8 @@ export const ToolboxTest = schema(prefixes.toolboxTest)
 export const User = schema(prefixes.user)
 export const ToolboxReview = schema(prefixes.toolboxReview)
 export const Provider = schema(prefixes.provider)
+export const Token = schema(prefixes.pat)
+export const AuthToken = schema(prefixes.authToken)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

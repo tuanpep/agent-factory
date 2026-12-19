@@ -28,7 +28,9 @@
       "reviews": "Reviews",
       "users": "Users",
       "audit": "Audit",
-      "secrets": "Secrets"
+      "secrets": "Secrets",
+      "sessions": "Sessions",
+      "tokens": "Access tokens"
     },
     "groups": {
       "overview": "Overview",
@@ -57,7 +59,9 @@
     "clearFilters": "Clear filters",
     "filteredEmpty": "No results match the current filters.",
     "unsavedConfirm": "You have unsaved changes. Leave this page?",
-    "confirm": "Confirm"
+    "confirm": "Confirm",
+    "copied": "Copied",
+    "copyFailed": "Couldn’t copy. Try again."
   },
   "Overview": {
     "title": "Overview",
@@ -207,7 +211,9 @@
     "create": {
       "title": "Create user",
       "submit": "Create user",
-      "failed": "Could not create user"
+      "failed": "Could not create user",
+      "linkReady": "Invite link ready for {name}. Share it; it expires in 48 hours.",
+      "copyLink": "Copy invite link"
     },
     "fields": {
       "email": "Email",
@@ -239,7 +245,8 @@
       "resetPassword": "Reset password",
       "resetPasswordFor": "Reset password for {name}",
       "saveUser": "Save {name}",
-      "cancelEdit": "Cancel editing {name}"
+      "cancelEdit": "Cancel editing {name}",
+      "copyResetLink": "Copy reset link"
     },
     "edit": {
       "name": "Name for {name}",
@@ -257,7 +264,8 @@
     "notices": {
       "created": "Created user {name}.",
       "updated": "Updated user {name}.",
-      "passwordReset": "Reset password for {name}."
+      "passwordReset": "Reset password for {name}.",
+      "resetLink": "Reset link for {name}. Share it; it expires in 48 hours."
     },
     "empty": {
       "title": "No users",
@@ -299,6 +307,90 @@
     "notices": {
       "saved": "Saved secret {name}.",
       "deleted": "Deleted secret {name}."
+    }
+  },
+  "Sessions": {
+    "title": "Sessions",
+    "current": "Current session",
+    "unknown": "Unknown",
+    "table": {
+      "label": "Active sessions",
+      "device": "Device",
+      "ip": "IP address",
+      "created": "Signed in",
+      "lastSeen": "Last seen",
+      "expires": "Expires",
+      "actions": "Actions"
+    },
+    "revoke": {
+      "action": "Revoke",
+      "actionFor": "Revoke session for {name}",
+      "title": "Revoke session",
+      "message": "Revoke this session? That device will be signed out.",
+      "confirm": "Revoke session",
+      "failed": "Could not revoke the session"
+    },
+    "revokeOthers": {
+      "trigger": "Sign out everywhere else",
+      "title": "Sign out everywhere else?",
+      "message": "{count, plural, one {# other session will be signed out.} other {# other sessions will be signed out.}}",
+      "confirm": "Sign out everywhere else",
+      "failed": "Could not sign out other sessions"
+    },
+    "notices": {
+      "revoked": "Revoked session.",
+      "revokedOthers": "Signed out of every other session."
+    },
+    "empty": {
+      "title": "No active sessions",
+      "description": "Your active sessions appear here."
+    }
+  },
+  "Tokens": {
+    "title": "Access tokens",
+    "create": {
+      "title": "Create token",
+      "submit": "Create token",
+      "failed": "Could not create the token",
+      "ready": "Token {name} is ready.",
+      "once": "Copy it now. You will not be able to see it again.",
+      "copy": "Copy token",
+      "back": "Back to access tokens"
+    },
+    "fields": {
+      "name": "Name",
+      "namePlaceholder": "CI pipeline",
+      "scopes": "Scopes",
+      "expiresInDays": "Expires in days",
+      "expiresHint": "Leave blank for the default of 90 days; at most 365.",
+      "expiresPlaceholder": "90"
+    },
+    "scopes": {
+      "read": "Read",
+      "write": "Write",
+      "admin": "Admin"
+    },
+    "list": {
+      "label": "Access tokens",
+      "name": "Name",
+      "scopes": "Scopes",
+      "created": "Created",
+      "expires": "Expires",
+      "lastUsed": "Last used",
+      "never": "Never",
+      "actions": "Actions",
+      "revokeLabel": "Revoke",
+      "revoke": "Revoke {name}",
+      "emptyTitle": "No access tokens"
+    },
+    "revoke": {
+      "title": "Revoke token",
+      "message": "Revoke {name}? Clients using this token will stop working immediately.",
+      "confirm": "Revoke token",
+      "failed": "Could not revoke the token"
+    },
+    "notices": {
+      "revoked": "Revoked token {name}."
     }
   },
   "Audit": {
@@ -353,6 +445,80 @@
     "outcome": {
       "ok": "OK",
       "error": "Error"
+    },
+    "tabs": {
+      "toolbox": "Toolbox calls",
+      "auth": "Auth events"
+    },
+    "auth": {
+      "title": "Auth audit",
+      "hint": "Sign-in, account and token events from the auth audit trail.",
+      "none": "—",
+      "filters": {
+        "title": "Filters",
+        "user": "User ID",
+        "userPlaceholder": "usr_...",
+        "type": "Event type",
+        "allTypes": "All event types",
+        "from": "From (ISO time)",
+        "to": "To (ISO time)",
+        "limit": "Limit (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Generate export",
+      "generating": "Generating…",
+      "failed": "Could not generate the auth audit export",
+      "download": "Download JSON",
+      "summary": {
+        "title": "Export ready",
+        "items": "{count, plural, one {# event} other {# events}}",
+        "generated": "Generated {value}"
+      },
+      "truncated": "The export reached its limit; older events are omitted.",
+      "empty": {
+        "title": "No auth events recorded",
+        "description": "No auth events match these filters, or nothing has been recorded yet."
+      },
+      "table": {
+        "caption": "Auth audit events"
+      },
+      "columns": {
+        "time": "Time",
+        "type": "Event",
+        "actor": "Actor",
+        "subject": "Subject",
+        "ip": "IP address",
+        "userAgent": "User agent",
+        "outcome": "Outcome",
+        "reason": "Reason"
+      },
+      "outcome": {
+        "ok": "OK",
+        "error": "Error"
+      },
+      "types": {
+        "auth": {
+          "signed_in": "Signed in",
+          "sign_in_failed": "Sign-in failed",
+          "signed_out": "Signed out",
+          "session_revoked": "Session revoked",
+          "password_changed": "Password changed",
+          "password_reset_requested": "Password reset requested",
+          "invite_created": "Invite created",
+          "invite_accepted": "Invite accepted",
+          "rate_limited": "Rate limited"
+        },
+        "user": {
+          "role_changed": "Role changed",
+          "disabled": "User disabled"
+        },
+        "token": {
+          "created": "Token created",
+          "revoked": "Token revoked"
+        }
+      }
     }
   },
   "Rules": {
@@ -610,12 +776,11 @@
     },
     "general": {
       "title": "General",
-      "description": "Name, category and whether the toolbox is available to agents.",
+      "description": "Description",
       "name": "Name",
       "namePlaceholder": "orders",
       "prefix": "Prefix",
       "prefixPlaceholder": "orders",
-      "description": "Description",
       "category": "Category",
       "categoryPlaceholder": "common",
       "enabled": "Enabled",
