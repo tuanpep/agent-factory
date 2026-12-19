@@ -76,6 +76,7 @@ async function setup(
   return {
     builder,
     config,
+    registry,
     async [Symbol.asyncDispose]() {
       await builder.close()
       await rm(directory, { recursive: true, force: true })
@@ -748,6 +749,119 @@ describe("skill files", () => {
     expect(await ctx.builder.registry.removeFile(skill.id, pdf.file.id)).toBe(false)
     const policy = await created(ctx.builder, { kind: "policy", name: "p", spec: { rules: {} } })
     expect(await ctx.builder.registry.upload(policy.id, await upload("xlsx"))).toBeUndefined()
+  })
+
+  test("a file's blob is content-addressed and kept while any version references it", async () => {
+    const files = FileStore.memory()
+    await using ctx = await setup({ files })
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      spec: { body: "Read the policy." },
+      changelog: "Initial",
+    })
+    expect(await ctx.registry.versions(skill.id)).toMatchObject([
+      { version: 1, changelog: "Initial", author: "system" },
+    ])
+
+    const uploaded = await ctx.builder.registry.upload(skill.id, await upload("docx"))
+    if (!uploaded || !("file" in uploaded)) throw new Error(JSON.stringify(uploaded))
+    const file = uploaded.file
+    const hash = Hash.file(file)
+    const [originalKey, textKey] = FileStore.contentKeys(hash)
+    expect(hash).toBe(Hash.sha256(file))
+    expect((await files.get(originalKey))?.size).toBe(file.size)
+    expect(await (await files.get(textKey))!.text()).toContain("Economy under 6 hours.")
+    expect(await files.get(`skills/${skill.id}/${file.id}/original`)).toBeUndefined()
+
+    // Upload publishes the version that lists the file's id, name, size and content hash.
+    const uploadedVersion = await ctx.registry.version(skill.id, 2)
+    expect(uploadedVersion?.spec.files).toEqual([file])
+    expect(uploadedVersion?.spec.files).toMatchObject([{ id: file.id, name: file.name, size: file.size }])
+    expect(Hash.file((uploadedVersion!.spec.files as Registry.SkillFile[])[0]!)).toBe(hash)
+
+    // Removing it from the current item publishes a new version but keeps the blob an older version references.
+    expect(await ctx.builder.registry.removeFile(skill.id, file.id)).toBe(true)
+    expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { files: [] } })
+    expect((await ctx.registry.version(skill.id, 3))?.spec.files).toEqual([])
+    expect((await ctx.registry.version(skill.id, 2))?.spec.files).toEqual([file])
+    expect(await files.get(originalKey)).toBeDefined()
+    expect(await files.get(textKey)).toBeDefined()
+    expect(await ctx.builder.registry.fileText(skill.id, file.id)).toBeUndefined()
+    expect(await ctx.builder.registry.download(skill.id, file.id)).toBeUndefined()
+
+    // Removing the whole skill removes its versions, so nothing references the blob anymore.
+    expect(await ctx.builder.registry.remove(skill.id)).toBe(true)
+    expect(await files.get(originalKey)).toBeUndefined()
+    expect(await files.get(textKey)).toBeUndefined()
+  })
+
+  test("body saves publish versions with their changelog and keep files on the item", async () => {
+    await using ctx = await setup()
+    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: { body: "One." } })
+    const pdf = await ctx.builder.registry.upload(skill.id, await upload("pdf"))
+    if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
+    const saved = await ctx.builder.registry.update(
+      skill.id,
+      item({ kind: "skill", name: "travel-policy", spec: { body: "Two." }, changelog: "Rewrite body" }),
+    )
+    expect(saved).toMatchObject({ item: { spec: { body: "Two.", files: [pdf.file] } } })
+    expect(saved && "item" in saved && saved.item).not.toHaveProperty("changelog")
+    const versions = await ctx.registry.versions(skill.id)
+    expect(versions.map((version) => version.version)).toEqual([1, 2, 3])
+    expect(versions[2]).toMatchObject({ changelog: "Rewrite body", author: "system" })
+    expect(versions[2]?.spec).toMatchObject({ body: "Two.", files: [pdf.file] })
+    expect(versions[1]?.spec).toMatchObject({ body: "One.", files: [pdf.file] })
+  })
+
+  test("legacy skill-scoped file keys migrate to content-addressed keys referenced from version 1", async () => {
+    const registry = RegistryStore.memory()
+    const files = FileStore.memory()
+    const now = new Date().toISOString()
+    const bytes = new TextEncoder().encode("Legacy policy text.")
+    const text = "Legacy policy text."
+    const file = Registry.SkillFile.parse({
+      id: Id.create("file"),
+      name: "legacy-policy.pdf",
+      contentType: "text/plain",
+      size: bytes.byteLength,
+      chars: text.length,
+      uploadedAt: now,
+    })
+    const skill = Registry.Item.parse({
+      id: Id.create("skill"),
+      kind: "skill",
+      name: "legacy-policy",
+      description: "Read first",
+      spec: { body: "Old body.", files: [file] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    if (skill.kind !== "skill") throw new Error("Expected a skill")
+    await registry.create(skill)
+    const version = await registry.publish(skill.id, { author: "system", changelog: "Initial" })
+    const [oldOriginal, oldText] = FileStore.legacyKeys(skill.id, file.id)
+    await files.put(oldOriginal, bytes, file.contentType)
+    await files.put(oldText, text, "text/plain; charset=utf-8")
+
+    await using ctx = await setup({ registry, files })
+    const [originalKey, textKey] = FileStore.contentKeys(Hash.file(file))
+    expect(await files.get(oldOriginal)).toBeUndefined()
+    expect(await files.get(oldText)).toBeUndefined()
+    expect(new Uint8Array(await (await files.get(originalKey))!.arrayBuffer())).toEqual(bytes)
+    expect(await (await files.get(textKey))!.text()).toBe(text)
+    expect(await registry.version(skill.id, 1)).toEqual(version)
+    expect((await ctx.builder.registry.download(skill.id, file.id))?.file).toEqual(file)
+    expect(await ctx.builder.registry.fileText(skill.id, file.id)).toBe(text)
+
+    const reader = await agent(ctx.builder, { name: "legacy-reader", skills: [skill.id] })
+    const skillTool = ctx.builder.engine.agents.get(reader.id)!.tools.find((tool) => tool.name === "skill")!
+    expect(
+      await skillTool.execute(
+        { name: "legacy-policy", file: "legacy-policy.pdf" },
+        { runID: "r", callID: "c", step: 1 },
+      ),
+    ).toContain(text)
   })
 })
 
