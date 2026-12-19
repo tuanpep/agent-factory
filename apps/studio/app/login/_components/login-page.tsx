@@ -17,7 +17,11 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { client } from "@/app/_lib/client";
 import type { Issues } from "@/app/_lib/issues";
-import { safeNext, validateLogin } from "@/app/_lib/auth";
+import {
+  PASSWORD_CHANGED_PARAM,
+  safeNext,
+  validateLogin,
+} from "@/app/_lib/auth";
 
 export function LoginPage() {
   const t = useTranslations("Auth");
@@ -25,6 +29,7 @@ export function LoginPage() {
   const tCommon = useTranslations("Common");
   const router = useRouter();
   const searchParams = useSearchParams();
+  const passwordChanged = searchParams.get(PASSWORD_CHANGED_PARAM) === "1";
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -91,6 +96,11 @@ export function LoginPage() {
               {t("subtitle")}
             </Text>
           </Stack>
+          {passwordChanged && (
+            <Alert color="green" role="status">
+              {t("passwordChanged")}
+            </Alert>
+          )}
           {failed && <Alert color="red">{t("invalid")}</Alert>}
           <TextInput
             label={t("email")}

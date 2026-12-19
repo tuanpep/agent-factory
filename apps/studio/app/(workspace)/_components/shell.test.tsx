@@ -10,10 +10,21 @@ import { Shell } from "./shell";
 const mocks = vi.hoisted(() => ({
   pathname: "/",
   logout: vi.fn(),
+  replace: vi.fn(),
+  password: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
+  useRouter: () => ({ replace: mocks.replace }),
+}));
+
+vi.mock("@/app/_lib/client", () => ({
+  client: {
+    auth: {
+      password: (...args: unknown[]) => mocks.password(...args),
+    },
+  },
 }));
 
 const STAMP = "2026-01-01T00:00:00.000Z";
@@ -58,6 +69,8 @@ function shellTree(user: typeof contributor | typeof admin) {
 beforeEach(() => {
   mocks.pathname = "/";
   mocks.logout.mockReset().mockResolvedValue(undefined);
+  mocks.replace.mockReset();
+  mocks.password.mockReset();
   localStorage.clear();
   document.title = "";
 });
@@ -179,6 +192,87 @@ it("shows account details, settings and logout in the account popover", async ()
   const reopened = await screen.findByRole("dialog");
   fireEvent.click(within(reopened).getByRole("button", { name: "Log out" }));
   expect(mocks.logout).toHaveBeenCalledTimes(1);
+});
+
+it("changes the account password from the popover and routes to sign in", async () => {
+  mocks.password.mockResolvedValue(contributor);
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const popover = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(popover).getByRole("button", { name: "Change password" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Change password",
+  });
+  const current = within(dialog).getByLabelText(/^Current password/);
+  const next = within(dialog).getByLabelText(/^New password/);
+
+  fireEvent.change(current, { target: { value: "old-password" } });
+  fireEvent.change(next, { target: { value: "short" } });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change password" }),
+  );
+  await waitFor(() => expect(next).toHaveAttribute("data-invalid", "true"));
+  expect(mocks.password).not.toHaveBeenCalled();
+
+  fireEvent.change(next, { target: { value: "new-password-123" } });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change password" }),
+  );
+  await waitFor(() =>
+    expect(mocks.password).toHaveBeenCalledWith({
+      currentPassword: "old-password",
+      newPassword: "new-password-123",
+    }),
+  );
+  await waitFor(() =>
+    expect(mocks.replace).toHaveBeenCalledWith("/login?passwordChanged=1"),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Change password" }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByDisplayValue("new-password-123")).toBeNull();
+  expect(screen.queryByText("new-password-123")).toBeNull();
+});
+
+it("keeps the password dialog open on a wrong current password without redirecting", async () => {
+  mocks.password.mockRejectedValueOnce(
+    Object.assign(new Error("Current password is incorrect"), { status: 401 }),
+  );
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const popover = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(popover).getByRole("button", { name: "Change password" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Change password",
+  });
+  fireEvent.change(within(dialog).getByLabelText(/^Current password/), {
+    target: { value: "wrong-password" },
+  });
+  fireEvent.change(within(dialog).getByLabelText(/^New password/), {
+    target: { value: "new-password-123" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change password" }),
+  );
+
+  expect(
+    await within(dialog).findByText("Current password is incorrect"),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Could not change password",
+  );
+  expect(
+    screen.getByRole("dialog", { name: "Change password" }),
+  ).toBeInTheDocument();
+  expect(mocks.replace).not.toHaveBeenCalled();
 });
 
 it("focuses main content and announces the page title after a route change", async () => {
