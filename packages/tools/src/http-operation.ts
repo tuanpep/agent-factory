@@ -20,6 +20,10 @@ export interface ToolOptions {
   /** Fallback category metadata when the operation does not set one. */
   category?: string
   resolveSecret: (name: string) => string
+  /** Auth schemes declared by the pinned toolbox version; values resolve at the sending edge. */
+  auth?: readonly Toolbox.AuthScheme[]
+  /** Resolves one declared auth scheme to its credential value at the sending edge. */
+  resolveAuth?: (scheme: Toolbox.AuthScheme) => string | Promise<string>
   approvedInternalHosts?: readonly string[]
   /** Every known secret value, so output and error text redact secrets not bound to this request too. */
   knownSecrets?: readonly string[]
@@ -49,6 +53,7 @@ export function create(options: ToolOptions): Tool.Info {
         const args = argumentsInput as Record<string, unknown>
         const built = buildRequest(prefix, source, operation, args)
         checkRateLimit(options, built)
+        const auth = await resolveAuthInjections(options.auth ?? [], built.url, options.resolveAuth, used)
         const headers = resolveHeaders(built, options.resolveSecret, used)
         const secrets = [...(options.knownSecrets ?? []), ...used]
         const base = new URL(source.baseUrl)
@@ -57,6 +62,7 @@ export function create(options: ToolOptions): Tool.Info {
           url: built.url,
           method: built.method,
           headers,
+          ...(auth.length ? { auth } : {}),
           body: built.body,
           policy: {
             allowHosts: source.allowHosts.length ? source.allowHosts : undefined,
@@ -98,6 +104,7 @@ export function preview(
     prefix: string
     source: Toolbox.ApiSource
     operation: Toolbox.HttpOperation
+    auth?: readonly Toolbox.AuthScheme[]
     knownSecrets?: readonly string[]
   },
   argumentsInput: Record<string, unknown>,
@@ -115,10 +122,29 @@ export function preview(
         secrets,
       )
     }
+    const queryPlaceholders: string[] = []
+    for (const scheme of options.auth ?? []) {
+      checkSchemeBinding(scheme, built.url)
+      const location = schemeLocation(scheme)
+      if (location.in === "query") {
+        const placeholder = `\${secret:${scheme.id}}`
+        built.url.searchParams.set(location.name, placeholder)
+        queryPlaceholders.push(placeholder)
+        continue
+      }
+      if (RESERVED_HEADERS.has(location.name.toLowerCase()))
+        throw new Tool.Error(`Header '${location.name}' is controlled by the client.`)
+      headers[location.name] = redactText(schemePlaceholder(scheme), secrets)
+    }
+    const renderedUrl = redactText(built.url.toString(), secrets)
+    const url = queryPlaceholders.reduce(
+      (text, placeholder) => text.replaceAll(encodeURIComponent(placeholder), placeholder),
+      renderedUrl,
+    )
     const parsedBody = built.body === undefined ? undefined : parseJson(built.body)
     return {
       method: built.method,
-      url: redactText(built.url.toString(), secrets),
+      url,
       headers,
       ...(built.body === undefined
         ? {}
@@ -171,6 +197,7 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
       fail(["sources", 0, "allowHosts"], "The base URL host must match one of the allowed hosts")
   }
   const headerNames = new Set<string>()
+  const queryNames = new Map<string, number>()
   source.credentials.forEach((credential, index) => {
     const at = ["sources", 0, "credentials", index]
     if (!/^[A-Z][A-Z0-9_]*$/.test(credential.secret)) fail([...at, "secret"], "Use a secret name such as ORDERS_TOKEN")
@@ -192,6 +219,39 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
         fail([...at, "scheme"], `Credential scheme '${credential.scheme}' does not match '${scheme}'`)
     }
   })
+  const schemeIDs = new Set<string>()
+  const authSchemes = spec.auth ?? []
+  authSchemes.forEach((scheme, index) => {
+    const at = ["auth", index]
+    if (schemeIDs.has(scheme.id)) fail([...at, "id"], `Auth scheme '${scheme.id}' is listed twice`)
+    schemeIDs.add(scheme.id)
+    if (base) {
+      if (!scheme.hosts.some((host) => HttpRequest.matchesHost(host, base)))
+        fail([...at, "hosts"], `Auth scheme '${scheme.id}' hosts do not match the API base host '${base.host}'`)
+      const transport = base.protocol.slice(0, -1)
+      if (scheme.scheme !== transport)
+        fail([...at, "scheme"], `Auth scheme '${scheme.id}' scheme '${scheme.scheme}' does not match '${transport}'`)
+    }
+    const location = schemeLocation(scheme)
+    if (location.in === "header") {
+      const lower = location.name.toLowerCase()
+      if (RESERVED_HEADERS.has(lower))
+        fail(
+          scheme.type === "apiKey" ? [...at, "name"] : [...at, "type"],
+          `Header '${location.name}' is controlled by the client`,
+        )
+      if (headerNames.has(lower))
+        fail(
+          scheme.type === "apiKey" ? [...at, "name"] : [...at, "type"],
+          `Header '${location.name}' is bound more than once`,
+        )
+      headerNames.add(lower)
+    } else {
+      if (queryNames.has(location.name))
+        fail([...at, "name"], `Query parameter '${location.name}' is bound more than once`)
+      queryNames.set(location.name, index)
+    }
+  })
   if (!source.operations.length) fail(["sources", 0, "operations"], "Add at least one operation")
   const names = new Set<string>()
   source.operations.forEach((operation, index) => {
@@ -204,6 +264,16 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
       fail([...at, "risk"], `Method ${operation.method} changes data, so its risk cannot be read`)
     validatePathTemplate(operation, fail, at)
     validateParametersSchema(operation, fail, at)
+    const properties = schemaProperties(operation.parameters)
+    for (const name of queryNames.keys()) {
+      if (name in properties)
+        fail(
+          [...at, "parameters", "properties", name],
+          `Parameter '${name}' cannot supply or override the auth query parameter`,
+        )
+      if (Object.hasOwn(operation.fixed.query, name))
+        fail([...at, "fixed", "query", name], `Fixed query '${name}' cannot override the auth query parameter`)
+    }
     for (const key of Object.keys(operation.fixed.query)) {
       if (!key.trim()) fail([...at, "fixed", "query"], "Fixed query names cannot be empty")
     }
@@ -212,6 +282,14 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
     })
   })
   return errors
+}
+
+function schemaProperties(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {}
+  const properties = (raw as { properties?: unknown }).properties
+  return properties && typeof properties === "object" && !Array.isArray(properties)
+    ? (properties as Record<string, unknown>)
+    : {}
 }
 
 type SchemaPath = (string | number)[]
@@ -573,6 +651,64 @@ function resolveHeaders(built: BuiltRequest, resolveSecret: (name: string) => st
   return headers
 }
 
+async function resolveAuthInjections(
+  schemes: readonly Toolbox.AuthScheme[],
+  url: URL,
+  resolveAuth: ((scheme: Toolbox.AuthScheme) => string | Promise<string>) | undefined,
+  used: string[],
+): Promise<HttpRequest.AuthInjection[]> {
+  for (const scheme of schemes) checkSchemeBinding(scheme, url)
+  if (!schemes.length) return []
+  if (!resolveAuth) throw new Tool.Error("Auth scheme values are unavailable for this request.")
+  const injections: HttpRequest.AuthInjection[] = []
+  for (const scheme of schemes) {
+    const credential = await resolveAuth(scheme)
+    if (!credential) throw new Tool.Error(`Auth scheme '${scheme.id}' has no value.`)
+    if (/[\r\n]/.test(credential)) throw new Tool.Error(`Auth scheme '${scheme.id}' contains a line break.`)
+    used.push(credential)
+    const location = schemeLocation(scheme)
+    if (location.in === "header" && RESERVED_HEADERS.has(location.name.toLowerCase()))
+      throw new Tool.Error(`Header '${location.name}' is controlled by the client.`)
+    injections.push({
+      hosts: scheme.hosts,
+      scheme: scheme.scheme,
+      in: location.in,
+      name: location.name,
+      value: injectedValue(scheme, credential, used),
+    })
+  }
+  return injections
+}
+
+function checkSchemeBinding(scheme: Toolbox.AuthScheme, url: URL) {
+  if (!scheme.hosts.some((host) => HttpRequest.matchesHost(host, url)))
+    throw new Tool.Error(`Auth scheme '${scheme.id}' is bound to another host.`)
+  if (scheme.scheme !== url.protocol.slice(0, -1))
+    throw new Tool.Error(`Auth scheme '${scheme.id}' is bound to another scheme.`)
+}
+
+function schemeLocation(scheme: Toolbox.AuthScheme): { in: "header" | "query"; name: string } {
+  if (scheme.type === "apiKey") return { in: scheme.in, name: scheme.name }
+  return { in: "header", name: "Authorization" }
+}
+
+function injectedValue(scheme: Toolbox.AuthScheme, credential: string, used: string[]) {
+  if (scheme.type === "apiKey") return credential
+  if (scheme.type === "basic") {
+    const encoded = Buffer.from(credential, "utf8").toString("base64")
+    used.push(encoded)
+    return `Basic ${encoded}`
+  }
+  return `Bearer ${credential}`
+}
+
+function schemePlaceholder(scheme: Toolbox.AuthScheme) {
+  const placeholder = `\${secret:${scheme.id}}`
+  if (scheme.type === "apiKey") return placeholder
+  if (scheme.type === "basic") return `Basic ${placeholder}`
+  return `Bearer ${placeholder}`
+}
+
 function project(body: string, operation: Toolbox.HttpOperation, usedSecrets: readonly string[]) {
   const select = operation.response.select
   if (!select) return redactText(body, usedSecrets)
@@ -601,10 +737,7 @@ function pick(value: Record<string, unknown>, fields: string[]) {
 }
 
 function redactText(text: string, secrets: readonly string[]) {
-  return [...new Set(secrets)]
-    .filter((secret) => secret.length > 0)
-    .sort((a, b) => b.length - a.length)
-    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
+  return HttpRequest.redactSecrets(text, secrets)
 }
 
 function redactValue(value: unknown, secrets: readonly string[]): unknown {
