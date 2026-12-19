@@ -25,6 +25,8 @@ export interface SearchQuery {
   q?: string
   /** Earliest creation time, epoch milliseconds. */
   since?: number
+  /** Only artifacts produced by these runs. Absent searches every run. */
+  runIDs?: string[]
   limit?: number
   offset?: number
 }
@@ -110,12 +112,14 @@ export function memory(now = Date.now): Store {
     },
     async search(query = {}) {
       const term = query.q?.trim().toLowerCase() ?? ""
+      const runIDs = query.runIDs === undefined ? undefined : new Set(query.runIDs)
       const matching = [...ids.values()]
         .filter(
           (row) =>
             row.status === "ready" &&
             (!term || row.info.filename.toLowerCase().includes(term)) &&
-            (query.since === undefined || row.created >= query.since),
+            (query.since === undefined || row.created >= query.since) &&
+            (runIDs === undefined || runIDs.has(row.runID)),
         )
         .toSorted((a, b) => b.info.createdAt.localeCompare(a.info.createdAt) || b.info.id.localeCompare(a.info.id))
       const offset = query.offset ?? 0

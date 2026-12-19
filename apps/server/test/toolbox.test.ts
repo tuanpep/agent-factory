@@ -19,10 +19,11 @@ import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
+import type { ToolboxManifest } from "@xone/contracts/toolbox-manifest"
 
 import { Server } from "../src/server"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
-import { adminSession } from "./lib/client"
+import { adminSession, userSession } from "./lib/client"
 
 const token = "orders-secret-token"
 const cleanup: (() => unknown)[] = []
@@ -845,4 +846,208 @@ test("an agent with a discover toolbox exposes tool_search over HTTP and records
   expect(stored.pins).toEqual([
     expect.objectContaining({ toolboxID: created.id, toolboxVersion: 2, toolName: "orders_get_order" }),
   ])
+})
+
+function manifest(overrides: object = {}) {
+  return {
+    apiVersion: "xone.dev/toolbox/v1",
+    name: "orders",
+    prefix: "orders",
+    title: "Orders API",
+    description: "Read orders.",
+    category: "travel",
+    sources: [
+      {
+        type: "api",
+        id: "orders-api",
+        name: "Orders API",
+        baseUrl: "http://127.0.0.1:1",
+        credentials: [],
+        allowHosts: ["127.0.0.1"],
+        operations: [getOrder()],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function manifestRequest(
+  ctx: { url: string; token: string },
+  body: string,
+  contentType: string,
+  headers?: HeadersInit,
+) {
+  return fetch(`${ctx.url}/api/toolboxes/import`, {
+    method: "POST",
+    headers: { ...headers, authorization: `Bearer ${ctx.token}`, "content-type": contentType },
+    body,
+  })
+}
+
+test("manifest import accepts JSON and YAML and export downloads JSON or YAML attachments", async () => {
+  const ctx = await setup()
+  const imported = await manifestRequest(ctx, JSON.stringify({ manifest: manifest() }), "application/json")
+  expect(imported.status).toBe(201)
+  const detail = (await imported.json()) as Toolbox.Detail
+  expect(detail).toMatchObject({
+    draftVersion: 1,
+    publishedVersion: null,
+    ownerName: "Admin",
+    spec: { name: "orders", prefix: "orders", enabled: true },
+  })
+
+  const exported = await fetch(`${ctx.url}/api/toolboxes/${detail.id}/export`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(exported.status).toBe(200)
+  expect(exported.headers.get("content-type")).toStartWith("application/json")
+  expect(exported.headers.get("content-disposition")).toBe('attachment; filename="orders.json"')
+  expect(await exported.json()).toMatchObject({
+    apiVersion: "xone.dev/toolbox/v1",
+    name: "orders",
+    prefix: "orders",
+    version: "1",
+  })
+
+  await ctx.client.toolbox.publish(detail.id)
+  const yamlExport = await fetch(`${ctx.url}/api/toolboxes/${detail.id}/export?version=2`, {
+    headers: { authorization: `Bearer ${ctx.token}`, accept: "application/yaml" },
+  })
+  expect(yamlExport.status).toBe(200)
+  expect(yamlExport.headers.get("content-type")).toStartWith("application/yaml")
+  expect(yamlExport.headers.get("content-disposition")).toBe('attachment; filename="orders.yaml"')
+  const exportedYaml = Bun.YAML.parse(await yamlExport.text()) as ToolboxManifest.Info
+  expect(exportedYaml).toMatchObject({
+    apiVersion: "xone.dev/toolbox/v1",
+    name: "orders",
+    prefix: "orders",
+    version: "2",
+  })
+
+  const yamlImported = await manifestRequest(
+    ctx,
+    Bun.YAML.stringify(manifest({ name: "yamlbox", prefix: "yamlbox" }), null, 2),
+    "application/yaml",
+  )
+  expect(yamlImported.status).toBe(201)
+  expect((await yamlImported.json()) as Toolbox.Detail).toMatchObject({
+    draftVersion: 1,
+    publishedVersion: null,
+    ownerName: "Admin",
+    spec: { name: "yamlbox", prefix: "yamlbox" },
+  })
+
+  const roundTrip = await manifestRequest(
+    ctx,
+    Bun.YAML.stringify(
+      {
+        manifest: { ...exportedYaml, description: "Round-tripped." },
+        toolboxID: detail.id,
+        expectedDraftVersion: 1,
+      },
+      null,
+      2,
+    ),
+    "application/yaml",
+  )
+  expect(roundTrip.status).toBe(200)
+  expect((await roundTrip.json()) as Toolbox.Detail).toMatchObject({
+    id: detail.id,
+    draftVersion: 3,
+    publishedVersion: 2,
+  })
+})
+
+test("manifest import and export enforce typed errors, content types and access rules", async () => {
+  const ctx = await setup()
+  const admin = ctx.client
+  const payload = manifest()
+  const created = await manifestRequest(ctx, JSON.stringify({ manifest: payload }), "application/json")
+  const detail = (await created.json()) as Toolbox.Detail
+
+  const plain = await manifestRequest(ctx, JSON.stringify({ manifest: payload }), "text/plain")
+  expect(plain.status).toBe(400)
+  const broken = await manifestRequest(ctx, "apiVersion: [unclosed", "application/yaml")
+  expect(broken.status).toBe(400)
+  const invalid = await manifestRequest(
+    ctx,
+    JSON.stringify({ manifest: { ...payload, prefix: "Bad Prefix" } }),
+    "application/json",
+  )
+  expect(invalid.status).toBe(400)
+  expect(((await invalid.json()) as { error: { message: string } }).error.message).toContain("prefix")
+
+  const conflict = await manifestRequest(
+    ctx,
+    JSON.stringify({ manifest: payload, toolboxID: detail.id, expectedDraftVersion: 9 }),
+    "application/json",
+  )
+  expect(conflict.status).toBe(409)
+  expect((await conflict.json()) as { error: { fields: unknown } }).toMatchObject({
+    error: { fields: [{ path: ["expectedDraftVersion"] }] },
+  })
+
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test", name: "Alice" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test", name: "Bob" })
+  const aliceBox = await manifestRequest(
+    { url: ctx.url, token: alice.token },
+    JSON.stringify({ manifest: manifest({ name: "alicebox", prefix: "alicebox" }) }),
+    "application/json",
+  )
+  expect(aliceBox.status).toBe(201)
+  const aliceDetail = (await aliceBox.json()) as Toolbox.Detail
+  expect(aliceDetail.ownerName).toBe("Alice")
+
+  const stolen = await manifestRequest(
+    { url: ctx.url, token: bob.token },
+    JSON.stringify({ manifest: payload, toolboxID: aliceDetail.id }),
+    "application/json",
+  )
+  expect(stolen.status).toBe(403)
+
+  for (const token of [alice.token, bob.token]) {
+    const response = await fetch(`${ctx.url}/api/toolboxes/${aliceDetail.id}/export`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/yaml" },
+    })
+    expect(response.status).toBe(200)
+  }
+  const anonymousImport = await fetch(`${ctx.url}/api/toolboxes/import`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ manifest: payload }),
+  })
+  expect(anonymousImport.status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/toolboxes/${detail.id}/export`)).status).toBe(401)
+
+  const missingImport = await manifestRequest(
+    ctx,
+    JSON.stringify({
+      manifest: payload,
+      toolboxID: "tbx_00000000-0000-7000-8000-000000000099",
+    }),
+    "application/json",
+  )
+  expect(missingImport.status).toBe(404)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/toolboxes/tbx_00000000-0000-7000-8000-000000000099/export`, {
+        headers: { authorization: `Bearer ${ctx.token}` },
+      })
+    ).status,
+  ).toBe(404)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/toolboxes/${detail.id}/export?version=abc`, {
+        headers: { authorization: `Bearer ${ctx.token}` },
+      })
+    ).status,
+  ).toBe(400)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/toolboxes/${detail.id}/export?version=99`, {
+        headers: { authorization: `Bearer ${ctx.token}` },
+      })
+    ).status,
+  ).toBe(404)
+  expect((await admin.toolbox.get(detail.id)).id).toBe(detail.id)
 })

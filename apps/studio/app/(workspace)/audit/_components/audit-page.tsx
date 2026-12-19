@@ -46,6 +46,7 @@ import {
   type FilterDraft,
   type FilterKey,
 } from "../_lib/filters";
+import { AuditTabs } from "./audit-tabs";
 
 /** Write the redacted export as a JSON attachment and release its object URL. */
 export function downloadExport(data: Audit.Export): void {
@@ -244,6 +245,7 @@ export function AuditPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <PageHeader title={t("title")} />
+        <AuditTabs active="toolbox" />
         <form noValidate onSubmit={(event) => void generate(event)}>
           <FormSection title={t("filters.title")} description={t("hint")}>
             <FieldIssueSummary issues={issues} id="audit-issues" />

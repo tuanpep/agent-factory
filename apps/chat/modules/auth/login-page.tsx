@@ -2,9 +2,11 @@
 
 import {
   Alert,
+  Anchor,
   Button,
   Card,
   Center,
+  Group,
   Loader,
   PasswordInput,
   Stack,
@@ -95,6 +97,11 @@ export function LoginPage() {
               error={issues.password ? t("required") : undefined}
               required
             />
+            <Group justify="flex-end">
+              <Anchor href="/forgot-password" size="xs">
+                {t("forgotLink")}
+              </Anchor>
+            </Group>
             <Button type="submit" loading={pending}>
               {t("submit")}
             </Button>

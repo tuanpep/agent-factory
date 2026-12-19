@@ -59,5 +59,55 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /** Failed sign-in, password-reset and invite-acceptance attempts, counted per normalized email and per IP. */
+  rateLimit: z
+    .object({
+      email: z
+        .object({
+          maxFailures: z.number().int().positive().default(5),
+          windowSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+          blockSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+        })
+        .prefault({}),
+      ip: z
+        .object({
+          maxFailures: z.number().int().positive().default(20),
+          windowSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+          blockSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+  /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */
+  session: z
+    .object({
+      idleTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(24 * 60 * 60),
+      absoluteTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(7 * 24 * 60 * 60),
+    })
+    .prefault({}),
 })
 export type Info = z.infer<typeof Info>

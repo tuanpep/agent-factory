@@ -32,6 +32,28 @@ export const Category = z
   .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
   .max(40)
 
+/** An exact published version such as `1.4.2`. Ranges and channels are never stored as a version. */
+export const SemVer = z
+  .string()
+  .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, "Use an exact version such as 1.4.2")
+export type SemVer = z.infer<typeof SemVer>
+
+/** A named release channel such as `stable` or `beta`. */
+export const Channel = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]*$/, "Use a channel name such as stable")
+  .max(24)
+export type Channel = z.infer<typeof Channel>
+
+/** How an agent selects a toolbox version: exact semver, a patch or compatible range, or a channel name. */
+export const VersionRange = z.union([
+  SemVer,
+  z.string().regex(/^~(0|[1-9]\d*)\.(0|[1-9]\d*)$/, "Use a range such as ~1.4"),
+  z.string().regex(/^\^(0|[1-9]\d*)\.(0|[1-9]\d*)$/, "Use a range such as ^1.4"),
+  Channel,
+])
+export type VersionRange = z.infer<typeof VersionRange>
+
 /** A credential header bound to one exact approved host and scheme. The stored definition holds only the secret name. */
 export const Credential = z.strictObject({
   secret: SecretName,
@@ -271,6 +293,12 @@ export const Summary = z.object({
   enabled: z.boolean(),
   draftVersion: z.number().int().positive(),
   publishedVersion: z.number().int().positive().nullable(),
+  /** Exact semver of the latest published version. */
+  semver: SemVer.nullable().default(null),
+  /** Integer build number of the latest published version. */
+  build: z.number().int().positive().nullable().default(null),
+  deprecatedAt: z.string().nullable().default(null),
+  yankedAt: z.string().nullable().default(null),
   /** Operations of the latest published version, for the agent picker. */
   publishedOperations: z.array(z.string()).default([]),
   ownerID: Id.User.nullable(),
@@ -359,10 +387,16 @@ export type VersionStatus = z.infer<typeof VersionStatus>
 export const VersionSummary = z.object({
   id: Id.Toolbox,
   version: z.number().int().positive(),
+  /** Exact published semver; ranges are rejected. */
+  semver: SemVer,
+  /** Integer build number kept for stored references and routes. */
+  build: z.number().int().positive(),
   status: VersionStatus,
   hash: z.string(),
   note: z.string().nullable(),
   revertedFrom: z.number().int().positive().nullable(),
+  deprecatedAt: z.string().nullable(),
+  yankedAt: z.string().nullable(),
   createdAt: z.string(),
   publishedAt: z.string().nullable(),
 })
@@ -379,7 +413,8 @@ export type Snapshot = z.infer<typeof Snapshot>
 export const Reference = z.object({
   agentID: Id.Agent,
   agentName: z.string(),
-  version: z.number().int().positive(),
+  /** The stored build number or version range the agent selects. */
+  version: z.union([z.number().int().positive(), VersionRange]),
   tools: z.array(z.string()).default([]),
 })
 export type Reference = z.infer<typeof Reference>
@@ -416,12 +451,36 @@ export const UpdateInput = Input.extend({
 })
 export type UpdateInput = z.infer<typeof UpdateInput>
 
+export const Bump = z.enum(["major", "minor", "patch"])
+export type Bump = z.infer<typeof Bump>
+
+export const DiffChange = z.enum(["added", "removed", "changed"])
+export type DiffChange = z.infer<typeof DiffChange>
+
+/** One tool's difference between two versions, why it changed and the bump it requires. */
+export const ToolDiff = z.object({
+  toolName: z.string(),
+  change: DiffChange,
+  reasons: z.array(z.string()),
+  bump: Bump,
+})
+export type ToolDiff = z.infer<typeof ToolDiff>
+
+/** Per-tool differences between two toolbox versions and the bump computed from them. */
+export const Diff = z.object({
+  bump: Bump,
+  tools: z.array(ToolDiff),
+})
+export type Diff = z.infer<typeof Diff>
+
 export const PublishInput = z.object({
   note: z.string().trim().max(500).optional(),
   /** Compare-and-set: refuse with a conflict when the draft has moved past this version. */
   expectedDraftVersion: z.number().int().positive().optional(),
   /** Compare-and-set: refuse with a conflict when another publish or rollback changed this value. */
   expectedPublishedVersion: z.number().int().positive().nullable().optional(),
+  /** Raise the computed bump if needed; a lower bump is refused. */
+  bump: Bump.optional(),
 })
 export type PublishInput = z.infer<typeof PublishInput>
 

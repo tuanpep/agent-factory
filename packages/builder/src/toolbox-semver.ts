@@ -2,26 +2,6 @@ export * as ToolboxSemver from "./toolbox-semver"
 
 import type { Toolbox } from "@xone/contracts/toolbox"
 
-/** Semver bump required by a change between two compiled toolbox versions. */
-export type Bump = "major" | "minor" | "patch"
-
-/** How one tool differs between two compiled toolbox versions. */
-export type DiffChange = "added" | "removed" | "changed"
-
-/** One tool's difference, why it changed and the bump it requires. */
-export interface ToolDiff {
-  toolName: string
-  change: DiffChange
-  reasons: string[]
-  bump: Bump
-}
-
-/** Per-tool differences between two toolbox versions and the bump computed from them. */
-export interface Diff {
-  bump: Bump
-  tools: ToolDiff[]
-}
-
 /** A compiled toolbox version: the source spec plus the tool snapshots compiled from it. */
 export interface Version {
   spec: Toolbox.Spec
@@ -31,15 +11,15 @@ export interface Version {
 type Mode = "input" | "output"
 
 interface Finding {
-  bump: Bump
+  bump: Toolbox.Bump
   reason: string
 }
 
-const BUMP_RANK: Record<Bump, number> = { patch: 0, minor: 1, major: 2 }
+const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
 const RISK_RANK: Record<Toolbox.Risk, number> = { read: 0, write: 1, destructive: 2 }
 
 /** Compares two compiled toolbox versions and computes the semver bump with per-change reasons. */
-export function diff(before: Version, after: Version): Diff {
+export function diff(before: Version, after: Version): Toolbox.Diff {
   const sourceFindings = diffSource(before.spec, after.spec)
   const beforeRisks = risksOf(before)
   const afterRisks = risksOf(after)
@@ -49,7 +29,7 @@ export function diff(before: Version, after: Version): Diff {
   const afterTools = new Map(after.tools.map((tool) => [tool.toolName, tool]))
   const names = [...new Set([...beforeTools.keys(), ...afterTools.keys()])].toSorted()
 
-  const tools: ToolDiff[] = []
+  const tools: Toolbox.ToolDiff[] = []
   for (const toolName of names) {
     const left = beforeTools.get(toolName)
     const right = afterTools.get(toolName)
@@ -65,9 +45,11 @@ export function diff(before: Version, after: Version): Diff {
     }
     if (!left || !right) continue
     const findings: Finding[] = []
-    compareDefinitions(left.definition, right.definition, findings)
-    compareOperation(beforeOperations.get(toolName), afterOperations.get(toolName), findings)
+    const beforeOperation = beforeOperations.get(toolName)
+    const afterOperation = afterOperations.get(toolName)
+    compareOperation(beforeOperation, afterOperation, findings)
     compareRisk(risksOfTool(left, toolName, beforeRisks), risksOfTool(right, toolName, afterRisks), findings)
+    compareDefinitions(left.definition, right.definition, findings, !beforeOperation && !afterOperation)
     if (left.hash !== right.hash && findings.length === 0)
       findings.push({ bump: "patch", reason: "Definition changed" })
     const all = [...findings, ...sourceFindings]
@@ -79,22 +61,28 @@ export function diff(before: Version, after: Version): Diff {
   return { bump, tools }
 }
 
-function toolDiff(toolName: string, change: DiffChange, findings: readonly Finding[]): ToolDiff {
+function toolDiff(toolName: string, change: Toolbox.DiffChange, findings: readonly Finding[]): Toolbox.ToolDiff {
   return { toolName, change, reasons: findings.map((finding) => finding.reason), bump: highest(findings) }
 }
 
-function highest(findings: readonly Finding[]): Bump {
-  return findings.reduce<Bump>(
+function highest(findings: readonly Finding[]): Toolbox.Bump {
+  return findings.reduce<Toolbox.Bump>(
     (bump, finding) => (BUMP_RANK[finding.bump] > BUMP_RANK[bump] ? finding.bump : bump),
     "patch",
   )
+}
+
+type HttpSource = Toolbox.ApiSource | Toolbox.OpenApiSource
+
+function isHttpSource(source: Toolbox.ToolboxSourceRef | undefined): source is HttpSource {
+  return source?.type === "api" || source?.type === "openapi"
 }
 
 function diffSource(before: Toolbox.Spec, after: Toolbox.Spec): Finding[] {
   const left = before.sources[0]
   const right = after.sources[0]
   if ((left?.type ?? null) !== (right?.type ?? null)) return [{ bump: "major", reason: "Source type changed" }]
-  if (!left || !right || left.type !== "api" || right.type !== "api") return []
+  if (!isHttpSource(left) || !isHttpSource(right)) return []
   const findings: Finding[] = []
   const beforeHost = baseHost(left.baseUrl)
   const afterHost = baseHost(right.baseUrl)
@@ -124,7 +112,7 @@ function credentialsKey(credentials: readonly Toolbox.Credential[]): string {
 function risksOf(version: Version): Map<string, Toolbox.Risk> {
   const risks = new Map<string, Toolbox.Risk>()
   const source = version.spec.sources[0]
-  if (source?.type !== "api") return risks
+  if (!isHttpSource(source)) return risks
   for (const operation of source.operations) risks.set(`${version.spec.prefix}_${operation.name}`, operation.risk)
   return risks
 }
@@ -132,7 +120,7 @@ function risksOf(version: Version): Map<string, Toolbox.Risk> {
 function operationsOf(version: Version): Map<string, Toolbox.HttpOperation> {
   const operations = new Map<string, Toolbox.HttpOperation>()
   const source = version.spec.sources[0]
-  if (source?.type !== "api") return operations
+  if (!isHttpSource(source)) return operations
   for (const operation of source.operations) operations.set(`${version.spec.prefix}_${operation.name}`, operation)
   return operations
 }
@@ -199,7 +187,12 @@ function compareRisk(before: Toolbox.Risk | undefined, after: Toolbox.Risk | und
   else out.push({ bump: "minor", reason: `Risk lowered from ${before} to ${after}` })
 }
 
-function compareDefinitions(before: Toolbox.Definition, after: Toolbox.Definition, out: Finding[]) {
+function compareDefinitions(
+  before: Toolbox.Definition,
+  after: Toolbox.Definition,
+  out: Finding[],
+  compareAnnotations = true,
+) {
   const start = out.length
   if (before.name !== after.name)
     out.push({ bump: "major", reason: `Tool name changed from ${before.name} to ${after.name}` })
@@ -212,10 +205,12 @@ function compareDefinitions(before: Toolbox.Definition, after: Toolbox.Definitio
     out.push({ bump: "major", reason: "Output schema removed" })
   else if (before.outputSchema !== undefined && after.outputSchema !== undefined)
     compareSchema(before.outputSchema, after.outputSchema, "", "output", out)
-  if (canonical(before.annotations) !== canonical(after.annotations))
+  if (compareAnnotations && canonical(before.annotations) !== canonical(after.annotations))
     out.push({ bump: "patch", reason: "Annotations changed" })
   if (before.remoteName !== after.remoteName) out.push({ bump: "patch", reason: "Remote name changed" })
-  if (out.length === start && canonical(before) !== canonical(after))
+  const left = compareAnnotations ? before : { ...before, annotations: undefined }
+  const right = compareAnnotations ? after : { ...after, annotations: undefined }
+  if (out.length === start && canonical(left) !== canonical(right))
     out.push({ bump: "patch", reason: "Definition changed" })
 }
 
