@@ -1,13 +1,16 @@
 "use client";
 
 import {
+  ActionIcon,
   Button,
+  Checkbox,
   Group,
   NumberInput,
   SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
+  Table,
   TagsInput,
   Text,
   TextInput,
@@ -15,7 +18,7 @@ import {
   Title,
 } from "@mantine/core";
 import type { Toolbox } from "@xone/contracts/toolbox";
-import { IconTrash } from "@tabler/icons-react";
+import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useMemo, useState, type ReactNode } from "react";
 
@@ -32,11 +35,39 @@ import {
   parseJsonText,
   permissionDefault,
   splitList,
+  type BindRowDraft,
   type OperationDraft,
 } from "../../_lib/toolbox-form";
 
 const METHODS: Toolbox.HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const RISKS: Toolbox.Risk[] = ["read", "write", "destructive"];
+const BIND_LOCATIONS: Toolbox.BindLocation[] = [
+  "path",
+  "query",
+  "header",
+  "body",
+  "form",
+];
+const BIND_STYLES: Toolbox.BindStyle[] = [
+  "matrix",
+  "label",
+  "form",
+  "simple",
+  "spaceDelimited",
+  "pipeDelimited",
+  "deepObject",
+];
+
+function defaultBindRow(): BindRowDraft {
+  return {
+    argument: "",
+    location: "query",
+    name: "",
+    pointer: "",
+    style: "default",
+    explode: "default",
+  };
+}
 
 function OperationSection({
   title,
@@ -148,6 +179,16 @@ export function OperationEditor({
           readOnly={readOnly}
           autoComplete="off"
         />
+        <TextInput
+          id={anchor("title")}
+          label={t("fields.title")}
+          description={t("fields.titleHint")}
+          value={operation.title ?? ""}
+          onChange={(event) => onChange({ title: event.currentTarget.value })}
+          error={issues.title}
+          readOnly={readOnly}
+          autoComplete="off"
+        />
         <Textarea
           id={anchor("description")}
           label={t("fields.description")}
@@ -243,6 +284,29 @@ export function OperationEditor({
         )}
       </OperationSection>
 
+      <OperationSection title={t("sections.flags")}>
+        <Checkbox
+          id={anchor("idempotent")}
+          label={t("flags.idempotent")}
+          description={t("flags.idempotentHint")}
+          checked={operation.idempotent === true}
+          onChange={(event) =>
+            onChange({ idempotent: event.currentTarget.checked })
+          }
+          disabled={readOnly}
+        />
+        <Checkbox
+          id={anchor("deprecated")}
+          label={t("flags.deprecated")}
+          description={t("flags.deprecatedHint")}
+          checked={operation.deprecated === true}
+          onChange={(event) =>
+            onChange({ deprecated: event.currentTarget.checked })
+          }
+          disabled={readOnly}
+        />
+      </OperationSection>
+
       <OperationSection title={t("sections.parameters")}>
         <Text size="sm" c="dimmed">
           {t("parameters.hint")}
@@ -281,6 +345,213 @@ export function OperationEditor({
             disabled={readOnly}
           />
         )}
+      </OperationSection>
+
+      <OperationSection title={t("sections.bindings")}>
+        <Text size="sm" c="dimmed">
+          {t("bindings.hint")}
+        </Text>
+        {(operation.bind ?? []).length === 0 ? (
+          <Text size="sm" c="dimmed">
+            {t("bindings.empty")}
+          </Text>
+        ) : (
+          <Table.ScrollContainer minWidth={760}>
+            <Table
+              aria-label={t("sections.bindings")}
+              verticalSpacing="xs"
+              horizontalSpacing="xs"
+            >
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th scope="col">{t("bindings.argument")}</Table.Th>
+                  <Table.Th scope="col">{t("bindings.location")}</Table.Th>
+                  <Table.Th scope="col">{t("bindings.name")}</Table.Th>
+                  <Table.Th scope="col">{t("bindings.pointer")}</Table.Th>
+                  <Table.Th scope="col">{t("bindings.style")}</Table.Th>
+                  <Table.Th scope="col">{t("bindings.explode")}</Table.Th>
+                  <Table.Th scope="col" aria-label={t("bindings.actions")} />
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {(operation.bind ?? []).map((row, index) => {
+                  const number = index + 1;
+                  const rowError = (field: string) =>
+                    issues[`bind.${row.argument.trim()}.${field}`] ??
+                    issues[`bind.${row.argument.trim()}`];
+                  const update = (patch: Partial<BindRowDraft>) =>
+                    onChange({
+                      bind: (operation.bind ?? []).map((item, at) =>
+                        at === index ? { ...item, ...patch } : item,
+                      ),
+                    });
+                  return (
+                    <Table.Tr key={index}>
+                      <Table.Td>
+                        <TextInput
+                          aria-label={t("bindings.argumentLabel", {
+                            count: number,
+                          })}
+                          placeholder={t("bindings.argumentPlaceholder")}
+                          value={row.argument}
+                          onChange={(event) =>
+                            update({ argument: event.currentTarget.value })
+                          }
+                          error={issues.bind}
+                          readOnly={readOnly}
+                          size="xs"
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <Select
+                          aria-label={t("bindings.locationLabel", {
+                            count: number,
+                          })}
+                          data={[...BIND_LOCATIONS]}
+                          value={row.location}
+                          onChange={(value) => {
+                            if (
+                              value &&
+                              (BIND_LOCATIONS as readonly string[]).includes(
+                                value,
+                              )
+                            ) {
+                              update({
+                                location: value as Toolbox.BindLocation,
+                              });
+                            }
+                          }}
+                          error={rowError("in")}
+                          allowDeselect={false}
+                          disabled={readOnly}
+                          size="xs"
+                          comboboxProps={{ withinPortal: true }}
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <TextInput
+                          aria-label={t("bindings.nameLabel", {
+                            count: number,
+                          })}
+                          placeholder={t("bindings.namePlaceholder")}
+                          value={row.name}
+                          onChange={(event) =>
+                            update({ name: event.currentTarget.value })
+                          }
+                          error={rowError("name")}
+                          readOnly={readOnly}
+                          size="xs"
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <TextInput
+                          aria-label={t("bindings.pointerLabel", {
+                            count: number,
+                          })}
+                          placeholder={t("bindings.pointerPlaceholder")}
+                          value={row.pointer}
+                          onChange={(event) =>
+                            update({ pointer: event.currentTarget.value })
+                          }
+                          error={rowError("pointer")}
+                          readOnly={readOnly}
+                          size="xs"
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <Select
+                          aria-label={t("bindings.styleLabel", {
+                            count: number,
+                          })}
+                          data={[
+                            { value: "default", label: t("bindings.default") },
+                            ...BIND_STYLES.map((style) => ({
+                              value: style,
+                              label: style,
+                            })),
+                          ]}
+                          value={row.style}
+                          onChange={(value) => {
+                            if (value === null) return;
+                            if (
+                              value === "default" ||
+                              (BIND_STYLES as readonly string[]).includes(value)
+                            ) {
+                              update({
+                                style: value as BindRowDraft["style"],
+                              });
+                            }
+                          }}
+                          allowDeselect={false}
+                          disabled={readOnly}
+                          size="xs"
+                          comboboxProps={{ withinPortal: true }}
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <Select
+                          aria-label={t("bindings.explodeLabel", {
+                            count: number,
+                          })}
+                          data={[
+                            { value: "default", label: t("bindings.default") },
+                            { value: "true", label: t("bindings.true") },
+                            { value: "false", label: t("bindings.false") },
+                          ]}
+                          value={row.explode}
+                          onChange={(value) => {
+                            if (
+                              value === "default" ||
+                              value === "true" ||
+                              value === "false"
+                            ) {
+                              update({ explode: value });
+                            }
+                          }}
+                          allowDeselect={false}
+                          disabled={readOnly}
+                          size="xs"
+                          comboboxProps={{ withinPortal: true }}
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          size="lg"
+                          aria-label={t("bindings.remove", { count: number })}
+                          onClick={() =>
+                            onChange({
+                              bind: (operation.bind ?? []).filter(
+                                (_, at) => at !== index,
+                              ),
+                            })
+                          }
+                          disabled={readOnly}
+                        >
+                          <IconTrash size={16} aria-hidden />
+                        </ActionIcon>
+                      </Table.Td>
+                    </Table.Tr>
+                  );
+                })}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        )}
+        <Button
+          type="button"
+          variant="default"
+          size="xs"
+          w="fit-content"
+          leftSection={<IconPlus size={14} aria-hidden />}
+          onClick={() =>
+            onChange({ bind: [...(operation.bind ?? []), defaultBindRow()] })
+          }
+          disabled={readOnly}
+        >
+          {t("bindings.add")}
+        </Button>
       </OperationSection>
 
       <OperationSection title={t("sections.fixedQuery")}>
@@ -345,6 +616,42 @@ export function OperationEditor({
           allowDecimal={false}
           allowNegative={false}
           error={issues["response.maxBytes"]}
+          disabled={readOnly}
+        />
+      </OperationSection>
+
+      <OperationSection title={t("sections.output")}>
+        <JsonField
+          id={anchor("output.schema")}
+          label={t("output.schema")}
+          description={t("output.schemaHint")}
+          value={operation.outputSchema ?? ""}
+          onChange={(value) => onChange({ outputSchema: value })}
+          error={issues["output.schema"]}
+          minRows={4}
+          disabled={readOnly}
+        />
+        <TagsInput
+          id={anchor("output.select")}
+          label={t("output.select")}
+          description={t("output.selectHint")}
+          value={splitList(operation.outputSelect ?? "")}
+          onChange={(values) => onChange({ outputSelect: values.join(", ") })}
+          error={issues["output.select"]}
+          clearable
+          disabled={readOnly}
+        />
+      </OperationSection>
+
+      <OperationSection title={t("sections.examples")}>
+        <JsonField
+          id={anchor("examples")}
+          label={t("examples.label")}
+          description={t("examples.hint")}
+          value={operation.examples ?? ""}
+          onChange={(value) => onChange({ examples: value })}
+          error={issues.examples}
+          minRows={4}
           disabled={readOnly}
         />
       </OperationSection>

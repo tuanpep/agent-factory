@@ -967,6 +967,172 @@ test("registry items are created once and reused by agents through the API", asy
   })
 })
 
+test("registry history routes expose versions, snapshots and diffs, and keep MCP unversioned", async () => {
+  const ctx = await setup([])
+  const get = (route: { path: string }, params: Record<string, string>) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, { headers: { authorization: `Bearer ${ctx.token}` } })
+
+  const prompt = await ctx.client.registry.create({ kind: "prompt", name: "intro", spec: { body: "One." } })
+  await ctx.client.registry.update(prompt.id, {
+    kind: "prompt",
+    name: "intro",
+    spec: { body: "Two." },
+    changelog: "Rewrite",
+  })
+  const promptVersionsResponse = await get(Api.routes.registry.versions, { itemID: prompt.id })
+  expect(promptVersionsResponse.status).toBe(200)
+  const promptVersions = Api.routes.registry.versions.response.parse(await promptVersionsResponse.json())
+  expect(promptVersions.map((entry) => [entry.version, entry.changelog])).toEqual([
+    [1, null],
+    [2, "Rewrite"],
+  ])
+  expect(
+    promptVersions.every((entry) => entry.itemID === prompt.id && entry.hash.length > 0 && entry.author.length > 0),
+  ).toBe(true)
+  const firstResponse = await get(Api.routes.registry.version, { itemID: prompt.id, version: "1" })
+  expect(firstResponse.status).toBe(200)
+  expect(Api.routes.registry.version.response.parse(await firstResponse.json())).toMatchObject({
+    version: 1,
+    hash: promptVersions[0]!.hash,
+    spec: { body: "One." },
+  })
+  const diffResponse = await get(Api.routes.registry.diff, { itemID: prompt.id, from: "1", to: "2" })
+  expect(diffResponse.status).toBe(200)
+  expect(Api.routes.registry.diff.response.parse(await diffResponse.json())).toEqual({
+    fields: [{ path: "body", before: "One.", after: "Two." }],
+    files: [],
+  })
+
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "ask" }, noRemember: ["echo_add"] },
+  })
+  await ctx.client.registry.update(policy.id, {
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "deny" }, noRemember: ["echo_add"] },
+    changelog: "Tighten",
+  })
+  const policyVersions = Api.routes.registry.versions.response.parse(
+    await (await get(Api.routes.registry.versions, { itemID: policy.id })).json(),
+  )
+  expect(policyVersions.map((entry) => [entry.version, entry.changelog])).toEqual([
+    [1, null],
+    [2, "Tighten"],
+  ])
+  const policyDiff = Api.routes.registry.diff.response.parse(
+    await (await get(Api.routes.registry.diff, { itemID: policy.id, from: "1", to: "2" })).json(),
+  )
+  expect(policyDiff.fields).toContainEqual({ path: "rules.*", before: "ask", after: "deny" })
+
+  const skill = await ctx.client.registry.create({
+    kind: "skill",
+    name: "guide",
+    description: "A guide.",
+    spec: { body: "Read." },
+  })
+  await ctx.client.registry.upload(skill.id, new Blob(["Notes"], { type: "text/plain" }), "notes.txt")
+  const skillVersions = Api.routes.registry.versions.response.parse(
+    await (await get(Api.routes.registry.versions, { itemID: skill.id })).json(),
+  )
+  expect(skillVersions.map((entry) => entry.version)).toEqual([1, 2])
+  const skillDiff = Api.routes.registry.diff.response.parse(
+    await (await get(Api.routes.registry.diff, { itemID: skill.id, from: "1", to: "2" })).json(),
+  )
+  expect(skillDiff).toEqual({ fields: [], files: [{ name: "notes.txt", before: null, after: expect.any(String) }] })
+
+  const remote = httpMcp()
+  cleanup.push(() => remote[Symbol.asyncDispose]())
+  const mcp = await ctx.client.registry.create({
+    kind: "mcp",
+    name: "echo-history",
+    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  })
+  const mcpVersionsResponse = await get(Api.routes.registry.versions, { itemID: mcp.id })
+  expect(mcpVersionsResponse.status).toBe(200)
+  expect(await mcpVersionsResponse.json()).toEqual([])
+  expect((await get(Api.routes.registry.version, { itemID: mcp.id, version: "1" })).status).toBe(404)
+  expect((await get(Api.routes.registry.diff, { itemID: mcp.id, from: "1", to: "2" })).status).toBe(404)
+
+  expect((await get(Api.routes.registry.version, { itemID: prompt.id, version: "0" })).status).toBe(400)
+  expect((await get(Api.routes.registry.diff, { itemID: prompt.id, from: "abc", to: "2" })).status).toBe(400)
+  expect((await get(Api.routes.registry.versions, { itemID: "prm_00000000-0000-7000-8000-000000000099" })).status).toBe(
+    404,
+  )
+})
+
+test("agent history routes expose versions, snapshots and diffs", async () => {
+  const ctx = await setup([])
+  const get = (route: { path: string }, params: Record<string, string>) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, { headers: { authorization: `Bearer ${ctx.token}` } })
+
+  const created = await ctx.client.agent.create({ name: "historian", prompt: "First." })
+  await ctx.client.agent.update(created.id, { ...created, prompt: "Second.", changelog: "Tweak" })
+  const versionsResponse = await get(Api.routes.agent.versions, { agentID: created.id })
+  expect(versionsResponse.status).toBe(200)
+  const versions = Api.routes.agent.versions.response.parse(await versionsResponse.json())
+  expect(versions.map((entry) => [entry.version, entry.changelog])).toEqual([
+    [1, null],
+    [2, "Tweak"],
+  ])
+  expect(
+    versions.every((entry) => entry.agentID === created.id && entry.hash.length > 0 && entry.author.length > 0),
+  ).toBe(true)
+  const firstResponse = await get(Api.routes.agent.version, { agentID: created.id, version: "1" })
+  expect(firstResponse.status).toBe(200)
+  expect(Api.routes.agent.version.response.parse(await firstResponse.json())).toMatchObject({
+    version: 1,
+    hash: versions[0]!.hash,
+    spec: { id: created.id, name: "historian", prompt: "First." },
+  })
+  const diffResponse = await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "2" })
+  expect(diffResponse.status).toBe(200)
+  expect(Api.routes.agent.diff.response.parse(await diffResponse.json())).toEqual({
+    fields: [{ path: "prompt", before: "First.", after: "Second." }],
+    files: [],
+  })
+
+  expect((await get(Api.routes.agent.version, { agentID: created.id, version: "1.5" })).status).toBe(400)
+  expect((await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "0" })).status).toBe(400)
+  expect((await get(Api.routes.agent.versions, { agentID: "agt_00000000-0000-7000-8000-000000000099" })).status).toBe(
+    404,
+  )
+  expect((await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "99" })).status).toBe(404)
+})
+
+test("run detail responses include part pins", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const prompt = await ctx.client.registry.create({ kind: "prompt", name: "voice", spec: { body: "Be brief." } })
+  const skill = await ctx.client.registry.create({ kind: "skill", name: "guide", spec: { body: "Read it." } })
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "ask" } },
+  })
+  const agent = await ctx.client.agent.create({
+    name: "pinned",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+  const run = await ctx.client.run.create({ task: "go", agentID: agent.id })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  const detail = await ctx.client.run.get(run.id)
+  expect(detail.parts?.map((pin) => [pin.kind, pin.id, pin.version])).toEqual([
+    ["agent", agent.id, 1],
+    ["prompt", prompt.id, 1],
+    ["skill", skill.id, 1],
+    ["policy", policy.id, 1],
+  ])
+  expect(detail.parts?.every((pin) => pin.hash.length > 0)).toBe(true)
+  const raw = await fetch(`${ctx.url}${Api.path(Api.routes.run.get.path, { runID: run.id })}`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(raw.status).toBe(200)
+  expect(Api.routes.run.get.response.parse(await raw.json()).parts).toEqual(detail.parts)
+})
+
 test("session list supports search, filters and pagination; search matches sessions and agents", async () => {
   const ctx = await setup([])
   const researcher = await ctx.app.agents.create(

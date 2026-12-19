@@ -27,6 +27,8 @@ export const prefixes = {
   memory: "mem",
   trigger: "trg",
   agentKey: "aak",
+  pat: "pat",
+  authToken: "atk",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -51,6 +53,8 @@ export const Provider = schema(prefixes.provider)
 export const Memory = schema(prefixes.memory)
 export const Trigger = schema(prefixes.trigger)
 export const AgentKey = schema(prefixes.agentKey)
+export const Token = schema(prefixes.pat)
+export const AuthToken = schema(prefixes.authToken)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

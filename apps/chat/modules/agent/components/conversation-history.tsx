@@ -25,6 +25,8 @@ import {
   IconSelector,
   IconSettings,
   IconShieldCheck,
+  IconShieldLock,
+  IconUserCircle,
   IconDots,
   IconEdit,
   IconPin,
@@ -69,6 +71,7 @@ export function ConversationHistory({
   onNavigate,
   onSearch,
   onSettings,
+  onSecurity,
   onPermissions,
   onMemory,
   onFilterChange,
@@ -96,6 +99,7 @@ export function ConversationHistory({
   onNavigate: (href: string) => void;
   onSearch: () => void;
   onSettings: () => void;
+  onSecurity: () => void;
   onPermissions: () => void;
   onMemory: () => void;
   onFilterChange: (filter: SessionFilter) => void;
@@ -524,10 +528,23 @@ export function ConversationHistory({
             <Menu.Divider />
             <Menu.Label>{t("menuPreferences")}</Menu.Label>
             <Menu.Item
+              leftSection={<IconShieldLock size={16} aria-hidden />}
+              onClick={onSecurity}
+            >
+              {t("security")}
+            </Menu.Item>
+            <Menu.Item
               leftSection={<IconSettings size={16} aria-hidden />}
               onClick={onSettings}
             >
               {shell("settings")}
+            </Menu.Item>
+            <Menu.Item
+              component="a"
+              href="/account"
+              leftSection={<IconUserCircle size={16} aria-hidden />}
+            >
+              {t("menuAccount")}
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>

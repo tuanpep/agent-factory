@@ -12,7 +12,7 @@ describe("Settings contracts", () => {
       workspace: "workspace",
       artifactWrites: false,
       permission: { "*": "allow", write_file: "ask" },
-      registry: { allowEnv: [] },
+      registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
@@ -24,6 +24,8 @@ describe("Settings contracts", () => {
       "FLIGHTS_TOKEN",
     ])
     expect(Settings.Info.safeParse({ registry: { allowEnv: ["not a name"] } }).success).toBe(false)
+    expect(Settings.Info.parse({ registry: { autoPromote: false } }).registry.autoPromote).toBe(false)
+    expect(Settings.Info.safeParse({ registry: { autoPromote: "yes" } }).success).toBe(false)
     expect(
       Settings.Info.parse({ egress: { approvedInternalHosts: [" 127.0.0.1 "] } }).egress.approvedInternalHosts,
     ).toEqual(["127.0.0.1"])

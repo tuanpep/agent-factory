@@ -7,6 +7,7 @@ import { Id } from "./id"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
+import { Toolbox } from "./toolbox"
 
 /** An MCP server from the registry, with the tools it offers (all when unset), named without the server's prefix. */
 export const McpRef = z.strictObject({
@@ -15,10 +16,11 @@ export const McpRef = z.strictObject({
 })
 export type McpRef = z.infer<typeof McpRef>
 
-/** One published version of a toolbox, with the operations it offers (all when unset), named by operation. */
+/** One toolbox version or range, with the operations it offers (all when unset), named by operation. */
 export const ToolboxRef = z.strictObject({
   toolbox: Id.Toolbox,
-  version: z.number().int().positive(),
+  /** An integer build keeps stored specs working; new specs select an exact semver, range or channel. */
+  version: z.union([z.number().int().positive(), Toolbox.VersionRange]),
   tools: z.array(z.string().min(1)).optional(),
   /** When true, the model gets one `tool_search` tool and matched tool definitions are activated on demand. */
   discover: z.boolean().optional(),
@@ -71,9 +73,29 @@ export const Info = z.object({
 })
 export type Info = z.infer<typeof Info>
 
-/** Create or replace an agent. The ID comes from the server or the path. */
-export const Input = Info.omit({ id: true })
+/**
+ * Create or replace an agent. The ID comes from the server or the path. An optional `changelog` describes the
+ * version this save publishes; it is not stored on the spec.
+ */
+export const Input = Info.omit({ id: true }).extend({ changelog: z.string().trim().max(500).optional() })
 export type Input = z.infer<typeof Input>
+
+const versionFields = {
+  agentID: Id.Agent,
+  version: z.number().int().positive(),
+  hash: z.string(),
+  changelog: z.string().nullable(),
+  author: z.string(),
+  createdAt: z.string(),
+}
+
+/** One published version of an agent in a history list, without its spec snapshot. */
+export const VersionSummary = z.object(versionFields)
+export type VersionSummary = z.infer<typeof VersionSummary>
+
+/** An immutable published agent version: its spec snapshot and content hash. */
+export const Version = VersionSummary.extend({ spec: Info })
+export type Version = z.infer<typeof Version>
 
 /** One problem in a spec, at a path such as `["tools", 0, "mcp"]`. */
 export const FieldError = z.object({

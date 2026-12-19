@@ -3,6 +3,7 @@ export * as Middleware from "./middleware"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
+import { Settings } from "@xone/contracts/settings"
 import type { Context, Next } from "hono"
 
 import { Http } from "../http"
@@ -15,13 +16,93 @@ export interface AgentKeyResolver {
 
 export type AgentKeyActor = { id: string; agentID: string }
 
+/** How long a sign-in (or step-up re-authentication) keeps `recent` routes available. */
+export const RECENT_WINDOW_MS = 10 * 60_000
+
+/** Personal access tokens carry this prefix; sessions use an unprefixed opaque token. */
+export const PAT_PREFIX = "xone_pat_"
+
+const SCOPE_RANK: Record<Auth.Scope, number> = { read: 1, write: 2, admin: 3 }
+
+/** Sliding idle expiry is written at most once per session in this window. */
+export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000
+
+const DEFAULT_SESSION = Settings.Info.parse({}).session
+type SessionSettings = Settings.Info["session"]
+
 export type AuthEnv = {
   Variables: {
     actor: Auth.Actor
-    authMethod: "bearer" | "cookie" | "agentKey"
-    sessionTokenHash: string
+    authMethod: "bearer" | "cookie" | "pat" | "agentKey"
+    credentialHash: string
+    sessionTokenHash?: string
+    tokenScopes?: Auth.Scope[]
     agentKey?: AgentKeyActor
   }
+}
+
+const settingsBindings = new WeakMap<IdentityStore.Store, () => Settings.Info>()
+const authenticatedAt = new WeakMap<IdentityStore.Store, Map<string, number>>()
+
+/** Wires the live platform settings to the identity store so the middleware can enforce MFA enrollment. */
+export function bindSettings(identity: IdentityStore.Store, settings: (() => Settings.Info) | undefined) {
+  if (settings) settingsBindings.set(identity, settings)
+  else settingsBindings.delete(identity)
+}
+
+/** Records a fresh authentication for the credential, used by step-up re-authentication. */
+export function noteAuthenticated(identity: IdentityStore.Store, credentialHash: string, at = Date.now()) {
+  const times = authenticatedAt.get(identity) ?? new Map<string, number>()
+  times.set(credentialHash, at)
+  authenticatedAt.set(identity, times)
+}
+
+/** Drops the step-up timestamp for a credential that was logged out or revoked. */
+export function forgetAuthenticated(identity: IdentityStore.Store, credentialHash: string | undefined) {
+  if (!credentialHash) return
+  authenticatedAt.get(identity)?.delete(credentialHash)
+}
+
+/** The last time the credential authenticated: its creation time, or the later step-up confirmation. */
+export function sessionAuthenticatedAt(
+  identity: IdentityStore.Store,
+  credential: { tokenHash: string; createdAt: string },
+) {
+  return authenticatedAt.get(identity)?.get(credential.tokenHash) ?? Date.parse(credential.createdAt)
+}
+
+/** True when the credential authenticated within the last 10 minutes. */
+export function isRecent(
+  identity: IdentityStore.Store,
+  credential: { tokenHash: string; createdAt: string },
+  now = Date.now(),
+) {
+  const at = sessionAuthenticatedAt(identity, credential)
+  return Number.isFinite(at) && now - at <= RECENT_WINDOW_MS
+}
+
+const ENROLLMENT_ROUTES = new Set([
+  "auth.me",
+  "auth.logout",
+  "auth.mfaEnroll",
+  "auth.mfaConfirm",
+  "auth.passkeyRegisterOptions",
+  "auth.passkeyRegister",
+])
+
+function hasMfa(account: IdentityStore.Account) {
+  return Boolean(account.mfa?.secret) || (account.passkeys?.length ?? 0) > 0
+}
+
+/** True once an account in scope of the MFA requirement is past its grace period without an MFA factor. */
+function enrollmentRequired(identity: IdentityStore.Store, account: IdentityStore.Account, now = Date.now()) {
+  const settings = settingsBindings.get(identity)?.()
+  if (!settings) return false
+  const required = settings.mfa.requireForEveryone || (settings.mfa.requireForAdmins && account.role === "admin")
+  if (!required || hasMfa(account)) return false
+  const createdAt = Date.parse(account.createdAt)
+  if (!Number.isFinite(createdAt)) return true
+  return createdAt + settings.mfa.graceDays * 24 * 60 * 60 * 1000 <= now
 }
 
 /** The authenticated actor for a protected route. */
@@ -36,11 +117,25 @@ export function agentKeyOf(c: Context): AgentKeyActor | undefined {
   return (c as unknown as Context<AuthEnv>).get("agentKey")
 }
 
-/** The digest of the current session token, for logout and password changes. */
-export function sessionHashOf(c: Context): string {
-  const hash = (c as unknown as Context<AuthEnv>).get("sessionTokenHash")
-  if (!hash) throw new Error("The current session is missing")
+/** The digest of the current session token when the request used a session; undefined for a PAT. */
+export function sessionHashOf(c: Context): string | undefined {
+  return (c as unknown as Context<AuthEnv>).get("sessionTokenHash")
+}
+
+/** The digest of the credential used for this request (session token or PAT). */
+export function credentialHashOf(c: Context): string {
+  const hash = (c as unknown as Context<AuthEnv>).get("credentialHash")
+  if (!hash) throw new Error("The authenticated credential is missing")
   return hash
+}
+
+/** Scopes of the personal access token used for this request, or undefined when the caller used a session. */
+export function tokenScopesOf(c: Context): Auth.Scope[] | undefined {
+  return (c as unknown as Context<AuthEnv>).get("tokenScopes")
+}
+
+function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
+  return scopes.some((scope) => SCOPE_RANK[scope] >= SCOPE_RANK[required])
 }
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
@@ -56,13 +151,19 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
  * cookies. An agent-scoped API key is accepted only as a bearer token and only on `run.create`. Unsafe
  * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
+ * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
+ * most once per five minutes.
  */
 export function authenticate(options: {
   identity: IdentityStore.Store
   allowedHosts?: readonly string[]
   agentKeys?: AgentKeyResolver
+  /** Live session lifetimes from platform settings; defaults to the schema defaults. */
+  session?: () => SessionSettings
 }) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
+  const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
   return async (c: Context, next: Next) => {
     const method = c.req.method.toUpperCase()
     const route = Policy.match(method, c.req.path)
@@ -73,14 +174,27 @@ export function authenticate(options: {
         return Http.error("forbidden", "Origin is required and must be allowed")
       return next()
     }
-    const resolved = await resolve(c.req.raw, options.identity, options.agentKeys)
+    const resolved = await resolve(c.req.raw, options.identity, options.agentKeys, sessionSettings)
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
     if (resolved.method === "agentKey" && route.key !== "run.create")
       return Http.error("forbidden", "Agent API keys may only start runs")
-    if (route.policy === "admin" && resolved.account.role !== "admin")
-      return Http.error("forbidden", "Admin role required")
+    const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
+    if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
+    if (resolved.method === "pat") {
+      const required: Auth.Scope = needsAdmin ? "admin" : UNSAFE.has(method) ? "write" : "read"
+      if (!hasScope(resolved.token.scopes, required))
+        return Http.error("forbidden", `This token lacks the ${required} scope`)
+    }
+    const credential =
+      resolved.method === "pat" ? resolved.token : resolved.method === "agentKey" ? undefined : resolved.session
+    if (route.policy === "recent" || route.policy === "admin-recent") {
+      if (!credential || !isRecent(options.identity, credential))
+        return Http.error("reauth_required", "Confirm your identity to continue")
+    }
+    if (enrollmentRequired(options.identity, resolved.account) && !ENROLLMENT_ROUTES.has(route.key))
+      return Http.error("mfa_enrollment_required", "Enroll MFA to continue")
     const context = c as unknown as Context<AuthEnv>
     context.set("actor", {
       id: resolved.account.id as Auth.Actor["id"],
@@ -89,8 +203,10 @@ export function authenticate(options: {
       role: resolved.account.role,
     })
     context.set("authMethod", resolved.method)
-    context.set("sessionTokenHash", "session" in resolved ? resolved.session.tokenHash : "")
-    if (resolved.method === "agentKey") context.set("agentKey", resolved.agentKey)
+    if (credential) context.set("credentialHash", credential.tokenHash)
+    if (resolved.method === "pat") context.set("tokenScopes", resolved.token.scopes)
+    else if (resolved.method === "agentKey") context.set("agentKey", resolved.agentKey)
+    else context.set("sessionTokenHash", resolved.session.tokenHash)
     return next()
   }
 }
@@ -103,6 +219,11 @@ type Resolved =
     }
   | {
       account: IdentityStore.Account
+      token: IdentityStore.PersonalAccessToken
+      method: "pat"
+    }
+  | {
+      account: IdentityStore.Account
       method: "agentKey"
       agentKey: AgentKeyActor
     }
@@ -111,12 +232,14 @@ async function resolve(
   req: Request,
   identity: IdentityStore.Store,
   agentKeys: AgentKeyResolver | undefined,
+  sessionSettings: () => SessionSettings,
 ): Promise<Resolved | undefined> {
   const authorization = req.headers.get("authorization")
   if (authorization !== null) {
     const token = /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1]
     if (token === undefined) return undefined
-    const session = await resolveToken(identity, token, "bearer")
+    if (token.startsWith(PAT_PREFIX)) return resolvePersonalAccessToken(identity, token)
+    const session = await resolveToken(identity, token, "bearer", sessionSettings)
     if (session) return session
     if (!agentKeys) return undefined
     const key = await agentKeys.authenticate(token)
@@ -130,22 +253,58 @@ async function resolve(
     }
   }
   const token = Session.fromCookie(req.headers.get("cookie"))
-  if (token === undefined) return undefined
-  return resolveToken(identity, token, "cookie")
+  return token === undefined ? undefined : resolveToken(identity, token, "cookie", sessionSettings)
 }
 
-async function resolveToken(identity: IdentityStore.Store, token: string, method: "bearer" | "cookie") {
+async function resolvePersonalAccessToken(identity: IdentityStore.Store, token: string) {
+  const tokenHash = Session.hashToken(token)
+  const record = await identity.personalAccessToken(tokenHash)
+  if (!record) return undefined
+  const now = Date.now()
+  if (Date.parse(record.expiresAt) <= now) {
+    await identity.deletePersonalAccessTokenForUser(record.userID, record.id)
+    forgetAuthenticated(identity, tokenHash)
+    return undefined
+  }
+  const account = await identity.user(record.userID)
+  if (!account || account.disabled) {
+    if (account?.disabled) await identity.deletePersonalAccessTokenForUser(record.userID, record.id)
+    forgetAuthenticated(identity, tokenHash)
+    return undefined
+  }
+  await identity.touchPersonalAccessToken(tokenHash, new Date(now).toISOString())
+  return { account, method: "pat" as const, token: record }
+}
+
+async function resolveToken(
+  identity: IdentityStore.Store,
+  token: string,
+  method: "bearer" | "cookie",
+  sessionSettings: () => SessionSettings,
+) {
   const tokenHash = Session.hashToken(token)
   const session = await identity.session(tokenHash)
   if (!session) return undefined
-  if (Date.parse(session.expiresAt) <= Date.now()) {
+  const now = Date.now()
+  const policy = sessionSettings()
+  const absoluteExpiry = Date.parse(session.createdAt) + policy.absoluteTimeoutSeconds * 1000
+  if (Date.parse(session.expiresAt) <= now || Date.parse(session.idleExpiresAt) <= now || absoluteExpiry <= now) {
     await identity.deleteSession(tokenHash)
+    forgetAuthenticated(identity, tokenHash)
     return undefined
   }
   const account = await identity.user(session.userID)
   if (!account || account.disabled) {
     if (account?.disabled) await identity.deleteSession(tokenHash)
+    forgetAuthenticated(identity, tokenHash)
     return undefined
   }
-  return { account, session, method }
+  if (now - Date.parse(session.lastSeenAt) >= SESSION_TOUCH_INTERVAL_MS) {
+    await identity.touchSession(
+      tokenHash,
+      new Date(now).toISOString(),
+      new Date(now + policy.idleTimeoutSeconds * 1000).toISOString(),
+    )
+  }
+  return { account, method, session }
 }

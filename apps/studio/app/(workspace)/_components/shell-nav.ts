@@ -3,6 +3,7 @@ import {
   IconApps,
   IconChartBar,
   IconClipboardCheck,
+  IconDevices,
   IconFileSearch,
   IconGauge,
   IconKey,
@@ -10,6 +11,9 @@ import {
   IconLibrary,
   IconPlugConnected,
   IconRobot,
+  IconSettings,
+  IconShieldCheck,
+  IconShieldLock,
   IconTools,
   IconUsers,
   type Icon,
@@ -68,13 +72,24 @@ const NAVIGATION: {
       },
       { href: "/users", label: "users", icon: IconUsers, adminOnly: true },
       { href: "/audit", label: "audit", icon: IconFileSearch, adminOnly: true },
+      {
+        href: "/settings",
+        label: "settings",
+        icon: IconSettings,
+        adminOnly: true,
+      },
       { href: "/usage", label: "usage", icon: IconChartBar },
     ],
   },
   {
     key: "account",
     labelKey: "account",
-    items: [{ href: "/secrets", label: "secrets", icon: IconKey }],
+    items: [
+      { href: "/security", label: "security", icon: IconShieldCheck },
+      { href: "/secrets", label: "secrets", icon: IconKey },
+      { href: "/sessions", label: "sessions", icon: IconDevices },
+      { href: "/tokens", label: "tokens", icon: IconShieldLock },
+    ],
   },
 ];
 

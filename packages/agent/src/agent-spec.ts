@@ -14,6 +14,22 @@ import { ToolSearch } from "./tool/search"
 import { SkillTool } from "./tool/skill"
 import { TaskTool } from "./tool/task"
 
+/** One published toolbox version, for resolving an agent's version selector. */
+export interface ToolboxVersion {
+  /** Integer build number recorded in pins. */
+  build: number
+  semver: Toolbox.SemVer
+  deprecatedAt?: string | null
+  yankedAt?: string | null
+}
+
+export interface ToolboxVersions {
+  name: string
+  versions: ToolboxVersion[]
+  /** Optional channel pointers, by build number or exact semver. */
+  channels?: Record<string, number | string>
+}
+
 export interface Catalog {
   /** Another stored agent, for `subagents`. */
   agent(id: string): { name: string; mode: AgentSpecContract.Info["mode"] } | undefined
@@ -29,6 +45,11 @@ export interface Catalog {
     id: string,
     version: number,
   ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string }
+  /**
+   * Published versions of a toolbox plus any channel pointers, so compile resolves version ranges and channels itself.
+   * Without it only integer builds resolve through `toolbox`.
+   */
+  toolboxVersions?(id: string): ToolboxVersions | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
   /** A Studio-managed model provider, for `provider`: its display name and models, or why it cannot be used. */
@@ -44,7 +65,9 @@ export interface Defaults {
 }
 
 type Sources = Pick<AgentContract.Effective, "maxSteps" | "promptComponents" | "policies" | "ownRules">
-export type Compiled = { agent: Agent.Info; sources: Sources } | { errors: AgentSpecContract.FieldError[] }
+export type Compiled =
+  | { agent: Agent.Info; sources: Sources; warnings: AgentSpecContract.FieldError[] }
+  | { errors: AgentSpecContract.FieldError[] }
 
 type Path = AgentSpecContract.FieldError["path"]
 type PromptPart = { text: string; label: Sources["promptComponents"][number] }
@@ -59,6 +82,92 @@ export function normalizeNoRemember(names: readonly string[]): string[] {
   return [...new Set(names.map((name) => Toolbox.canonicalToolName(name)))]
 }
 
+/** Resolves a stored version selector against the published builds of one toolbox. */
+export function resolveToolboxVersion(
+  name: string,
+  selector: number | Toolbox.VersionRange,
+  versions: readonly ToolboxVersion[],
+  channels: Readonly<Record<string, number | string>> = {},
+): { build: number; semver: Toolbox.SemVer; warnings: string[] } | { error: string } {
+  if (typeof selector === "number") {
+    const version = versions.find((entry) => entry.build === selector)
+    if (!version) return { error: `Toolbox '${name}' has no published version ${selector}` }
+    return resolved(name, version)
+  }
+  if (/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(selector)) {
+    const version = versions
+      .filter((entry) => entry.semver === selector)
+      .toSorted((left, right) => right.build - left.build)[0]
+    if (!version) return { error: `Toolbox '${name}' has no published version ${selector}` }
+    return resolved(name, version)
+  }
+  const tilde = /^~(\d+)\.(\d+)$/.exec(selector)
+  if (tilde) {
+    const major = Number(tilde[1])
+    const minor = Number(tilde[2])
+    const match = highest(
+      versions.filter((entry) => {
+        if (entry.yankedAt) return false
+        const parsed = parseSemver(entry.semver)
+        return parsed !== undefined && parsed[0] === major && parsed[1] === minor
+      }),
+    )
+    if (!match) return noMatch(name, selector)
+    return resolved(name, match)
+  }
+  const caret = /^\^(\d+)\.(\d+)$/.exec(selector)
+  if (caret) {
+    const major = Number(caret[1])
+    const minor = Number(caret[2])
+    const match = highest(
+      versions.filter((entry) => {
+        if (entry.yankedAt) return false
+        const parsed = parseSemver(entry.semver)
+        if (!parsed) return false
+        if (major > 0) return parsed[0] === major && parsed[1] >= minor
+        return parsed[0] === 0 && parsed[1] === minor
+      }),
+    )
+    if (!match) return noMatch(name, selector)
+    return resolved(name, match)
+  }
+  const pointed = channels[selector]
+  if (pointed === undefined) return { error: `Toolbox '${name}' has no channel '${selector}'` }
+  const version =
+    typeof pointed === "number"
+      ? versions.find((entry) => entry.build === pointed)
+      : versions.find((entry) => entry.semver === pointed)
+  if (!version) return { error: `Toolbox '${name}' channel '${selector}' points at missing version ${pointed}` }
+  return resolved(name, version)
+}
+
+function noMatch(name: string, selector: string) {
+  return { error: `Toolbox '${name}' has no published version matching '${selector}'` }
+}
+
+function resolved(name: string, version: ToolboxVersion) {
+  const warnings: string[] = []
+  if (version.deprecatedAt) warnings.push(`Toolbox '${name}' version ${version.semver} is deprecated`)
+  if (version.yankedAt) warnings.push(`Toolbox '${name}' version ${version.semver} is yanked`)
+  return { build: version.build, semver: version.semver, warnings }
+}
+
+function highest(versions: readonly ToolboxVersion[]): ToolboxVersion | undefined {
+  return versions.toSorted((left, right) => compareSemver(right.semver, left.semver) || right.build - left.build)[0]
+}
+
+function parseSemver(text: string): [number, number, number] | undefined {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(text)
+  if (!match) return undefined
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function compareSemver(left: string, right: string): number {
+  const a = parseSemver(left) ?? [0, 0, 0]
+  const b = parseSemver(right) ?? [0, 0, 0]
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+}
+
 /** Turns a stored agent definition into an engine agent, or says which fields are wrong. */
 export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults: Defaults): Compiled {
   const errors: AgentSpecContract.FieldError[] = []
@@ -69,6 +178,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       return memory.scope !== "none" && !memory.readOnly
     return true
   }
+  const warnings: AgentSpecContract.FieldError[] = []
   const resolve = <K extends Registry.Kind>(kind: K, id: string, path: Path): Registry.Of<K>[] => {
     const item = catalog.item(id)
     if (item?.kind === kind) return [item as Registry.Of<K>]
@@ -107,7 +217,20 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       return offered.map((tool) => pinTool(tool, { sourceID: ref.mcp }))
     }
     if ("toolbox" in ref) {
-      const found = catalog.toolbox(ref.toolbox, ref.version)
+      let version: number
+      if (catalog.toolboxVersions) {
+        const info = catalog.toolboxVersions(ref.toolbox)
+        if ("error" in info) return fail(info.error, "toolbox")
+        const selected = resolveToolboxVersion(info.name, ref.version, info.versions, info.channels)
+        if ("error" in selected) return fail(selected.error, typeof ref.version === "number" ? "toolbox" : "version")
+        for (const warning of selected.warnings) warnings.push({ path: ["tools", index, "version"], message: warning })
+        version = selected.build
+      } else {
+        if (typeof ref.version !== "number")
+          return fail(`Toolbox '${ref.toolbox}' version range '${ref.version}' cannot be resolved`, "version")
+        version = ref.version
+      }
+      const found = catalog.toolbox(ref.toolbox, version)
       if ("error" in found) return fail(found.error, "toolbox")
       const operationNames = new Set(Object.values(found.operations))
       const select = (name: string) => {
@@ -211,6 +334,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const included = parts.filter((part) => part.text.trim())
   const maxSteps = spec.limits.maxSteps ?? defaults.maxSteps
   return {
+    warnings,
     sources: {
       maxSteps: { value: maxSteps, source: spec.limits.maxSteps === undefined ? "server" : "agent" },
       promptComponents: included.map((part) => part.label),

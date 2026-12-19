@@ -225,12 +225,15 @@ export function patchCommonFields(
 export function toInput(
   draft: RegistryDraft,
   messages: ItemFormMessages = DEFAULT_ITEM_FORM_MESSAGES,
+  changelog = "",
 ): { input: Registry.Input } | { issues: Issues } {
   const common = {
     name: draft.name.trim(),
     description: draft.description,
     category: draft.category.trim() || Registry.DEFAULT_CATEGORY,
   };
+  const note = draft.kind === "mcp" ? "" : changelog.trim();
+  const versionNote = note ? { changelog: note } : {};
 
   if (draft.kind === "policy") {
     const ruleset = toRuleset(draft.rules);
@@ -239,6 +242,7 @@ export function toInput(
     const parsed = Registry.Input.safeParse({
       kind: "policy",
       ...common,
+      ...versionNote,
       spec: {
         rules: "rules" in ruleset ? ruleset.rules : {},
         noRemember: normalizeTags(draft.noRemember),
@@ -252,6 +256,7 @@ export function toInput(
       Registry.Input.safeParse({
         kind: "skill",
         ...common,
+        ...versionNote,
         spec: { body: draft.body },
       }),
       {},
@@ -263,6 +268,7 @@ export function toInput(
       Registry.Input.safeParse({
         kind: "prompt",
         ...common,
+        ...versionNote,
         spec: { body: draft.body },
       }),
       {},
