@@ -20,10 +20,10 @@ import { useState } from "react";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { JsonField } from "@/app/_components/json-field";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import { issueRows, type Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
+import { applyToolboxImport, previewToolboxImport } from "../../_lib/queries";
 import { conflictFromFailure } from "../../_lib/toolbox-form";
 
 type ImportFailure = {
@@ -119,7 +119,7 @@ export function OpenApiImportModal({
     setResult(undefined);
     setSelected([]);
     const done = await previewAction.runDetailed(() =>
-      client.toolbox.import(toolboxID, { document: openapi }),
+      previewToolboxImport(toolboxID, { document: openapi }),
     );
     if ("failure" in done) {
       handleFailure(done.failure, t("previewFailed"));
@@ -139,7 +139,7 @@ export function OpenApiImportModal({
     if (!parsedDocument || selected.length === 0) return;
     setFailure(undefined);
     const done = await applyAction.runDetailed(() =>
-      client.toolbox.import(toolboxID, {
+      applyToolboxImport(toolboxID, {
         document: parsedDocument,
         operations: selected,
         expectedDraftVersion,

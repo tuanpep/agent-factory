@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { invalidateEvent } from "@/app/_lib/keys";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { CatalogPage } from "./catalog-page";
 
@@ -303,6 +304,35 @@ describe("CatalogPage", () => {
         name: "View details for orders_list",
       }),
     ).toHaveAttribute("href", "/catalog/orders_list?q=orders");
+  });
+
+  it("shows a newly published operation without a reload", async () => {
+    const published = Catalog.Tool.parse({
+      ...toolboxTool,
+      name: "orders_create",
+      pin: { ...toolboxTool.pin, toolName: "create" },
+    });
+    mocks.tools.mockResolvedValueOnce([mcpTool]);
+    mocks.tools.mockResolvedValueOnce([mcpTool, published]);
+    render(<CatalogPage />);
+
+    expect(
+      await screen.findByRole("link", {
+        name: "View details for gh_search",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "View details for orders_create" }),
+    ).toBeNull();
+
+    invalidateEvent("toolbox.published");
+
+    expect(
+      await screen.findByRole("link", {
+        name: "View details for orders_create",
+      }),
+    ).toBeInTheDocument();
+    expect(mocks.tools).toHaveBeenCalledTimes(2);
   });
 
   it("renders Vietnamese copy in the vi locale", async () => {

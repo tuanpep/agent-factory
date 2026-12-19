@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
+import { PageSkeleton } from "@/app/_components/page-skeleton";
+
 import { AgentsListPage } from "./_components/agents-list-page";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -11,7 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function Page() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<PageSkeleton rows={4} />}>
       <AgentsListPage />
     </Suspense>
   );

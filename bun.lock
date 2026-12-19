@@ -89,6 +89,7 @@
         "zod": "catalog:",
       },
       "devDependencies": {
+        "@playwright/test": "^1.65.2",
         "@testing-library/dom": "^10.4.2",
         "@testing-library/jest-dom": "^8.0.0",
         "@testing-library/react": "^16.3.3",
@@ -109,7 +110,6 @@
         "stylelint-config-standard-scss": "^18.0.0",
         "typescript": "^6.0.3",
         "vite": "^8.4.1",
-        "vite-tsconfig-paths": "^6.1.1",
         "vitest": "^5.1.2",
       },
     },

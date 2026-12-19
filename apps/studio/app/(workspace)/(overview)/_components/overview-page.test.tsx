@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "@/test/render";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { EmptyState } from "@/app/_components/empty-state";
+import { invalidateEvent } from "@/app/_lib/keys";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { OverviewPage } from "./overview-page";
 
@@ -354,6 +355,29 @@ it("keeps other modules working when one resource fails and retries it", async (
   await waitFor(() =>
     expect(screen.queryByText("Registry offline")).not.toBeInTheDocument(),
   );
+});
+
+it("updates the catalog module after a toolbox publish without a reload", async () => {
+  renderOverview(contributor);
+  await screen.findByRole("link", { name: "broken-agent" });
+  const card = screen.getByRole("region", { name: "Catalog" });
+  expect(
+    within(card as HTMLElement).getByRole("heading", { level: 2 }),
+  ).toHaveTextContent("2");
+
+  mocks.catalog.mockResolvedValue([
+    tool("gh_changed", mcpSource, "changed"),
+    tool("orders_list", toolboxSource, "approved"),
+    tool("orders_create", toolboxSource, "approved"),
+  ]);
+  invalidateEvent("toolbox.published");
+
+  await waitFor(() =>
+    expect(
+      within(card as HTMLElement).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("3"),
+  );
+  expect(mocks.catalog).toHaveBeenCalledTimes(2);
 });
 
 it("renders shared component copy in the requested locale", () => {

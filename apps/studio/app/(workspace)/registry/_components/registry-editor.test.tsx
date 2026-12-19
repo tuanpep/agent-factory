@@ -6,7 +6,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
-import { clearClientCache } from "@/app/_lib/use-request";
+import { Keys } from "@/app/_lib/keys";
+import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { RegistryEditor } from "./registry-editor";
 
 vi.setConfig({ testTimeout: 20000 });
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   reviews: vi.fn(),
   acceptReview: vi.fn(),
   settingsGet: vi.fn(),
+  catalog: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -48,6 +50,9 @@ vi.mock("@/app/_lib/client", () => ({
     },
     settings: {
       get: (...args: unknown[]) => mocks.settingsGet(...args),
+    },
+    catalog: {
+      tools: (...args: unknown[]) => mocks.catalog(...args),
     },
   },
 }));
@@ -172,6 +177,11 @@ function review(
 
 const unused = { agents: [], ceiling: false };
 
+function ProbeCatalog() {
+  useResource(Keys.catalog.tools(), () => mocks.catalog());
+  return null;
+}
+
 beforeEach(() => {
   clearClientCache();
   mocks.push.mockReset();
@@ -189,6 +199,7 @@ beforeEach(() => {
   mocks.settingsGet.mockReset().mockResolvedValue({
     registry: { allowEnv: ["GITHUB_TOKEN"] },
   });
+  mocks.catalog.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => clearClientCache());
@@ -225,6 +236,26 @@ it("edits and saves a policy with ordered rules, noRemember tags and the last-ma
     },
   });
   expect(await screen.findByText("Saved")).toBeInTheDocument();
+});
+
+it("refreshes the catalog after saving a registry item", async () => {
+  mocks.update.mockResolvedValue(policy({ name: "safety2" }));
+  render(
+    <>
+      <RegistryEditor detail={policy()} usage={unused} />
+      <ProbeCatalog />
+    </>,
+  );
+  expect(
+    await screen.findByRole("heading", { name: "safety" }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(1));
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "safety2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
 });
 
 it("shows a saved-after hint for a new item instead of checking usage", () => {

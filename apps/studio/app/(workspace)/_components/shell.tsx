@@ -13,6 +13,7 @@ import {
   NavLink,
   Popover,
   ScrollArea,
+  Skeleton,
   Stack,
   Text,
   ThemeIcon,
@@ -93,6 +94,17 @@ function RouteAnnouncer() {
     >
       {announcement}
     </span>
+  );
+}
+
+function NavigationSkeleton() {
+  return (
+    <Stack gap={6} px="xs" py="sm" aria-hidden>
+      <Skeleton height={12} width={64} />
+      {Array.from({ length: 4 }, (_, index) => (
+        <Skeleton key={index} height={28} radius="sm" />
+      ))}
+    </Stack>
   );
 }
 
@@ -338,7 +350,7 @@ export function Shell({ children }: { children: ReactNode }) {
         aria-label={t("navigation")}
       >
         <AppShell.Section grow component={ScrollArea}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<NavigationSkeleton />}>
             <Navigation groups={groups} collapsed={collapsed} />
           </Suspense>
         </AppShell.Section>
@@ -382,7 +394,7 @@ export function Shell({ children }: { children: ReactNode }) {
         closeButtonProps={{ "aria-label": t("closeNavigation") }}
       >
         <nav aria-label={t("navigation")}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<NavigationSkeleton />}>
             <Navigation groups={groups} onNavigate={close} />
           </Suspense>
         </nav>

@@ -1,7 +1,11 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 
 import { conflictOf } from "@/app/_lib/errors";
-import { type Issues, toIssues } from "@/app/_lib/issues";
+import {
+  type Issues,
+  toIssues,
+  type PathLabelOptions,
+} from "@/app/_lib/issues";
 
 export type CredentialDraft = {
   secret: string;
@@ -676,4 +680,90 @@ function toStringRecord(value: Record<string, unknown> | undefined) {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [key, String(item)]),
   );
+}
+
+/** Readable labels for toolbox field paths, used by issue summaries and validation alerts. */
+export function toolboxFieldLabels(
+  sources: readonly SourceDraft[],
+  t: (key: string, values?: Record<string, string | number>) => string,
+): PathLabelOptions {
+  const items: Record<string, string> = {};
+  sources.forEach((source, index) => {
+    items[`sources.${index}`] =
+      source.name.trim() || t("sources.untitled", { count: index + 1 });
+    if (source.type !== "api") return;
+    source.credentials.forEach((credential, credentialIndex) => {
+      const at = `sources.${index}.credentials.${credentialIndex}`;
+      items[at] =
+        credential.secret ||
+        t("credentials.untitled", { count: credentialIndex + 1 });
+    });
+    source.operations.forEach((operation, operationIndex) => {
+      const at = `sources.${index}.operations.${operationIndex}`;
+      items[at] =
+        operation.name ||
+        t("operations.untitled", { count: operationIndex + 1 });
+    });
+  });
+  return { items };
+}
+
+/** The credential card title: secret name or untitled, header and host. */
+export function credentialTitle(
+  credential: CredentialDraft,
+  index: number,
+  t: (key: string, values?: Record<string, string | number>) => string,
+): string {
+  const name =
+    credential.secret || t("credentials.untitled", { count: index + 1 });
+  return `${name} → ${credential.header || "?"} @ ${credential.host || t("credentials.unsetHost")}`;
+}
+
+/** Applies a patch to the API source at index, leaving other sources untouched. */
+export function updateApiSource(
+  sources: readonly SourceDraft[],
+  index: number,
+  patch: Partial<ApiSourceDraft>,
+): SourceDraft[] {
+  return sources.map((source, at) =>
+    at === index && source.type === "api" ? { ...source, ...patch } : source,
+  );
+}
+
+/** Applies a patch to the native source at index, leaving other sources untouched. */
+export function updateNativeSource(
+  sources: readonly SourceDraft[],
+  index: number,
+  patch: Partial<NativeSourceDraft>,
+): SourceDraft[] {
+  return sources.map((source, at) =>
+    at === index && source.type === "native" ? { ...source, ...patch } : source,
+  );
+}
+
+/** Removes the source at index from a draft list. */
+export function removeSource(
+  sources: readonly SourceDraft[],
+  index: number,
+): SourceDraft[] {
+  return sources.filter((_, at) => at !== index);
+}
+
+/** The translation key explaining why the test panel is disabled, or undefined when it can run. */
+export function testDisabledReasonKey({
+  toolboxID,
+  canManage,
+  dirty,
+  hasOperations,
+}: {
+  toolboxID?: string;
+  canManage: boolean;
+  dirty: boolean;
+  hasOperations: boolean;
+}): "test.saveFirst" | "editor.ownerHint" | "test.noOperations" | undefined {
+  if (!toolboxID) return "test.saveFirst";
+  if (!canManage) return "editor.ownerHint";
+  if (dirty) return "test.saveFirst";
+  if (!hasOperations) return "test.noOperations";
+  return undefined;
 }

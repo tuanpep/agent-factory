@@ -8,14 +8,14 @@ Do not apply this binding to `apps/chat`, `apps/server`, or `packages/*`.
 
 The binding wins over generic kit defaults. These deviations are intentional (see `docs/proposals/studio-console.md`):
 
-| Topic         | Kit default                             | Studio decision                                                                                                                                                          |
-| ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Feature paths | `modules/<feature>/components` + `lib/` | Colocated with routes: `app/(workspace)/<feature>/_components/` (UI, hooks) and `_lib/` (pure logic); shared in `app/_components/` and `app/_lib/`; no `modules/` folder |
-| Server state  | TanStack Query                          | Custom keyed cache in `app/_lib/use-request.ts` (`useLoad`, `useAction`); no TanStack Query                                                                              |
-| Forms         | `@mantine/form` when Mantine            | Controlled React state validated by contracts schemas in `app/(workspace)/<feature>/_lib/*-form.ts`; no `@mantine/form`                                                  |
-| URL state     | `nuqs` when installed                   | `useSearchParams` / `useRouter().replace` from `next/navigation`; parsers in feature libs; no `nuqs`                                                                     |
-| Tests         | Vitest + Playwright                     | Vitest with jsdom + Testing Library component tests mirroring `@xone/ui`; no Playwright                                                                                  |
-| Writes        | feature `actions.ts`                    | Browser `client.*` via the single `app/_lib/client.ts`; no feature `actions.ts` for now                                                                                  |
+| Topic         | Kit default                             | Studio decision                                                                                                                                                                                               |
+| ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Feature paths | `modules/<feature>/components` + `lib/` | Colocated with routes: `app/(workspace)/<feature>/_components/` (UI, hooks) and `_lib/` (pure logic); shared in `app/_components/` and `app/_lib/`; no `modules/` folder                                      |
+| Server state  | TanStack Query                          | Custom keyed cache/hooks in `app/_lib/use-request.ts` (`useResource`, `useAction`) with key factory/invalidation map in `app/_lib/keys.ts`; feature loaders/mutations in `_lib/queries.ts`; no TanStack Query |
+| Forms         | `@mantine/form` when Mantine            | Controlled React state validated by contracts schemas in `app/(workspace)/<feature>/_lib/*-form.ts`; no `@mantine/form`                                                                                       |
+| URL state     | `nuqs` when installed                   | `useSearchParams` / `useRouter().replace` from `next/navigation`; parsers in feature libs; no `nuqs`                                                                                                          |
+| Tests         | Vitest + Playwright                     | Vitest with jsdom + Testing Library component tests mirroring `@xone/ui`; Playwright smoke against the seeded server in `e2e/`                                                                                |
+| Writes        | feature `actions.ts`                    | Browser `client.*` only in `_lib/queries.ts` via `app/_lib/client.ts`; mutations call `invalidateEvent(...)`; no feature `actions.ts` for now                                                                 |
 
 ## Layout (`fe-next`)
 
@@ -24,16 +24,16 @@ The binding wins over generic kit defaults. These deviations are intentional (se
 | Profile                  | `next-app`                                                                                                                                                                                                                                                                                                                                                                                                               |
 | App routes               | `app/`                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Feature modules          | none: features are route segments `app/(workspace)/<feature>/` (overview: `app/(workspace)/(overview)/`)                                                                                                                                                                                                                                                                                                                 |
-| Feature UI               | `app/(workspace)/<feature>/_components/` (screens, panels, hooks; subfolders by area when a feature grows, e.g. toolboxes `editor/`, `test/`, `versions/`)                                                                                                                                                                                                                                                               |
-| Feature logic            | `app/(workspace)/<feature>/_lib/` (drafts, forms, URL parsers, diffs)                                                                                                                                                                                                                                                                                                                                                    |
+| Feature UI               | `app/(workspace)/<feature>/_components/` (screens, panels, hooks; subfolders by area when a feature grows, e.g. toolboxes `editor/`, `test/`, `versions/`; route-split form/detail pages live next to the list, e.g. `providers/_components/provider-form-page.tsx`)                                                                                                                                                     |
+| Feature logic            | `app/(workspace)/<feature>/_lib/` (drafts, forms, URL parsers, diffs, query modules `queries.ts`)                                                                                                                                                                                                                                                                                                                        |
 | Backend                  | `external-api`: `apps/server` owns data; Next rewrites `/api/*` to it; the server enforces session, roles and route policy                                                                                                                                                                                                                                                                                               |
 | Studio                   | `none`: configuration console (P1–P7, P4 Overview). No P8 graph/chat workspace or run stream until the server supports it (`docs/proposals/studio-console.md`)                                                                                                                                                                                                                                                           |
-| Feature writes           | browser `client.*` via `app/_lib/client.ts` (no feature `actions.ts` yet)                                                                                                                                                                                                                                                                                                                                                |
+| Feature writes           | browser `client.*` via `_lib/queries.ts` and `app/_lib/client.ts` (no feature `actions.ts` yet)                                                                                                                                                                                                                                                                                                                          |
 | Shared presentational UI | `app/_components/` (auth gate and context in `app/_components/auth/`); workspace chrome in `app/(workspace)/_components/`; cross-app shared UI in `@xone/ui`                                                                                                                                                                                                                                                             |
 | Feature-agnostic code    | `app/_lib/` (API client, errors, issues, roles, request hooks, auth helpers); i18n request in `i18n/`                                                                                                                                                                                                                                                                                                                    |
 | Copy                     | `messages/<locale>.json`                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Unit tests               | colocated `*.test.ts(x)`                                                                                                                                                                                                                                                                                                                                                                                                 |
-| E2E                      | none                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| E2E                      | `e2e/` (Playwright smoke against the seeded server)                                                                                                                                                                                                                                                                                                                                                                      |
 | Test setup               | `test/setup.ts` (jsdom stubs, jest-dom, cleanup)                                                                                                                                                                                                                                                                                                                                                                         |
 | Test wrapper             | `test/render.tsx` (`NextIntlClientProvider` with merged `@xone/ui` + Studio messages, `BaseProviders`)                                                                                                                                                                                                                                                                                                                   |
 | Env module               | `app/env.ts` (reads repo-root `.env`)                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -52,7 +52,7 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 | typecheck   | `bun run typecheck`                                            |
 | lint        | `bun run lint`                                                 |
 | unit        | `bun run test`                                                 |
-| e2e         | none                                                           |
+| e2e         | `bun run test:e2e` (Playwright smoke, seeded server)           |
 | i18n verify | `bun run test` (covers `messages/messages.test.ts`)            |
 
 ## Git (repository Git policy / `AGENTS.md`)
@@ -78,17 +78,17 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 
 ## Data and URL state
 
-| Field             | Value                                                                                                                                    |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Server state      | custom keyed cache/hooks in `app/_lib/use-request.ts` (`useLoad`, `useAction`); not TanStack Query                                       |
-| API client        | `app/_lib/client.ts` (`@xone/contracts/client`, cookie session via `/api` rewrite)                                                       |
-| Providers         | `app/layout.tsx` → `@xone/ui` `RootDocument`                                                                                             |
-| Router            | `next-app`                                                                                                                               |
-| Search update API | `useSearchParams` / `useRouter` from `next/navigation` (no `nuqs`)                                                                       |
-| Parsers           | keep in the feature module when needed                                                                                                   |
-| History           | `replace` while editing filters                                                                                                          |
-| Write door        | `client.*` calls; Next `proxy.ts` forwards `/api/*` to the agent server                                                                  |
-| Editor session    | keep open drafts in component/`useState` (or a feature helper) until save; persisted definitions live on the agent server via `client.*` |
+| Field             | Value                                                                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Server state      | custom keyed cache/hooks in `app/_lib/use-request.ts` (`useResource`, `useAction`); central key factory/invalidation map in `app/_lib/keys.ts`; feature loaders and mutations in `app/(workspace)/<feature>/_lib/queries.ts`; not TanStack Query |
+| API client        | `app/_lib/client.ts` (`@xone/contracts/client`, cookie session via `/api` rewrite); imported only by `_lib/queries.ts`, auth and login                                                                                                           |
+| Providers         | `app/layout.tsx` → `@xone/ui` `RootDocument`                                                                                                                                                                                                     |
+| Router            | `next-app`                                                                                                                                                                                                                                       |
+| Search update API | `useSearchParams` / `useRouter` from `next/navigation` (no `nuqs`)                                                                                                                                                                               |
+| Parsers           | keep in the feature module when needed                                                                                                                                                                                                           |
+| History           | `replace` while editing filters                                                                                                                                                                                                                  |
+| Write door        | `_lib/queries.ts` mutations; Next `proxy.ts` forwards `/api/*` to the agent server                                                                                                                                                               |
+| Editor session    | editors keep drafts and conflict/validation state in the shared `useEditorSession` reducer (`app/_lib/editor-session.ts`); persisted definitions live on the agent server via `_lib/queries.ts`                                                  |
 
 ## Forms (`fe-forms`)
 
@@ -102,28 +102,28 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 
 ## i18n (`fe-i18n`)
 
-| Field           | Value                                                         |
-| --------------- | ------------------------------------------------------------- |
-| Library         | `next-intl` (request config via `@xone/ui/i18n/request`)      |
-| Routing         | cookie, no `[locale]` segment                                 |
-| Cookie          | `DX_LOCALE`                                                   |
-| Files           | `messages/<locale>.json`                                      |
-| Default locale  | `vi`                                                          |
-| Shipped locales | `vi`, `en`                                                    |
-| Client hook     | `useTranslations`                                             |
-| Server          | `getTranslations` from `next-intl/server`                     |
-| Verify          | same keys in every shipped file (`messages/messages.test.ts`) |
+| Field           | Value                                                               |
+| --------------- | ------------------------------------------------------------------- |
+| Library         | `next-intl` (request config via `@xone/ui/i18n/request`)            |
+| Routing         | cookie, no `[locale]` segment                                       |
+| Cookie          | `DX_LOCALE`                                                         |
+| Files           | `messages/<locale>.json`                                            |
+| Default locale  | `vi`                                                                |
+| Shipped locales | `vi`, `en`                                                          |
+| Client hook     | `useTranslations`, `useFormatter` (dates via `formatDateTimeValue`) |
+| Server          | `getTranslations` from `next-intl/server`                           |
+| Verify          | same keys in every shipped file (`messages/messages.test.ts`)       |
 
 ## Testing (`fe-testing`)
 
-| Field          | Value                                                                                                                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Runner         | Vitest (`bun run test`) with `environment: "jsdom"` and `test/setup.ts`; pure tests may use `@vitest-environment node`              |
-| E2E            | none (no Playwright)                                                                                                                |
-| Component test | Testing Library via `test/render.tsx` wrapper; `node` must be on PATH (jsdom does not start under Bun; see `packages/ui/AGENTS.md`) |
-| Queries        | prefer `getByRole` when adding component tests                                                                                      |
-| Mock boundary  | `app/_lib/client.ts` / contracts `Client`, not UI hooks                                                                             |
-| Colocated spec | yes for lib and form modules                                                                                                        |
+| Field          | Value                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Runner         | Vitest (`bun run test`) with `environment: "jsdom"` and `test/setup.ts`; pure tests may use `@vitest-environment node`                |
+| E2E            | Playwright (`bun run test:e2e`) smoke against the seeded server fixture in `apps/server/test/fixtures/chat-server.ts`; not in `check` |
+| Component test | Testing Library via `test/render.tsx` wrapper; `node` must be on PATH (jsdom does not start under Bun; see `packages/ui/AGENTS.md`)   |
+| Queries        | prefer `getByRole` when adding component tests                                                                                        |
+| Mock boundary  | `app/_lib/client.ts` / contracts `Client`, not UI hooks                                                                               |
+| Colocated spec | yes for lib and form modules                                                                                                          |
 
 ## Security (`fe-security`)
 

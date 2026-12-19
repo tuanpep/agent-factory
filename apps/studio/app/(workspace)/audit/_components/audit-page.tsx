@@ -28,11 +28,11 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { choices, type Issues } from "@/app/_lib/issues";
 import { withQuery } from "@/app/_lib/list-search";
-import { useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import { fetchToolboxCalls, useAuditToolboxes } from "../_lib/queries";
 import {
   callRowKey,
   emptyFilters,
@@ -48,8 +48,6 @@ import {
   type FilterDraft,
   type FilterKey,
 } from "../_lib/filters";
-
-const loadToolboxes = () => client.toolbox.list();
 
 /** Write the redacted export as a JSON attachment and release its object URL. */
 export function downloadExport(data: Audit.Export): void {
@@ -92,7 +90,7 @@ export function AuditPage() {
   const [exported, setExported] = useState<Audit.Export>();
   const [lastQuery, setLastQuery] = useState<Audit.Query>();
   const { pending, error, runDetailed } = useAction();
-  const toolboxes = useResource("toolbox.list", loadToolboxes);
+  const toolboxes = useAuditToolboxes();
   const written = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -144,7 +142,7 @@ export function AuditPage() {
 
   async function runQuery(query: Audit.Query) {
     setExported(undefined);
-    const result = await runDetailed(() => client.audit.toolboxCalls(query));
+    const result = await runDetailed(() => fetchToolboxCalls(query));
     if ("failure" in result) return;
     setExported(result.value);
   }

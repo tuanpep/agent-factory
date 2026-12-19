@@ -2,19 +2,18 @@
 
 import { Alert, Anchor, Button, Select, Stack, Text } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
-import { useResource } from "@/app/_lib/use-request";
 import {
   DEFAULT_REVIEW_FILTER,
   indexToolboxes,
@@ -22,22 +21,11 @@ import {
   joinReviewQueue,
   parseReviewFilter,
   REVIEW_STATES,
-  reviewQueueQuery,
   toReviewSearch,
   type ReviewFilter,
   type ReviewQueueRow,
 } from "../_lib/queue";
-
-const loadToolboxes = () => client.toolbox.list();
-
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
+import { useReviewQueue, useReviewToolboxes } from "../_lib/queries";
 
 function toolboxVersionsHref(toolboxID: string): string {
   return `/toolboxes/${toolboxID}?tab=versions`;
@@ -46,7 +34,7 @@ function toolboxVersionsHref(toolboxID: string): string {
 /** Admin P1 work queue. Pending rows open the toolbox Versions tab to decide. */
 export function ReviewQueue() {
   const t = useTranslations("Reviews");
-  const locale = useLocale();
+  const format = useFormatter();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -56,12 +44,8 @@ export function ReviewQueue() {
     [searchString],
   );
 
-  const loadQueue = useCallback(
-    () => client.review.queue(reviewQueueQuery(filter)),
-    [filter],
-  );
-  const queue = useResource(`review.queue:${filter}`, loadQueue);
-  const toolboxes = useResource("toolbox.list", loadToolboxes);
+  const queue = useReviewQueue(filter);
+  const toolboxes = useReviewToolboxes();
 
   const index = useMemo(
     () => indexToolboxes(toolboxes.data ?? []),
@@ -146,7 +130,7 @@ export function ReviewQueue() {
       header: t("table.columns.submitted"),
       render: ({ review }) => (
         <Text size="sm" component="time" dateTime={review.createdAt}>
-          {formatDate(review.createdAt, locale)}
+          {formatDateTimeValue(review.createdAt, format.dateTime)}
         </Text>
       ),
     },
@@ -188,7 +172,10 @@ export function ReviewQueue() {
               <Text size="xs" c="dimmed">
                 <time dateTime={review.decidedAt}>
                   {t("decidedAt", {
-                    value: formatDate(review.decidedAt, locale),
+                    value: formatDateTimeValue(
+                      review.decidedAt,
+                      format.dateTime,
+                    ),
                   })}
                 </time>
               </Text>

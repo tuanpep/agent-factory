@@ -16,73 +16,24 @@ import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 
-import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
-
-const loadProviders = () => client.provider.list();
-
-function DeleteProviderModal({
-  provider,
-  onDeleted,
-  onClose,
-}: {
-  provider: Provider.Info;
-  onDeleted: (provider: Provider.Info) => void;
-  onClose: () => void;
-}) {
-  const t = useTranslations("Providers");
-  const [error, setError] = useState<string>();
-  const { pending, runDetailed } = useAction();
-
-  async function confirm() {
-    setError(undefined);
-    const result = await runDetailed(() => client.provider.remove(provider.id));
-    if ("failure" in result) {
-      setError(mapError(result.failure).message);
-      return false;
-    }
-    onDeleted(provider);
-    return undefined;
-  }
-
-  return (
-    <ConfirmModal
-      opened
-      onClose={onClose}
-      onConfirm={confirm}
-      title={t("delete.title")}
-      confirmLabel={t("delete.confirm")}
-      pending={pending}
-    >
-      <Stack gap="sm">
-        <Text size="sm">{t("delete.message", { name: provider.name })}</Text>
-        {error && (
-          <Alert color="red" title={t("delete.failed")} role="alert">
-            {error}
-          </Alert>
-        )}
-      </Stack>
-    </ConfirmModal>
-  );
-}
+import { useProviders } from "../_lib/queries";
+import { DeleteProviderModal } from "./delete-provider-modal";
 
 /** P1 provider catalog. Create and edit live on their own routes. */
 export function ProvidersPage() {
   const t = useTranslations("Providers");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
-  const resource = useResource<Provider.Info[]>("provider.list", loadProviders);
+  const resource = useProviders();
   const [notice, setNotice] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<Provider.Info>();
 
   function handleDeleted(provider: Provider.Info) {
     setNotice(t("notices.deleted", { name: provider.name }));
-    invalidate("provider.list");
   }
 
   const columns: DataTableColumn<Provider.Info>[] = [

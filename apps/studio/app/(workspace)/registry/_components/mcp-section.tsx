@@ -17,24 +17,27 @@ import {
 import type { McpReview } from "@xone/contracts/mcp-review";
 import type { Registry } from "@xone/contracts/registry";
 import { useTranslations } from "next-intl";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { PairsEditor } from "@/app/_components/pairs-editor";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
 import {
   disallowedEnvReferences,
   headersFromRows,
   type McpDraft,
 } from "../_lib/item-form";
-
-const loadSettings = () => client.settings.get();
+import {
+  acceptRegistryReview,
+  testRegistryMcp,
+  useRegistryReviews,
+  useSettingsInfo,
+} from "../_lib/queries";
 
 /** HTTP MCP server fields, connection test and discovered tool definition reviews. */
 export function McpSection({
@@ -56,18 +59,8 @@ export function McpSection({
 }) {
   const t = useTranslations("Registry");
   const tCommon = useTranslations("Common");
-  const settings = useResource("settings.info", loadSettings);
-  const loadReviews = useCallback(
-    () =>
-      itemID
-        ? client.registry.reviews(itemID)
-        : Promise.resolve([] as McpReview.Record[]),
-    [itemID],
-  );
-  const reviews = useResource(
-    `registry.reviews:${itemID ?? "new"}`,
-    loadReviews,
-  );
+  const settings = useSettingsInfo();
+  const reviews = useRegistryReviews(itemID);
   const [testResult, setTestResult] = useState<Registry.McpTest>();
   const [testError, setTestError] = useState<string>();
   const testAction = useAction();
@@ -98,9 +91,7 @@ export function McpSection({
     if (!itemID || pending || testAction.pending) return;
     setTestError(undefined);
     setTestResult(undefined);
-    const result = await testAction.runDetailed(() =>
-      client.registry.test(itemID),
-    );
+    const result = await testAction.runDetailed(() => testRegistryMcp(itemID));
     if ("failure" in result) {
       setTestError(mapError(result.failure).message);
       return;
@@ -114,7 +105,7 @@ export function McpSection({
     const note = acceptNote.trim();
     const toolName = acceptTarget.toolName;
     const result = await acceptAction.runDetailed(() =>
-      client.registry.acceptReview(itemID, toolName, note ? { note } : {}),
+      acceptRegistryReview(itemID, toolName, note ? { note } : {}),
     );
     if ("failure" in result) {
       setAcceptError(mapError(result.failure).message);
@@ -123,7 +114,6 @@ export function McpSection({
     setAcceptedTool(toolName);
     setAcceptTarget(undefined);
     setAcceptNote("");
-    invalidate(`registry.reviews:${itemID}`);
     return true;
   }
 

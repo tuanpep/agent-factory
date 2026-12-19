@@ -12,11 +12,9 @@ import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
-
-const loadSecrets = () => client.secret.list();
+import { useAction } from "@/app/_lib/use-request";
+import { removeSecret, useSecrets } from "../_lib/queries";
 
 function DeleteSecretModal({
   name,
@@ -33,7 +31,7 @@ function DeleteSecretModal({
 
   async function confirm() {
     setError(undefined);
-    const result = await runDetailed(() => client.secret.remove(name));
+    const result = await runDetailed(() => removeSecret(name));
     if ("failure" in result) {
       setError(mapError(result.failure).message);
       return false;
@@ -68,13 +66,12 @@ export function SecretsPage() {
   const t = useTranslations("Secrets");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
-  const resource = useResource<Secret.Metadata[]>("secret.list", loadSecrets);
+  const resource = useSecrets();
   const [notice, setNotice] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<Secret.Metadata>();
 
   function handleDeleted(name: string) {
     setNotice(t("notices.deleted", { name }));
-    invalidate("secret.list");
   }
 
   const columns: DataTableColumn<Secret.Metadata>[] = [

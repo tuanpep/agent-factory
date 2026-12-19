@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import type { Toolbox } from "@xone/contracts/toolbox";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -23,11 +23,11 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { ListPage } from "@/app/_components/list-page";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
 import { canManageToolbox } from "@/app/_lib/roles";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   EMPTY_TOOLBOX_LIST_QUERY,
@@ -37,22 +37,12 @@ import {
   toToolboxListSearch,
   type ToolboxListQuery,
 } from "../_lib/list-query";
-
-const loadToolboxes = () => client.toolbox.list();
-
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
+import { removeToolbox, useToolboxList } from "../_lib/queries";
 
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
+  const format = useFormatter();
   const tActions = useTranslations("Toolboxes.actions");
-  const locale = useLocale();
   const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -62,7 +52,7 @@ export function ToolboxList() {
     () => parseToolboxListQuery(new URLSearchParams(searchString)),
     [searchString],
   );
-  const resource = useResource("toolbox.list", loadToolboxes);
+  const resource = useToolboxList();
   const data = resource.data;
   const [deleteTarget, setDeleteTarget] = useState<Toolbox.Summary>();
   const [deleteError, setDeleteError] = useState<string>();
@@ -115,14 +105,12 @@ export function ToolboxList() {
     if (!deleteTarget) return false;
     setDeleteError(undefined);
     const done = await deleteAction.runDetailed(() =>
-      client.toolbox.remove(deleteTarget.id),
+      removeToolbox(deleteTarget.id),
     );
     if ("failure" in done) {
       setDeleteError(errorMessage(done.failure));
       return false;
     }
-    invalidate("toolbox.list");
-    invalidate(`toolbox:${deleteTarget.id}`);
     setDeleteTarget(undefined);
     return true;
   }
@@ -220,7 +208,7 @@ export function ToolboxList() {
       header: t("list.columns.updatedAt"),
       render: (row) => (
         <Text size="sm" component="time" dateTime={row.updatedAt}>
-          {formatDate(row.updatedAt, locale)}
+          {formatDateTimeValue(row.updatedAt, format.dateTime)}
         </Text>
       ),
     },

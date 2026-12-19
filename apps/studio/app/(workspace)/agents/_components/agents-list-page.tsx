@@ -22,11 +22,9 @@ import { DeleteButton } from "@/app/_components/delete-button";
 import { ListPage } from "@/app/_components/list-page";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
-import { invalidate, useResource } from "@/app/_lib/use-request";
 import {
   activeFilterCount,
   agentCategories,
@@ -38,8 +36,7 @@ import {
   STATUSES,
   type AgentListQuery,
 } from "../_lib/list-query";
-
-const loadAgentSpecs = () => client.agent.specs();
+import { removeAgent, useAgentSpecs } from "../_lib/queries";
 
 /** P1 agents catalog with URL-backed search, filters and sorting. */
 export function AgentsListPage() {
@@ -54,7 +51,7 @@ export function AgentsListPage() {
     [searchParams],
   );
   const query = useMemo(() => parseAgentListQuery(params), [params]);
-  const resource = useResource("agent.specs", loadAgentSpecs);
+  const resource = useAgentSpecs();
   const [deleteError, setDeleteError] = useState<string>();
 
   const agents = useMemo(() => resource.data ?? [], [resource.data]);
@@ -87,8 +84,7 @@ export function AgentsListPage() {
   async function remove(agentID: string) {
     setDeleteError(undefined);
     try {
-      await client.agent.remove(agentID);
-      invalidate("agent");
+      await removeAgent(agentID);
       return true;
     } catch (cause) {
       setDeleteError(errorMessage(cause));

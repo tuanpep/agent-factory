@@ -28,11 +28,11 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
-import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery } from "@/app/_lib/list-search";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useAction } from "@/app/_lib/use-request";
+import { resetUserPassword, useUsers } from "../_lib/queries";
 import { validateResetPassword } from "../_lib/user-forms";
 import {
   filterUsers,
@@ -40,8 +40,6 @@ import {
   serializeUserListQuery,
   type UserListQuery,
 } from "../_lib/list-query";
-
-const loadUsers = () => client.user.list();
 
 function ResetPasswordModal({
   user,
@@ -78,7 +76,7 @@ function ResetPasswordModal({
     }
     setIssues({});
     const result = await runDetailed(() =>
-      client.user.resetPassword(user.id, found.input),
+      resetUserPassword(user.id, found.input),
     );
     if ("failure" in result) {
       const mapped = mapError(result.failure);
@@ -142,7 +140,7 @@ export function UsersPage() {
     [searchParams],
   );
   const query = useMemo(() => parseUserListQuery(params), [params]);
-  const resource = useResource<Auth.User[]>("user.list", loadUsers);
+  const resource = useUsers();
   const [notice, setNotice] = useState<string>();
   const [resetTarget, setResetTarget] = useState<Auth.User>();
 
@@ -162,7 +160,6 @@ export function UsersPage() {
 
   function handleReset(name: string) {
     setNotice(t("notices.passwordReset", { name }));
-    invalidate("user.list");
   }
 
   const columns: DataTableColumn<Auth.User>[] = [

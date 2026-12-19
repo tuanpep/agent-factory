@@ -11,7 +11,7 @@ import {
   Text,
 } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
@@ -23,13 +23,12 @@ import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
-import { useResource } from "@/app/_lib/use-request";
+import { formatDateTimeValue } from "@/app/_lib/format";
+import { useCatalogTools } from "../_lib/queries";
 import {
   catalogListHref,
   findCatalogTool,
-  formatDateTime,
   formatHash,
   formatParameters,
   formatVersion,
@@ -39,8 +38,6 @@ import {
   sourceName,
   type CatalogPattern,
 } from "../_lib/catalog-search";
-
-const loadTools = () => client.catalog.tools();
 
 function Mono({ children }: { children: ReactNode }) {
   return (
@@ -71,7 +68,8 @@ function DetailField({
   );
 }
 
-function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
+function ToolDetail({ tool }: { tool: Catalog.Tool }) {
+  const format = useFormatter();
   const t = useTranslations("Catalog");
   const source = tool.source;
   const patterns = tool.permission.patterns;
@@ -228,7 +226,7 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
           </DetailField>
           <DetailField label={t("detail.reviewedAt")}>
             <Text size="sm">
-              {formatDateTime(tool.review.reviewedAt, locale)}
+              {formatDateTimeValue(tool.review.reviewedAt, format.dateTime)}
             </Text>
           </DetailField>
         </SimpleGrid>
@@ -287,13 +285,12 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
 /** Read-only P2a compiled tool detail. */
 export function CatalogDetailPage({ name }: { name: string }) {
   const t = useTranslations("Catalog");
-  const locale = useLocale();
   const searchParams = useSearchParams();
   const search = useMemo(
     () => parseCatalogSearch(new URLSearchParams(searchParams.toString())),
     [searchParams],
   );
-  const tools = useResource("catalog.tools:", loadTools);
+  const tools = useCatalogTools(search);
   const listHref = catalogListHref(search);
   const tool =
     tools.data === undefined ? undefined : findCatalogTool(tools.data, name);
@@ -343,7 +340,7 @@ export function CatalogDetailPage({ name }: { name: string }) {
       }
       width="full"
     >
-      <ToolDetail tool={tool} locale={locale} />
+      <ToolDetail tool={tool} />
     </EditorPage>
   );
 }

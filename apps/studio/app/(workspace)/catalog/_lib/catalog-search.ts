@@ -1,6 +1,9 @@
 import { Catalog } from "@xone/contracts/catalog";
 
+import { Keys } from "@/app/_lib/keys";
 import { readParam } from "@/app/_lib/list-search";
+
+export { formatDateTime } from "@/app/_lib/format";
 
 export const MAX_TOOL_PARAM_LENGTH = 200;
 
@@ -75,7 +78,7 @@ export function catalogToolsKey(search: CatalogSearch): string {
   const params = new URLSearchParams();
   if (query.q !== undefined) params.set("q", query.q);
   if (query.category !== undefined) params.set("category", query.category);
-  return `catalog.tools:${params.toString()}`;
+  return Keys.catalog.tools(params.toString());
 }
 
 export function activeCatalogFilterCount(search: CatalogSearch): number {
@@ -119,16 +122,6 @@ export function formatVersion(version: number | null | undefined): string {
 
 export function formatHash(hash: string | null): string {
   return hash ?? "—";
-}
-
-export function formatDateTime(value: string | null, locale: string): string {
-  if (value === null) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
 }
 
 export function formatParameters(parameters: Record<string, unknown>): string {

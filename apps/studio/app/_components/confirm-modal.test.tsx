@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -69,6 +70,36 @@ describe("ConfirmModal", () => {
       await Promise.resolve();
     });
     expect(onCloseAgain).not.toHaveBeenCalled();
+  });
+
+  it("returns focus to the trigger when cancelled after an initially-open mount", async () => {
+    function FocusHarness() {
+      const [opened, setOpened] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpened(true)}>
+            Open dialog
+          </button>
+          {opened && (
+            <ConfirmModal
+              opened
+              onClose={() => setOpened(false)}
+              onConfirm={() => {}}
+              title="Leave page"
+            >
+              Leave this page?
+            </ConfirmModal>
+          )}
+        </>
+      );
+    }
+    render(<FocusHarness />);
+    const trigger = screen.getByRole("button", { name: "Open dialog" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Leave page" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it("blocks close while pending", async () => {
