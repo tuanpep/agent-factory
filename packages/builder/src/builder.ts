@@ -42,6 +42,7 @@ import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxChanges } from "./toolbox-changes"
+import { ToolboxChecks } from "./toolbox-checks"
 import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxStore } from "./toolbox-store"
 
@@ -203,6 +204,8 @@ export interface Info extends Host.Info {
     update(id: string, input: Toolbox.UpdateInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     /** Copies a visible version into a new private draft toolbox; the actor becomes its maintainer. */
     fork(id: string, input: Toolbox.ForkInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
+    /** Replaces a toolbox's maintainers and visibility. */
+    maintainers(id: string, input: Toolbox.MaintainersInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     remove(id: string, actor: Auth.Actor): Promise<Removed>
     validate(id: string): Toolbox.Validation | undefined
     test(
@@ -264,6 +267,13 @@ export interface Info extends Host.Info {
       input: ToolboxReview.ChangeRebaseInput,
       actor: Auth.Actor,
     ): Promise<SavedChange | undefined>
+    /** Runs validation, lint and saved test cases for a change request revision. */
+    runChecks(
+      id: string,
+      changeID: string,
+      input: Toolbox.CheckInput,
+      actor: Auth.Actor,
+    ): Promise<Toolbox.Check[] | { errors: Toolbox.FieldError[] } | undefined>
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
@@ -944,6 +954,24 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!head || !canReadHead(head, actor)) return undefined
           return forkToolbox(head, input, actor)
         }),
+      maintainers: (id, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          Access.requireMaintain(maintainersOf(head), actor)
+          const parsed = Toolbox.MaintainersInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const maintainers = [...new Set(parsed.data.maintainers)]
+          const next: ToolboxStore.HeadRecord = {
+            ...head,
+            visibility: parsed.data.visibility,
+            updatedAt: new Date().toISOString(),
+          }
+          await toolboxStore.saveMaintainers(next, maintainers)
+          toolboxHeads.set(id, next)
+          toolboxMaintainers.set(id, maintainers)
+          return { detail: detailOf(next) }
+        }),
       remove: (id, actor) =>
         serialize(async () => {
           const head = activeHead(id)
@@ -1096,6 +1124,47 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const head = activeHead(id)
           if (!head) return undefined
           return rebaseChangeRequest(head, changeID, input, actor)
+        }),
+      runChecks: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head || !canReadHead(head, actor)) return undefined
+          Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+          const change = changeByID(id, changeID)
+          if (!change) return undefined
+          const parsed = Toolbox.CheckInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          // Write and destructive saved tests run only when a maintainer confirms the previewed token.
+          if (parsed.data.confirm || parsed.data.confirmationToken !== undefined)
+            Access.requireMaintain(maintainersOf(head), actor)
+          const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
+          const baseSource = base?.spec.sources.find(
+            (source): source is Toolbox.ApiSource => source.type === "api",
+          )
+          const baseSecrets = new Set(baseSource?.credentials.map((credential) => credential.secret) ?? [])
+          const spec = redactSpec(change.spec, head.ownerID, head.envFallback)
+          const checks = await ToolboxChecks.runChecks(spec, {
+            revision: change.revision,
+            hash: change.hash,
+            confirm: parsed.data.confirm,
+            ...(parsed.data.confirmationToken === undefined
+              ? {}
+              : { confirmationToken: parsed.data.confirmationToken }),
+            actorID: actor.id,
+            confirmations,
+            confirmationTtlMs,
+            knownSecrets: knownSecrets(change.spec, head.ownerID, head.envFallback),
+            resolveSecret: (name) => {
+              if (!baseSecrets.has(name))
+                throw new Tool.Error(
+                  `Secret '${name}' is not part of the base published version; change checks only resolve its secrets.`,
+                )
+              return resolveSecretValue(name, head.ownerID, head.envFallback)
+            },
+            approvedOrigin: baseSource ? urlOrigin(baseSource.baseUrl) : null,
+            approvedInternalHosts: approvedInternalHosts(),
+          })
+          return redactData(checks, change.spec, head.ownerID, head.envFallback)
         }),
     },
     mcpReviews: {
@@ -1850,6 +1919,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function scrubbedMcpRecord(record: ToolboxStore.McpDefinitionRecord) {
     return scrubMcpRecord(record).record
+  }
+
+  function urlOrigin(value: string): string | null {
+    try {
+      return new URL(value).origin
+    } catch {
+      return null
+    }
   }
 
   function resolveSecretValue(name: string, ownerID: string | null, envFallback: boolean) {

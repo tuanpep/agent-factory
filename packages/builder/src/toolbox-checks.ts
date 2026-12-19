@@ -49,6 +49,8 @@ export interface RunOptions {
   /** Secret values redacted from requests, outputs, errors and recorded fixtures. */
   knownSecrets?: readonly string[]
   resolveSecret?: (name: string) => string
+  /** When set, live calls must target this origin; `null` rejects every live call. Undefined leaves it unchecked. */
+  approvedOrigin?: string | null
   approvedInternalHosts?: readonly string[]
   /** Use recorded fixtures instead of calling the live API. */
   replay?: boolean
@@ -364,6 +366,14 @@ function unknownOperation(index: number, operation: string): Toolbox.TestCaseRes
   }
 }
 
+function urlOrigin(value: string): string | null {
+  try {
+    return new URL(value).origin
+  } catch {
+    return null
+  }
+}
+
 function baseRequest(source: Toolbox.ApiSource, operation: Toolbox.HttpOperation, secrets: readonly string[]) {
   return {
     method: operation.method,
@@ -413,6 +423,16 @@ async function runCase(
   options: RunOptions,
 ): Promise<Toolbox.TestCaseResult> {
   const secrets = options.knownSecrets ?? []
+  if (
+    options.approvedOrigin !== undefined &&
+    (options.approvedOrigin === null || urlOrigin(source.baseUrl) !== options.approvedOrigin)
+  )
+    return failedCase(
+      index,
+      entry.operation,
+      baseRequest(source, operation, secrets),
+      "Live checks for a change request can only call the base published version's origin.",
+    )
   let request: Toolbox.TestRequest
   try {
     request = HttpOperation.preview({ prefix: spec.prefix, source, operation, knownSecrets: secrets }, entry.arguments)
