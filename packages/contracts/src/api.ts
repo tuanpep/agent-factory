@@ -56,6 +56,13 @@ export const routes = {
     },
     /** Public; a top-level GET redirect from the identity provider, protected by single-use server-side state. */
     ssoCallback: { method: "GET", path: "/api/auth/sso/callback" },
+    identities: { method: "GET", path: "/api/auth/identities", response: z.array(Auth.LinkedIdentity) },
+    /** Refused when it would remove the account's last sign-in method. */
+    unlinkIdentity: {
+      method: "DELETE",
+      path: "/api/auth/identities",
+      body: Auth.UnlinkIdentityInput,
+    },
   },
   user: {
     list: { method: "GET", path: "/api/users", response: z.array(Auth.User) },

@@ -15,8 +15,11 @@ import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
 import type { Auth } from "@xone/contracts/auth"
+import { Client } from "@xone/contracts/client"
+import { Id } from "@xone/contracts/id"
 import type { Settings } from "@xone/contracts/settings"
 
+import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
 import { ADMIN, adminSession, cookieJar, seedUser, userSession } from "./lib/client"
 import { startIdp } from "./lib/oidc-idp"
@@ -403,4 +406,44 @@ test("sso: rejects ID tokens with a wrong issuer, audience or nonce before touch
   }
   expect((await ctx.identity.listUsers()).map((account) => account.email)).toEqual([ADMIN.email])
   expect(await ctx.identity.identity("acme", "sub-invalid-0")).toBeUndefined()
+})
+
+test("sso: lists linked identities and refuses unlinking the last sign-in method", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const now = new Date().toISOString()
+  const account = {
+    id: Id.create("user"),
+    email: "sso-only@example.test",
+    name: "SSO only",
+    role: "contributor" as const,
+    passwordHash: "",
+    disabled: false,
+    createdAt: now,
+    updatedAt: now,
+  }
+  await ctx.identity.createUser(account)
+  await ctx.identity.createIdentity({ provider: "acme", subject: "sub-one", userID: account.id })
+  const session = await Session.create(ctx.identity, account.id)
+  const client = Client.create({ baseUrl: ctx.url, token: session.token })
+
+  expect(await client.auth.identities()).toEqual([{ provider: "acme", name: "Acme", subject: "sub-one" }])
+  await expect(client.auth.unlinkIdentity("acme", "sub-one")).rejects.toMatchObject({
+    status: 409,
+    message: "Cannot unlink the last sign-in method",
+  })
+  await expect(client.auth.unlinkIdentity("acme", "missing")).rejects.toMatchObject({ status: 404 })
+
+  await ctx.identity.createIdentity({ provider: "acme", subject: "sub-two", userID: account.id })
+  await client.auth.unlinkIdentity("acme", "sub-one")
+  expect(await client.auth.identities()).toEqual([{ provider: "acme", name: "Acme", subject: "sub-two" }])
+  await expect(client.auth.unlinkIdentity("acme", "sub-two")).rejects.toMatchObject({ status: 409 })
+
+  const passwordUser = await seedUser(ctx.identity, { email: "password@example.test" })
+  await ctx.identity.createIdentity({ provider: "acme", subject: "sub-pass", userID: passwordUser.account.id })
+  const passwordSession = await Session.create(ctx.identity, passwordUser.account.id)
+  const passwordClient = Client.create({ baseUrl: ctx.url, token: passwordSession.token })
+  expect(await passwordClient.auth.identities()).toHaveLength(1)
+  await passwordClient.auth.unlinkIdentity("acme", "sub-pass")
+  expect(await passwordClient.auth.identities()).toEqual([])
 })

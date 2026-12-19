@@ -118,7 +118,9 @@ export async function compose(
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
     identity: (provider, subject) => identity.identity(provider, subject),
+    identitiesForUser: (userID) => identity.identitiesForUser(userID),
     createIdentity: (link) => identity.createIdentity(link),
+    deleteIdentity: (provider, subject, userID) => identity.deleteIdentity(provider, subject, userID),
     close: () => identity.close(),
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.

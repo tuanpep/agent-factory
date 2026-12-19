@@ -10,6 +10,11 @@
     "password": "Mật khẩu",
     "submit": "Đăng nhập",
     "invalid": "Email hoặc mật khẩu không đúng.",
+    "sso": {
+      "divider": "hoặc",
+      "button": "Đăng nhập với {name}",
+      "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại."
+    },
     "sessionFailed": "Không kiểm tra được phiên.",
     "retry": "Thử lại",
     "adminOnly": "Cần quyền quản trị",
@@ -28,6 +33,7 @@
       "reviews": "Duyệt",
       "users": "Người dùng",
       "audit": "Kiểm toán",
+      "settings": "Cài đặt",
       "secrets": "Bí mật"
     },
     "groups": {
@@ -1272,6 +1278,37 @@
       "legacyTitle": "Máy chủ stdio không được hỗ trợ",
       "legacyHint": "Máy chủ đã lưu này dùng giao thức stdio cũ. Máy chủ không bao giờ được khởi chạy và không thể sửa giao thức; hãy thay bằng máy chủ MCP HTTP."
     }
+  },
+  "Settings": {
+    "title": "Cài đặt",
+    "sso": {
+      "title": "Nhà cung cấp OIDC",
+      "empty": "Chưa cấu hình nhà cung cấp SSO nào.",
+      "provider": "Nhà cung cấp",
+      "add": "Thêm nhà cung cấp",
+      "remove": "Xóa",
+      "removeLabel": "Xóa {name}"
+    },
+    "fields": {
+      "id": "ID nhà cung cấp",
+      "name": "Tên",
+      "issuer": "URL issuer",
+      "clientID": "Client ID",
+      "clientSecretRef": "Tên bí mật",
+      "clientSecretRefHint": "Tên bí mật quản trị lưu client secret.",
+      "clientSecret": "Client secret",
+      "clientSecretHint": "Được lưu mã hóa và không bao giờ hiển thị lại. Để trống để giữ bí mật đã lưu.",
+      "allowedEmailDomains": "Tên miền email được phép",
+      "defaultRole": "Vai trò mặc định",
+      "autoProvision": "Tạo tài khoản ở lần đăng nhập đầu tiên"
+    },
+    "roles": {
+      "admin": "Quản trị",
+      "contributor": "Cộng tác viên"
+    },
+    "save": "Lưu cài đặt",
+    "failed": "Không thể lưu cài đặt.",
+    "reload": "Tải lại cài đặt"
   },
   "Reviews": {
     "title": "Hàng chờ duyệt",
