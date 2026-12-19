@@ -32,17 +32,17 @@ import { OperationEditor } from "./operation-editor";
 import { OpenApiImportModal } from "./openapi-import";
 import classes from "./operations-panel.module.css";
 import {
-  apiSourceEntries,
   formatOperationSelection,
   hasOperationIssues,
   newOperation,
   operationIssues,
   operationIssuesOnly,
+  operationSourceEntries,
   parseOperationSelection,
-  type ApiSourceEntry,
   type ApiSourceDraft,
   type OperationDraft,
   type OperationSelection,
+  type OperationSourceEntry,
   type SourceDraft,
 } from "../../_lib/toolbox-form";
 
@@ -102,7 +102,7 @@ export function OperationsPanel({
     localSelection.selected === selected
       ? localSelection.selection
       : propSelection;
-  const apiSources = useMemo(() => apiSourceEntries(sources), [sources]);
+  const apiSources = useMemo(() => operationSourceEntries(sources), [sources]);
   const activeSelection =
     currentSelection &&
     apiSources.some((entry) => entry.index === currentSelection.source)
@@ -155,7 +155,7 @@ export function OperationsPanel({
         )
       : {};
 
-  const sourceLabel = (entry: ApiSourceEntry) =>
+  const sourceLabel = (entry: OperationSourceEntry) =>
     entry.source.name.trim() ||
     t("sources.untitled", { count: entry.index + 1 });
   const operationLabel = (operation: OperationDraft, index: number) =>
@@ -173,8 +173,8 @@ export function OperationsPanel({
   function updateSource(index: number, patch: Partial<ApiSourceDraft>) {
     onChange(
       sources.map((source, at) =>
-        at === index && source.type === "api"
-          ? { ...source, ...patch }
+        at === index && source.type !== "native"
+          ? ({ ...source, ...patch } as SourceDraft)
           : source,
       ),
     );
@@ -198,8 +198,13 @@ export function OperationsPanel({
     onSelect(undefined);
   }
 
+  const sourceIsOpenApi = activeSource?.type === "openapi";
+  const editorReadOnly = readOnly || sourceIsOpenApi;
+
   function addOperation() {
-    if (readOnly || !activeSource || activeSourceIndex === undefined) return;
+    if (editorReadOnly || !activeSource || activeSourceIndex === undefined) {
+      return;
+    }
     const operations = [
       ...activeSource.operations,
       newOperation(activeSource.operations),
@@ -232,7 +237,7 @@ export function OperationsPanel({
 
   function removeOperation() {
     if (
-      readOnly ||
+      editorReadOnly ||
       activeSourceIndex === undefined ||
       selectedOperationIndex === undefined ||
       !activeSource
@@ -307,7 +312,7 @@ export function OperationsPanel({
                       size="sm"
                       leftSection={<IconPlus size={16} aria-hidden />}
                       onClick={addOperation}
-                      disabled={readOnly}
+                      disabled={editorReadOnly}
                     >
                       {t("operations.add")}
                     </Button>
@@ -402,12 +407,17 @@ export function OperationsPanel({
                     `sources.${activeSourceIndex}.operations.${selectedOperationIndex}`,
                   )}
                 >
+                  {sourceIsOpenApi && (
+                    <Alert color="blue" mb="md">
+                      <Text size="sm">{t("operations.openapiCurated")}</Text>
+                    </Alert>
+                  )}
                   <OperationEditor
                     key={`${activeSource.id}:${activeSourceIndex}:${selectedOperationIndex}:${operationCount}:${revision ?? ""}`}
                     operation={selectedOperation}
                     prefix={`sources.${activeSourceIndex}.operations.${selectedOperationIndex}`}
                     issues={selectedIssues}
-                    readOnly={readOnly}
+                    readOnly={editorReadOnly}
                     fallbackName={operationLabel(
                       selectedOperation,
                       selectedOperationIndex,

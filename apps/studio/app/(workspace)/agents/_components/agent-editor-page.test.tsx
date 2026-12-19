@@ -21,7 +21,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/agents",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({

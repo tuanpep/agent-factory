@@ -71,6 +71,15 @@ it("builds validated publish inputs with an optional note", () => {
   const tooLong = publishInput("x".repeat(501), { draftVersion: 1 });
   expect(tooLong).toHaveProperty("issues");
   if ("issues" in tooLong) expect(tooLong.issues).toHaveProperty("note");
+  expect(
+    publishInput("", { draftVersion: 3, publishedVersion: 2 }, "major"),
+  ).toEqual({
+    input: {
+      expectedDraftVersion: 3,
+      expectedPublishedVersion: 2,
+      bump: "major",
+    },
+  });
 });
 
 it("builds validated rollback inputs with expected versions", () => {

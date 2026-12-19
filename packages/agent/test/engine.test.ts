@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import type { Event } from "@xone/contracts/event"
+import type { Run } from "@xone/contracts/run"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
@@ -284,6 +285,67 @@ describe("Engine", () => {
     await exhaustedStore.checkpoint("run_exhausted", checkpoint)
     expect(await exhausted.recover({ resume: true })).toEqual({ resumed: [], interrupted: ["run_exhausted"] })
     expect(recoverCalls).toBe(1)
+  })
+
+  test("records the agent's part pins on the run record", async () => {
+    const parts: Run.PartPin[] = [
+      { kind: "agent", id: "assistant", version: 3, hash: "a".repeat(64) },
+      { kind: "prompt", id: "prm_00000000-0000-7000-8000-000000000001", version: 1, hash: "b".repeat(64) },
+      { kind: "skill", id: "skl_00000000-0000-7000-8000-000000000001", version: 2, hash: "c".repeat(64) },
+      { kind: "policy", id: "pol_00000000-0000-7000-8000-000000000001", version: 4, hash: "d".repeat(64) },
+    ]
+    const ctx = setup([{ text: "Done." }], { agents: [{ ...assistant, parts }] })
+    const result = await ctx.engine.run({ task: "hi" })
+    expect((await ctx.engine.store.get(result.runID))?.parts).toEqual(parts)
+  })
+
+  test("recover hands the run's part pins to the registry for recompilation", async () => {
+    const store = Store.memory()
+    const base = Agent.registry([
+      Agent.define({ name: "assistant", description: "Does tasks.", prompt: "You help.", tools: [] }),
+    ])
+    const seen: { parts?: Run.PartPin[] }[] = []
+    const registry: Agent.Registry = {
+      ...base,
+      recover(input) {
+        seen.push(input)
+        return { errors: [{ path: ["parts", 0, "hash"], message: "incompatible" }] }
+      },
+    }
+    const engine = Engine.create({
+      model: ScriptedModel.create([]).model,
+      agents: registry,
+      store,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+    })
+    const parts: Run.PartPin[] = [{ kind: "agent", id: "assistant", version: 1, hash: "e".repeat(64) }]
+    await store.create({
+      id: "run_parts",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_dead",
+      parts,
+    })
+    await store.checkpoint("run_parts", {
+      messages: [{ role: "user", content: "resume" }],
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0 },
+    })
+    const recovered = await engine.recover({ resume: true })
+    expect(seen[0]?.parts).toEqual(parts)
+    expect(recovered).toMatchObject({
+      refused: [
+        {
+          runID: "run_parts",
+          errors: [{ path: ["parts", 0, "hash"], message: "incompatible" }],
+        },
+      ],
+    })
   })
 
   test("the agent's budget reaches the loop", async () => {

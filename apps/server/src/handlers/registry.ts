@@ -28,6 +28,25 @@ export function registryHandlers(app: Builder.Info) {
       const saved = await registry.update(c.req.param("itemID"), input.data)
       return saved ? savedItem(saved) : missing()
     })
+    .get(Api.routes.registry.versions.path, async (c) => {
+      const versions = await registry.versions(c.req.param("itemID"))
+      return versions ? Http.json(versions) : missing()
+    })
+    .get(Api.routes.registry.version.path, async (c) => {
+      const version = Number(c.req.param("version"))
+      if (!Number.isInteger(version) || version < 1)
+        return Http.error("bad_request", "Version must be a positive integer")
+      const found = await registry.version(c.req.param("itemID"), version)
+      return found ? Http.json(found) : missing()
+    })
+    .get(Api.routes.registry.diff.path, async (c) => {
+      const from = Number(c.req.param("from"))
+      const to = Number(c.req.param("to"))
+      if (!Number.isInteger(from) || from < 1 || !Number.isInteger(to) || to < 1)
+        return Http.error("bad_request", "Versions must be positive integers")
+      const diff = await registry.diff(c.req.param("itemID"), from, to)
+      return diff ? Http.json(diff) : missing()
+    })
     .delete(Api.routes.registry.remove.path, async (c) => {
       const removed = await registry.remove(c.req.param("itemID"))
       if (removed === false) return missing()

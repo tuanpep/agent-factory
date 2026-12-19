@@ -24,38 +24,38 @@ Overlay, semver and lock files, Arazzo for later workflows) so we adopt conventi
 
 ## 1. Where we are
 
-| Area | Today | Where |
-| --- | --- | --- |
-| Definition | `Toolbox.Spec { name, description, category, prefix, enabled, sources[] }`, sources `api` or `native` | `packages/contracts/src/toolbox.ts` |
-| HTTP operation | name, description, method, path, JSON Schema `parameters`, fixed query, top-level `select`, `risk` | same |
-| Arg mapping | Implicit: `{x}` fills the path; the rest goes to query for GET/DELETE and to a JSON body otherwise. No header params, no query on POST, no nested body, JSON only | `packages/tools/src/http-operation.ts` `buildRequest` |
-| Auth | `Credential { secret, header, prefix, host, scheme }` inside the source; resolved against the version owner's secrets, env fallback for admin/legacy | `toolbox.ts`, `packages/builder/src/secrets.ts` |
-| Versions | Draft + immutable published versions (integer), hash, snapshots per tool, rollback = new version with old content | `packages/builder/src/toolbox-store.ts` |
-| Pinning | Agent `ToolboxRef { toolbox, version: int, tools? }` | `packages/contracts/src/agent-spec.ts` |
-| MCP | Registry item `kind: mcp`, not versioned; discovered tools reviewed against a baseline (`approved/changed/pending`); `McpRef` has no version | `registry.ts`, `mcp-review.ts` |
-| Contribution | Owner or admin edits; contributor-owned drafts go through review; any save supersedes the pending review | `packages/builder/src/access.ts`, `toolbox-review.ts` |
-| OpenAPI | One-shot import copies operations into the draft; the link to the source document is lost | `packages/builder/src/toolbox-openapi.ts` |
-| Tests | Ad hoc test runs stored as records; no saved test cases that run on submit | `Toolbox.TestRecord` |
+| Area           | Today                                                                                                                                                             | Where                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Definition     | `Toolbox.Spec { name, description, category, prefix, enabled, sources[] }`, sources `api` or `native`                                                             | `packages/contracts/src/toolbox.ts`                   |
+| HTTP operation | name, description, method, path, JSON Schema `parameters`, fixed query, top-level `select`, `risk`                                                                | same                                                  |
+| Arg mapping    | Implicit: `{x}` fills the path; the rest goes to query for GET/DELETE and to a JSON body otherwise. No header params, no query on POST, no nested body, JSON only | `packages/tools/src/http-operation.ts` `buildRequest` |
+| Auth           | `Credential { secret, header, prefix, host, scheme }` inside the source; resolved against the version owner's secrets, env fallback for admin/legacy              | `toolbox.ts`, `packages/builder/src/secrets.ts`       |
+| Versions       | Draft + immutable published versions (integer), hash, snapshots per tool, rollback = new version with old content                                                 | `packages/builder/src/toolbox-store.ts`               |
+| Pinning        | Agent `ToolboxRef { toolbox, version: int, tools? }`                                                                                                              | `packages/contracts/src/agent-spec.ts`                |
+| MCP            | Registry item `kind: mcp`, not versioned; discovered tools reviewed against a baseline (`approved/changed/pending`); `McpRef` has no version                      | `registry.ts`, `mcp-review.ts`                        |
+| Contribution   | Owner or admin edits; contributor-owned drafts go through review; any save supersedes the pending review                                                          | `packages/builder/src/access.ts`, `toolbox-review.ts` |
+| OpenAPI        | One-shot import copies operations into the draft; the link to the source document is lost                                                                         | `packages/builder/src/toolbox-openapi.ts`             |
+| Tests          | Ad hoc test runs stored as records; no saved test cases that run on submit                                                                                        | `Toolbox.TestRecord`                                  |
 
 Keep: immutable versions, hashes, `ToolPin`, the egress and redaction rules, confirmation tokens for write tests,
 review-before-publish for contributors, prefix immutability.
 
 ## 2. What other platforms and standards do
 
-| Source | What it gets right | What we take |
-| --- | --- | --- |
-| **MCP tools spec** (2025-11-25, 2026-07-28) | `inputSchema` + `outputSchema`, `title`, annotations `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` (untrusted unless the server is trusted) | Operation fields line up with MCP so one definition can be served as MCP and read from MCP |
-| **MCP Registry `server.json`** | A manifest with `name`, `version`, `packages[]` and `remotes[]`; semver recommended, version ranges forbidden in published entries, the server version is the release number | Manifest shape: one file, one version for the whole toolbox |
-| **MCP Server Cards** (SEP-2127) + `server/discover` | Pre-connection discovery document describing a server | Later: publish a card for each toolbox when Xone serves toolboxes as MCP |
-| **OpenAPI 3.x + Overlay 1.0** | Overlays are repeatable, non-destructive edits to a spec: rename, hide, rewrite descriptions without forking the spec | Keep the OpenAPI document linked; store our curation as an overlay so re-sync works |
-| **Arazzo 1.x** | Declarative multi-step API workflows; argued as the right granularity for agents (intent instead of raw endpoints) | Later: composite tools without custom code |
-| **Speakeasy Gram / Stainless MCP generation** | Toolsets curated from OpenAPI with `x-` extensions controlling names, descriptions and which operations become tools | `x-xone-*` overlay keys, curation over generation |
-| **Composio** | Toolkits are versioned; an *auth config* per app and a *connected account* per user; direct execution must name a toolkit version | Split definition from credentials: auth schemes in the toolbox, connections per user or shared |
-| **Arcade** | Tools act with the end user's own authorization; pre/post call hooks for policy | Per-user connection mode; our permission engine already plays the hook role |
-| **Dify plugins** | `manifest.yaml` + provider YAML; `credentials_for_provider` declares the fields a user fills in; `oauth_schema` for OAuth | Declare credential *requirements*, not values, in the definition |
-| **n8n nodes** | "Light versioning": one node carries several versions; old workflows keep the old behavior | Agents keep working on old versions; deprecation instead of deletion |
-| **Terraform / npm / Cargo** | Semver ranges in config plus a lock file with exact resolved versions and hashes | Agents declare a range; each compile records the resolved version and hash (we already have `ToolPin`) |
-| **Agent Skills (SKILL.md)** | A folder with one human-readable file plus resources; portable between products; small validator | Manifest is readable and reviewable in a PR; ship a validator |
+| Source                                              | What it gets right                                                                                                                                                           | What we take                                                                                           |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **MCP tools spec** (2025-11-25, 2026-07-28)         | `inputSchema` + `outputSchema`, `title`, annotations `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` (untrusted unless the server is trusted)           | Operation fields line up with MCP so one definition can be served as MCP and read from MCP             |
+| **MCP Registry `server.json`**                      | A manifest with `name`, `version`, `packages[]` and `remotes[]`; semver recommended, version ranges forbidden in published entries, the server version is the release number | Manifest shape: one file, one version for the whole toolbox                                            |
+| **MCP Server Cards** (SEP-2127) + `server/discover` | Pre-connection discovery document describing a server                                                                                                                        | Later: publish a card for each toolbox when Xone serves toolboxes as MCP                               |
+| **OpenAPI 3.x + Overlay 1.0**                       | Overlays are repeatable, non-destructive edits to a spec: rename, hide, rewrite descriptions without forking the spec                                                        | Keep the OpenAPI document linked; store our curation as an overlay so re-sync works                    |
+| **Arazzo 1.x**                                      | Declarative multi-step API workflows; argued as the right granularity for agents (intent instead of raw endpoints)                                                           | Later: composite tools without custom code                                                             |
+| **Speakeasy Gram / Stainless MCP generation**       | Toolsets curated from OpenAPI with `x-` extensions controlling names, descriptions and which operations become tools                                                         | `x-xone-*` overlay keys, curation over generation                                                      |
+| **Composio**                                        | Toolkits are versioned; an _auth config_ per app and a _connected account_ per user; direct execution must name a toolkit version                                            | Split definition from credentials: auth schemes in the toolbox, connections per user or shared         |
+| **Arcade**                                          | Tools act with the end user's own authorization; pre/post call hooks for policy                                                                                              | Per-user connection mode; our permission engine already plays the hook role                            |
+| **Dify plugins**                                    | `manifest.yaml` + provider YAML; `credentials_for_provider` declares the fields a user fills in; `oauth_schema` for OAuth                                                    | Declare credential _requirements_, not values, in the definition                                       |
+| **n8n nodes**                                       | "Light versioning": one node carries several versions; old workflows keep the old behavior                                                                                   | Agents keep working on old versions; deprecation instead of deletion                                   |
+| **Terraform / npm / Cargo**                         | Semver ranges in config plus a lock file with exact resolved versions and hashes                                                                                             | Agents declare a range; each compile records the resolved version and hash (we already have `ToolPin`) |
+| **Agent Skills (SKILL.md)**                         | A folder with one human-readable file plus resources; portable between products; small validator                                                                             | Manifest is readable and reviewable in a PR; ship a validator                                          |
 
 ## 3. Principles
 
@@ -143,8 +143,8 @@ Today `credentials[]` puts a secret name inside the source. Split it in two:
 ```yaml
 auth:
   - id: orders_key
-    type: apiKey            # apiKey | bearer | basic | oauth2
-    in: header              # header | query
+    type: apiKey # apiKey | bearer | basic | oauth2
+    in: header # header | query
     name: X-Api-Key
     hosts: [api.orders.example.com]
   - id: orders_oauth
@@ -184,14 +184,15 @@ redaction covers every resolved value, values are never returned.
 - **The server computes the bump** by diffing the compiled tool snapshots of the draft against the latest published
   version:
 
-  | Change | Bump |
-  | --- | --- |
+  | Change                                                                                                                                                         | Bump      |
+  | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
   | Tool removed or renamed; new required parameter; parameter type narrowed or enum value removed; `risk` raised; auth scheme added or changed; base host changed | **major** |
-  | New tool; new optional parameter; enum value added; output field added; `risk` lowered | **minor** |
-  | Description, title, examples, limits within bounds, output selection widened | **patch** |
+  | New tool; new optional parameter; enum value added; output field added; `risk` lowered                                                                         | **minor** |
+  | Description, title, examples, limits within bounds, output selection widened                                                                                   | **patch** |
 
   The publisher may bump higher than computed, never lower. The diff and the bump are shown in Studio and in the
   review.
+
 - **Agents pin a range**: `"1.4.2"` (exact, today's behavior), `"~1.4"` (patches) or `"^1.4"` (compatible, the
   default for new agents). A channel (`stable`, `beta`) can be used instead of a range for testing.
 - **Resolution happens at compile**, so a new compatible version applies to the next run without editing agents. Every
@@ -211,8 +212,7 @@ Replace "only the owner edits" with a pull-request flow on top of the existing d
 - A change request shows the semver bump, the tool-definition diff (Studio already has `toolbox-diff.ts`), and the
   result of its **checks**: validation, lint, and saved test cases.
 - A change request is approved by a maintainer other than its author, or by an admin, to publish. A change request
-  based on an old version must be
-  rebased (a three-way merge of specs, conflicts shown per field) before it can publish.
+  based on an old version must be rebased (a three-way merge of specs, conflicts shown per field) before it can publish.
 - Saving no longer supersedes the review silently: the review is bound to a revision of the change request and shows
   "changed since review".
 - **Fork** creates a new toolbox (new prefix) from any visible version, for when a team needs a variant.
@@ -240,14 +240,14 @@ prefix: orders
 title: Orders API
 description: Read and update customer orders.
 category: commerce
-version: 1.4.0              # ignored on import; the server computes the next version
+version: 1.4.0 # ignored on import; the server computes the next version
 auth:
   - { id: orders_key, type: apiKey, in: header, name: X-Api-Key, hosts: [api.orders.example.com] }
 sources:
   - type: openapi
     id: orders
     document: ./orders.openapi.json
-    overlay: ./orders.overlay.yaml   # OpenAPI Overlay 1.0 with x-xone-* keys
+    overlay: ./orders.overlay.yaml # OpenAPI Overlay 1.0 with x-xone-* keys
   - type: native
     tools: [get_current_time]
 tests:
@@ -274,18 +274,18 @@ tests:
 
 All shapes start in `packages/contracts`; every route is classified in `apps/server/src/auth/policy.ts`.
 
-| Route | Purpose |
-| --- | --- |
-| `POST /api/toolboxes/import`, `GET /api/toolboxes/:id/export` | Manifest in and out |
-| `GET /api/toolboxes/:id/versions/:a/diff/:b` | Tool-level diff plus computed bump |
-| `POST /api/toolboxes/:id/changes` | Open a change request (from a version) |
-| `GET/PUT /api/toolboxes/:id/changes/:changeID` | Edit a change request (optimistic `expectedRevision`) |
-| `POST /api/toolboxes/:id/changes/:changeID/checks` | Run validation, lint and read-only tests |
-| `POST /api/toolboxes/:id/changes/:changeID/{submit,approve,reject,rebase}` | Review flow (approve publishes) |
-| `POST /api/toolboxes/:id/versions/:version/{deprecate,yank}` | Lifecycle |
-| `PUT /api/toolboxes/:id/maintainers` | Maintainers and visibility |
-| `GET/POST/DELETE /api/connections` | Personal and shared connections; OAuth start and callback routes |
-| `POST /api/toolboxes/:id/sources/:sourceID/sync` | Re-read an OpenAPI document or MCP server into a new draft |
+| Route                                                                      | Purpose                                                          |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `POST /api/toolboxes/import`, `GET /api/toolboxes/:id/export`              | Manifest in and out                                              |
+| `GET /api/toolboxes/:id/versions/:a/diff/:b`                               | Tool-level diff plus computed bump                               |
+| `POST /api/toolboxes/:id/changes`                                          | Open a change request (from a version)                           |
+| `GET/PUT /api/toolboxes/:id/changes/:changeID`                             | Edit a change request (optimistic `expectedRevision`)            |
+| `POST /api/toolboxes/:id/changes/:changeID/checks`                         | Run validation, lint and read-only tests                         |
+| `POST /api/toolboxes/:id/changes/:changeID/{submit,approve,reject,rebase}` | Review flow (approve publishes)                                  |
+| `POST /api/toolboxes/:id/versions/:version/{deprecate,yank}`               | Lifecycle                                                        |
+| `PUT /api/toolboxes/:id/maintainers`                                       | Maintainers and visibility                                       |
+| `GET/POST/DELETE /api/connections`                                         | Personal and shared connections; OAuth start and callback routes |
+| `POST /api/toolboxes/:id/sources/:sourceID/sync`                           | Re-read an OpenAPI document or MCP server into a new draft       |
 
 `AgentSpec.ToolboxRef.version` accepts `number | string` (exact number for old specs, a semver or range string for new
 ones). `McpRef` is still read but no longer accepted on create.
@@ -316,15 +316,18 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 
 ## 8. Delivery plan
 
-| Phase | Scope | Why first |
-| --- | --- | --- |
-| **1. Versioning** | Semver, computed bump and diff route, ranges on `ToolboxRef`, resolve at compile, deprecate/yank, Studio "resolves to" | Removes the biggest daily toil (editing every agent after each fix) with no new security surface |
-| **2. Manifest** | Export/import, `apiVersion`, validator, CLI (`validate`, `diff`, `push`, `pull`) | Unlocks git review and moving toolboxes between installs |
-| **3. Change requests** | Maintainers, change requests, checks, saved test cases, lint, rebase, fork | Opens contribution without weakening review |
-| **4. Operation v2 + OpenAPI overlay** | `bind`, output schema and path selection, examples, idempotent, `openapi` source with overlay and re-sync | Makes more real APIs definable without workarounds |
-| **5. Auth and connections** | Auth schemes, shared and personal connections, OAuth 2 (auth code, client credentials), per-user runs, connect event | Largest security change; needs its own review like phase 4 auth |
-| **6. MCP as a source** | `mcp` source, snapshots and drift as drafts, migrate registry MCP items and `McpRef` | Unifies the model; depends on 1 and 3 |
-| **7. Later** | Composite tools, toolboxes served over MCP with Server Cards | Only with a named use case |
+| Phase                                 | Scope                                                                                                                  | Why first                                                                                        |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **1. Versioning**                     | Semver, computed bump and diff route, ranges on `ToolboxRef`, resolve at compile, deprecate/yank, Studio "resolves to" | Removes the biggest daily toil (editing every agent after each fix) with no new security surface |
+| **2. Manifest**                       | Export/import, `apiVersion`, validator, CLI (`validate`, `diff`, `push`, `pull`)                                       | Unlocks git review and moving toolboxes between installs                                         |
+| **3. Change requests**                | Maintainers, change requests, checks, saved test cases, lint, rebase, fork                                             | Opens contribution without weakening review                                                      |
+| **4. Operation v2 + OpenAPI overlay** | `bind`, output schema and path selection, examples, idempotent, `openapi` source with overlay and re-sync              | Makes more real APIs definable without workarounds                                               |
+| **5. Auth and connections**           | Auth schemes, shared and personal connections, OAuth 2 (auth code, client credentials), per-user runs, connect event   | Largest security change; needs its own review like phase 4 auth                                  |
+| **6. MCP as a source**                | `mcp` source, snapshots and drift as drafts, migrate registry MCP items and `McpRef`                                   | Unifies the model; depends on 1 and 3                                                            |
+| **7. Later**                          | Composite tools, toolboxes served over MCP with Server Cards                                                           | Only with a named use case                                                                       |
+
+**Phase 1 decisions** (so later children follow them): new agents default to the caret range `^x.y`; raising an
+operation's `risk` is always a major bump, so no version range ever crosses a risk increase.
 
 ## 9. Alternatives considered
 
@@ -344,9 +347,10 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 
 ## 10. Open questions
 
-1. Default range for new agents: `^` (more automatic) or `~` (safer)? Proposal: `^`, since a major bump is computed,
-   not guessed.
-2. Should a range ever cross a `risk` increase, which counts as major? Proposal: no; that is why it is major.
+1. **Decided:** the default range for new agents is `^x.y` (more automatic), since a major bump is computed, not
+   guessed.
+2. **Decided:** no range ever crosses a `risk` increase. Raising `risk` is always a major bump, so a compatible range
+   never includes it.
 3. Per-user OAuth for background or scheduled runs with no interactive user: fail, or fall back to shared? Proposal:
    fail with a clear error unless the agent allows the shared connection explicitly.
 4. **Decided.** Who may approve a change request: a change request is approved by a maintainer other than its
