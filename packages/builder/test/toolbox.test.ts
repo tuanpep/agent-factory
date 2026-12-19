@@ -6,6 +6,8 @@ import path from "node:path"
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { Database } from "@xone/agent/store/database"
+import { Migrations } from "@xone/agent/store/migrations"
 import { Tool } from "@xone/agent/tool"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
@@ -2801,5 +2803,136 @@ adapters.forEach(([name, skip, open]) => {
         await dispose()
       }
     })
+
+    test("persists semver and lifecycle timestamps while drafts carry no semver", async () => {
+      const { store, dispose } = await open()
+      try {
+        const id = Id.create("toolbox")
+        const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+        const now = new Date().toISOString()
+        const later = new Date(Date.now() + 1000).toISOString()
+        const head = {
+          id,
+          name: input.name,
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: null,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        }
+        const draft = {
+          id,
+          version: 1,
+          spec: input,
+          hash: "a".repeat(64),
+          status: "draft" as const,
+          note: null,
+          revertedFrom: null,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          publishedAt: null,
+        }
+        await store.create(head, draft)
+        let loaded = await store.load()
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 1)).toMatchObject({
+          semver: null,
+          deprecatedAt: null,
+          yankedAt: null,
+        })
+
+        const secondDraftHead = { ...head, draftVersion: 2, updatedAt: now }
+        await store.save(secondDraftHead, { ...draft, version: 2, semver: "9.9.9" })
+        loaded = await store.load()
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 2)).toMatchObject({
+          semver: null,
+          deprecatedAt: null,
+          yankedAt: null,
+        })
+
+        const publishedHead = { ...secondDraftHead, publishedVersion: 3, updatedAt: now }
+        await store.publish(
+          publishedHead,
+          {
+            ...draft,
+            version: 3,
+            semver: "1.0.0",
+            status: "published",
+            publishedAt: now,
+            deprecatedAt: now,
+            yankedAt: later,
+          },
+          [],
+          { draftVersion: 2, publishedVersion: null, deletedAt: null },
+        )
+        loaded = await store.load()
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 3)).toMatchObject({
+          version: 3,
+          semver: "1.0.0",
+          status: "published",
+          deprecatedAt: now,
+          yankedAt: later,
+        })
+      } finally {
+        await dispose()
+      }
+    })
   })
 })
+
+test.skipIf(!databaseURL)(
+  "PostgreSQL backfills published semver in build order and leaves drafts without semver",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      const plan = PostgresToolboxStore.migration
+      await Migrations.applyAll(sql, [{ scope: plan.scope, steps: plan.steps.slice(0, -1) }])
+      const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+      const now = new Date().toISOString()
+      const id = Id.create("toolbox")
+      await sql`INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
+        VALUES (${id}, ${input.name}, true, 4, 3, ${null}, true, ${now}::timestamptz, ${now}::timestamptz)`
+      for (const [version, status] of [
+        [1, "published"],
+        [2, "draft"],
+        [3, "published"],
+        [4, "draft"],
+      ] as const) {
+        await sql`INSERT INTO toolbox_version
+          (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+          VALUES (${id}, ${version}, ${JSON.stringify(input)}::text::json, ${"a".repeat(64)}, ${status}, ${null},
+            ${null}, ${null}, true, ${now}::timestamptz, ${status === "published" ? now : null}::timestamptz)`
+      }
+      await Migrations.applyAll(sql, [plan])
+      const store = PostgresToolboxStore.connect(sql)
+      const loaded = await store.load()
+      expect(
+        loaded.versions
+          .filter((entry) => entry.id === id && entry.status === "published")
+          .map((entry) => [entry.version, entry.semver]),
+      ).toEqual([
+        [1, "1.0.0"],
+        [3, "1.1.0"],
+      ])
+      expect(
+        loaded.versions
+          .filter((entry) => entry.id === id && entry.status === "draft")
+          .map((entry) => [entry.version, entry.semver, entry.deprecatedAt, entry.yankedAt]),
+      ).toEqual([
+        [2, null, null, null],
+        [4, null, null, null],
+      ])
+      expect(loaded.versions.find((entry) => entry.id === id && entry.version === 1)).toMatchObject({
+        deprecatedAt: null,
+        yankedAt: null,
+      })
+    } finally {
+      await sql.close()
+    }
+  },
+)
