@@ -24,6 +24,14 @@
     "general": {
       "title": "General"
     },
+    "account": {
+      "title": "Account",
+      "loading": "Loading sign-in methods",
+      "empty": "No linked sign-in methods.",
+      "unlink": "Unlink",
+      "unlinkLabel": "Unlink {name}",
+      "retry": "Try again"
+    },
     "appearance": {
       "title": "Appearance",
       "colorScheme": "Color mode",

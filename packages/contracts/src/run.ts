@@ -32,6 +32,20 @@ export const CreateInput = z.object({
 })
 export type CreateInput = z.infer<typeof CreateInput>
 
+/**
+ * One resolved part the run used: the agent, a skill, a prompt block or a policy. The exact version and content hash
+ * are recorded so a later promotion cannot change what a paused run recompiles.
+ */
+export const PartPin = z.object({
+  kind: z.enum(["agent", "skill", "prompt", "policy"]),
+  id: z.string(),
+  version: z.number().int().positive(),
+  /** The label it was resolved through, if any. */
+  label: z.string().optional(),
+  hash: z.string(),
+})
+export type PartPin = z.infer<typeof PartPin>
+
 /** A run as stored: what was asked, and its outcome once it has one. */
 export const Info = z.object({
   id: z.string(),
@@ -51,6 +65,8 @@ export const Info = z.object({
   userID: z.string().optional(),
   /** Tool definitions the run resolved, kept so recovery can recompile them. */
   pins: z.array(Toolbox.ToolPin).optional(),
+  /** The agent, skills, prompts and policies the run resolved, with their exact versions and hashes. */
+  parts: z.array(PartPin).optional(),
   status: z.union([z.literal("running"), Status]),
   createdAt: z.string(),
   finishedAt: z.string().nullable(),

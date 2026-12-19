@@ -10,7 +10,112 @@
     "submit": "Sign in",
     "loading": "Loading",
     "required": "Required",
-    "invalid": "Couldn’t sign in. Check your email and password."
+    "invalid": "Couldn’t sign in. Check your email and password.",
+    "sso": {
+      "divider": "or",
+      "button": "Sign in with {name}",
+      "failed": "Couldn’t start single sign-on. Try again."
+    },
+    "mfa": {
+      "title": "Two-step verification",
+      "code": "Authentication code",
+      "verify": "Verify",
+      "invalid": "Invalid verification code. Try again.",
+      "back": "Back to sign in"
+    },
+    "passkey": {
+      "signIn": "Sign in with a passkey",
+      "use": "Use a passkey",
+      "unsupported": "This browser doesn’t support passkeys.",
+      "cancelled": "Passkey request was cancelled.",
+      "failed": "Couldn’t verify your passkey. Try again."
+    },
+    "reauth": {
+      "title": "Confirm your identity",
+      "password": "Password",
+      "code": "Authentication code",
+      "codeHint": "Required when two-step verification is on.",
+      "submit": "Confirm",
+      "cancel": "Cancel",
+      "close": "Close",
+      "required": "Required",
+      "invalid": "Couldn’t confirm your identity. Check your password and code."
+    },
+    "security": {
+      "title": "Security",
+      "close": "Close",
+      "loading": "Loading security settings",
+      "loadFailed": "Couldn’t load your security settings.",
+      "retry": "Try again",
+      "mfa": {
+        "title": "Authenticator app",
+        "start": "Set up authenticator app",
+        "scan": "Scan this QR code with your authenticator app.",
+        "qrLabel": "Authenticator setup QR code",
+        "secret": "Setup key",
+        "code": "Authentication code",
+        "confirm": "Confirm",
+        "invalid": "Invalid verification code. Try again.",
+        "failed": "Couldn’t set up the authenticator app."
+      },
+      "recovery": {
+        "title": "Recovery codes",
+        "once": "Save these codes now. They won’t be shown again.",
+        "download": "Download codes",
+        "done": "Done"
+      },
+      "passkeys": {
+        "title": "Passkeys",
+        "empty": "No passkeys yet.",
+        "name": "Passkey name",
+        "nameInvalid": "Enter a name up to 100 characters.",
+        "add": "Add passkey",
+        "remove": "Remove",
+        "removeLabel": "Remove {name}",
+        "created": "Added {date}",
+        "lastUsed": "Last used {date}",
+        "added": "Passkey added.",
+        "failed": "Couldn’t update passkeys."
+      }
+    },
+    "forgotLink": "Forgot password?",
+    "forgotTitle": "Forgot password",
+    "forgotSubmit": "Send reset link",
+    "forgotSent": "If that email has an account, a reset link is on its way.",
+    "forgotFailed": "Couldn’t send the request. Try again.",
+    "backToLogin": "Back to sign in",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm password",
+    "passwordTooShort": "Use at least 12 characters.",
+    "passwordTooLong": "Use at most 256 characters.",
+    "passwordMismatch": "Passwords don’t match.",
+    "acceptInviteTitle": "Accept invite",
+    "acceptInviteSubmit": "Set password",
+    "acceptInviteSuccess": "Password set. Sign in with your new password.",
+    "acceptInviteInvalid": "This invite link is invalid or has expired.",
+    "resetTitle": "Reset password",
+    "resetSubmit": "Set new password",
+    "resetSuccess": "Password set. Sign in with your new password.",
+    "resetInvalid": "This reset link is invalid or has expired.",
+    "tooManyAttempts": "Too many attempts. Try again later.",
+    "passwordFailed": "Couldn’t update the password. Try again."
+  },
+  "Account": {
+    "title": "Account settings",
+    "sessions": "Active sessions",
+    "loading": "Loading active sessions",
+    "error": "Couldn’t load active sessions",
+    "retry": "Try again",
+    "current": "This session",
+    "unknownDevice": "Unknown device",
+    "ip": "IP {ip}",
+    "created": "Signed in {date}",
+    "lastSeen": "Last active {date}",
+    "expires": "Expires {date}",
+    "revoke": "Revoke",
+    "revokeOthers": "Sign out other sessions",
+    "empty": "No active sessions",
+    "back": "Back to chat"
   },
   "Shell": {
     "nav": {
@@ -72,6 +177,7 @@
     "deleteSession": "Delete",
     "deleteSessionConfirm": "Delete this conversation and its messages?",
     "menu": "Menu",
+    "menuAccount": "Account",
     "menuActivity": "Activity",
     "menuPreferences": "Preferences",
     "runHistory": "Run history",
@@ -222,6 +328,7 @@
       "quota": "quota"
     },
     "subagentRunning": "Delegated to {agent}",
-    "subagentFinished": "{agent} finished: {status} · {tokens} tokens"
+    "subagentFinished": "{agent} finished: {status} · {tokens} tokens",
+    "security": "Security"
   }
 }

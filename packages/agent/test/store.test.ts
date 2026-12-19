@@ -96,6 +96,27 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.costSince({ since, userID: "usr_alice", excludeRunID: "run_lead" })).toBeCloseTo(0.5)
     })
 
+    test("stores tool and part pins on the run record", async () => {
+      await using made = await make()
+      const store = made.store
+      const pins = [{ sourceID: "src", toolName: "tool", definitionHash: "0".repeat(64) }]
+      const parts = [
+        { kind: "agent" as const, id: "agt_00000000-0000-7000-8000-000000000001", version: 2, hash: "1".repeat(64) },
+        { kind: "prompt" as const, id: "prm_00000000-0000-7000-8000-000000000001", version: 1, hash: "2".repeat(64) },
+      ]
+      await store.create({
+        id: "run_pins",
+        task: "t",
+        agentID: parts[0]!.id,
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        pins,
+        parts,
+      })
+      expect(await store.get("run_pins")).toMatchObject({ pins, parts })
+    })
+
     test("records the agent and the parent run", async () => {
       await using made = await make()
       const store = made.store

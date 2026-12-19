@@ -8,6 +8,7 @@ import {
   List,
   Stack,
   Text,
+  Textarea,
 } from "@mantine/core";
 import type { Agent } from "@xone/contracts/agent";
 import { AgentSpec } from "@xone/contracts/agent-spec";
@@ -16,7 +17,7 @@ import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -30,6 +31,7 @@ import { DeleteButton } from "@/app/_components/delete-button";
 import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
+  fieldAnchorId,
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
@@ -41,6 +43,7 @@ import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import { fieldLabel, type Issues } from "@/app/_lib/issues";
+import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
@@ -49,6 +52,7 @@ import {
   toInput,
   type AgentDraft,
 } from "../_lib/agent-form";
+import { parseAgentEditorTab } from "../_lib/history";
 import {
   BasicsSection,
   ModelSection,
@@ -58,6 +62,7 @@ import {
   ToolsSection,
 } from "./agent-sections";
 import { TriggersPanel } from "./triggers-panel";
+import { AgentVersionsPanel } from "./versions-panel";
 
 export type AgentDetail = AgentSpec.Detail & {
   effective?: Agent.Effective;
@@ -84,18 +89,22 @@ export function AgentEditor({
   onReload,
 }: AgentEditorProps) {
   const t = useTranslations("Agents");
-  const tTabs = useTranslations("Agents.tabs");
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const searchString = searchParams.toString();
   const id = detail?.spec.id;
-  const [tab, setTab] = useState<"editor" | "triggers">("editor");
+  const versioned = detail !== undefined;
+  const tab = parseAgentEditorTab(searchParams.get("tab"), versioned);
   const [draft, setDraft] = useState<AgentDraft>(() =>
     detail ? toDraft(detail.spec) : emptyDraft(),
   );
   const [baseline, setBaseline] = useState<AgentDraft>(() =>
     detail ? toDraft(detail.spec) : emptyDraft(),
   );
+  const [changelog, setChangelog] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [saveError, setSaveError] = useState<string>();
   const [conflict, setConflict] = useState<{
@@ -106,7 +115,11 @@ export function AgentEditor({
   const [saved, setSaved] = useState(false);
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
-  const guard = useDirtyGuard(draft, baseline, { disabled: readOnly });
+  const guard = useDirtyGuard(
+    { draft, changelog },
+    { draft: baseline, changelog: "" },
+    { disabled: readOnly },
+  );
 
   useEffect(() => {
     if (!focusRequest.current) return;
@@ -120,6 +133,18 @@ export function AgentEditor({
     setSaveError(undefined);
   };
 
+  const updateChangelog = (next: string) => {
+    setChangelog(next);
+    setSaved(false);
+    setSaveError(undefined);
+  };
+
+  function changeTab(next: string) {
+    const params = new URLSearchParams(searchString);
+    const query = writeParam(params, "tab", next === "editor" ? null : next);
+    router.replace(withQuery(pathname, query), { scroll: false });
+  }
+
   const ruleMessages = {
     tool: tRules("issues.tool"),
     duplicate: tRules("issues.duplicate"),
@@ -127,7 +152,7 @@ export function AgentEditor({
 
   async function submit() {
     if (readOnly || pending || conflict) return;
-    const found = toInput(draft, ruleMessages);
+    const found = toInput(draft, ruleMessages, changelog);
     if ("issues" in found) {
       focusRequest.current = true;
       setIssues(found.issues);
@@ -164,12 +189,14 @@ export function AgentEditor({
       const next = toDraft(savedInfo);
       setDraft(next);
       setBaseline(next);
+      setChangelog("");
       setSaved(true);
       setConflict(undefined);
       setSaveError(undefined);
       invalidate("agent");
       return;
     }
+    setChangelog("");
     invalidate("agent");
     router.push(`/agents/${savedInfo.id}`);
   }
@@ -217,6 +244,7 @@ export function AgentEditor({
     setConflict(undefined);
     setIssues({});
     setSaveError(undefined);
+    setChangelog("");
     setSaved(false);
     onReload?.();
     return true;
@@ -242,6 +270,73 @@ export function AgentEditor({
         : saved
           ? "saved"
           : "clean";
+
+  const editorFields = (
+    <>
+      <BasicsSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        disabled={fieldDisabled}
+      />
+      <PromptSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        prompts={ofKind("prompt")}
+        disabled={fieldDisabled}
+      />
+      <ToolsSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        servers={ofKind("mcp")}
+        toolboxes={toolboxes}
+        disabled={fieldDisabled}
+      />
+      <ReferencesSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        items={items}
+        agents={agents}
+        selfID={id}
+        disabled={fieldDisabled}
+      />
+      <PermissionsSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        disabled={fieldDisabled}
+      />
+      <ModelSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        providers={providers}
+        disabled={fieldDisabled}
+      />
+      {!readOnly && (
+        <FormSection
+          id="changelog"
+          title={t("changelog.title")}
+          description={t("changelog.hint")}
+        >
+          <Textarea
+            id={fieldAnchorId("changelog")}
+            label={t("changelog.label")}
+            value={changelog}
+            onChange={(event) => updateChangelog(event.currentTarget.value)}
+            error={issues.changelog}
+            maxLength={500}
+            autosize
+            minRows={2}
+            disabled={fieldDisabled}
+          />
+        </FormSection>
+      )}
+    </>
+  );
 
   return (
     <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
@@ -278,119 +373,82 @@ export function AgentEditor({
           ) : undefined
         }
       >
-        <Stack gap="md">
-          {id && detail && (
-            <SectionTabs
-              ariaLabel={tTabs("label")}
-              value={tab}
-              onChange={(next) =>
-                setTab(next === "triggers" ? "triggers" : "editor")
-              }
-              items={[
-                { value: "editor", label: tTabs("editor") },
-                { value: "triggers", label: tTabs("triggers") },
-              ]}
-            />
-          )}
-          {tab === "triggers" && id && detail ? (
-            <TriggersPanel agentID={id} readOnly={readOnly} />
-          ) : (
-            <EditorGrid
-              main={
-                <Stack gap="xl">
-                  {readOnly && (
-                    <Alert color="blue" title={t("readOnlyTitle")}>
-                      {t("readOnlyHint")}
-                    </Alert>
-                  )}
-                  {conflict && (
-                    <Alert color="red" title={t("conflictTitle")} role="alert">
-                      <Stack gap="sm">
-                        <Text size="sm">{t("conflictHint")}</Text>
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="xs"
-                          w="fit-content"
-                          onClick={() => setReloadOpen(true)}
-                        >
-                          {t("reload")}
-                        </Button>
-                      </Stack>
-                    </Alert>
-                  )}
-                  <FieldIssueSummary issues={issues} labels={labels} />
-                  <BasicsSection
-                    draft={draft}
-                    onChange={update}
-                    issues={issues}
-                    disabled={fieldDisabled}
-                  />
-                  <PromptSection
-                    draft={draft}
-                    onChange={update}
-                    issues={issues}
-                    prompts={ofKind("prompt")}
-                    disabled={fieldDisabled}
-                  />
-                  <ToolsSection
-                    draft={draft}
-                    onChange={update}
-                    issues={issues}
-                    servers={ofKind("mcp")}
-                    toolboxes={toolboxes}
-                    disabled={fieldDisabled}
-                  />
-                  <ReferencesSection
-                    draft={draft}
-                    onChange={update}
-                    issues={issues}
-                    items={items}
-                    agents={agents}
-                    selfID={id}
-                    disabled={fieldDisabled}
-                  />
-                  <PermissionsSection
-                    draft={draft}
-                    onChange={update}
-                    issues={issues}
-                    disabled={fieldDisabled}
-                  />
-                  <ModelSection
-                    draft={draft}
-                    onChange={update}
-                    issues={issues}
-                    providers={providers}
-                    disabled={fieldDisabled}
-                  />
-                </Stack>
-              }
-              aside={
-                <Stack gap="xl">
-                  {detail && detail.errors.length > 0 && (
-                    <Alert color="red" title={t("cannotRun")} role="alert">
-                      <List size="sm">
-                        {detail.errors.map((error, index) => (
-                          <List.Item key={index}>
-                            {fieldLabel(
-                              error.path.map(String).join("."),
-                              labels,
-                            )}
-                            : {error.message}
-                          </List.Item>
-                        ))}
-                      </List>
-                    </Alert>
-                  )}
-                  <EffectiveConfiguration
-                    effective={detail?.effective}
-                    saved={Boolean(detail)}
-                  />
-                </Stack>
-              }
-            />
-          )}
-        </Stack>
+        <EditorGrid
+          main={
+            <Stack gap="xl">
+              {readOnly && (
+                <Alert color="blue" title={t("readOnlyTitle")}>
+                  {t("readOnlyHint")}
+                </Alert>
+              )}
+              {conflict && (
+                <Alert color="red" title={t("conflictTitle")} role="alert">
+                  <Stack gap="sm">
+                    <Text size="sm">{t("conflictHint")}</Text>
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      w="fit-content"
+                      onClick={() => setReloadOpen(true)}
+                    >
+                      {t("reload")}
+                    </Button>
+                  </Stack>
+                </Alert>
+              )}
+              <FieldIssueSummary issues={issues} labels={labels} />
+              {versioned ? (
+                <SectionTabs
+                  ariaLabel={t("tabs.label")}
+                  value={tab}
+                  onChange={changeTab}
+                  items={[
+                    {
+                      value: "editor",
+                      label: t("tabs.editor"),
+                      content: <Stack gap="xl">{editorFields}</Stack>,
+                    },
+                    {
+                      value: "versions",
+                      label: t("tabs.versions"),
+                      content: id ? <AgentVersionsPanel agentID={id} /> : null,
+                    },
+                    {
+                      value: "triggers",
+                      label: t("tabs.triggers"),
+                      content: id ? (
+                        <TriggersPanel agentID={id} readOnly={readOnly} />
+                      ) : null,
+                    },
+                  ]}
+                />
+              ) : (
+                editorFields
+              )}
+            </Stack>
+          }
+          aside={
+            <Stack gap="xl">
+              {detail && detail.errors.length > 0 && (
+                <Alert color="red" title={t("cannotRun")} role="alert">
+                  <List size="sm">
+                    {detail.errors.map((error, index) => (
+                      <List.Item key={index}>
+                        {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
+                        {error.message}
+                      </List.Item>
+                    ))}
+                  </List>
+                </Alert>
+              )}
+              <EffectiveConfiguration
+                effective={detail?.effective}
+                saved={Boolean(detail)}
+              />
+            </Stack>
+          }
+        />
         {!readOnly && tab === "editor" && (
           <StickyActionBar>
             <SaveStatus

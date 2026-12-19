@@ -26,13 +26,16 @@ import { CollectionEditor } from "@/app/_components/collection-editor";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import type { Issues } from "@/app/_lib/issues";
+import { OpenApiSourceDetails } from "./openapi-source";
 import {
   emptyCredential,
   newApiSource,
   newNativeSource,
   type ApiSourceDraft,
   type CredentialDraft,
+  type LimitsDraft,
   type NativeSourceDraft,
+  type OpenApiSourceDraft,
   type SourceDraft,
 } from "../../_lib/toolbox-form";
 
@@ -53,11 +56,11 @@ function LimitsGroup({
   readOnly,
   onUpdate,
 }: {
-  source: ApiSourceDraft;
+  source: LimitsDraft;
   index: number;
   issues: Issues;
   readOnly: boolean;
-  onUpdate: (patch: Partial<ApiSourceDraft>) => void;
+  onUpdate: (patch: Partial<LimitsDraft>) => void;
 }) {
   const t = useTranslations("Toolboxes.limits");
   const [open, setOpen] = useState(false);
@@ -207,12 +210,12 @@ function CredentialsEditor({
   secretNames,
   onUpdate,
 }: {
-  source: ApiSourceDraft;
+  source: { credentials: CredentialDraft[] };
   index: number;
   issues: Issues;
   readOnly: boolean;
   secretNames: string[];
-  onUpdate: (patch: Partial<ApiSourceDraft>) => void;
+  onUpdate: (patch: { credentials: CredentialDraft[] }) => void;
 }) {
   const t = useTranslations("Toolboxes");
 
@@ -351,8 +354,14 @@ function SourceCard({
   issues,
   readOnly,
   secretNames,
+  toolboxID,
+  expectedDraftVersion,
+  dirty,
   onUpdateApi,
+  onUpdateOpenApi,
   onUpdateNative,
+  onSynced,
+  onConflict,
   onRemove,
 }: {
   source: SourceDraft;
@@ -360,8 +369,14 @@ function SourceCard({
   issues: Issues;
   readOnly: boolean;
   secretNames: string[];
+  toolboxID?: string;
+  expectedDraftVersion?: number;
+  dirty: boolean;
   onUpdateApi: (patch: Partial<ApiSourceDraft>) => void;
+  onUpdateOpenApi: (patch: Partial<OpenApiSourceDraft>) => void;
   onUpdateNative: (patch: Partial<NativeSourceDraft>) => void;
+  onSynced: (detail: Toolbox.Detail) => void;
+  onConflict: (conflict: Toolbox.Conflict) => void;
   onRemove: () => void;
 }) {
   const t = useTranslations("Toolboxes");
@@ -369,18 +384,26 @@ function SourceCard({
   const title =
     source.name.trim() || t("sources.untitled", { count: index + 1 });
   const typeError = issues[`${at}.type`];
+  const badgeColor =
+    source.type === "api"
+      ? "blue"
+      : source.type === "openapi"
+        ? "teal"
+        : "gray";
 
   return (
     <Box id={fieldAnchorId(at)} w="100%">
       <CollectionCard
         title={title}
         meta={
-          <Badge
-            variant="light"
-            color={source.type === "api" ? "blue" : "gray"}
-            size="sm"
-          >
-            {t(source.type === "api" ? "sources.api" : "sources.native")}
+          <Badge variant="light" color={badgeColor} size="sm">
+            {t(
+              source.type === "api"
+                ? "sources.api"
+                : source.type === "openapi"
+                  ? "sources.openapi"
+                  : "sources.native",
+            )}
           </Badge>
         }
         removeLabel={t("sources.remove", { name: title })}
@@ -402,6 +425,7 @@ function SourceCard({
               onChange={(event) => {
                 const name = event.currentTarget.value;
                 if (source.type === "api") onUpdateApi({ name });
+                else if (source.type === "openapi") onUpdateOpenApi({ name });
                 else onUpdateNative({ name });
               }}
               error={issues[`${at}.name`]}
@@ -416,6 +440,7 @@ function SourceCard({
               onChange={(event) => {
                 const id = event.currentTarget.value;
                 if (source.type === "api") onUpdateApi({ id });
+                else if (source.type === "openapi") onUpdateOpenApi({ id });
                 else onUpdateNative({ id });
               }}
               error={issues[`${at}.id`]}
@@ -424,48 +449,7 @@ function SourceCard({
               autoComplete="off"
             />
           </SimpleGrid>
-          {source.type === "api" ? (
-            <>
-              <TextInput
-                id={fieldAnchorId(`${at}.baseUrl`)}
-                label={t("sources.baseUrl")}
-                placeholder={t("sources.baseUrlPlaceholder")}
-                value={source.baseUrl}
-                onChange={(event) =>
-                  onUpdateApi({ baseUrl: event.currentTarget.value })
-                }
-                error={issues[`${at}.baseUrl`]}
-                required
-                readOnly={readOnly}
-                autoComplete="off"
-              />
-              <TagsInput
-                id={fieldAnchorId(`${at}.allowHosts`)}
-                label={t("sources.allowHosts")}
-                description={t("sources.apiAllowHostsHint")}
-                value={source.allowHosts}
-                onChange={(allowHosts) => onUpdateApi({ allowHosts })}
-                error={issues[`${at}.allowHosts`]}
-                disabled={readOnly}
-                clearable
-              />
-              <LimitsGroup
-                source={source}
-                index={index}
-                issues={issues}
-                readOnly={readOnly}
-                onUpdate={onUpdateApi}
-              />
-              <CredentialsEditor
-                source={source}
-                index={index}
-                issues={issues}
-                readOnly={readOnly}
-                secretNames={secretNames}
-                onUpdate={onUpdateApi}
-              />
-            </>
-          ) : (
+          {source.type === "native" ? (
             <>
               <NativeToolsField
                 source={source}
@@ -485,6 +469,73 @@ function SourceCard({
                 clearable
               />
             </>
+          ) : (
+            <>
+              <TextInput
+                id={fieldAnchorId(`${at}.baseUrl`)}
+                label={t("sources.baseUrl")}
+                placeholder={t("sources.baseUrlPlaceholder")}
+                value={source.baseUrl}
+                onChange={(event) => {
+                  const baseUrl = event.currentTarget.value;
+                  if (source.type === "openapi") onUpdateOpenApi({ baseUrl });
+                  else onUpdateApi({ baseUrl });
+                }}
+                error={issues[`${at}.baseUrl`]}
+                required
+                readOnly={readOnly}
+                autoComplete="off"
+              />
+              <TagsInput
+                id={fieldAnchorId(`${at}.allowHosts`)}
+                label={t("sources.allowHosts")}
+                description={t("sources.apiAllowHostsHint")}
+                value={source.allowHosts}
+                onChange={(allowHosts) => {
+                  if (source.type === "openapi")
+                    onUpdateOpenApi({ allowHosts });
+                  else onUpdateApi({ allowHosts });
+                }}
+                error={issues[`${at}.allowHosts`]}
+                disabled={readOnly}
+                clearable
+              />
+              <LimitsGroup
+                source={source}
+                index={index}
+                issues={issues}
+                readOnly={readOnly}
+                onUpdate={(patch) => {
+                  if (source.type === "openapi") onUpdateOpenApi(patch);
+                  else onUpdateApi(patch);
+                }}
+              />
+              <CredentialsEditor
+                source={source}
+                index={index}
+                issues={issues}
+                readOnly={readOnly}
+                secretNames={secretNames}
+                onUpdate={(patch) => {
+                  if (source.type === "openapi") onUpdateOpenApi(patch);
+                  else onUpdateApi(patch);
+                }}
+              />
+              {source.type === "openapi" && (
+                <OpenApiSourceDetails
+                  source={source}
+                  index={index}
+                  issues={issues}
+                  readOnly={readOnly}
+                  toolboxID={toolboxID}
+                  expectedDraftVersion={expectedDraftVersion}
+                  dirty={dirty}
+                  onUpdate={onUpdateOpenApi}
+                  onSynced={onSynced}
+                  onConflict={onConflict}
+                />
+              )}
+            </>
           )}
         </Stack>
       </CollectionCard>
@@ -497,12 +548,22 @@ export function SourcesPanel({
   issues,
   readOnly,
   secretNames,
+  toolboxID,
+  expectedDraftVersion,
+  dirty = false,
+  onSynced = () => undefined,
+  onConflict = () => undefined,
   onChange,
 }: {
   sources: SourceDraft[];
   issues: Issues;
   readOnly: boolean;
   secretNames: string[];
+  toolboxID?: string;
+  expectedDraftVersion?: number;
+  dirty?: boolean;
+  onSynced?: (detail: Toolbox.Detail) => void;
+  onConflict?: (conflict: Toolbox.Conflict) => void;
   onChange: (sources: SourceDraft[]) => void;
 }) {
   const t = useTranslations("Toolboxes");
@@ -511,6 +572,16 @@ export function SourcesPanel({
     onChange(
       sources.map((source, at) =>
         at === index && source.type === "api"
+          ? { ...source, ...patch }
+          : source,
+      ),
+    );
+  }
+
+  function updateOpenApi(index: number, patch: Partial<OpenApiSourceDraft>) {
+    onChange(
+      sources.map((source, at) =>
+        at === index && source.type === "openapi"
           ? { ...source, ...patch }
           : source,
       ),
@@ -580,8 +651,14 @@ export function SourcesPanel({
               issues={issues}
               readOnly={readOnly}
               secretNames={secretNames}
+              toolboxID={toolboxID}
+              expectedDraftVersion={expectedDraftVersion}
+              dirty={dirty}
               onUpdateApi={(patch) => updateApi(index, patch)}
+              onUpdateOpenApi={(patch) => updateOpenApi(index, patch)}
               onUpdateNative={(patch) => updateNative(index, patch)}
+              onSynced={onSynced}
+              onConflict={onConflict}
               onRemove={() => onChange(sources.filter((_, at) => at !== index))}
             />
           ))}

@@ -11,6 +11,7 @@ import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import type { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog } from "@xone/contracts/catalog"
@@ -22,7 +23,7 @@ import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
-import type { Registry } from "@xone/contracts/registry"
+import { Registry } from "@xone/contracts/registry"
 import type { Run } from "@xone/contracts/run"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
@@ -37,8 +38,10 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
 import { AuditReport } from "./audit"
+import { AuditStore } from "./audit-store"
 import { Extract } from "./extract"
-import type { FileStore } from "./file-store"
+import { FileStore } from "./file-store"
+import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import { MemoryStore } from "./memory-store"
@@ -49,6 +52,7 @@ import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxOpenApi } from "./toolbox-openapi"
+import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
@@ -87,10 +91,14 @@ export interface Options {
   isAdminOwner?: (userID: string) => boolean
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
+  /** Append-only auth audit store. Defaults to memory. */
+  audit?: AuditStore.Store
   /** In place of the model the config names, for tests. */
   model?: Model.Info
   /** Reads workspace attachments referenced by runs and model content parts. */
   attachments?: Model.AttachmentSource
+  /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
+  lifecycleAudit?: AuditReport.LifecycleSink
 }
 
 type FieldError = AgentSpecContract.FieldError
@@ -106,6 +114,7 @@ export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedSync = { result: Api.SyncResult } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
   { review: ToolboxReview.Record } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedTrigger =
@@ -113,6 +122,7 @@ export type SavedTrigger =
 /** Result of an inbound webhook call: the started run, or a typed refusal for the handler to map to HTTP. */
 export type WebhookOutcome =
   { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
+export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -126,13 +136,21 @@ export interface Upload {
 /** The engine wired to agents that are managed here: stored, compiled, and served from a live registry. */
 export interface Info extends Host.Info {
   agents: {
-    get(id: string): (AgentSpecContract.Detail & { effective?: AgentContract.Effective }) | undefined
+    get(
+      id: string,
+    ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
-    list(): AgentSpecContract.Detail[]
-    create(input: AgentSpecContract.Input): Promise<Saved>
+    list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
+    create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
-    update(id: string, input: AgentSpecContract.Input): Promise<Saved | undefined>
+    update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
     remove(id: string): Promise<Removed>
+    /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
+    versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
+    /** One published version. Undefined when the agent or version does not exist. */
+    version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
+    /** Differences between two published versions. Undefined when the agent or either version does not exist. */
+    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -191,9 +209,15 @@ export interface Info extends Host.Info {
   registry: {
     list(query?: Registry.ListQuery): Registry.Summary[]
     get(id: string): Registry.Item | undefined
-    create(input: Registry.Input): Promise<SavedItem>
+    create(input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem>
     /** Undefined when there is no such item. */
-    update(id: string, input: Registry.Input): Promise<SavedItem | undefined>
+    update(id: string, input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Published versions, oldest first; empty for MCP items. Undefined when there is no such item. */
+    versions(id: string): Promise<Registry.VersionSummary[] | undefined>
+    /** One published version. Undefined when the item or version does not exist, or the item is an MCP server. */
+    version(id: string, version: number): Promise<Registry.Version | undefined>
+    /** Differences between two published versions. Undefined when the item or either version does not exist. */
+    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -204,6 +228,7 @@ export interface Info extends Host.Info {
     upload(
       id: string,
       upload: Upload,
+      actor?: Auth.Actor,
     ): Promise<
       { file: Registry.SkillFile } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> } | undefined
     >
@@ -212,7 +237,7 @@ export interface Info extends Host.Info {
     /** The text the model reads. Undefined when the skill or file does not exist. */
     fileText(id: string, fileID: string): Promise<string | undefined>
     /** False when the skill or file does not exist. */
-    removeFile(id: string, fileID: string): Promise<boolean | { conflict: Conflict<Registry.Item> }>
+    removeFile(id: string, fileID: string, actor?: Auth.Actor): Promise<boolean | { conflict: Conflict<Registry.Item> }>
   }
   ceiling: {
     get(): Registry.Ceiling
@@ -265,7 +290,12 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Toolbox.VersionDetail | undefined
     reviews(id: string): ToolboxReview.Record[] | undefined
     rollback(id: string, input: Toolbox.RollbackInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
+    deprecate(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
+    yank(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
+    undeprecate(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
     import(id: string, input: OpenApiContract.Input, actor: Auth.Actor): Promise<SavedImport | undefined>
+    /** Re-reads a new document into one openapi source and returns the saved draft plus the operation diff. */
+    sync(id: string, sourceID: string, input: Api.SyncInput, actor: Auth.Actor): Promise<SavedSync | undefined>
     submit(id: string, input: ToolboxReview.SubmitInput, actor: Auth.Actor): Promise<SavedReview | undefined>
     approve(
       id: string,
@@ -285,6 +315,10 @@ export interface Info extends Host.Info {
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
   /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
   usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
+  /** Lifecycle audit entries recorded by this builder, oldest first. */
+  auditToolboxLifecycle(): AuditReport.LifecycleEntry[]
+  /** Admin auth audit export from the append-only auth audit store. */
+  auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
   /** Operator review of discovered MCP tool definition changes. */
   mcpReviews: {
     /** Undefined when there is no such MCP server. */
@@ -303,12 +337,34 @@ export interface Info extends Host.Info {
 }
 
 export async function create(config: Config.Resolved, options: Options): Promise<Info> {
+  const auditStore = options.audit ?? AuditStore.memory()
   const agentEntries = await options.agents.entries()
   const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
   const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
   const itemEntries = await options.registry.entries()
   const items = new Map(itemEntries.map((entry) => [entry.value.id, entry.value]))
   const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
+  const agentVersions = new Map(
+    (
+      await Promise.all(
+        agentEntries.map(async (entry) => {
+          const latest = (await options.agents.versions(entry.value.id)).at(-1)
+          return latest ? ([entry.value.id, latest.version] as const) : undefined
+        }),
+      )
+    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  )
+  const itemVersions = new Map(
+    (
+      await Promise.all(
+        itemEntries.map(async (entry) => {
+          if (entry.value.kind === "mcp") return undefined
+          const latest = (await options.registry.versions(entry.value.id)).at(-1)
+          return latest ? ([entry.value.id, latest.version] as const) : undefined
+        }),
+      )
+    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  )
   const configState = await options.registry.state()
   const state: {
     ceiling: string | null
@@ -346,6 +402,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     mcpDefinitions.set(mcpKey(record.serverID, record.toolName), record)
   const confirmationTtlMs = options.confirmationTtlMs ?? 5 * 60_000
   const confirmations = new Map<string, { binding: string; expiresAt: number }>()
+  const lifecycleAudit: AuditReport.LifecycleEntry[] = []
   const snapshotKey = (id: string, version: number) => `${id}:${version}`
   for (const version of toolboxState.versions) {
     const list = toolboxVersions.get(version.id) ?? []
@@ -366,7 +423,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
       .flat()
       .filter((version) => effectiveEnvFallback(version.ownerID, version.envFallback))
       .flatMap((version) => version.spec.sources)
-      .flatMap((source) => (source.type === "api" ? source.credentials.map((credential) => credential.secret) : [])),
+      .flatMap((source) =>
+        source.type === "api" || source.type === "openapi"
+          ? source.credentials.map((credential) => credential.secret)
+          : [],
+      ),
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   const memoryStore = options.memoryStore ?? MemoryStore.memory()
@@ -462,6 +523,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const broken = new Map<string, FieldError[]>()
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
+  await migrateSkillFiles()
   refresh()
 
   const registry: Agent.Registry = {
@@ -598,17 +660,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!spec) return undefined
         const result = compiled.get(id)
         if (!result) return { spec, errors: broken.get(id) ?? [] }
-        const { agent, sources, ceilingSource } = result
+        const { agent, sources, ceilingSource, warnings } = result
         const errors = spec.subagents.flatMap((id, index) =>
           compiled.has(id)
             ? []
             : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }],
         )
-        if (errors.length) return { spec, errors }
+        if (errors.length) return { spec, errors, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         return {
           spec,
           errors: [],
+          ...(warnings.length ? { warnings } : {}),
           effective: {
             ...sources,
             model: host.engine.modelFor(agent).id,
@@ -622,11 +685,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       list: () =>
         [...specs.values()]
-          .map((spec) => ({ spec, errors: broken.get(spec.id) ?? [] }))
+          .map((spec) => {
+            const warnings = compiled.get(spec.id)?.warnings ?? []
+            return { spec, errors: broken.get(spec.id) ?? [], ...(warnings.length ? { warnings } : {}) }
+          })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
-      create: (input) => serialize(() => save({ ...input, id: Id.agent() })),
-      update: (id, input) =>
-        serialize(async () => (specs.has(id) ? save({ ...input, id }, specRevisions.get(id) ?? 0) : undefined)),
+      create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
+      update: (id, input, actor) =>
+        serialize(async () =>
+          specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
+        ),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
@@ -639,6 +707,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
           refresh()
           return true
         }),
+      versions: async (id) =>
+        specs.has(id) ? (await options.agents.versions(id)).map(agentVersionSummary) : undefined,
+      version: async (id, version) => {
+        if (!specs.has(id)) return undefined
+        const record = await options.agents.version(id, version)
+        return record && agentVersion(record)
+      },
+      diff: async (id, from, to) => {
+        if (!specs.has(id)) return undefined
+        const [before, after] = await Promise.all([options.agents.version(id, from), options.agents.version(id, to)])
+        if (!before || !after) return undefined
+        return Revision.diffAgent(before.spec, after.spec)
+      },
     },
     providers: {
       list: () =>
@@ -980,8 +1061,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt,
           })),
       get: (id) => items.get(id),
-      create: (input) => serialize(() => saveItem(input)),
-      update: (id, input) => serialize(async () => (items.has(id) ? saveItem(input, items.get(id)) : undefined)),
+      create: (input, actor) => serialize(() => saveItem(input, undefined, actor)),
+      update: (id, input, actor) =>
+        serialize(async () => (items.has(id) ? saveItem(input, items.get(id), actor) : undefined)),
+      versions: async (id) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        if (item.kind === "mcp") return []
+        return (await options.registry.versions(id)).map(itemVersionSummary)
+      },
+      version: async (id, version) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const record = await options.registry.version(id, version)
+        return record && itemVersion(record)
+      },
+      diff: async (id, from, to) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const [before, after] = await Promise.all([
+          options.registry.version(id, from),
+          options.registry.version(id, to),
+        ])
+        if (!before || !after) return undefined
+        return Revision.diffItem(item.kind, before.spec, after.spec)
+      },
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -989,6 +1093,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
           const users = usersOf(id)
           if (users.length) return inUse(["id"], "Used by", users)
+          const skillFiles =
+            item.kind === "skill"
+              ? [
+                  ...item.spec.files,
+                  ...(await options.registry.versions(id)).flatMap((version) => SkillFiles.fromSnapshot(version.spec)),
+                ]
+              : []
           await options.registry.remove(id)
           items.delete(id)
           itemRevisions.delete(id)
@@ -997,8 +1108,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
             await toolboxStore.removeMcpDefinitions(id)
           }
-          if (item.kind === "skill")
-            await options.files.remove(item.spec.files.flatMap((file) => keys(item.id, file.id)))
+          if (item.kind === "skill") await releaseUnreferencedFiles(skillFiles)
           refresh()
           return true
         }),
@@ -1025,7 +1135,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }))
           .toSorted((a, b) => a.name.localeCompare(b.name))
       },
-      upload: (id, upload) =>
+      upload: (id, upload, actor) =>
         serialize(async () => {
           const skill = items.get(id)
           if (skill?.kind !== "skill") return undefined
@@ -1042,35 +1152,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
             chars: text.length,
             uploadedAt: new Date().toISOString(),
           }
-          const [original, extracted] = keys(skill.id, file.id)
-          await options.files.put(original!, upload.bytes, upload.contentType)
-          await options.files.put(extracted!, text, "text/plain; charset=utf-8")
-          const replaced = await replaceItem({ ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } })
+          await SkillFiles.put(options.files, file, upload.bytes, text)
+          const replaced = await replaceItem(
+            { ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } },
+            actor,
+          )
           if (!replaced.ok) {
-            await options.files.remove(keys(skill.id, file.id))
+            await releaseUnreferencedFiles([file])
             return { conflict: replaced.conflict }
           }
           return { file }
         }),
       async download(id, fileID) {
         const file = fileOf(id, fileID)
-        const blob = file && (await options.files.get(keys(id, fileID)[0]!))
+        const blob = file && (await options.files.get(SkillFiles.keys(file)[0]))
         return file && blob ? { file, blob } : undefined
       },
       async fileText(id, fileID) {
-        if (!fileOf(id, fileID)) return undefined
-        return (await options.files.get(keys(id, fileID)[1]!))?.text()
+        const file = fileOf(id, fileID)
+        return file ? (await options.files.get(SkillFiles.keys(file)[1]))?.text() : undefined
       },
-      removeFile: (id, fileID) =>
+      removeFile: (id, fileID, actor) =>
         serialize(async () => {
           const skill = items.get(id)
-          if (skill?.kind !== "skill" || !fileOf(id, fileID)) return false
-          const replaced = await replaceItem({
-            ...skill,
-            spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
-          })
+          const file = fileOf(id, fileID)
+          if (skill?.kind !== "skill" || !file) return false
+          const replaced = await replaceItem(
+            {
+              ...skill,
+              spec: { ...skill.spec, files: skill.spec.files.filter((entry) => entry.id !== fileID) },
+            },
+            actor,
+          )
           if (!replaced.ok) return { conflict: replaced.conflict }
-          await options.files.remove(keys(id, fileID))
+          await releaseUnreferencedFiles([file])
           return true
         }),
     },
@@ -1256,12 +1371,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
             }
           return rollbackToolbox(head, input)
         }),
+      deprecate: (id, version, actor) => serialize(() => changeLifecycle(id, version, "deprecate", actor)),
+      yank: (id, version, actor) => serialize(() => changeLifecycle(id, version, "yank", actor)),
+      undeprecate: (id, version, actor) => serialize(() => changeLifecycle(id, version, "undeprecate", actor)),
       import: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
           if (!head) return undefined
           Access.requireOwnerOrAdmin(head.ownerID, actor)
           return importToolbox(head, input, actor)
+        }),
+      sync: (id, sourceID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          Access.requireOwnerOrAdmin(head.ownerID, actor)
+          return syncToolbox(head, sourceID, input, actor)
         }),
       submit: (id, input, actor) =>
         serialize(async () => {
@@ -1346,10 +1471,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         )
         return version ? knownSecrets(version.spec, version.ownerID, version.envFallback) : redactionValues()
       }),
+    auditToolboxLifecycle: () => structuredClone(lifecycleAudit),
+    auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
     close: () => mcp.closeAll(),
   }
 
-  async function save(spec: AgentSpecContract.Info, expectedRevision?: number): Promise<Saved> {
+  async function saveAgent(
+    input: AgentSpecContract.Input,
+    existing: { id: string; expectedRevision: number } | undefined,
+    actor?: Auth.Actor,
+  ): Promise<Saved> {
+    const { changelog, ...fields } = input
+    const spec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -1361,52 +1494,104 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
+    let entry: Revision.Entry<AgentSpecContract.Info>
     try {
-      const entry =
-        expectedRevision === undefined
+      entry =
+        existing === undefined
           ? await options.agents.create(spec)
-          : await options.agents.update(spec, expectedRevision)
-      specs.set(entry.value.id, entry.value)
-      specRevisions.set(entry.value.id, entry.revision)
+          : await options.agents.update(spec, existing.expectedRevision)
     } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
-      if (current) {
-        specs.set(spec.id, current.value)
-        specRevisions.set(spec.id, current.revision)
-      } else {
-        specs.delete(spec.id)
-        specRevisions.delete(spec.id)
-      }
-      refresh()
-      return {
-        conflict: {
-          fields: conflictFields("The agent changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
+      return agentConflict(cause, spec.id)
     }
+    specs.set(entry.value.id, entry.value)
+    specRevisions.set(entry.value.id, entry.revision)
+    const latest = (await options.agents.versions(entry.value.id)).at(-1)
+    if (latest?.hash !== Hash.agent(entry.value)) {
+      try {
+        const published = await options.agents.publish(entry.value.id, {
+          author: actor?.id ?? "system",
+          changelog: changelog ?? null,
+          expectedRevision: entry.revision,
+        })
+        agentVersions.set(entry.value.id, published.version)
+      } catch (cause) {
+        return agentConflict(cause, entry.value.id)
+      }
+    } else if (latest) agentVersions.set(entry.value.id, latest.version)
     refresh()
-    return { spec }
+    return { spec: entry.value }
+  }
+
+  async function agentConflict(cause: unknown, id: string): Promise<Saved> {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
+    if (current) {
+      specs.set(id, current.value)
+      specRevisions.set(id, current.revision)
+    } else {
+      specs.delete(id)
+      specRevisions.delete(id)
+    }
+    const latest = (await options.agents.versions(id)).at(-1)
+    if (latest) agentVersions.set(id, latest.version)
+    else agentVersions.delete(id)
+    refresh()
+    return {
+      conflict: {
+        fields: conflictFields("The agent changed in storage; reload and retry."),
+        current: current?.value,
+      },
+    }
+  }
+
+  function agentVersionSummary(record: AgentStore.VersionRecord): AgentSpecContract.VersionSummary {
+    return {
+      agentID: record.agentID,
+      version: record.version,
+      hash: record.hash,
+      changelog: record.changelog,
+      author: record.author,
+      createdAt: record.createdAt,
+    }
+  }
+
+  function agentVersion(record: AgentStore.VersionRecord): AgentSpecContract.Version {
+    return { ...agentVersionSummary(record), spec: structuredClone(record.spec) }
+  }
+
+  function itemVersionSummary(record: RegistryStore.VersionRecord): Registry.VersionSummary {
+    return {
+      itemID: record.itemID,
+      version: record.version,
+      hash: record.hash,
+      changelog: record.changelog,
+      author: record.author,
+      createdAt: record.createdAt,
+    }
+  }
+
+  function itemVersion(record: RegistryStore.VersionRecord): Registry.Version {
+    return { ...itemVersionSummary(record), spec: structuredClone(record.spec) }
   }
 
   /**
    * Creates an item, or replaces `previous`. An MCP server must connect before it is stored. Agents using the item are
    * recompiled; one that no longer compiles reports why through `agents.get`.
    */
-  async function saveItem(input: Registry.Input, previous?: Registry.Item): Promise<SavedItem> {
+  async function saveItem(input: Registry.Input, previous?: Registry.Item, actor?: Auth.Actor): Promise<SavedItem> {
     const fail = (path: FieldError["path"], text: string) => ({ errors: [{ path, message: text }] })
-    if (previous && previous.kind !== input.kind)
-      return fail(["kind"], `Cannot change '${previous.kind}' to '${input.kind}'`)
-    const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === input.kind)
-    if (others.some((item) => item.name.toLowerCase() === input.name.toLowerCase()))
-      return fail(["name"], `A ${input.kind} named '${input.name}' already exists`)
-    if (input.kind === "mcp") {
-      if (previous?.kind === "mcp" && previous.spec.prefix !== input.spec.prefix)
+    const { changelog, ...fields } = input
+    if (previous && previous.kind !== fields.kind)
+      return fail(["kind"], `Cannot change '${previous.kind}' to '${fields.kind}'`)
+    const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
+    if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
+      return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    if (fields.kind === "mcp") {
+      if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
-      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === input.spec.prefix))
-        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${input.spec.prefix}'`)
-      const [name] = McpServers.refused(input.spec.transport, state.settings.registry.allowEnv)
+      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === fields.spec.prefix))
+        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${fields.spec.prefix}'`)
+      const [name] = McpServers.refused(fields.spec.transport, state.settings.registry.allowEnv)
       if (name)
         return fail(
           ["spec", "transport", "headers"],
@@ -1416,12 +1601,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const now = new Date().toISOString()
     // The input passed its schema at the boundary, and the ID is made for its kind, so this is an item.
     const item = {
-      ...input,
+      ...fields,
       // Files change only through uploads, so a skill keeps the ones it has.
-      ...(input.kind === "skill"
-        ? { spec: { ...input.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
+      ...(fields.kind === "skill"
+        ? { spec: { ...fields.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
         : {}),
-      id: previous?.id ?? Id.create(input.kind),
+      id: previous?.id ?? Id.create(fields.kind),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     } as Registry.Item
@@ -1434,45 +1619,36 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
     }
-    try {
-      const entry = previous
-        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
-        : await options.registry.create(item)
-      items.set(item.id, entry.value)
-      itemRevisions.set(item.id, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<Registry.Item> | undefined
-      if (current) {
-        items.set(item.id, current.value)
-        itemRevisions.set(item.id, current.revision)
-      } else {
-        items.delete(item.id)
-        itemRevisions.delete(item.id)
-      }
-      refresh()
-      return {
-        conflict: {
-          fields: conflictFields("The registry item changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
-    }
-    refresh()
-    return { item }
+    const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
+    return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
   }
 
-  function compile(spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) {
-    const { source: ceilingSource, ...defaults } = ceiling()
+  function compile(
+    spec: AgentSpecContract.Info,
+    candidate?: AgentSpecContract.Info,
+    overrides: {
+      items?: Map<string, Registry.Item>
+      versions?: Map<string, number>
+      agentVersion?: number
+      ceiling?: Registry.Item
+    } = {},
+  ) {
+    const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
+    const { source: ceilingSource, ...defaults } = ceiling(
+      overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined),
+    )
     const result = AgentSpec.compile(
       spec,
       {
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
-        item: (id) => items.get(id),
+        item: resolveItem,
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version),
+        toolboxVersions: (id) => toolboxVersionCatalog(id),
         readFile: async (skillID, fileID) => {
-          const blob = await options.files.get(keys(skillID, fileID)[1]!)
+          const file = fileOf(skillID, fileID, resolveItem(skillID))
+          if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
+          const blob = await options.files.get(SkillFiles.keys(file)[1])
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
           return blob.text()
         },
@@ -1491,7 +1667,43 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if ("errors" in result) return result
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
-    return { ...result, ceilingSource }
+    const parts = partPins(
+      spec,
+      resolveItem,
+      overrides.versions,
+      overrides.agentVersion,
+      overrides.ceiling?.id ?? state.ceiling,
+    )
+    return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+  }
+
+  /** The exact agent, prompt, skill and policy versions this compilation resolved. */
+  function partPins(
+    spec: AgentSpecContract.Info,
+    resolveItem: (id: string) => Registry.Item | undefined,
+    versions?: Map<string, number>,
+    agentVersion?: number,
+    ceilingID: string | null = state.ceiling,
+  ): Run.PartPin[] {
+    const pins: Run.PartPin[] = []
+    const seen = new Set<string>()
+    const addItem = (kind: "prompt" | "skill" | "policy", id: string) => {
+      if (seen.has(id)) return
+      const item = resolveItem(id)
+      const version = versions?.get(id) ?? itemVersions.get(id)
+      if (!item || item.kind !== kind || version === undefined) return
+      seen.add(id)
+      pins.push({ kind, id, version, hash: Hash.item(item) })
+    }
+    const resolvedAgentVersion = agentVersion ?? agentVersions.get(spec.id)
+    if (resolvedAgentVersion !== undefined) {
+      pins.push({ kind: "agent", id: spec.id, version: resolvedAgentVersion, hash: Hash.agent(spec) })
+    }
+    spec.prompts.forEach((id) => addItem("prompt", id))
+    spec.skills.forEach((id) => addItem("skill", id))
+    spec.policies.forEach((id) => addItem("policy", id))
+    if (ceilingID) addItem("policy", ceilingID)
+    return pins
   }
 
   /**
@@ -1499,8 +1711,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
    * decide calls the ceiling leaves to its `*`.
    */
-  function ceiling(): { policy: Permission.Ruleset; noRemember: string[]; source: AgentContract.Effective["ceiling"] } {
-    const chosen = state.ceiling ? items.get(state.ceiling) : undefined
+  function ceiling(pinned?: Registry.Item): {
+    policy: Permission.Ruleset
+    noRemember: string[]
+    source: AgentContract.Effective["ceiling"]
+  } {
+    const chosen = pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined)
     if (chosen?.kind !== "policy")
       return {
         policy: AgentSpec.normalizeRules(state.settings.permission),
@@ -1680,6 +1896,52 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return source.type === "native" ? [...source.tools] : source.operations.map((operation) => operation.name)
   }
 
+  /**
+   * The stored semver of a published version. Legacy rows and drafts without a stored semver fall back to the old
+   * build-number mapping so responses remain valid shapes.
+   */
+  function semverOf(record: ToolboxStore.VersionRecord): Toolbox.SemVer {
+    if (record.semver) return record.semver
+    if (record.status === "draft") return `1.${Math.max(0, record.version - 1)}.0`
+    const published = versionsOf(record.id)
+      .filter((entry) => entry.status === "published")
+      .toSorted((a, b) => a.version - b.version)
+    const position = published.findIndex((entry) => entry.version === record.version)
+    return `1.${Math.max(0, position >= 0 ? position : record.version - 1)}.0`
+  }
+
+  function latestPublishedOf(head: ToolboxStore.HeadRecord): ToolboxStore.VersionRecord | undefined {
+    return (
+      publishedOf(head) ??
+      versionsOf(head.id)
+        .filter((entry) => entry.status === "published")
+        .toSorted((a, b) => b.version - a.version)[0]
+    )
+  }
+
+  function snapshotsOfRecord(record: ToolboxStore.VersionRecord): readonly Toolbox.Snapshot[] {
+    const stored = toolboxSnapshots.get(snapshotKey(record.id, record.version))
+    if (stored && stored.length) return stored
+    return snapshotsOf(record.spec, record.id, record.version, record.ownerID, record.envFallback)
+  }
+
+  function nextSemver(
+    head: ToolboxStore.HeadRecord,
+    targetSpec: Toolbox.Spec,
+    targetSnapshots: readonly Toolbox.Snapshot[],
+    release: { requestedBump?: Toolbox.Bump; rollback?: boolean },
+  ): Toolbox.SemVer {
+    const latest = latestPublishedOf(head)
+    if (!latest) return "0.1.0"
+    const current = semverOf(latest)
+    if (release.rollback) return bumpSemver(current, "patch")
+    const computed = ToolboxSemver.diff(
+      { spec: latest.spec, tools: snapshotsOfRecord(latest) },
+      { spec: targetSpec, tools: targetSnapshots },
+    ).bump
+    return bumpSemver(current, higherBump(computed, release.requestedBump))
+  }
+
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
     const draft = draftOf(head)
     const safe = draft ? redactSpec(draft.spec, head.ownerID, head.envFallback) : undefined
@@ -1694,6 +1956,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       enabled: head.enabled,
       draftVersion: head.draftVersion,
       publishedVersion: head.publishedVersion,
+      semver: published ? semverOf(published) : null,
+      build: published?.version ?? null,
+      deprecatedAt: published?.deprecatedAt ?? null,
+      yankedAt: published?.yankedAt ?? null,
       publishedOperations: published ? publishedOperations(published.spec) : [],
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
@@ -1735,10 +2001,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return {
       id: record.id as Toolbox.VersionSummary["id"],
       version: record.version,
+      semver: semverOf(record),
+      build: record.version,
       status: record.status,
       hash: record.hash,
       note: record.note === null ? null : redactData(record.note, record.spec, record.ownerID, record.envFallback),
       revertedFrom: record.revertedFrom,
+      deprecatedAt: record.deprecatedAt ?? null,
+      yankedAt: record.yankedAt ?? null,
       createdAt: record.createdAt,
       publishedAt: record.publishedAt,
     }
@@ -1768,6 +2038,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function toolboxReferences(id: string): Toolbox.Reference[] {
+    const catalog = toolboxVersionCatalog(id)
     return [...specs.values()]
       .flatMap((spec) =>
         spec.tools.flatMap((ref) =>
@@ -1776,14 +2047,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
                 {
                   agentID: spec.id,
                   agentName: spec.name,
-                  version: ref.version,
+                  version: referenceVersion(catalog, ref.version),
                   tools: ref.tools ?? [],
                 },
               ]
             : [],
         ),
       )
-      .toSorted((a, b) => a.agentName.localeCompare(b.agentName) || a.version - b.version)
+      .toSorted(
+        (a, b) =>
+          a.agentName.localeCompare(b.agentName) ||
+          (typeof a.version === "number" && typeof b.version === "number"
+            ? a.version - b.version
+            : String(a.version).localeCompare(String(b.version))),
+      )
+  }
+
+  /** Range refs appear in references as the build they resolve to; broken refs keep their stored selector. */
+  function referenceVersion(
+    catalog: ReturnType<typeof toolboxVersionCatalog>,
+    selector: number | Toolbox.VersionRange,
+  ): number | Toolbox.VersionRange {
+    if (typeof selector === "number" || "error" in catalog) return selector
+    const resolved = AgentSpec.resolveToolboxVersion(catalog.name, selector, catalog.versions, catalog.channels)
+    return "error" in resolved ? selector : resolved.build
   }
 
   function expectedOf(head: ToolboxStore.HeadRecord): ToolboxStore.Expected {
@@ -1798,7 +2085,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const fallback = effectiveEnvFallback(ownerID, envFallback)
     const values = new Set(redactionValues())
     for (const source of spec?.sources ?? []) {
-      if (source.type !== "api") continue
+      if (source.type === "native") continue
       for (const credential of source.credentials) {
         if (!secrets.has(ownerID, credential.secret, fallback)) continue
         try {
@@ -1935,15 +2222,29 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source,
         category: safe.category,
       })
-    return HttpOperation.tools({
+    const apiSource: Toolbox.ApiSource = source.type === "openapi" ? { ...source, type: "api" } : source
+    const tools = HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
       prefix: safe.prefix,
-      source,
+      source: apiSource,
       category: safe.category,
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
       approvedInternalHosts: approvedInternalHosts(),
       knownSecrets: knownSecrets(spec, ownerID, envFallback),
+    })
+    const operations = new Map<string, Toolbox.HttpOperation>(
+      source.operations.map((operation) => [`${safe.prefix}_${operation.name}`, operation]),
+    )
+    return tools.map((tool) => {
+      const operation = operations.get(tool.name)
+      if (!operation) return tool
+      const annotated: Tool.Info = {
+        ...tool,
+        annotations: annotationsFor(operation),
+        ...(operation.output?.schema === undefined ? {} : { outputSchema: operation.output.schema }),
+      }
+      return tool.pin ? { ...annotated, pin: { ...tool.pin, definitionHash: Tool.hash(annotated) } } : annotated
     })
   }
 
@@ -1965,7 +2266,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function validateSpec(spec: Toolbox.Spec, ownerID: string | null = null, envFallback = true): Toolbox.FieldError[] {
     const source = spec.sources[0]
-    const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
+    const apiSpec = source?.type === "openapi" ? { ...spec, sources: [apiSourceOf(source)] } : spec
+    const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(apiSpec)
     if (errors.length) return errors
     try {
       compileTools(spec, { ownerID, envFallback })
@@ -1973,6 +2275,44 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return [{ path: ["sources"], message: message(cause) }]
     }
     return []
+  }
+
+  function apiSourceOf(source: Toolbox.OpenApiSource): Toolbox.ApiSource {
+    return {
+      type: "api",
+      id: source.id,
+      name: source.name,
+      baseUrl: source.baseUrl,
+      credentials: source.credentials,
+      allowHosts: source.allowHosts,
+      limits: source.limits,
+      operations: source.operations,
+    }
+  }
+
+  async function compileOpenApiSources(
+    spec: Toolbox.Spec,
+  ): Promise<{ spec: Toolbox.Spec } | { errors: Toolbox.FieldError[] }> {
+    const errors: Toolbox.FieldError[] = []
+    const sources: Toolbox.ToolboxSourceRef[] = []
+    for (const [index, source] of spec.sources.entries()) {
+      if (source.type !== "openapi") {
+        sources.push(source)
+        continue
+      }
+      const compiled = await ToolboxOpenApi.compileSource(options.files, source)
+      if ("errors" in compiled) {
+        errors.push(
+          ...compiled.errors.map((error) => ({
+            path: ["sources", index, ...error.path],
+            message: error.message,
+          })),
+        )
+        continue
+      }
+      sources.push({ ...source, operations: compiled.operations })
+    }
+    return errors.length ? { errors } : { spec: { ...spec, sources } }
   }
 
   async function saveToolbox(
@@ -2001,7 +2341,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const ownerID = previous ? previous.ownerID : actor.id
     const envFallback = previous ? previous.envFallback : actor.role === "admin"
-    const spec = redactSpec(parsed.data, ownerID, envFallback)
+    const compiled = await compileOpenApiSources(parsed.data)
+    if ("errors" in compiled) return { errors: compiled.errors }
+    const spec = redactSpec(compiled.spec, ownerID, envFallback)
     if (previous && draftOf(previous)?.hash === Hash.sha256(spec)) {
       const stored = await toolboxStore.head(previous.id)
       if (
@@ -2304,14 +2646,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     note: string | null,
     revertedFrom: number | null,
     finalize?: { review: ToolboxReview.Record; actor: Auth.Actor; decisionNote: string | null },
+    release: { requestedBump?: Toolbox.Bump; rollback?: boolean } = {},
   ): Promise<SavedToolbox> {
     const errors = validateSpec(target.spec, head.ownerID, head.envFallback)
     if (errors.length) return { errors }
     const now = new Date().toISOString()
     const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
+    const snapshots = snapshotsOf(target.spec, head.id, versionNumber, head.ownerID, head.envFallback)
     const version: ToolboxStore.VersionRecord = {
       id: head.id,
       version: versionNumber,
+      semver: nextSemver(head, target.spec, snapshots, release),
       spec: target.spec,
       hash: Hash.sha256(target.spec),
       status: "published",
@@ -2333,7 +2678,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           decidedAt: now,
         }
       : undefined
-    const snapshots = snapshotsOf(target.spec, head.id, versionNumber, head.ownerID, head.envFallback)
     const updated = withActiveSpec(head, target.spec, { publishedVersion: versionNumber, updatedAt: now })
     const failed = await toolboxStore.publish(updated, version, snapshots, expectedOf(head), finalized).then(
       () => false,
@@ -2364,7 +2708,47 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (stale) return stale
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    return publishVersion(head, draft, input.note ?? null, null)
+    return publishVersion(head, draft, input.note ?? null, null, undefined, { requestedBump: input.bump })
+  }
+
+  async function changeLifecycle(
+    id: string,
+    versionNumber: number,
+    action: AuditReport.LifecycleAction,
+    actor: Auth.Actor,
+  ): Promise<SavedVersion | undefined> {
+    const head = activeHead(id)
+    if (!head) return undefined
+    Access.requireLifecycleManager(head.ownerID, actor)
+    const record = versionsOf(id).find((entry) => entry.version === versionNumber)
+    if (!record) return undefined
+    if (record.status !== "published")
+      return { errors: [{ path: ["version"], message: `Version ${versionNumber} is not a published version` }] }
+    const now = new Date().toISOString()
+    const updated: ToolboxStore.VersionRecord = {
+      ...record,
+      ...(action === "deprecate" ? { deprecatedAt: record.deprecatedAt ?? now } : {}),
+      ...(action === "undeprecate" ? { deprecatedAt: null } : {}),
+      ...(action === "yank" ? { yankedAt: record.yankedAt ?? now } : {}),
+    }
+    await toolboxStore.updateVersion(updated)
+    toolboxVersions.set(
+      id,
+      versionsOf(id).map((entry) => (entry.version === updated.version ? updated : entry)),
+    )
+    refresh()
+    const entry = AuditReport.lifecycleEntry({
+      action,
+      toolboxID: head.id,
+      version: updated.version,
+      semver: semverOf(updated),
+      actorID: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+    })
+    lifecycleAudit.push(entry)
+    await options.lifecycleAudit?.(entry)
+    return { version: versionDetail(updated) }
   }
 
   async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
@@ -2373,7 +2757,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
     if (!target)
       return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
-    return publishVersion(head, target, null, target.version)
+    return publishVersion(head, target, null, target.version, undefined, { rollback: true })
   }
 
   async function importToolbox(
@@ -2438,6 +2822,67 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if ("errors" in saved) return { errors: saved.errors }
     if ("conflict" in saved) return { conflict: saved.conflict }
     return preview(saved.detail, input.operations)
+  }
+
+  async function syncToolbox(
+    head: ToolboxStore.HeadRecord,
+    sourceID: string,
+    input: Api.SyncInput,
+    actor: Auth.Actor,
+  ): Promise<SavedSync> {
+    const draft = draftOf(head)
+    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    const index = draft.spec.sources.findIndex((entry) => entry.id === sourceID)
+    if (index < 0) return { errors: [{ path: ["sourceID"], message: `No source '${sourceID}' in this toolbox` }] }
+    const source = draft.spec.sources[index]
+    if (!source || source.type !== "openapi")
+      return { errors: [{ path: ["sourceID"], message: `Source '${sourceID}' is not an openapi source` }] }
+    const expected = input.expectedDraftVersion ?? head.draftVersion
+    if (expected !== head.draftVersion)
+      return {
+        conflict: {
+          fields: [
+            {
+              path: ["expectedDraftVersion"],
+              message: `Draft is at version ${head.draftVersion}; expected ${expected}`,
+            },
+          ],
+          current: detailOf(head),
+        },
+      }
+    const compiled = ToolboxOpenApi.compileDocument(source, input.document)
+    if ("errors" in compiled) return { errors: compiled.errors }
+    const stored = await FileStore.putOpenApiDocument(options.files, input.document)
+    const same = stored.hash === source.document.hash
+    if (same) await options.files.remove([FileStore.openApiDocumentKey(stored.fileID)])
+    const nextSource: Toolbox.OpenApiSource = {
+      ...source,
+      document: same ? source.document : stored,
+      operations: compiled.operations,
+    }
+    const sources = draft.spec.sources.map((entry, at) => (at === index ? nextSource : entry))
+    const saved = await saveToolbox({ ...draft.spec, sources, expectedDraftVersion: expected }, head, actor)
+    if ("errors" in saved || "conflict" in saved) {
+      if (!same) await options.files.remove([FileStore.openApiDocumentKey(stored.fileID)])
+      return "errors" in saved ? { errors: saved.errors } : { conflict: saved.conflict }
+    }
+    const beforeSpec = redactSpec(draft.spec, head.ownerID, head.envFallback)
+    const beforeSource = beforeSpec.sources[index]
+    const afterSource = saved.detail.spec.sources[index]
+    const before = beforeSource?.type === "openapi" ? beforeSource.operations : []
+    const after = afterSource?.type === "openapi" ? afterSource.operations : []
+    return { result: { detail: saved.detail, diff: operationDiff(before, after) } }
+  }
+
+  function operationDiff(before: Toolbox.HttpOperation[], after: Toolbox.HttpOperation[]): Api.SyncChange[] {
+    const left = new Map(before.map((operation) => [operation.name, operation]))
+    const right = new Map(after.map((operation) => [operation.name, operation]))
+    return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((name) => {
+      const first = left.get(name) ?? null
+      const second = right.get(name) ?? null
+      if (first && second && Hash.sha256(first) === Hash.sha256(second)) return []
+      return [{ name, before: first, after: second }]
+    })
   }
 
   async function submitToolbox(
@@ -2555,7 +3000,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
     const missingSecrets: Toolbox.FieldError[] = []
     draft.spec.sources.forEach((source, sourceIndex) => {
-      if (source.type !== "api") return
+      if (source.type === "native") return
       source.credentials.forEach((credential, credentialIndex) => {
         if (secrets.has(head.ownerID, credential.secret, envFallback)) return
         missingSecrets.push({
@@ -2568,6 +3013,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const values = knownSecrets(draft.spec, head.ownerID, head.envFallback)
     const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
+  }
+
+  function toolboxVersionCatalog(id: string): AgentSpec.ToolboxVersions | { error: string } {
+    const head = toolboxHeads.get(id)
+    if (!head || head.deletedAt) return { error: `Unknown toolbox '${id}'` }
+    if (!head.enabled) return { error: `Toolbox '${head.name}' is disabled` }
+    return {
+      name: head.name,
+      versions: versionsOf(id)
+        .filter((entry) => entry.status === "published")
+        .map((entry) => ({
+          build: entry.version,
+          semver: semverOf(entry),
+          deprecatedAt: entry.deprecatedAt ?? null,
+          yankedAt: entry.yankedAt ?? null,
+        })),
+    }
   }
 
   function toolboxCatalog(
@@ -2699,20 +3161,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
-  function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[] }) {
+  async function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] }) {
     const pins = info.pins ?? []
     const errors = recoverPins(pins)
     if (errors.length) return { errors }
-    const spec = specs.get(info.agentID)
-    if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
-    const live = compiled.get(info.agentID)
-    if (!live) {
-      const brokenErrors = broken.get(info.agentID)
-      return brokenErrors
-        ? { errors: brokenErrors }
-        : { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' cannot compile` }] }
+    const resolved = await resolvePartPins(info)
+    if ("errors" in resolved) return { errors: resolved.errors }
+    const spec = resolved.spec
+    const overrides = {
+      items: resolved.items,
+      versions: resolved.versions,
+      ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
+      ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
     }
-    const liveTools = [...live.agent.tools, ...(live.agent.deferred ?? [])]
+    const base = compile(spec, undefined, overrides)
+    if ("errors" in base) return { errors: base.errors }
+    const liveTools = [...base.agent.tools, ...(base.agent.deferred ?? [])]
     const nonToolboxErrors = recoverNonToolboxPins(pins, liveTools, spec.name)
     if (nonToolboxErrors.length) return { errors: nonToolboxErrors }
     const pinnedByToolbox = new Map<string, { version: number; operations: string[] }>()
@@ -2739,7 +3203,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         pinnedByToolbox.set(pin.toolboxID, { version: pin.toolboxVersion, operations: [operationName] })
       }
     }
-    if (!pinnedByToolbox.size) return live.agent
+    if (!pinnedByToolbox.size) return base.agent
     const liveToolNames = new Set(liveTools.map((tool) => tool.name))
     const mismatched = pins
       .map((pin, index) => ({ pin, index }))
@@ -2769,8 +3233,143 @@ export async function create(config: Config.Resolved, options: Options): Promise
     for (const [toolboxID, pinned] of pinnedByToolbox) {
       if (!seen.has(toolboxID)) tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
     }
-    const result = compile({ ...spec, tools })
+    const result = compile({ ...spec, tools }, undefined, overrides)
     return "errors" in result ? { errors: result.errors } : result.agent
+  }
+
+  /** Loads the agent, prompt, skill and ceiling policy versions a run pinned, refusing mismatched content. */
+  async function resolvePartPins(info: { agentID: string; parts?: Run.PartPin[] }): Promise<
+    | {
+        spec: AgentSpecContract.Info
+        items: Map<string, Registry.Item>
+        versions: Map<string, number>
+        agentVersion?: number
+        ceiling?: Registry.Item
+      }
+    | { errors: { path: (string | number)[]; message: string }[] }
+  > {
+    const pins = info.parts ?? []
+    const pinnedItems = new Map<string, Registry.Item>()
+    const versions = new Map<string, number>()
+    const errors: { path: (string | number)[]; message: string }[] = []
+    let spec: AgentSpecContract.Info | undefined
+    let agentVersion: number | undefined
+    for (const [index, pin] of pins.entries()) {
+      const at = ["parts", index]
+      if (pin.kind === "agent") {
+        if (pin.id !== info.agentID) {
+          errors.push({
+            path: [...at, "id"],
+            message: `Agent pin '${pin.id}' does not match the run's agent '${info.agentID}'`,
+          })
+          continue
+        }
+        if (agentVersion !== undefined) {
+          if (agentVersion !== pin.version)
+            errors.push({ path: [...at, "version"], message: `Agent '${pin.id}' has conflicting pinned versions` })
+          continue
+        }
+        const record = await options.agents.version(pin.id, pin.version)
+        if (!record) {
+          errors.push({
+            path: [...at, "version"],
+            message: `Agent '${pin.id}' has no published version ${pin.version}`,
+          })
+          continue
+        }
+        if (record.hash !== pin.hash) {
+          errors.push({
+            path: [...at, "hash"],
+            message: `Agent '${pin.id}' is incompatible: its content hash changed`,
+          })
+          continue
+        }
+        spec = record.spec
+        agentVersion = record.version
+        continue
+      }
+      const live = items.get(pin.id)
+      if (live && live.kind !== pin.kind) {
+        errors.push({
+          path: [...at, "kind"],
+          message: `Item '${live.name}' is a ${live.kind}, not a ${pin.kind}`,
+        })
+        continue
+      }
+      const existing = versions.get(pin.id)
+      if (existing !== undefined) {
+        if (existing !== pin.version)
+          errors.push({
+            path: [...at, "version"],
+            message: `Registry item '${pin.id}' has conflicting pinned versions`,
+          })
+        continue
+      }
+      const record = await options.registry.version(pin.id, pin.version)
+      if (!record) {
+        errors.push({
+          path: [...at, "version"],
+          message: `Registry item '${live?.name ?? pin.id}' has no published version ${pin.version}`,
+        })
+        continue
+      }
+      if (record.hash !== pin.hash) {
+        errors.push({
+          path: [...at, "hash"],
+          message: `Item '${live?.name ?? pin.id}' is incompatible: its content hash changed`,
+        })
+        continue
+      }
+      const item = pinnedItem(pin, record.spec, live)
+      if (!item) {
+        errors.push({
+          path: [...at, "kind"],
+          message: `Registry item '${live?.name ?? pin.id}' cannot be rebuilt as a ${pin.kind}`,
+        })
+        continue
+      }
+      pinnedItems.set(pin.id, item)
+      versions.set(pin.id, record.version)
+    }
+    if (errors.length) return { errors }
+    if (!spec) {
+      spec = specs.get(info.agentID)
+      if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
+    }
+    // A pinned policy the agent itself does not list is the ceiling policy it ran under.
+    const ceilingPin = pins.find((pin) => pin.kind === "policy" && !spec.policies.includes(pin.id))
+    const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    return {
+      spec,
+      items: pinnedItems,
+      versions,
+      ...(agentVersion === undefined ? {} : { agentVersion }),
+      ...(ceiling === undefined ? {} : { ceiling }),
+    }
+  }
+
+  /** Rebuilds a registry item from its published version snapshot. */
+  function pinnedItem(
+    pin: Run.PartPin,
+    snapshot: Record<string, unknown>,
+    live: Registry.Item | undefined,
+  ): Registry.Item | undefined {
+    const base = {
+      id: pin.id,
+      name: live?.name ?? pin.id,
+      category: live?.category ?? Registry.DEFAULT_CATEGORY,
+      description: live?.description ?? "",
+      createdAt: live?.createdAt ?? "1970-01-01T00:00:00.000Z",
+      updatedAt: live?.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    }
+    const spec =
+      pin.kind === "skill"
+        ? { body: typeof snapshot.body === "string" ? snapshot.body : "", files: snapshot.files ?? [] }
+        : snapshot
+    const description =
+      pin.kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
+    const parsed = Registry.Item.safeParse({ ...base, description, kind: pin.kind, spec })
+    return parsed.success ? parsed.data : undefined
   }
 
   /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
@@ -2797,14 +3396,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         envFallback: published.envFallback,
       })) {
         const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
-        const resource = source.type === "api" ? new URL(source.baseUrl).hostname : tool.name
+        const resource = source.type === "native" ? tool.name : new URL(source.baseUrl).hostname
         const pin = tool.pin
         if (!pin) continue
-        tools.push({
+        const entry: Catalog.Tool & Pick<Tool.Info, "annotations" | "outputSchema"> = {
           name: tool.name,
           description: tool.description,
           parameters: tool.parameters,
           strict: tool.strict ?? true,
+          ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+          ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
           source: {
             type: "toolbox",
             toolboxID: head.id,
@@ -2826,7 +3427,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
             default: risk === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
           },
-        })
+        }
+        tools.push(entry)
       }
     }
     for (const item of mcpItems()) {
@@ -3038,38 +3640,109 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
   async function replaceItem(
     item: Registry.Item,
+    actor?: Auth.Actor,
   ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
+    const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
+    return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
+  }
+
+  /**
+   * Stores an item and publishes its immutable version through one path for body saves and file uploads/removals when
+   * the content hash differs from the latest one. MCP servers are never versioned. A publish conflict leaves the
+   * cached item at the store's latest state.
+   */
+  async function persistItem(
+    item: Registry.Item,
+    previous: Registry.Item | undefined,
+    meta: { changelog?: string; author?: string } = {},
+  ): Promise<{ ok: true; item: Registry.Item } | { ok: false; conflict: Conflict<Registry.Item> }> {
+    let entry: Revision.Entry<Registry.Item>
     try {
-      const entry = await options.registry.update(updated, itemRevisions.get(updated.id) ?? 0)
-      items.set(updated.id, entry.value)
-      itemRevisions.set(updated.id, entry.revision)
-      refresh()
-      return { ok: true }
+      entry = previous
+        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
+        : await options.registry.create(item)
     } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<Registry.Item> | undefined
-      if (current) {
-        items.set(updated.id, current.value)
-        itemRevisions.set(updated.id, current.revision)
-      } else {
-        items.delete(updated.id)
-        itemRevisions.delete(updated.id)
-      }
-      refresh()
-      return {
-        ok: false,
-        conflict: {
-          fields: conflictFields("The registry item changed in storage; reload and retry."),
-          current: current?.value,
-        },
-      }
+      return itemConflict(cause, item.id)
+    }
+    items.set(item.id, entry.value)
+    itemRevisions.set(item.id, entry.revision)
+    if (entry.value.kind !== "mcp") {
+      const latest = (await options.registry.versions(entry.value.id)).at(-1)
+      if (latest?.hash !== Hash.item(entry.value)) {
+        try {
+          const published = await options.registry.publish(entry.value.id, {
+            author: meta.author ?? "system",
+            changelog: meta.changelog ?? null,
+            expectedRevision: entry.revision,
+          })
+          itemVersions.set(entry.value.id, published.version)
+        } catch (cause) {
+          return itemConflict(cause, entry.value.id)
+        }
+      } else if (latest) itemVersions.set(entry.value.id, latest.version)
+    }
+    refresh()
+    return { ok: true, item: entry.value }
+  }
+
+  async function itemConflict(cause: unknown, id: string): Promise<{ ok: false; conflict: Conflict<Registry.Item> }> {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<Registry.Item> | undefined
+    if (current) {
+      items.set(id, current.value)
+      itemRevisions.set(id, current.revision)
+    } else {
+      items.delete(id)
+      itemRevisions.delete(id)
+    }
+    if (current?.value.kind === "mcp") itemVersions.delete(id)
+    else {
+      const latest = (await options.registry.versions(id)).at(-1)
+      if (latest) itemVersions.set(id, latest.version)
+      else itemVersions.delete(id)
+    }
+    refresh()
+    return {
+      ok: false,
+      conflict: {
+        fields: conflictFields("The registry item changed in storage; reload and retry."),
+        current: current?.value,
+      },
     }
   }
 
-  function fileOf(id: string, fileID: string) {
-    const item = items.get(id)
-    return item?.kind === "skill" ? item.spec.files.find((file) => file.id === fileID) : undefined
+  function fileOf(id: string, fileID: string, source: Registry.Item | undefined = items.get(id)) {
+    return source?.kind === "skill" ? source.spec.files.find((file) => file.id === fileID) : undefined
+  }
+
+  /** Copies legacy skill-scoped blobs to content-addressed keys; version 1 is the first reference checked. */
+  async function migrateSkillFiles() {
+    for (const item of items.values()) {
+      if (item.kind !== "skill") continue
+      const versions = await options.registry.versions(item.id)
+      const files = [...versions.flatMap((version) => SkillFiles.fromSnapshot(version.spec)), ...item.spec.files]
+      await SkillFiles.migrate(options.files, item.id, files)
+    }
+  }
+
+  /** Deletes content-addressed blobs only when no current item or published version references them. */
+  async function releaseUnreferencedFiles(candidates: readonly Registry.SkillFile[]) {
+    if (!candidates.length) return
+    const referenced = new Set<string>()
+    const remember = (files: readonly Registry.SkillFile[]) =>
+      files.forEach((file) => referenced.add(SkillFiles.hash(file)))
+    for (const item of items.values()) {
+      if (item.kind !== "skill") continue
+      remember(item.spec.files)
+      for (const version of await options.registry.versions(item.id)) remember(SkillFiles.fromSnapshot(version.spec))
+    }
+    const keys = new Set<string>()
+    for (const file of candidates) {
+      if (referenced.has(SkillFiles.hash(file))) continue
+      for (const key of SkillFiles.keys(file)) keys.add(key)
+    }
+    if (keys.size) await options.files.remove([...keys])
   }
 
   function usersOf(id: string) {
@@ -3104,11 +3777,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 }
 
-/** Where a skill file's original and its extracted text are kept. */
-function keys(skillID: string, fileID: string) {
-  return [`skills/${skillID}/${fileID}/original`, `skills/${skillID}/${fileID}/text.txt`]
+const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
+
+function higherBump(computed: Toolbox.Bump, requested: Toolbox.Bump | undefined): Toolbox.Bump {
+  if (!requested) return computed
+  return BUMP_RANK[requested] > BUMP_RANK[computed] ? requested : computed
 }
 
+function bumpSemver(semver: Toolbox.SemVer, bump: Toolbox.Bump): Toolbox.SemVer {
+  const [major, minor, patch] = semver.split(".").map(Number) as [number, number, number]
+  if (bump === "major") return `${major + 1}.0.0`
+  if (bump === "minor") return `${major}.${minor + 1}.0`
+  return `${major}.${minor}.${patch + 1}`
+}
 function sameAllowEnv(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
@@ -3147,6 +3828,16 @@ function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
     const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   })
+}
+
+function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknown> {
+  return {
+    ...(operation.title === undefined ? {} : { title: operation.title }),
+    readOnlyHint: operation.risk === "read",
+    destructiveHint: operation.risk === "destructive",
+    idempotentHint: operation.idempotent === true,
+    openWorldHint: true,
+  }
 }
 
 function redactText(text: string, secrets: readonly string[]) {

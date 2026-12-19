@@ -18,15 +18,21 @@ export interface HeadRecord {
   deletedAt: string | null
 }
 
-/** Immutable body row of `toolbox_version`. */
+/** Immutable body row of `toolbox_version`. `version` is the integer build number. */
 export interface VersionRecord {
   id: string
   version: number
+  /** Exact published semver; drafts carry no semver. */
+  semver?: Toolbox.SemVer | null
   spec: Toolbox.Spec
   hash: string
   status: Toolbox.VersionStatus
   note: string | null
   revertedFrom: number | null
+  /** Set when the version is deprecated; it still resolves. */
+  deprecatedAt?: string | null
+  /** Set when the version is yanked; range resolution skips it. */
+  yankedAt?: string | null
   ownerID: string | null
   envFallback: boolean
   createdAt: string
@@ -93,6 +99,8 @@ export interface Store {
     expected?: Expected,
     review?: ReviewRecord,
   ): Promise<void>
+  /** Updates mutable lifecycle fields (semver/deprecated/yanked) on an existing stored version. */
+  updateVersion(version: VersionRecord): Promise<void>
   remove(head: HeadRecord): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
   saveReview(record: ReviewRecord): Promise<void>
@@ -105,6 +113,12 @@ export interface Store {
 export function memory(): Store {
   const state: State = { heads: [], versions: [], snapshots: [], tests: [], mcpDefinitions: [], reviews: [] }
   const clone = <T>(value: T): T => structuredClone(value)
+  const storeVersion = (version: VersionRecord): VersionRecord => ({
+    ...clone(version),
+    semver: version.status === "draft" ? null : (version.semver ?? null),
+    deprecatedAt: version.deprecatedAt ?? null,
+    yankedAt: version.yankedAt ?? null,
+  })
   const putHead = (head: HeadRecord) => {
     const index = state.heads.findIndex((entry) => entry.id === head.id)
     if (index >= 0) state.heads[index] = clone(head)
@@ -142,19 +156,24 @@ export function memory(): Store {
     },
     async create(head, version) {
       putHead(head)
-      state.versions.push(clone(version))
+      state.versions.push(storeVersion(version))
     },
     async save(head, version, expected) {
       checkExpected(head.id, expected)
       putHead(head)
-      state.versions.push(clone(version))
+      state.versions.push(storeVersion(version))
     },
     async publish(head, version, snapshots, expected, review) {
       checkExpected(head.id, expected)
       putHead(head)
-      state.versions.push(clone(version))
+      state.versions.push(storeVersion(version))
       state.snapshots.push(...clone(snapshots))
       if (review) putReview(review)
+    },
+    async updateVersion(version) {
+      const index = state.versions.findIndex((entry) => entry.id === version.id && entry.version === version.version)
+      if (index < 0) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
+      state.versions[index] = storeVersion(version)
     },
     async remove(head) {
       putHead(head)

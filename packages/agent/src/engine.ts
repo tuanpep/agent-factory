@@ -501,6 +501,7 @@ export function create(options: Options) {
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
     const pins = [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => (tool.pin ? [tool.pin] : []))
+    const parts = agent.parts ?? []
     const run = {
       id: Id.create("run"),
       task: input.task,
@@ -511,6 +512,7 @@ export function create(options: Options) {
       owner,
       ...(userID ? { userID } : {}),
       ...(pins.length ? { pins } : {}),
+      ...(parts.length ? { parts } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
     const collapsed = input.task.replace(/\s+/g, " ").trim()
@@ -799,7 +801,7 @@ export function create(options: Options) {
     }
     recovery.seen.add(runID)
     if (resumable) {
-      const resolved = options.agents.recover ? options.agents.recover(info) : options.agents.get(info.agentID)
+      const resolved = options.agents.recover ? await options.agents.recover(info) : options.agents.get(info.agentID)
       if (resolved && "errors" in resolved) {
         const errors = resolved.errors
         const outcome: Store.Outcome = {
