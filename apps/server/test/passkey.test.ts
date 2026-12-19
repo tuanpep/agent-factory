@@ -434,8 +434,12 @@ test("a passkey counts as an MFA factor: password login returns a challenge that
   const authenticator = authenticatorFor(ctx)
   await registerPasskey(ctx, token, authenticator, "Laptop")
 
-  const passwordLogin = await post(ctx, "/api/auth/token", { email: "second@example.test", password: PASSWORD })
+  const passwordLogin = await cookieJar(ctx.url).request("/api/auth/login", {
+    body: { email: "second@example.test", password: PASSWORD },
+    origin: ctx.url,
+  })
   expect(passwordLogin.status).toBe(200)
+  expect(passwordLogin.headers.get("set-cookie")).toBeNull()
   const challenge = (await passwordLogin.json()) as Auth.MfaChallenge
   expect(challenge.mfaRequired).toBe(true)
   expect(challenge.challenge).toBeTruthy()
@@ -496,11 +500,12 @@ test("a passkey counts as an MFA factor: password login returns a challenge that
     { origin: ctx.url },
   )
   expect(verified.status).toBe(200)
-  expect(verified.headers.get("set-cookie")).toBeNull()
-  const session = (await verified.json()) as Auth.TokenResult
-  expect(session.token).toBeTruthy()
-  expect(session.user.email).toBe("second@example.test")
-  const me = await fetch(`${ctx.url}/api/auth/me`, { headers: bearer(session.token) })
+  const verifiedCookie = verified.headers.get("set-cookie") ?? ""
+  expect(verifiedCookie).toContain("xone_session=")
+  const verifiedUser = (await verified.json()) as Auth.User
+  expect(verifiedUser.email).toBe("second@example.test")
+  const sessionToken = verifiedCookie.split(";")[0]?.slice("xone_session=".length)
+  const me = await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${sessionToken}` } })
   expect(me.status).toBe(200)
 
   // The MFA challenge was consumed.
@@ -582,9 +587,9 @@ test("removing a passkey requires ownership, audits removal, and removing the la
     detail: "Laptop",
   })
 
-  const loginWithPasskeyLeft = await post(ctx, "/api/auth/token", {
-    email: "owner@example.test",
-    password: PASSWORD,
+  const loginWithPasskeyLeft = await cookieJar(ctx.url).request("/api/auth/login", {
+    body: { email: "owner@example.test", password: PASSWORD },
+    origin: ctx.url,
   })
   const challenge = (await loginWithPasskeyLeft.json()) as Auth.MfaChallenge
   expect(challenge.mfaRequired).toBe(true)
@@ -595,9 +600,14 @@ test("removing a passkey requires ownership, audits removal, and removing the la
   expect(await list.json()).toEqual([])
   expect((await remove(ctx, phone.credentialID, ownerToken)).status).toBe(404)
 
-  const singleStep = await post(ctx, "/api/auth/token", { email: "owner@example.test", password: PASSWORD })
-  const signed = (await singleStep.json()) as Auth.TokenResult
-  expect(signed.token).toBeTruthy()
+  const singleStep = await cookieJar(ctx.url).request("/api/auth/login", {
+    body: { email: "owner@example.test", password: PASSWORD },
+    origin: ctx.url,
+  })
+  expect(singleStep.status).toBe(200)
+  expect(singleStep.headers.get("set-cookie")).toContain("xone_session=")
+  const signed = (await singleStep.json()) as Auth.User
+  expect(signed.email).toBe("owner@example.test")
   expect(signed).not.toHaveProperty("mfaRequired")
   expect(owner.account.email).toBe("owner@example.test")
   expect(other.account.email).toBe("other@example.test")

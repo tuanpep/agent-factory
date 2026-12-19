@@ -55,6 +55,23 @@
         "vitest": "^5.1.2",
       },
     },
+    "apps/cli": {
+      "name": "@xone/cli",
+      "version": "0.1.0",
+      "bin": {
+        "xone": "./src/main.ts",
+      },
+      "dependencies": {
+        "@xone/builder": "workspace:*",
+        "@xone/contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@xone/agent": "workspace:*",
+        "typescript": "catalog:",
+      },
+    },
     "apps/server": {
       "name": "@xone/server",
       "version": "0.1.0",
@@ -857,6 +874,8 @@
     "@xone/builder": ["@xone/builder@workspace:packages/builder"],
 
     "@xone/chat": ["@xone/chat@workspace:apps/chat"],
+
+    "@xone/cli": ["@xone/cli@workspace:apps/cli"],
 
     "@xone/contracts": ["@xone/contracts@workspace:packages/contracts"],
 

@@ -31,6 +31,9 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("POST", "/api/auth/passkeys/signin")).toBe(true);
   expect(isAllowed("POST", "/api/auth/passkeys/mfa/options")).toBe(true);
   expect(isAllowed("POST", "/api/auth/passkeys/mfa/verify")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/forgot-password")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/invite/accept")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/reset/accept")).toBe(true);
 });
 
 it("keeps agent building out", () => {

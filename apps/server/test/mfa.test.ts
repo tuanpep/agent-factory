@@ -188,49 +188,69 @@ test("enrollment without a secret keyring is refused", async () => {
   expect(started.status).toBe(400)
 })
 
-test("two-step sign-in: token login returns a challenge, mfaVerify accepts ±1 step, rejects reuse and audits failures", async () => {
+async function pendingChallenge(ctx: { url: string }) {
+  const jar = cookieJar(ctx.url)
+  const login = await jar.request("/api/auth/login", {
+    body: { email: "mfa@example.test", password: PASSWORD },
+    origin: ctx.url,
+  })
+  expect(login.status).toBe(200)
+  expect(login.headers.get("set-cookie")).toBeNull()
+  const challenge = (await login.json()) as Auth.MfaChallenge
+  expect(challenge.mfaRequired).toBe(true)
+  return challenge
+}
+
+test("two-step sign-in: cookie login returns a challenge, mfaVerify accepts ±1 step, rejects reuse and audits failures", async () => {
   const ctx = await setup()
   const user = await enrolled(ctx)
 
-  const first = await post(ctx, "/api/auth/token", { email: "mfa@example.test", password: PASSWORD })
-  expect(first.status).toBe(200)
-  const challenge = (await first.json()) as Auth.MfaChallenge
-  expect(challenge.mfaRequired).toBe(true)
+  const challenge = await pendingChallenge(ctx)
   expect(challenge.challenge).toBeTruthy()
   const remaining = Date.parse(challenge.expiresAt) - Date.now()
   expect(remaining).toBeGreaterThan(4 * 60_000)
   expect(remaining).toBeLessThanOrEqual(5 * 60_000)
-  expect(first.headers.get("set-cookie")).toBeNull()
 
-  const wrong = await post(ctx, "/api/auth/mfa/verify", { challenge: challenge.challenge, code: "000000" })
+  const wrong = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: challenge.challenge, code: "000000" },
+    { origin: ctx.url },
+  )
   expect(wrong.status).toBe(401)
 
-  const verified = await post(ctx, "/api/auth/mfa/verify", {
-    challenge: challenge.challenge,
-    code: Totp.code(user.secret, user.step + 1),
-  })
+  const verified = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: challenge.challenge, code: Totp.code(user.secret, user.step + 1) },
+    { origin: ctx.url },
+  )
   expect(verified.status).toBe(200)
-  const session = (await verified.json()) as Auth.TokenResult
-  expect(session.token).toBeTruthy()
-  expect(session.user.email).toBe("mfa@example.test")
-  expect(verified.headers.get("set-cookie")).toBeNull()
-  const me = await fetch(`${ctx.url}/api/auth/me`, { headers: bearer(session.token) })
+  const signed = (await verified.json()) as Auth.User
+  expect(signed.email).toBe("mfa@example.test")
+  const cookie = verified.headers.get("set-cookie") ?? ""
+  expect(cookie).toContain("xone_session=")
+  const sessionToken = cookie.split(";")[0]?.slice("xone_session=".length)
+  const me = await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${sessionToken}` } })
   expect(me.status).toBe(200)
 
   // The challenge was consumed.
-  const replayChallenge = await post(ctx, "/api/auth/mfa/verify", {
-    challenge: challenge.challenge,
-    code: Totp.code(user.secret, user.step + 1),
-  })
+  const replayChallenge = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: challenge.challenge, code: Totp.code(user.secret, user.step + 1) },
+    { origin: ctx.url },
+  )
   expect(replayChallenge.status).toBe(401)
 
   // The same TOTP step is rejected on a brand-new challenge.
-  const second = await post(ctx, "/api/auth/token", { email: "mfa@example.test", password: PASSWORD })
-  const nextChallenge = (await second.json()) as Auth.MfaChallenge
-  const reused = await post(ctx, "/api/auth/mfa/verify", {
-    challenge: nextChallenge.challenge,
-    code: Totp.code(user.secret, user.step + 1),
-  })
+  const nextChallenge = await pendingChallenge(ctx)
+  const reused = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: nextChallenge.challenge, code: Totp.code(user.secret, user.step + 1) },
+    { origin: ctx.url },
+  )
   expect(reused.status).toBe(401)
 
   const account = await ctx.identity.user(user.seeded.account.id)
@@ -284,25 +304,37 @@ test("recovery codes are single-use, audited, and remove only the used hash", as
   const user = await enrolled(ctx)
   const [firstCode, secondCode] = user.recoveryCodes
 
-  const login = async () => {
-    const response = await post(ctx, "/api/auth/token", { email: "mfa@example.test", password: PASSWORD })
-    return (await response.json()) as Auth.MfaChallenge
-  }
+  const login = () => pendingChallenge(ctx)
 
   const firstChallenge = await login()
-  const used = await post(ctx, "/api/auth/mfa/verify", { challenge: firstChallenge.challenge, code: firstCode! })
+  const used = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: firstChallenge.challenge, code: firstCode! },
+    { origin: ctx.url },
+  )
   expect(used.status).toBe(200)
-  expect(((await used.json()) as Auth.TokenResult).token).toBeTruthy()
+  expect(((await used.json()) as Auth.User).email).toBe("mfa@example.test")
   const afterOne = await ctx.identity.user(user.seeded.account.id)
   expect(afterOne?.mfa?.recoveryCodes).toHaveLength(9)
   expect(afterOne?.mfa?.recoveryCodes).not.toContain(Totp.hashRecoveryCode(firstCode!))
 
   const secondChallenge = await login()
-  const reused = await post(ctx, "/api/auth/mfa/verify", { challenge: secondChallenge.challenge, code: firstCode! })
+  const reused = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: secondChallenge.challenge, code: firstCode! },
+    { origin: ctx.url },
+  )
   expect(reused.status).toBe(401)
 
   const thirdChallenge = await login()
-  const next = await post(ctx, "/api/auth/mfa/verify", { challenge: thirdChallenge.challenge, code: secondCode! })
+  const next = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: thirdChallenge.challenge, code: secondCode! },
+    { origin: ctx.url },
+  )
   expect(next.status).toBe(200)
   const afterTwo = await ctx.identity.user(user.seeded.account.id)
   expect(afterTwo?.mfa?.recoveryCodes).toHaveLength(8)
@@ -338,9 +370,14 @@ test("disabling MFA requires a fresh TOTP code and returns to single-step sign-i
   expect(account?.mfa).toBeUndefined()
   expect((await ctx.identity.authEvents()).filter((event) => event.type === "mfa.verify_failed").length).toBe(2)
 
-  const login = await post(ctx, "/api/auth/token", { email: "mfa@example.test", password: PASSWORD })
-  const signed = (await login.json()) as Auth.TokenResult
-  expect(signed.token).toBeTruthy()
+  const login = await cookieJar(ctx.url).request("/api/auth/login", {
+    body: { email: "mfa@example.test", password: PASSWORD },
+    origin: ctx.url,
+  })
+  expect(login.status).toBe(200)
+  expect(login.headers.get("set-cookie")).toContain("xone_session=")
+  const signed = (await login.json()) as Auth.User
+  expect(signed.email).toBe("mfa@example.test")
   expect(signed).not.toHaveProperty("mfaRequired")
 })
 
@@ -363,19 +400,22 @@ test("MFA verification is throttled by the rate limiter after repeated failures"
   const ctx = await setup()
   const user = await enrolled(ctx)
 
-  const first = await post(ctx, "/api/auth/token", { email: "mfa@example.test", password: PASSWORD })
-  const challenge = (await first.json()) as Auth.MfaChallenge
+  const challenge = await pendingChallenge(ctx)
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const failed = await post(ctx, "/api/auth/mfa/verify", {
-      challenge: challenge.challenge,
-      code: Totp.code(user.secret, user.step),
-    })
+    const failed = await post(
+      ctx,
+      "/api/auth/mfa/verify",
+      { challenge: challenge.challenge, code: Totp.code(user.secret, user.step) },
+      { origin: ctx.url },
+    )
     expect(failed.status).toBe(401)
   }
-  const blocked = await post(ctx, "/api/auth/mfa/verify", {
-    challenge: challenge.challenge,
-    code: Totp.code(user.secret, user.step + 1),
-  })
+  const blocked = await post(
+    ctx,
+    "/api/auth/mfa/verify",
+    { challenge: challenge.challenge, code: Totp.code(user.secret, user.step + 1) },
+    { origin: ctx.url },
+  )
   expect(blocked.status).toBe(429)
   expect((await ctx.identity.authEvents()).filter((event) => event.type === "mfa.verify_failed")).toHaveLength(5)
 })

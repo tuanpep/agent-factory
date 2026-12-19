@@ -75,6 +75,42 @@ for (const [name, make] of Object.entries(adapters)) {
       expect((await store.list()).map((run) => run.agent)).toEqual(["worker", "planner"])
     })
 
+    test("lists one user's runs newest first and leaves legacy runs out", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({
+        id: "run_a",
+        task: "a",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        userID: "usr_alice",
+      })
+      await store.create({
+        id: "run_b",
+        task: "b",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        userID: "usr_bob",
+      })
+      await store.create({
+        id: "run_c",
+        task: "c",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        userID: "usr_alice",
+      })
+      await store.create({ id: "run_legacy", task: "l", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      expect((await store.listByUser("usr_alice")).map((run) => run.id)).toEqual(["run_c", "run_a"])
+      expect((await store.listByUser("usr_bob")).map((run) => run.id)).toEqual(["run_b"])
+      expect(await store.listByUser("usr_none")).toEqual([])
+    })
+
     test("sessions: create, list newest first, touch, and their runs oldest first", async () => {
       await using made = await make()
       const store = made.store
@@ -133,6 +169,37 @@ for (const [name, make] of Object.entries(adapters)) {
       ])
       const future = new Date(Date.now() + 60_000).toISOString()
       expect((await store.listSessions({ since: future })).total).toBe(0)
+    })
+
+    test("sessions: record their owner and filter the list by owner", async () => {
+      await using made = await make()
+      const store = made.store
+      const alice = await store.createSession({
+        id: "session_a",
+        agentID: "x",
+        agent: "x",
+        title: "A",
+        userID: "usr_alice",
+      })
+      expect(alice).toMatchObject({ userID: "usr_alice" })
+      await Bun.sleep(5)
+      await store.createSession({ id: "session_b", agentID: "x", agent: "x", title: "B", userID: "usr_bob" })
+      await Bun.sleep(5)
+      await store.createSession({ id: "session_legacy", agentID: "x", agent: "x", title: "Legacy" })
+      expect(await store.getSession("session_a")).toMatchObject({ userID: "usr_alice" })
+      expect((await store.getSession("session_legacy"))?.userID).toBeUndefined()
+      const all = await store.listSessions()
+      expect(all.total).toBe(3)
+      expect(all.counts).toEqual({ active: 3, archived: 0 })
+      const own = await store.listSessions({ userID: "usr_alice" })
+      expect(own.items.map((session) => session.id)).toEqual(["session_a"])
+      expect(own.total).toBe(1)
+      expect(own.counts).toEqual({ active: 1, archived: 0 })
+      await store.updateSession("session_b", { archived: true })
+      const bob = await store.listSessions({ userID: "usr_bob" })
+      expect(bob.items.map((session) => session.id)).toEqual(["session_b"])
+      expect(bob.total).toBe(1)
+      expect(bob.counts).toEqual({ active: 0, archived: 1 })
     })
 
     test("renameSession swaps the title only while it is still the one given", async () => {

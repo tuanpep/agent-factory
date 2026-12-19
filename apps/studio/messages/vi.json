@@ -61,6 +61,8 @@
       "audit": "Kiểm toán",
       "settings": "Cài đặt",
       "secrets": "Bí mật",
+      "sessions": "Phiên đăng nhập",
+      "tokens": "Token truy cập",
       "security": "Bảo mật"
     },
     "groups": {
@@ -90,7 +92,9 @@
     "clearFilters": "Xóa bộ lọc",
     "filteredEmpty": "Không có kết quả khớp bộ lọc hiện tại.",
     "unsavedConfirm": "Bạn có thay đổi chưa lưu. Rời trang này?",
-    "confirm": "Xác nhận"
+    "confirm": "Xác nhận",
+    "copied": "Đã sao chép",
+    "copyFailed": "Không sao chép được. Hãy thử lại."
   },
   "Overview": {
     "title": "Tổng quan",
@@ -240,7 +244,9 @@
     "create": {
       "title": "Tạo người dùng",
       "submit": "Tạo người dùng",
-      "failed": "Không tạo được người dùng"
+      "failed": "Không tạo được người dùng",
+      "linkReady": "Liên kết mời cho {name} đã sẵn sàng. Hãy chia sẻ; liên kết hết hạn sau 48 giờ.",
+      "copyLink": "Sao chép liên kết mời"
     },
     "fields": {
       "email": "Email",
@@ -272,7 +278,8 @@
       "resetPassword": "Đặt lại mật khẩu",
       "resetPasswordFor": "Đặt lại mật khẩu cho {name}",
       "saveUser": "Lưu {name}",
-      "cancelEdit": "Hủy sửa {name}"
+      "cancelEdit": "Hủy sửa {name}",
+      "copyResetLink": "Sao chép liên kết đặt lại"
     },
     "edit": {
       "name": "Tên cho {name}",
@@ -290,7 +297,8 @@
     "notices": {
       "created": "Đã tạo người dùng {name}.",
       "updated": "Đã cập nhật người dùng {name}.",
-      "passwordReset": "Đã đặt lại mật khẩu cho {name}."
+      "passwordReset": "Đã đặt lại mật khẩu cho {name}.",
+      "resetLink": "Liên kết đặt lại mật khẩu cho {name}. Hãy chia sẻ; liên kết hết hạn sau 48 giờ."
     },
     "empty": {
       "title": "Không có người dùng",
@@ -332,6 +340,90 @@
     "notices": {
       "saved": "Đã lưu bí mật {name}.",
       "deleted": "Đã xóa bí mật {name}."
+    }
+  },
+  "Sessions": {
+    "title": "Phiên đăng nhập",
+    "current": "Phiên hiện tại",
+    "unknown": "Không rõ",
+    "table": {
+      "label": "Các phiên đang hoạt động",
+      "device": "Thiết bị",
+      "ip": "Địa chỉ IP",
+      "created": "Đăng nhập lúc",
+      "lastSeen": "Xem gần nhất",
+      "expires": "Hết hạn",
+      "actions": "Thao tác"
+    },
+    "revoke": {
+      "action": "Thu hồi",
+      "actionFor": "Thu hồi phiên của {name}",
+      "title": "Thu hồi phiên",
+      "message": "Thu hồi phiên này? Thiết bị đó sẽ bị đăng xuất.",
+      "confirm": "Thu hồi phiên",
+      "failed": "Không thu hồi được phiên"
+    },
+    "revokeOthers": {
+      "trigger": "Đăng xuất khỏi mọi nơi khác",
+      "title": "Đăng xuất khỏi mọi nơi khác?",
+      "message": "{count} phiên khác sẽ bị đăng xuất.",
+      "confirm": "Đăng xuất khỏi mọi nơi khác",
+      "failed": "Không đăng xuất được các phiên khác"
+    },
+    "notices": {
+      "revoked": "Đã thu hồi phiên.",
+      "revokedOthers": "Đã đăng xuất khỏi mọi phiên khác."
+    },
+    "empty": {
+      "title": "Không có phiên đang hoạt động",
+      "description": "Các phiên đang hoạt động của bạn sẽ xuất hiện ở đây."
+    }
+  },
+  "Tokens": {
+    "title": "Token truy cập",
+    "create": {
+      "title": "Tạo token",
+      "submit": "Tạo token",
+      "failed": "Không tạo được token",
+      "ready": "Token {name} đã sẵn sàng.",
+      "once": "Hãy sao chép ngay. Bạn sẽ không thể xem lại token này.",
+      "copy": "Sao chép token",
+      "back": "Quay lại token truy cập"
+    },
+    "fields": {
+      "name": "Tên",
+      "namePlaceholder": "Quy trình CI",
+      "scopes": "Phạm vi",
+      "expiresInDays": "Số ngày hết hạn",
+      "expiresHint": "Để trống để dùng mặc định 90 ngày; tối đa 365.",
+      "expiresPlaceholder": "90"
+    },
+    "scopes": {
+      "read": "Đọc",
+      "write": "Ghi",
+      "admin": "Quản trị"
+    },
+    "list": {
+      "label": "Token truy cập",
+      "name": "Tên",
+      "scopes": "Phạm vi",
+      "created": "Ngày tạo",
+      "expires": "Hết hạn",
+      "lastUsed": "Dùng gần nhất",
+      "never": "Chưa dùng",
+      "actions": "Thao tác",
+      "revokeLabel": "Thu hồi",
+      "revoke": "Thu hồi {name}",
+      "emptyTitle": "Chưa có token truy cập"
+    },
+    "revoke": {
+      "title": "Thu hồi token",
+      "message": "Thu hồi {name}? Các máy khách dùng token này sẽ ngừng hoạt động ngay lập tức.",
+      "confirm": "Thu hồi token",
+      "failed": "Không thu hồi được token"
+    },
+    "notices": {
+      "revoked": "Đã thu hồi token {name}."
     }
   },
   "Audit": {
@@ -386,6 +478,80 @@
     "outcome": {
       "ok": "Thành công",
       "error": "Lỗi"
+    },
+    "tabs": {
+      "toolbox": "Lần gọi hộp công cụ",
+      "auth": "Sự kiện xác thực"
+    },
+    "auth": {
+      "title": "Kiểm toán xác thực",
+      "hint": "Các sự kiện đăng nhập, tài khoản và token từ nhật ký kiểm toán xác thực.",
+      "none": "—",
+      "filters": {
+        "title": "Bộ lọc",
+        "user": "ID người dùng",
+        "userPlaceholder": "usr_...",
+        "type": "Loại sự kiện",
+        "allTypes": "Tất cả loại sự kiện",
+        "from": "Từ (thời gian ISO)",
+        "to": "Đến (thời gian ISO)",
+        "limit": "Giới hạn (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Tạo bản xuất",
+      "generating": "Đang tạo…",
+      "failed": "Không tạo được bản xuất kiểm toán xác thực",
+      "download": "Tải JSON",
+      "summary": {
+        "title": "Bản xuất đã sẵn sàng",
+        "items": "{count} sự kiện",
+        "generated": "Đã tạo {value}"
+      },
+      "truncated": "Bản xuất đã đạt giới hạn; các sự kiện cũ hơn bị bỏ qua.",
+      "empty": {
+        "title": "Chưa ghi nhận sự kiện xác thực nào",
+        "description": "Không có sự kiện xác thực nào khớp bộ lọc, hoặc chưa có gì được ghi nhận."
+      },
+      "table": {
+        "caption": "Các sự kiện kiểm toán xác thực"
+      },
+      "columns": {
+        "time": "Thời gian",
+        "type": "Sự kiện",
+        "actor": "Người thực hiện",
+        "subject": "Đối tượng",
+        "ip": "Địa chỉ IP",
+        "userAgent": "Tác nhân người dùng",
+        "outcome": "Kết quả",
+        "reason": "Lý do"
+      },
+      "outcome": {
+        "ok": "Thành công",
+        "error": "Lỗi"
+      },
+      "types": {
+        "auth": {
+          "signed_in": "Đăng nhập",
+          "sign_in_failed": "Đăng nhập thất bại",
+          "signed_out": "Đăng xuất",
+          "session_revoked": "Thu hồi phiên",
+          "password_changed": "Đổi mật khẩu",
+          "password_reset_requested": "Yêu cầu đặt lại mật khẩu",
+          "invite_created": "Tạo lời mời",
+          "invite_accepted": "Chấp nhận lời mời",
+          "rate_limited": "Bị giới hạn tần suất"
+        },
+        "user": {
+          "role_changed": "Đổi vai trò",
+          "disabled": "Vô hiệu hóa người dùng"
+        },
+        "token": {
+          "created": "Tạo token",
+          "revoked": "Thu hồi token"
+        }
+      }
     }
   },
   "Rules": {
@@ -498,10 +664,10 @@
     "toolCoverage": "Đã chọn {count}",
     "removeTool": "Xóa {name}",
     "toolboxVersion": "Phiên bản ghim v{version} · bản xuất bản mới nhất v{published}",
-    "useLatestPublished": "Dùng bản mới nhất v{version}",
+    "useLatestPublished": "Dùng bản mới nhất {version}",
     "discoverOnDemand": "Khám phá khi cần",
     "discoverHint": "Hiển thị một công cụ tool_search và chỉ tải định nghĩa công cụ khớp khi mô hình tìm kiếm.",
-    "toolboxPinNote": "Các lượt chạy hiện có giữ phiên bản đã ghim; hoàn tác sẽ xuất bản một phiên bản mới và không đổi ghim này.",
+    "toolboxPinNote": "Dải phiên bản được phân giải theo các bản đã xuất bản khi biên dịch trợ lý. Các lượt chạy hiện có giữ phiên bản đã phân giải; hoàn tác sẽ xuất bản phiên bản mới và không đổi ghim này.",
     "referencesHint": "Kỹ năng, trợ lý phụ và chính sách mà trợ lý này có thể dùng.",
     "skills": "Kỹ năng",
     "skillsHint": "Các kỹ năng từ kho thành phần mà mô hình có thể tải khi cần.",
@@ -550,7 +716,20 @@
       "ceiling": "Giới hạn quyền: {name}",
       "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
       "none": "Không có"
-    }
+    },
+    "versionMode": "Dải phiên bản",
+    "versionModes": {
+      "exact": "Chính xác",
+      "patch": "Vá (~1.2)",
+      "compatible": "Tương thích (^1.2)"
+    },
+    "versionTargetExact": "Phiên bản",
+    "versionTargetRange": "Dải major.minor",
+    "versionOption": "{value} (v{version})",
+    "versionResolvesTo": "Phân giải thành {value}",
+    "versionUnresolved": "Không có phiên bản xuất bản nào khớp bộ chọn này.",
+    "versionLoading": "Đang tải các phiên bản đã xuất bản…",
+    "versionLoadFailed": "Không tải được các phiên bản đã xuất bản."
   },
   "Toolboxes": {
     "title": "Bộ công cụ",
@@ -561,6 +740,22 @@
       "title": "Không tìm thấy bộ công cụ",
       "description": "Bộ công cụ có thể đã bị xóa hoặc bạn không có quyền xem.",
       "back": "Quay lại bộ công cụ"
+    },
+    "manifestImport": {
+      "open": "Nhập manifest",
+      "title": "Nhập manifest bộ công cụ",
+      "hint": "Dán manifest bộ công cụ dạng JSON hoặc chọn tệp JSON. Nhập sẽ tạo bản nháp bộ công cụ mới và không bao giờ xuất bản.",
+      "chooseFile": "Chọn tệp JSON",
+      "manifestLabel": "Manifest JSON",
+      "manifestDescription": "Dùng định dạng manifest xone.dev/toolbox/v1.",
+      "import": "Nhập",
+      "cancel": "Hủy",
+      "failed": "Không thể nhập manifest",
+      "errors": {
+        "empty": "Hãy dán manifest hoặc chọn tệp JSON trước.",
+        "invalidJson": "Nhập JSON hợp lệ.",
+        "readFile": "Không thể đọc tệp đã chọn."
+      }
     },
     "list": {
       "caption": "Bộ công cụ",
@@ -673,7 +868,8 @@
       "apiAllowHostsHint": "Giới hạn của tác giả: khi đặt, máy chủ đích phải khớp. Máy chủ nội bộ vẫn cần quản trị viên chấp thuận.",
       "nativeAllowHostsHint": "Giới hạn cho http_fetch; đích nội bộ vẫn cần quản trị viên chấp thuận.",
       "nativeTools": "Công cụ lõi",
-      "nativeToolsDescription": "Các công cụ dựng sẵn mà nguồn này cung cấp cho trợ lý."
+      "nativeToolsDescription": "Các công cụ dựng sẵn mà nguồn này cung cấp cho trợ lý.",
+      "openapi": "OpenAPI"
     },
     "nativeTools": {
       "list_files": "Liệt kê tệp trong không gian làm việc",
@@ -748,10 +944,14 @@
       "removeButton": "Xóa thao tác",
       "sections": {
         "basics": "Cơ bản",
+        "flags": "Hành vi",
         "risk": "Rủi ro & phân quyền",
         "parameters": "Tham số",
+        "bindings": "Ràng buộc",
         "fixedQuery": "Query cố định",
-        "response": "Phản hồi"
+        "response": "Phản hồi",
+        "output": "Đầu ra",
+        "examples": "Ví dụ"
       },
       "fields": {
         "name": "Tên",
@@ -762,7 +962,9 @@
         "pathHint": "Dùng placeholder trên đường dẫn cho tham số như id mục; khai báo từng tham số trong Tham số.",
         "category": "Danh mục",
         "categoryPlaceholder": "orders",
-        "categoryHint": "Chữ thường, chữ số và -."
+        "categoryHint": "Chữ thường, chữ số và -.",
+        "title": "Tiêu đề",
+        "titleHint": "Nhãn ngắn tùy chọn hiển thị cho mô hình thay cho tên thao tác."
       },
       "risk": {
         "description": "Cách thao tác này được xử lý khi kiểm tra phân quyền.",
@@ -830,7 +1032,49 @@
         "failed": "Không nhập được tài liệu OpenAPI",
         "conflictTitle": "Bộ công cụ đã thay đổi trên máy chủ",
         "conflict": "Bộ công cụ đã thay đổi trên máy chủ. Tải lại phiên bản mới nhất trước khi nhập lại."
-      }
+      },
+      "flags": {
+        "idempotent": "Idempotent",
+        "idempotentHint": "Gọi lại với cùng đối số không gây thêm tác dụng. Cho phép thử lại với phương thức không phải GET.",
+        "deprecated": "Không dùng nữa",
+        "deprecatedHint": "Vẫn gọi được nhưng bị ẩn khỏi bộ chọn agent mới."
+      },
+      "bindings": {
+        "hint": "Ánh xạ từng đối số tới nơi gửi. Không có ràng buộc thì áp dụng quy tắc ngầm định path, query và body.",
+        "empty": "Không có ràng buộc tường minh.",
+        "add": "Thêm ràng buộc",
+        "argument": "Đối số",
+        "location": "Vị trí",
+        "name": "Tên gửi đi",
+        "pointer": "JSON pointer",
+        "style": "Kiểu",
+        "explode": "Explode",
+        "argumentLabel": "Đối số ràng buộc {count}",
+        "locationLabel": "Vị trí ràng buộc {count}",
+        "nameLabel": "Tên gửi đi ràng buộc {count}",
+        "pointerLabel": "JSON pointer ràng buộc {count}",
+        "styleLabel": "Kiểu ràng buộc {count}",
+        "explodeLabel": "Explode ràng buộc {count}",
+        "argumentPlaceholder": "order_id",
+        "namePlaceholder": "X-Header-Name",
+        "pointerPlaceholder": "/customer/name",
+        "default": "Mặc định",
+        "true": "Bật",
+        "false": "Tắt",
+        "actions": "Hành động ràng buộc",
+        "remove": "Xóa ràng buộc {count}"
+      },
+      "output": {
+        "schema": "Lược đồ đầu ra (JSON)",
+        "schemaHint": "JSON Schema tùy chọn mô tả đầu ra công cụ.",
+        "select": "Đường dẫn đầu ra được chọn",
+        "selectHint": "Đường dẫn tùy chọn như id, items[*].sku. Phân tách bằng dấu phẩy."
+      },
+      "examples": {
+        "label": "Ví dụ (JSON)",
+        "hint": "Mảng JSON tùy chọn các ví dụ, mỗi ví dụ có một đối tượng arguments."
+      },
+      "openapiCurated": "Các thao tác từ nguồn OpenAPI được biên dịch từ tài liệu và lớp phủ. Sửa lớp phủ trong Nguồn & thông tin xác thực."
     },
     "test": {
       "title": "Kiểm thử",
@@ -908,6 +1152,8 @@
         "publishedAt": "Xuất bản lúc {value}",
         "view": "Xem",
         "viewVersion": "Xem phiên bản {version}",
+        "export": "Xuất",
+        "exportVersion": "Xuất phiên bản {version}",
         "rollback": "Khôi phục",
         "rollbackVersion": "Khôi phục về phiên bản {version}",
         "columns": {
@@ -920,10 +1166,19 @@
         "status": {
           "draft": "Bản nháp",
           "published": "Đã xuất bản"
-        }
+        },
+        "buildLabel": "v{version}",
+        "deprecatedAt": "Ngừng dùng {value}",
+        "yankedAt": "Đã gỡ {value}",
+        "deprecate": "Ngừng dùng",
+        "deprecateVersion": "Ngừng dùng phiên bản {version}",
+        "undeprecate": "Bỏ ngừng dùng",
+        "undeprecateVersion": "Bỏ ngừng dùng phiên bản {version}",
+        "yank": "Gỡ",
+        "yankVersion": "Gỡ phiên bản {version}"
       },
       "detail": {
-        "title": "Phiên bản v{version}",
+        "title": "Phiên bản {value} · v{version}",
         "close": "Đóng chi tiết phiên bản",
         "hash": "Hash",
         "note": "Ghi chú: {value}",
@@ -943,7 +1198,13 @@
         "referencesTitle": "Trợ lý tham chiếu",
         "referenceCurrent": "đang ghim vào phiên bản xuất bản hiện tại v{version} (tiếp tục chạy phiên bản đó)",
         "referenceTarget": "đã ở v{version}",
-        "referenceOther": "đang ghim vào phiên bản khác"
+        "referenceOther": "đang ghim vào phiên bản khác",
+        "deprecatedAt": "Ngừng dùng {value}",
+        "yankedAt": "Đã gỡ {value}",
+        "bumpTitle": "Tác động semver",
+        "noBumpReasons": "Không thay đổi công cụ; mức tăng được tính là bản vá.",
+        "resolvesTo": "phân giải thành {value}",
+        "unresolved": "chưa phân giải"
       },
       "rollback": {
         "title": "Khôi phục về v{version}?",
@@ -991,7 +1252,86 @@
           "dirtyPublish": "Lưu bản nháp trước khi xuất bản.",
           "dirtySubmit": "Lưu bản nháp trước khi gửi duyệt.",
           "reviewPending": "Đã có một yêu cầu duyệt đang chờ."
-        }
+        },
+        "firstPublish": "Lần xuất bản đầu tiên sẽ là {value}.",
+        "computedBump": "Mức tăng được tính: {value}",
+        "computedBumpNext": "Mức tăng được tính: {name} → {value}",
+        "bump": "Mức tăng phát hành",
+        "bumpHint": "Bạn có thể nâng mức tăng cao hơn mức được tính.",
+        "bumpOption": "{name} ({value})",
+        "raisedBump": "Phiên bản phát hành đã nâng: {value}",
+        "bumpLoading": "Đang tính mức tăng phát hành…",
+        "bumpFailed": "Không tính được mức tăng phát hành."
+      },
+      "bump": {
+        "patch": "Vá",
+        "minor": "Nhỏ",
+        "major": "Lớn"
+      },
+      "badges": {
+        "deprecated": "Ngừng dùng",
+        "yanked": "Đã gỡ"
+      },
+      "diffChange": {
+        "added": "Thêm",
+        "removed": "Xóa",
+        "changed": "Thay đổi"
+      }
+    },
+    "openapi": {
+      "ownerHint": "Chỉ chủ sở hữu bộ công cụ hoặc quản trị viên mới đồng bộ được nguồn này.",
+      "untitled": "Nguồn OpenAPI #{count}",
+      "saveFirst": "Lưu bản nháp trước khi đồng bộ tài liệu OpenAPI.",
+      "document": "Tài liệu đã lưu",
+      "hash": "SHA-256",
+      "upload": "Tải lên / thay thế tài liệu",
+      "overlay": {
+        "title": "Lớp phủ tuyển chọn",
+        "description": "Các hành động OpenAPI Overlay 1.0 để thêm, ẩn, đổi tên hoặc tuyển chọn thao tác đã biên dịch.",
+        "empty": "Chưa có hành động lớp phủ. Mọi thao tác tương thích trong tài liệu đều được bao gồm.",
+        "add": "Thêm hành động lớp phủ",
+        "action": "Hành động lớp phủ {count}",
+        "target": "Mục tiêu",
+        "targetPlaceholder": "$.paths['/items'].get",
+        "remove": "Xóa hành động lớp phủ {count}",
+        "removeButton": "Xóa hành động",
+        "include": "Bao gồm",
+        "includeDefault": "Mặc định",
+        "includeTrue": "Bao gồm",
+        "includeFalse": "Loại trừ",
+        "risk": "Rủi ro",
+        "riskDefault": "Mặc định",
+        "name": "Tên thao tác",
+        "namePlaceholder": "browse_items",
+        "select": "Đường dẫn phản hồi được chọn",
+        "selectHint": "Đường dẫn phản hồi phân tách bằng dấu phẩy như id, items[*].sku."
+      },
+      "operations": {
+        "title": "Thao tác đã biên dịch",
+        "empty": "Chưa biên dịch được thao tác nào từ tài liệu này."
+      },
+      "sync": {
+        "title": "Tải lên / thay thế tài liệu OpenAPI",
+        "hint": "Tải lên tệp JSON hoặc dán tài liệu mới cho {name}. Tài liệu được lưu và biên dịch với lớp phủ hiện tại.",
+        "fileLabel": "Tệp OpenAPI",
+        "pasteLabel": "JSON OpenAPI",
+        "pasteDescription": "Dán tài liệu JSON OpenAPI 3.x.",
+        "empty": "Hãy chọn tệp hoặc dán tài liệu JSON OpenAPI trước.",
+        "invalidJson": "Nhập tài liệu JSON OpenAPI hợp lệ.",
+        "cancel": "Hủy",
+        "sync": "Đồng bộ tài liệu",
+        "done": "Xong",
+        "failedTitle": "Không đồng bộ được tài liệu OpenAPI",
+        "conflictTitle": "Bộ công cụ đã thay đổi trên máy chủ",
+        "conflict": "Bộ công cụ đã thay đổi trên máy chủ. Tải lại phiên bản mới nhất trước khi đồng bộ lại.",
+        "resultTitle": "Đồng bộ hoàn tất",
+        "summary": "{count, plural, other {# thao tác đã thay đổi.}}",
+        "noChanges": "Không có thay đổi thao tác.",
+        "added": "Thêm mới",
+        "removed": "Đã xóa",
+        "changed": "Đã thay đổi",
+        "before": "Trước",
+        "after": "Sau"
       }
     }
   },

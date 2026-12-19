@@ -1,12 +1,15 @@
 import { timingSafeEqual } from "node:crypto"
 
+import { AuditStore } from "@xone/builder/audit-store"
 import type { IdentityStore } from "@xone/builder/identity-store"
+import type { Mailer } from "@xone/builder/mailer"
+import { RateLimit } from "@xone/builder/rate-limit"
 import type { SecretBox } from "@xone/builder/secret-box"
 import { Api } from "@xone/contracts/api"
-import type { Auth } from "@xone/contracts/auth"
+import { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
-import type { Settings } from "@xone/contracts/settings"
+import { Settings } from "@xone/contracts/settings"
 import { Hono } from "hono"
 import type { Context } from "hono"
 
@@ -19,6 +22,7 @@ import { Throttle } from "../auth/throttle"
 import { Totp } from "../auth/totp"
 import { Webauthn } from "../auth/webauthn"
 import { Http } from "../http"
+import { baseUrlFor, issueLink, mailLink } from "./user"
 
 interface Pending {
   providerID: string
@@ -33,7 +37,7 @@ interface Pending {
 
 interface MfaPending {
   userID: string
-  method: "cookie" | "token" | "sso"
+  method: "cookie" | "sso"
   expiresAt: number
 }
 
@@ -49,6 +53,19 @@ const SSO_COOKIE = "xone_sso"
 const SSO_COOKIE_PATH = "/api/auth/sso"
 const MFA_CHALLENGE_TTL_MS = 5 * 60_000
 const TOTP_SECRET_NAME = "MFA_TOTP"
+const DEFAULT_SESSION = Settings.Info.parse({}).session
+const DEFAULT_LIMITS = Settings.Info.parse({}).rateLimit
+const MFA_LIMITS: Throttle.Limits = {
+  email: { maxFailures: 5, windowSeconds: 10 * 60, blockSeconds: 10 * 60 },
+  ip: { maxFailures: 5, windowSeconds: 10 * 60, blockSeconds: 10 * 60 },
+}
+
+type SessionSettings = Settings.Info["session"]
+
+/** Stable opaque identifier for a stored session, derived so the token hash never leaves the server. */
+function publicSessionID(tokenHash: string) {
+  return `sid_${Session.hashToken(`xone-session:${tokenHash}`)}`
+}
 
 function randomToken() {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
@@ -90,6 +107,13 @@ export interface Options {
   resolveSecret?: (name: string) => Promise<string | undefined>
   /** Seals and opens MFA TOTP secrets with the server keyring. */
   secretBox?: SecretBox.Box
+  /** Live session lifetimes from platform settings; defaults to the schema defaults. */
+  session?: () => SessionSettings
+  audit?: AuditStore.Store
+  rateLimit?: RateLimit.Store
+  limits?: () => Throttle.Limits
+  mailer?: Mailer.Port
+  publicUrl?: string
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
@@ -98,19 +122,36 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const resolveSecret = options.resolveSecret ?? (async () => undefined)
   const secretBox = options.secretBox
-  const throttle = Throttle.create()
-  const mfaThrottle = Throttle.create()
+  const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
+  const audit = options.audit ?? AuditStore.memory()
+  const limits = options.limits ?? (() => DEFAULT_LIMITS)
+  const rateLimit = options.rateLimit ?? RateLimit.memory()
+  const throttle = Throttle.create(rateLimit, limits, "login")
+  const inviteThrottle = Throttle.create(rateLimit, limits, "invite")
+  const resetThrottle = Throttle.create(rateLimit, limits, "reset")
+  const forgotThrottle = Throttle.create(rateLimit, limits, "forgot")
+  const mfaThrottle = Throttle.create(RateLimit.memory(), () => MFA_LIMITS, "login")
   const pending = new Map<string, Pending>()
   const mfaChallenges = new Map<string, MfaPending>()
   const passkeyChallenges = new Map<string, PasskeyPending>()
   const webauthn = Webauthn.fromHosts(allowedHosts)
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
-  const tooMany = () => Http.error("unauthorized", "Too many sign-in attempts. Try again later.", 429)
-  const tooManyVerify = () => Http.error("unauthorized", "Too many verification attempts. Try again later.", 429)
+  const tooMany = (retryAfterSeconds: number, message = "Too many sign-in attempts. Try again later.") =>
+    Http.error("rate_limited", message, 429, {
+      "Retry-After": String(Math.max(1, Math.ceil(retryAfterSeconds))),
+    })
+  const tooManyVerify = (retryAfterSeconds: number) =>
+    tooMany(retryAfterSeconds, "Too many verification attempts. Try again later.")
   const invalidCode = () => Http.error("unauthorized", "Invalid verification code")
   const ssoRefused = () => Http.error("forbidden", "Sign-in is not allowed for this account")
   const ssoFailed = () => Http.error("unauthorized", "SSO sign-in could not be completed")
+
+  const mfaSubject = (userID: string) => ({ email: userID, ip: null })
+  async function mfaBlocked(userID: string) {
+    const limited = await mfaThrottle.blocked(mfaSubject(userID))
+    return limited.blocked ? tooManyVerify(limited.retryAfterSeconds) : undefined
+  }
 
   const providers = () => options.settings?.().sso.providers ?? []
   const providerByID = (id: string) => providers().find((provider) => provider.id === id)
@@ -207,7 +248,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   }
 
   async function failMfaPasskey(userID: string, reason: string) {
-    mfaThrottle.fail(userID)
+    await mfaThrottle.fail(mfaSubject(userID))
     await recordAuthEvent("mfa.verify_failed", userID, `verify:${reason}`)
     return Http.error("unauthorized", "Passkey verification failed")
   }
@@ -268,29 +309,72 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     return updated
   }
 
-  async function signIn(emailInput: string, password: string) {
+  async function signIn(emailInput: string, password: string, meta: AuditStore.RequestMeta) {
     const email = Account.normalizeEmail(emailInput)
-    if (throttle.blocked(email)) return { response: tooMany() }
+    const subject = { email, ip: meta.ip }
+    const limited = await throttle.blocked(subject)
+    if (limited.blocked) {
+      const account = await identity.userByEmail(email)
+      await audit.append({
+        type: "auth.rate_limited",
+        actor: null,
+        subject: account?.id ?? null,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "error",
+        reason: "rate_limited",
+      })
+      return { response: tooMany(limited.retryAfterSeconds) }
+    }
     const account = await identity.userByEmail(email)
     const valid = await Password.verify(password, account?.passwordHash)
     if (!account || account.disabled || !valid) {
-      throttle.fail(email)
+      await throttle.fail(subject)
+      await audit.append({
+        type: "auth.sign_in_failed",
+        actor: null,
+        subject: account?.id ?? null,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "error",
+        reason: "invalid_credentials",
+      })
       return { response: invalidCredentials() }
     }
-    throttle.reset(email)
+    await throttle.reset(subject)
+    await audit.append({
+      type: "auth.signed_in",
+      actor: account.id,
+      subject: account.id,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: "password",
+    })
     return { account }
   }
 
   /**
    * Every browser sign-in creates its session here, so password login and SSO share rotation, cookie handling,
-   * audit hooks and the future MFA gate.
+   * audit hooks and the MFA gate.
    */
   async function browserSession(c: Context, account: IdentityStore.Account) {
     // Rotate any session the browser already had, so a new login never keeps an older cookie valid.
     const previous = Session.fromCookie(c.req.header("cookie"))
-    if (previous) await identity.deleteSession(Session.hashToken(previous))
-    const session = await Session.create(identity, account.id)
-    return Session.cookieHeader(session.token, cookieSecure)
+    if (previous) {
+      const previousHash = Session.hashToken(previous)
+      await identity.deleteSession(previousHash)
+      Middleware.forgetAuthenticated(identity, previousHash)
+    }
+    const policy = sessionSettings()
+    const session = await createSession(account.id, c.req.raw, policy)
+    return Session.cookieHeaders(session.token, cookieSecure, policy.absoluteTimeoutSeconds)
+  }
+
+  function redirectWithHeaders(location: string, cookies: [string, string][] = []): Response {
+    const headers = new Headers({ Location: location, "Cache-Control": "no-store" })
+    for (const [name, value] of cookies) headers.append(name, value)
+    return new Response(null, { status: 302, headers })
   }
 
   async function finishSso(c: Context): Promise<Response> {
@@ -309,22 +393,84 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!account) return ssoRefused()
     if (hasMfa(account)) {
       const challenge = issueMfaChallenge(account.id, "sso")
-      return new Response(null, {
-        status: 302,
-        headers: {
-          Location: `${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`,
-          "Cache-Control": "no-store",
-        },
-      })
+      return redirectWithHeaders(
+        `${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`,
+      )
     }
-    const cookie = await browserSession(c, account)
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: `${transaction.origin}/`,
-        "Set-Cookie": cookie,
-        "Cache-Control": "no-store",
-      },
+    const cookies = await browserSession(c, account)
+    return redirectWithHeaders(`${transaction.origin}/`, cookies)
+  }
+
+  function createSession(userID: string, request: Request, policy: SessionSettings) {
+    return Session.create(identity, userID, new Date(), request, {
+      idleTimeoutSeconds: policy.idleTimeoutSeconds,
+      absoluteTimeoutSeconds: policy.absoluteTimeoutSeconds,
+    })
+  }
+
+  async function acceptLink(c: Context, kind: IdentityStore.TokenKind, input: { token: string; password: string }) {
+    const invalid = () => Http.error("bad_request", "Invalid or expired link")
+    const tokenHash = Session.hashToken(input.token)
+    const record = await identity.authToken(tokenHash)
+    const account = record && record.kind === kind ? await identity.user(record.userID) : undefined
+    const meta = AuditStore.requestMeta(c.req.raw, c.env)
+    const subject = { email: account?.email ?? `token:${tokenHash}`, ip: meta.ip }
+    const limiter = kind === "invite" ? inviteThrottle : resetThrottle
+    const limited = await limiter.blocked(subject)
+    if (limited.blocked) return tooMany(limited.retryAfterSeconds, "Too many attempts. Try again later.")
+    if (!record || !account || record.kind !== kind) {
+      await limiter.fail(subject)
+      return invalid()
+    }
+    if (Date.parse(record.expiresAt) <= Date.now()) {
+      await identity.deleteAuthToken(tokenHash)
+      await limiter.fail(subject)
+      return invalid()
+    }
+    const now = new Date().toISOString()
+    const updated: IdentityStore.Account = {
+      ...account,
+      passwordHash: await Password.hash(input.password),
+      updatedAt: now,
+    }
+    const consumed = await identity.consumeAuthToken({ tokenHash, kind, account: updated, now })
+    if (!consumed) {
+      await limiter.fail(subject)
+      return invalid()
+    }
+    await limiter.reset(subject)
+    await audit.append({
+      type: kind === "invite" ? "auth.invite_accepted" : "auth.password_changed",
+      actor: account.id,
+      subject: account.id,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: kind === "invite" ? "invite" : "password_reset",
+    })
+    return Http.json(Account.publicUser(updated), 200, Session.clearCookieHeaders(cookieSecure))
+  }
+
+  /** Runs off the forgot-password request path: lookup, token issuance and mail latency never reveal whether email exists. */
+  async function deliverResetLink(email: string, baseUrl: string, meta: AuditStore.RequestMeta) {
+    const account = await identity.userByEmail(email)
+    if (!account || account.disabled) return
+    if (options.mailer) {
+      const issued = await issueLink(identity, {
+        userID: account.id,
+        kind: "reset",
+        baseUrl,
+      })
+      await mailLink(options.mailer, { to: account.email, kind: "reset", link: issued.link })
+    }
+    await audit.append({
+      type: "auth.password_reset_requested",
+      actor: null,
+      subject: account.id,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: "forgot_password",
     })
   }
 
@@ -336,25 +482,11 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     .post(Api.routes.auth.login.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.login.body)
       if ("response" in input) return input.response
-      const signed = await signIn(input.data.email, input.data.password)
+      const signed = await signIn(input.data.email, input.data.password, AuditStore.requestMeta(c.req.raw, c.env))
       if ("response" in signed) return signed.response
       if (hasMfa(signed.account)) return Http.json(issueMfaChallenge(signed.account.id, "cookie"))
-      const cookie = await browserSession(c, signed.account)
-      return Http.json(Account.publicUser(signed.account), 200, { "Set-Cookie": cookie })
-    })
-    .post(Api.routes.auth.token.path, async (c) => {
-      const input = await Http.body(c.req.raw, Api.routes.auth.token.body)
-      if ("response" in input) return input.response
-      const signed = await signIn(input.data.email, input.data.password)
-      if ("response" in signed) return signed.response
-      if (hasMfa(signed.account)) return Http.json(issueMfaChallenge(signed.account.id, "token"))
-      const session = await Session.create(identity, signed.account.id)
-      const result: Auth.TokenResult = {
-        token: session.token,
-        expiresAt: session.expiresAt,
-        user: Account.publicUser(signed.account),
-      }
-      return Http.json(result)
+      const cookies = await browserSession(c, signed.account)
+      return Http.json(Account.publicUser(signed.account), 200, cookies)
     })
     .get(Api.routes.auth.ssoProviders.path, () =>
       Http.json(providers().map((provider) => ({ id: provider.id, name: provider.name }))),
@@ -420,15 +552,76 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       return Http.empty()
     })
     .post(Api.routes.auth.logout.path, async (c) => {
-      const sessionHash = Middleware.sessionHashOf(c)
-      await identity.deleteSession(sessionHash)
-      Middleware.forgetAuthenticated(identity, sessionHash)
-      return Http.empty({ "Set-Cookie": Session.clearCookieHeader(cookieSecure) })
+      const actor = Middleware.actorOf(c)
+      const hash = Middleware.sessionHashOf(c)
+      if (hash) {
+        await identity.deleteSession(hash)
+        Middleware.forgetAuthenticated(identity, hash)
+      }
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.signed_out",
+        actor: actor.id,
+        subject: actor.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: "logout",
+      })
+      return Http.empty(Session.clearCookieHeaders(cookieSecure))
+    })
+    .get(Api.routes.auth.sessions.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const current = Middleware.sessionHashOf(c)
+      const policy = sessionSettings()
+      const now = Date.now()
+      const sessions = (await identity.listSessionsForUser(actor.id)).filter(
+        (session) =>
+          Date.parse(session.expiresAt) > now &&
+          Date.parse(session.idleExpiresAt) > now &&
+          Date.parse(session.createdAt) + policy.absoluteTimeoutSeconds * 1000 > now,
+      )
+      return Http.json(
+        sessions.map((session): Auth.Session => ({
+          id: publicSessionID(session.tokenHash),
+          createdAt: session.createdAt,
+          lastSeenAt: session.lastSeenAt,
+          expiresAt: session.expiresAt,
+          idleExpiresAt: session.idleExpiresAt,
+          ip: session.ip,
+          userAgent: session.userAgent,
+          current: session.tokenHash === current,
+        })),
+      )
+    })
+    .delete(Api.routes.auth.revokeSession.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const sessionID = c.req.param("sessionID")
+      const target = (await identity.listSessionsForUser(actor.id)).find(
+        (session) => publicSessionID(session.tokenHash) === sessionID,
+      )
+      if (!target) return Http.error("not_found", "No session with that ID")
+      const deleted = await identity.deleteSessionForUser(actor.id, target.tokenHash)
+      if (deleted) Middleware.forgetAuthenticated(identity, target.tokenHash)
+      return deleted ? Http.empty() : Http.error("not_found", "No session with that ID")
+    })
+    .post(Api.routes.auth.revokeOtherSessions.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const current = Middleware.sessionHashOf(c)
+      const others = (await identity.listSessionsForUser(actor.id)).filter((session) => session.tokenHash !== current)
+      await Promise.all(
+        others.map(async (session) => {
+          await identity.deleteSessionForUser(actor.id, session.tokenHash)
+          Middleware.forgetAuthenticated(identity, session.tokenHash)
+        }),
+      )
+      return Http.empty()
     })
     .post(Api.routes.auth.password.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.password.body)
       if ("response" in input) return input.response
-      const account = await identity.user(Middleware.actorOf(c).id)
+      const actor = Middleware.actorOf(c)
+      const account = await identity.user(actor.id)
       if (!account) return Http.error("unauthorized", "Sign in is required")
       const valid = await Password.verify(input.data.currentPassword, account.passwordHash)
       if (!valid) return Http.error("unauthorized", "Current password is incorrect")
@@ -439,10 +632,47 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       }
       // Change revokes every session, including the current one, and clears the cookie: sign in again with the new password.
       await identity.updateUserAndRevokeSessions(updated)
-      Middleware.forgetAuthenticated(identity, Middleware.sessionHashOf(c))
-      return Http.json(Account.publicUser(updated), 200, {
-        "Set-Cookie": Session.clearCookieHeader(cookieSecure),
+      Middleware.forgetAuthenticated(identity, Middleware.credentialHashOf(c))
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.password_changed",
+        actor: actor.id,
+        subject: account.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: "password_changed",
       })
+      return Http.json(Account.publicUser(updated), 200, Session.clearCookieHeaders(cookieSecure))
+    })
+    .post(Api.routes.auth.forgotPassword.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.forgotPassword.body)
+      if ("response" in input) return input.response
+      const email = Account.normalizeEmail(input.data.email)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      const subject = { email, ip: meta.ip }
+      const limited = await forgotThrottle.blocked(subject)
+      if (!limited.blocked) {
+        await forgotThrottle.fail(subject)
+        const baseUrl = baseUrlFor(c.req.raw, options.publicUrl)
+        void deliverResetLink(email, baseUrl, meta).catch((cause: unknown) =>
+          console.error(
+            "Could not process password reset request.",
+            cause instanceof Error ? cause.message : "unknown error",
+          ),
+        )
+      }
+      return Http.json({ ok: true } satisfies Auth.ForgotPasswordResult)
+    })
+    .post(Api.routes.auth.acceptInvite.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.acceptInvite.body)
+      if ("response" in input) return input.response
+      return acceptLink(c, "invite", input.data)
+    })
+    .post(Api.routes.auth.acceptReset.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.acceptReset.body)
+      if ("response" in input) return input.response
+      return acceptLink(c, "reset", input.data)
     })
     .post(Api.routes.auth.reauth.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.reauth.body)
@@ -451,28 +681,32 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if (!account) return Http.error("unauthorized", "Sign in is required")
       if (!account.passwordHash)
         return Http.error("bad_request", "Sign in with your passkey or SSO to confirm your identity")
-      if (throttle.blocked(account.email)) return tooMany()
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      const subject = { email: Account.normalizeEmail(account.email), ip: meta.ip }
+      const limited = await throttle.blocked(subject)
+      if (limited.blocked) return tooMany(limited.retryAfterSeconds)
       const valid = await Password.verify(input.data.password, account.passwordHash)
       if (!valid) {
-        throttle.fail(account.email)
+        await throttle.fail(subject)
         return Http.error("unauthorized", "Current password is incorrect")
       }
-      throttle.reset(account.email)
+      await throttle.reset(subject)
       if (hasMfa(account)) {
         if (!account.mfa?.secret) return Http.error("bad_request", "Sign in with your passkey to confirm your identity")
-        if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+        const blocked = await mfaBlocked(account.id)
+        if (blocked) return blocked
         const checked = input.data.code ? await checkFactor(account, input.data.code) : undefined
         if (!checked?.ok) {
-          mfaThrottle.fail(account.id)
+          await mfaThrottle.fail(mfaSubject(account.id))
           await recordAuthEvent("mfa.verify_failed", account.id, `reauth:${checked?.reason ?? "missing_code"}`)
           return invalidCode()
         }
-        mfaThrottle.reset(account.id)
+        await mfaThrottle.reset(mfaSubject(account.id))
         await saveMfa(account, checked.mfa)
         if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "reauth")
       }
       const now = Date.now()
-      Middleware.noteAuthenticated(identity, Middleware.sessionHashOf(c), now)
+      Middleware.noteAuthenticated(identity, Middleware.credentialHashOf(c), now)
       const result: Auth.ReauthResult = { authenticatedAt: new Date(now).toISOString() }
       return Http.json(result)
     })
@@ -503,16 +737,17 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if (hasMfa(account)) return Http.error("conflict", "MFA is already enrolled")
       const pendingSealed = account.mfa?.pendingSecret
       if (!pendingSealed) return Http.error("bad_request", "Start MFA enrollment first")
-      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const blocked = await mfaBlocked(account.id)
+      if (blocked) return blocked
       const secret = await openTotpSecret(account, pendingSealed)
       if (!secret) return Http.error("internal", "The pending MFA secret could not be read")
       const checked = Totp.verify(secret, input.data.code)
       if (!checked.ok) {
-        mfaThrottle.fail(account.id)
+        await mfaThrottle.fail(mfaSubject(account.id))
         await recordAuthEvent("mfa.verify_failed", account.id, `confirm:${checked.reason}`)
         return invalidCode()
       }
-      mfaThrottle.reset(account.id)
+      await mfaThrottle.reset(mfaSubject(account.id))
       const recoveryCodes = Totp.generateRecoveryCodes()
       const updated: IdentityStore.Account = {
         ...account,
@@ -534,14 +769,15 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       const account = await identity.user(Middleware.actorOf(c).id)
       if (!account) return Http.error("unauthorized", "Sign in is required")
       if (!hasMfa(account)) return Http.error("bad_request", "MFA is not enabled")
-      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const blocked = await mfaBlocked(account.id)
+      if (blocked) return blocked
       const checked = await checkFactor(account, input.data.code)
       if (!checked.ok) {
-        mfaThrottle.fail(account.id)
+        await mfaThrottle.fail(mfaSubject(account.id))
         await recordAuthEvent("mfa.verify_failed", account.id, `disable:${checked.reason}`)
         return invalidCode()
       }
-      mfaThrottle.reset(account.id)
+      await mfaThrottle.reset(mfaSubject(account.id))
       const cleared: IdentityStore.Account = { ...account, updatedAt: new Date().toISOString() }
       delete cleared.mfa
       await identity.updateUser(cleared)
@@ -565,28 +801,20 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         return Http.error("forbidden", "Origin is required and must be allowed")
       const account = await identity.user(challenge.userID)
       if (!account || account.disabled) return Http.error("unauthorized", "MFA challenge is invalid or expired")
-      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const blocked = await mfaBlocked(account.id)
+      if (blocked) return blocked
       const checked = await checkFactor(account, input.data.code)
       if (!checked.ok) {
-        mfaThrottle.fail(account.id)
+        await mfaThrottle.fail(mfaSubject(account.id))
         await recordAuthEvent("mfa.verify_failed", account.id, `verify:${checked.reason}`)
         return invalidCode()
       }
-      mfaThrottle.reset(account.id)
+      await mfaThrottle.reset(mfaSubject(account.id))
       const updated = await saveMfa(account, checked.mfa)
       if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "verify")
       mfaChallenges.delete(input.data.challenge)
-      if (challenge.method === "token") {
-        const session = await Session.create(identity, account.id)
-        const result: Auth.TokenResult = {
-          token: session.token,
-          expiresAt: session.expiresAt,
-          user: Account.publicUser(updated),
-        }
-        return Http.json(result)
-      }
-      const cookie = await browserSession(c, updated)
-      return Http.json(Account.publicUser(updated), 200, { "Set-Cookie": cookie })
+      const cookies = await browserSession(c, updated)
+      return Http.json(Account.publicUser(updated), 200, cookies)
     })
     .get(Api.routes.auth.passkeys.path, async (c) => {
       const account = await identity.user(Middleware.actorOf(c).id)
@@ -717,7 +945,8 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       await identity.updateUser(updated)
       await recordAuthEvent("passkey.used", updated.id, passkey.name)
       if (pending.method === "token") {
-        const session = await Session.create(identity, updated.id)
+        const policy = sessionSettings()
+        const session = await createSession(updated.id, c.req.raw, policy)
         const result: Auth.TokenResult = {
           token: session.token,
           expiresAt: session.expiresAt,
@@ -725,8 +954,8 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         }
         return Http.json(result)
       }
-      const cookie = await browserSession(c, updated)
-      return Http.json(Account.publicUser(updated), 200, { "Set-Cookie": cookie })
+      const cookies = await browserSession(c, updated)
+      return Http.json(Account.publicUser(updated), 200, cookies)
     })
     .post(Api.routes.auth.passkeyMfaOptions.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.passkeyMfaOptions.body)
@@ -775,7 +1004,8 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if (!account || account.disabled) return Http.error("unauthorized", "MFA challenge is invalid or expired")
       const webauthnChallenge = Webauthn.challengeOf(input.data.response)
       if (!webauthnChallenge) {
-        if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+        const blocked = await mfaBlocked(account.id)
+        if (blocked) return blocked
         return failMfaPasskey(account.id, "passkey_challenge")
       }
       const pending = consumePasskeyChallenge(webauthnChallenge)
@@ -785,10 +1015,12 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         pending.userID !== account.id ||
         pending.mfaChallenge !== input.data.challenge
       ) {
-        if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+        const blocked = await mfaBlocked(account.id)
+        if (blocked) return blocked
         return failMfaPasskey(account.id, "passkey_challenge")
       }
-      if (mfaThrottle.blocked(account.id)) return tooManyVerify()
+      const blocked = await mfaBlocked(account.id)
+      if (blocked) return blocked
       const passkey = (account.passkeys ?? []).find((candidate) => candidate.credentialID === input.data.response.id)
       if (!passkey) return failMfaPasskey(account.id, "passkey_unknown")
       const verified = await Webauthn.verifyAuthentication({
@@ -798,7 +1030,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         credential: passkey,
       })
       if (!verified) return failMfaPasskey(account.id, "passkey_invalid")
-      mfaThrottle.reset(account.id)
+      await mfaThrottle.reset(mfaSubject(account.id))
       const usedAt = new Date().toISOString()
       const updated: IdentityStore.Account = {
         ...account,
@@ -812,17 +1044,8 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       await identity.updateUser(updated)
       await recordAuthEvent("passkey.used", account.id, passkey.name)
       mfaChallenges.delete(input.data.challenge)
-      if (challenge.method === "token") {
-        const session = await Session.create(identity, updated.id)
-        const result: Auth.TokenResult = {
-          token: session.token,
-          expiresAt: session.expiresAt,
-          user: Account.publicUser(updated),
-        }
-        return Http.json(result)
-      }
-      const cookie = await browserSession(c, updated)
-      return Http.json(Account.publicUser(updated), 200, { "Set-Cookie": cookie })
+      const cookies = await browserSession(c, updated)
+      return Http.json(Account.publicUser(updated), 200, cookies)
     })
 }
 

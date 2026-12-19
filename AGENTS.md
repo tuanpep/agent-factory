@@ -32,7 +32,8 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 - A change to what the server sends starts in `packages/contracts` (the shape in `src/*.ts`, the route in
   `src/api.ts`), so server, client and both sites agree. Adding an event type also needs handling in
   `apps/chat/modules/agent/lib/run-state.ts`.
-- The API requires a session: cookie `xone_session` for the sites, or a bearer token from `/api/auth/token` for clients.
+- The API requires a session: cookie `__Host-xone_session` when Secure (`xone_session` when not, and the legacy
+  `xone_session` name is still read for one release) for the sites, or a bearer token from `/api/auth/token` for clients.
   `apps/server/src/auth/policy.ts` classifies every `Api.routes` entry (`public`/`authenticated`/`admin`; default deny);
   new routes must be added there. Resource ownership/role checks live in `@xone/builder/src/access.ts`. The server and
   both sites still refuse any `Host` not in `XONE_ALLOWED_HOSTS` (default localhost, 127.0.0.1, [::1]); only apps read

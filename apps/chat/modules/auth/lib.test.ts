@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  captureLinkToken,
   errorMessage,
   isAuthEndpoint,
   loginPath,
@@ -10,9 +11,12 @@ import {
   responseErrorCode,
   safeNext,
   shouldRedirectToLogin,
+  tokenFromLink,
+  validateForgotPassword,
   validateLogin,
   validateMfaCode,
   validateMfaVerify,
+  validatePasswordSetup,
   validateReauth,
 } from "./lib";
 
@@ -231,5 +235,266 @@ describe("validateLogin", () => {
       password: "",
     });
     expect(noPassword).toEqual({ issues: { password: "required" } });
+  });
+});
+
+describe("tokenFromLink", () => {
+  const base = "/accept-invite";
+
+  it("reads the token from the path, query or fragment", () => {
+    expect(
+      tokenFromLink(
+        { pathname: `${base}/raw-token`, search: "", hash: "" },
+        base,
+      ),
+    ).toBe("raw-token");
+    expect(
+      tokenFromLink(
+        { pathname: base, search: "?token=query-token", hash: "" },
+        base,
+      ),
+    ).toBe("query-token");
+    expect(
+      tokenFromLink(
+        { pathname: base, search: "", hash: "#token=hash-token" },
+        base,
+      ),
+    ).toBe("hash-token");
+    expect(
+      tokenFromLink({ pathname: base, search: "", hash: "#raw-hash" }, base),
+    ).toBe("raw-hash");
+  });
+
+  it("decodes path and raw fragment tokens", () => {
+    expect(
+      tokenFromLink(
+        { pathname: `${base}/token%2Bvalue`, search: "", hash: "" },
+        base,
+      ),
+    ).toBe("token+value");
+    expect(
+      tokenFromLink(
+        { pathname: base, search: "", hash: "#token%2Bvalue" },
+        base,
+      ),
+    ).toBe("token+value");
+    expect(
+      tokenFromLink(
+        { pathname: base, search: "?token=query%2Bvalue", hash: "" },
+        base,
+      ),
+    ).toBe("query+value");
+  });
+
+  it("prefers an explicit path token and rejects unrelated paths", () => {
+    expect(
+      tokenFromLink(
+        { pathname: "/other", search: "?token=query", hash: "#token=hash" },
+        base,
+        "explicit",
+      ),
+    ).toBe("explicit");
+    expect(
+      tokenFromLink(
+        { pathname: `${base}/one/more`, search: "", hash: "" },
+        base,
+      ),
+    ).toBeNull();
+    expect(
+      tokenFromLink(
+        { pathname: "/accept-invite-extra/token", search: "", hash: "" },
+        base,
+      ),
+    ).toBeNull();
+    expect(
+      tokenFromLink({ pathname: base, search: "", hash: "#" }, base),
+    ).toBeNull();
+    expect(
+      tokenFromLink(
+        { pathname: base, search: "?token=", hash: "#token=" },
+        base,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("captureLinkToken", () => {
+  function fakeBrowser(initialUrl: string) {
+    const location = { pathname: "/", search: "", hash: "" };
+    const apply = (url: string) => {
+      const parsed = new URL(url, "http://chat.invalid");
+      location.pathname = parsed.pathname;
+      location.search = parsed.search;
+      location.hash = parsed.hash;
+    };
+    apply(initialUrl);
+    const replaced: Array<{ url: string; state: unknown }> = [];
+    const history = {
+      state: { marker: 1 },
+      replaceState(state: unknown, _unused: string, url?: string | URL | null) {
+        const next = String(url ?? "");
+        replaced.push({ url: next, state });
+        if (next) apply(next);
+      },
+    };
+    return { location, history, replaced };
+  }
+
+  it("reads the token once, strips the URL and keeps it across effect reruns", () => {
+    const browser = fakeBrowser("/accept-invite?token=query-token#other");
+    const captured = { current: undefined as string | null | undefined };
+
+    expect(
+      captureLinkToken(
+        captured,
+        browser.location,
+        browser.history,
+        "/accept-invite",
+      ),
+    ).toBe("query-token");
+    expect(browser.replaced).toEqual([
+      { url: "/accept-invite", state: { marker: 1 } },
+    ]);
+
+    // React Strict Mode runs the effect setup again after the URL is stripped.
+    expect(
+      captureLinkToken(
+        captured,
+        browser.location,
+        browser.history,
+        "/accept-invite",
+      ),
+    ).toBe("query-token");
+    expect(browser.replaced).toHaveLength(1);
+  });
+
+  it("keeps fragment and path tokens after stripping", () => {
+    const fragment = fakeBrowser("/reset-password#token=hash-token");
+    const fragmentCaptured = {
+      current: undefined as string | null | undefined,
+    };
+    expect(
+      captureLinkToken(
+        fragmentCaptured,
+        fragment.location,
+        fragment.history,
+        "/reset-password",
+      ),
+    ).toBe("hash-token");
+    expect(fragment.replaced[0]?.url).toBe("/reset-password");
+    expect(
+      captureLinkToken(
+        fragmentCaptured,
+        fragment.location,
+        fragment.history,
+        "/reset-password",
+      ),
+    ).toBe("hash-token");
+
+    const path = fakeBrowser("/accept-invite/path-token");
+    const pathCaptured = { current: undefined as string | null | undefined };
+    expect(
+      captureLinkToken(
+        pathCaptured,
+        path.location,
+        path.history,
+        "/accept-invite",
+        "path-token",
+      ),
+    ).toBe("path-token");
+    expect(path.replaced[0]?.url).toBe("/accept-invite");
+    expect(
+      captureLinkToken(
+        pathCaptured,
+        path.location,
+        path.history,
+        "/accept-invite",
+        "path-token",
+      ),
+    ).toBe("path-token");
+  });
+
+  it("remembers a missing token rather than rereading later", () => {
+    const browser = fakeBrowser("/accept-invite");
+    const captured = { current: undefined as string | null | undefined };
+    expect(
+      captureLinkToken(
+        captured,
+        browser.location,
+        browser.history,
+        "/accept-invite",
+      ),
+    ).toBeNull();
+    browser.location.search = "?token=late-token";
+    expect(
+      captureLinkToken(
+        captured,
+        browser.location,
+        browser.history,
+        "/accept-invite",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("validatePasswordSetup", () => {
+  it("accepts a token with a 12 to 256 character password", () => {
+    expect(
+      validatePasswordSetup({
+        token: " token ",
+        password: " long-enough-password ",
+        confirmPassword: " long-enough-password ",
+      }),
+    ).toEqual({
+      input: { token: "token", password: " long-enough-password " },
+    });
+  });
+
+  it("reports missing, short, long and mismatched fields", () => {
+    expect(
+      validatePasswordSetup({
+        token: null,
+        password: "",
+        confirmPassword: "",
+      }),
+    ).toEqual({
+      issues: {
+        token: "missing",
+        password: "missing",
+        confirmPassword: "missing",
+      },
+    });
+    expect(
+      validatePasswordSetup({
+        token: "token",
+        password: "short",
+        confirmPassword: "short",
+      }),
+    ).toEqual({ issues: { password: "tooShort" } });
+    expect(
+      validatePasswordSetup({
+        token: "token",
+        password: "x".repeat(257),
+        confirmPassword: "x".repeat(257),
+      }),
+    ).toEqual({ issues: { password: "tooLong" } });
+    expect(
+      validatePasswordSetup({
+        token: "token",
+        password: "long-enough-password",
+        confirmPassword: "different-password",
+      }),
+    ).toEqual({ issues: { confirmPassword: "mismatch" } });
+  });
+});
+
+describe("validateForgotPassword", () => {
+  it("trims the email and requires a value", () => {
+    expect(validateForgotPassword({ email: " user@example.com " })).toEqual({
+      input: { email: "user@example.com" },
+    });
+    expect(validateForgotPassword({ email: "   " })).toEqual({
+      issues: { email: "required" },
+    });
   });
 });

@@ -2,6 +2,7 @@ import type { Auth } from "@xone/contracts/auth";
 import {
   IconApps,
   IconClipboardCheck,
+  IconDevices,
   IconFileSearch,
   IconGauge,
   IconKey,
@@ -10,6 +11,7 @@ import {
   IconPlugConnected,
   IconRobot,
   IconSettings,
+  IconShieldCheck,
   IconShieldLock,
   IconTools,
   IconUsers,
@@ -81,8 +83,10 @@ const NAVIGATION: {
     key: "account",
     labelKey: "account",
     items: [
-      { href: "/security", label: "security", icon: IconShieldLock },
+      { href: "/security", label: "security", icon: IconShieldCheck },
       { href: "/secrets", label: "secrets", icon: IconKey },
+      { href: "/sessions", label: "sessions", icon: IconDevices },
+      { href: "/tokens", label: "tokens", icon: IconShieldLock },
     ],
   },
 ];

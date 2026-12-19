@@ -8,6 +8,9 @@ import { Egress } from "./egress"
 import { HttpRequest } from "./http-request"
 
 const RESERVED_HEADERS = new Set(["host", "content-length", "connection", "transfer-encoding", "upgrade"])
+const CONTROLLED_HEADERS = new Set([...RESERVED_HEADERS, "accept", "content-type"])
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/
+const RETRYABLE_STATUS = new Set([500, 502, 503, 504])
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"])
 const PLACEHOLDER = /\{([^{}]+)\}/g
 
@@ -53,30 +56,33 @@ export function create(options: ToolOptions): Tool.Info {
         const secrets = [...(options.knownSecrets ?? []), ...used]
         const base = new URL(source.baseUrl)
         const basePath = base.pathname.replace(/\/+$/, "")
-        const response = await HttpRequest.send({
-          url: built.url,
-          method: built.method,
-          headers,
-          body: built.body,
-          policy: {
-            allowHosts: source.allowHosts.length ? source.allowHosts : undefined,
-            approvedInternalHosts: options.approvedInternalHosts,
+        const response = await sendRequest(
+          {
+            url: built.url,
+            method: built.method,
+            headers,
+            body: built.body,
+            policy: {
+              allowHosts: source.allowHosts.length ? source.allowHosts : undefined,
+              approvedInternalHosts: options.approvedInternalHosts,
+            },
+            signal: context.signal,
+            timeoutMs: source.limits.timeoutMs,
+            maxBytes: operationMaxBytes(source, operation),
+            maxRedirects: source.limits.maxRedirects,
+            retries: source.limits.retries,
+            overflow: "error",
+            checkHop: (url, hop) => {
+              if (url.origin !== base.origin) {
+                throw new Tool.Error(
+                  hop === 0 ? "The request left the API origin." : `Redirect left the API origin: '${url.toString()}'.`,
+                )
+              }
+              validateBasePath(url, basePath)
+            },
           },
-          signal: context.signal,
-          timeoutMs: source.limits.timeoutMs,
-          maxBytes: operationMaxBytes(source, operation),
-          maxRedirects: source.limits.maxRedirects,
-          retries: source.limits.retries,
-          overflow: "error",
-          checkHop: (url, hop) => {
-            if (url.origin !== base.origin) {
-              throw new Tool.Error(
-                hop === 0 ? "The request left the API origin." : `Redirect left the API origin: '${url.toString()}'.`,
-              )
-            }
-            validateBasePath(url, basePath)
-          },
-        })
+          operation.method !== "GET" && operation.idempotent === true,
+        )
         return project(response.body, operation, secrets)
       } catch (cause) {
         throw redactError(cause, [...(options.knownSecrets ?? []), ...used])
@@ -110,10 +116,7 @@ export function preview(
       Object.entries(built.headers).map(([name, value]) => [name, redactText(value, secrets)]),
     )
     for (const credential of built.credentials) {
-      headers[credential.header] = redactText(
-        `${credential.prefix}\${secret:${credential.secret}}`,
-        secrets,
-      )
+      headers[credential.header] = redactText(`${credential.prefix}\${secret:${credential.secret}}`, secrets)
     }
     const parsedBody = built.body === undefined ? undefined : parseJson(built.body)
     return {
@@ -210,6 +213,22 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
     operation.response.select?.forEach((field, fieldIndex) => {
       if (!field.trim()) fail([...at, "response", "select", fieldIndex], "Selected fields cannot be empty")
     })
+    operation.output?.select?.forEach((field, fieldIndex) => {
+      if (!field.trim()) fail([...at, "output", "select", fieldIndex], "Selected fields cannot be empty")
+    })
+    for (const [key, raw] of Object.entries(operation.bind ?? {})) {
+      const target = typeof raw === "string" ? { in: raw } : raw
+      if (target.in !== "header") continue
+      const name = target.name ?? key
+      const bindAt = target.name === undefined ? [...at, "bind", key] : [...at, "bind", key, "name"]
+      if (!HEADER_NAME.test(name)) {
+        fail(bindAt, "Use an HTTP header name")
+        continue
+      }
+      const lower = name.toLowerCase()
+      if (CONTROLLED_HEADERS.has(lower)) fail(bindAt, `Header '${name}' is controlled by the client`)
+      else if (headerNames.has(lower)) fail(bindAt, `Header '${name}' is bound to a credential`)
+    }
   })
   return errors
 }
@@ -244,8 +263,7 @@ function validatePathTemplate(
     return fail([...at, "path"], "Put query values in fixed.query or parameters")
   if (/\s/.test(path)) return fail([...at, "path"], "The path cannot contain spaces")
   if (path.includes("\\")) return fail([...at, "path"], "The path cannot contain backslashes")
-  if (/%(?:2e|2f|5c)/i.test(path))
-    return fail([...at, "path"], "The path cannot contain encoded traversal or slashes")
+  if (/%(?:2e|2f|5c)/i.test(path)) return fail([...at, "path"], "The path cannot contain encoded traversal or slashes")
   if (path.includes("//")) return fail([...at, "path"], "The path cannot contain empty segments")
   for (const segment of path.split("/")) {
     let decoded: string
@@ -317,8 +335,7 @@ function validateParametersSchema(
   const { issues } = compileSchema(schema)
   if (schema.type !== "object" && !issues.some((issue) => issue.path.length === 1 && issue.path[0] === "type"))
     issues.push({ path: ["type"], message: "Parameters must have type object." })
-  for (const issue of issues)
-    fail([...at, "parameters", ...issue.path], issue.message)
+  for (const issue of issues) fail([...at, "parameters", ...issue.path], issue.message)
 }
 
 function compileSchema(schema: unknown): { zod: z.ZodType; issues: SchemaIssue[] } {
@@ -334,9 +351,7 @@ function schemaToZod(schema: unknown): z.ZodType {
 }
 
 function formatSchemaIssues(issues: SchemaIssue[], base: string) {
-  return issues
-    .map((issue) => `${[base, ...issue.path.map(String)].join(".")}: ${issue.message}`)
-    .join("; ")
+  return issues.map((issue) => `${[base, ...issue.path.map(String)].join(".")}: ${issue.message}`).join("; ")
 }
 
 function schemaIssue(issues: SchemaIssue[], path: SchemaPath, message: string) {
@@ -379,11 +394,9 @@ function compileNode(schema: unknown, path: SchemaPath, issues: SchemaIssue[]): 
   const hasObject = types.includes("object")
   const hasArray = types.includes("array")
   for (const key of ["properties", "required", "additionalProperties"]) {
-    if (key in node && !hasObject)
-      schemaIssue(issues, [...path, key], `'${key}' is only valid for type object.`)
+    if (key in node && !hasObject) schemaIssue(issues, [...path, key], `'${key}' is only valid for type object.`)
   }
-  if ("items" in node && !hasArray)
-    schemaIssue(issues, [...path, "items"], "'items' is only valid for type array.")
+  if ("items" in node && !hasArray) schemaIssue(issues, [...path, "items"], "'items' is only valid for type array.")
   const options = types.map((type) => compileType(node, type, path, issues))
   return withDescription(
     options.length === 1 ? options[0]! : z.union(options as [z.ZodType, z.ZodType, ...z.ZodType[]]),
@@ -398,16 +411,8 @@ function schemaTypes(node: Record<string, unknown>, path: SchemaPath, issues: Sc
     return []
   }
   const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : undefined
-  if (
-    !list ||
-    !list.length ||
-    list.some((type) => typeof type !== "string" || !ALL_TYPES.has(type))
-  ) {
-    schemaIssue(
-      issues,
-      [...path, "type"],
-      "type must be one of string, number, integer, boolean, null, array, object.",
-    )
+  if (!list || !list.length || list.some((type) => typeof type !== "string" || !ALL_TYPES.has(type))) {
+    schemaIssue(issues, [...path, "type"], "type must be one of string, number, integer, boolean, null, array, object.")
     return []
   }
   return [...new Set(list as string[])]
@@ -484,6 +489,12 @@ interface BuiltRequest {
   credentials: Toolbox.Credential[]
 }
 
+interface MappedRequest {
+  url: URL
+  headers: Record<string, string>
+  body?: string
+}
+
 function buildRequest(
   prefix: string,
   source: Toolbox.ApiSource,
@@ -494,6 +505,39 @@ function buildRequest(
   if (base.protocol !== "http:" && base.protocol !== "https:")
     throw new Tool.Error(`Only http and https URLs work, not '${base.protocol}'.`)
   const basePath = base.pathname.replace(/\/+$/, "")
+  const mapped = operation.bind
+    ? mapBoundRequest(source, operation, input, base, basePath)
+    : mapImplicitRequest(source, operation, input, base, basePath)
+  const size =
+    Buffer.byteLength(mapped.url.toString()) + (mapped.body === undefined ? 0 : Buffer.byteLength(mapped.body))
+  if (size > source.limits.maxRequestBytes)
+    throw new Tool.Error(`Request is larger than the ${source.limits.maxRequestBytes} byte limit.`)
+  return {
+    method: operation.method,
+    url: mapped.url,
+    headers: mapped.headers,
+    ...(mapped.body === undefined ? {} : { body: mapped.body }),
+    credentials: source.credentials,
+  }
+}
+
+function requestUrl(base: URL, basePath: string, path: string) {
+  const url = new URL(base.origin)
+  url.pathname = `${basePath}${path}`
+  url.search = ""
+  url.hash = ""
+  if (url.origin !== base.origin) throw new Tool.Error("The constructed URL left the API origin.")
+  validateBasePath(url, basePath)
+  return url
+}
+
+function mapImplicitRequest(
+  source: Toolbox.ApiSource,
+  operation: Toolbox.HttpOperation,
+  input: Record<string, unknown>,
+  base: URL,
+  basePath: string,
+): MappedRequest {
   const placeholders = new Set([...operation.path.matchAll(PLACEHOLDER)].map((match) => match[1]!))
   const path = operation.path.replace(PLACEHOLDER, (_, name: string) => {
     const value = input[name]
@@ -502,12 +546,7 @@ function buildRequest(
       throw new Tool.Error(`Path parameter '${name}' must be a simple value.`)
     return encodePathValue(String(value), name)
   })
-  const url = new URL(base.origin)
-  url.pathname = `${basePath}${path}`
-  url.search = ""
-  url.hash = ""
-  if (url.origin !== base.origin) throw new Tool.Error("The constructed URL left the API origin.")
-  validateBasePath(url, basePath)
+  const url = requestUrl(base, basePath, path)
   const remaining = Object.entries(input).filter(
     ([key, value]) => !placeholders.has(key) && value !== undefined && value !== null,
   )
@@ -523,15 +562,110 @@ function buildRequest(
     BODY_METHODS.has(operation.method) && remaining.length ? JSON.stringify(Object.fromEntries(remaining)) : undefined
   const headers: Record<string, string> = { accept: "application/json" }
   if (body !== undefined) headers["content-type"] = "application/json"
-  const size = Buffer.byteLength(url.toString()) + (body === undefined ? 0 : Buffer.byteLength(body))
-  if (size > source.limits.maxRequestBytes)
-    throw new Tool.Error(`Request is larger than the ${source.limits.maxRequestBytes} byte limit.`)
   return {
-    method: operation.method,
     url,
     headers,
     ...(body === undefined ? {} : { body }),
-    credentials: source.credentials,
+  }
+}
+
+function mapBoundRequest(
+  source: Toolbox.ApiSource,
+  operation: Toolbox.HttpOperation,
+  input: Record<string, unknown>,
+  base: URL,
+  basePath: string,
+): MappedRequest {
+  const bind = operation.bind ?? {}
+  const provided = Object.entries(input).filter(([, value]) => value !== undefined && value !== null)
+  const unbound = provided.find(([key]) => !(key in bind))
+  if (unbound) throw new Tool.Error(`Argument '${unbound[0]}' has no binding in operation '${operation.name}'.`)
+  const placeholders = new Set([...operation.path.matchAll(PLACEHOLDER)].map((match) => match[1]!))
+  const pathValues = new Map<string, { value: unknown; target: Toolbox.BindTarget }>()
+  const queryValues: { name: string; value: unknown; target: Toolbox.BindTarget }[] = []
+  const headerValues: { name: string; value: unknown; target: Toolbox.BindTarget }[] = []
+  const formValues: { name: string; value: unknown; target: Toolbox.BindTarget }[] = []
+  const pointers: { pointer: string; value: unknown; parameter: string }[] = []
+  let wholeBody: { value: unknown } | undefined
+  let hasForm = false
+
+  for (const [key, raw] of Object.entries(bind)) {
+    const value = input[key]
+    if (value === undefined || value === null) continue
+    const target = typeof raw === "string" ? { in: raw } : raw
+    switch (target.in) {
+      case "path":
+        if (!placeholders.has(key)) throw new Tool.Error(`Path binding '${key}' has no path placeholder.`)
+        pathValues.set(key, { value, target })
+        break
+      case "query":
+        queryValues.push({ name: target.name ?? key, value, target })
+        break
+      case "header":
+        headerValues.push({ name: target.name ?? key, value, target })
+        break
+      case "form":
+        hasForm = true
+        formValues.push({ name: target.name ?? key, value, target })
+        break
+      case "body":
+        if (target.pointer === undefined) {
+          if (wholeBody) throw new Tool.Error(`Body is bound more than once in operation '${operation.name}'.`)
+          wholeBody = { value }
+        } else {
+          pointers.push({ pointer: target.pointer, value, parameter: key })
+        }
+        break
+    }
+  }
+
+  const path = operation.path.replace(PLACEHOLDER, (_, name: string) => {
+    const entry = pathValues.get(name)
+    if (!entry) throw new Tool.Error(`Missing path parameter '${name}'.`)
+    return serializePathValue(entry.value, entry.target, name)
+  })
+  const url = requestUrl(base, basePath, path)
+  for (const entry of queryValues) appendQueryValue(url.searchParams, entry.name, entry.value, entry.target)
+  for (const [key, value] of Object.entries(operation.fixed.query)) url.searchParams.set(key, value)
+  validateBasePath(url, basePath)
+
+  const headers: Record<string, string> = { accept: "application/json" }
+  for (const entry of headerValues) {
+    const lower = entry.name.toLowerCase()
+    if (CONTROLLED_HEADERS.has(lower)) throw new Tool.Error(`Header '${entry.name}' is controlled by the client.`)
+    if (source.credentials.some((credential) => credential.header.toLowerCase() === lower))
+      throw new Tool.Error(`Header '${entry.name}' is bound to a credential.`)
+    if (!HEADER_NAME.test(entry.name)) throw new Tool.Error(`Invalid header name '${entry.name}'.`)
+    const text = serializeHeaderValue(entry.value, entry.target)
+    if (/[\r\n]/.test(text)) throw new Tool.Error(`Header '${entry.name}' cannot contain line breaks.`)
+    headers[entry.name] = text
+  }
+
+  if (hasForm && (wholeBody || pointers.length))
+    throw new Tool.Error(`Cannot bind both form fields and a body in operation '${operation.name}'.`)
+  let body: string | undefined
+  if (hasForm) {
+    const params = new URLSearchParams()
+    for (const entry of formValues) appendFormValue(params, entry.name, entry.value, entry.target)
+    body = params.toString()
+    headers["content-type"] = "application/x-www-form-urlencoded"
+  } else if (wholeBody || pointers.length) {
+    const value: unknown = wholeBody ? wholeBody.value : {}
+    if (pointers.length) {
+      if (!value || typeof value !== "object") {
+        throw new Tool.Error(
+          `A body pointer cannot be placed inside a non-object body in operation '${operation.name}'.`,
+        )
+      }
+      for (const entry of pointers) setJsonPointer(value, entry.pointer, entry.value, entry.parameter)
+    }
+    body = JSON.stringify(value)
+    headers["content-type"] = "application/json"
+  }
+  return {
+    url,
+    headers,
+    ...(body === undefined ? {} : { body }),
   }
 }
 
@@ -557,6 +691,153 @@ function encodePathValue(value: string, name: string) {
   return encodeURIComponent(value)
 }
 
+function serializePathValue(value: unknown, target: Toolbox.BindTarget, name: string) {
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")
+    throw new Tool.Error(`Path parameter '${name}' must be a simple value.`)
+  const encoded = encodePathValue(String(value), name)
+  if (target.style === "matrix") return `;${encodeURIComponent(target.name ?? name)}=${encoded}`
+  if (target.style === "label") return `.${encoded}`
+  return encoded
+}
+
+function scalarText(value: unknown) {
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  if (value === null || value === undefined) return ""
+  return JSON.stringify(value)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function appendQueryValue(params: URLSearchParams, name: string, value: unknown, target: Toolbox.BindTarget) {
+  const style = target.style ?? "form"
+  const explode = target.explode ?? style === "form"
+  if (Array.isArray(value)) {
+    if (style === "spaceDelimited") return void params.append(name, value.map(scalarText).join(" "))
+    if (style === "pipeDelimited") return void params.append(name, value.map(scalarText).join("|"))
+    if (style === "form" && explode) {
+      value.forEach((item) => params.append(name, scalarText(item)))
+      return
+    }
+    return void params.append(name, value.map(scalarText).join(","))
+  }
+  if (isRecord(value)) {
+    const entries = Object.entries(value)
+    if (style === "deepObject") {
+      entries.forEach(([key, item]) => params.append(`${name}[${key}]`, scalarText(item)))
+      return
+    }
+    if (explode) {
+      entries.forEach(([key, item]) => params.append(key, scalarText(item)))
+      return
+    }
+    const delimiter = style === "spaceDelimited" ? " " : style === "pipeDelimited" ? "|" : ","
+    params.append(name, entries.flatMap(([key, item]) => [key, scalarText(item)]).join(delimiter))
+    return
+  }
+  params.append(name, scalarText(value))
+}
+
+function serializeHeaderValue(value: unknown, target: Toolbox.BindTarget) {
+  if (Array.isArray(value)) return value.map(scalarText).join(",")
+  if (isRecord(value)) {
+    const explode = target.explode ?? false
+    return Object.entries(value)
+      .map(([key, item]) => (explode ? `${key}=${scalarText(item)}` : `${key},${scalarText(item)}`))
+      .join(",")
+  }
+  return scalarText(value)
+}
+
+function appendFormValue(params: URLSearchParams, name: string, value: unknown, target: Toolbox.BindTarget) {
+  const explode = target.explode ?? true
+  if (Array.isArray(value)) {
+    if (explode) value.forEach((item) => params.append(name, scalarText(item)))
+    else params.append(name, value.map(scalarText).join(","))
+    return
+  }
+  if (isRecord(value)) {
+    const entries = Object.entries(value)
+    if (explode) entries.forEach(([key, item]) => params.append(key, scalarText(item)))
+    else params.append(name, entries.flatMap(([key, item]) => [key, scalarText(item)]).join(","))
+    return
+  }
+  params.append(name, scalarText(value))
+}
+
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
+function defineOwn(target: Record<string, unknown>, key: string, value: unknown) {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true })
+}
+
+function setJsonPointer(root: unknown, pointer: string, value: unknown, parameter: string) {
+  if (!pointer.startsWith("/")) throw new Tool.Error(`Body pointer '${pointer}' for '${parameter}' must start with /.`)
+  const segments = pointer
+    .slice(1)
+    .split("/")
+    .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"))
+  if (segments.some((segment) => PROTOTYPE_KEYS.has(segment)))
+    throw new Tool.Error(`Body pointer '${pointer}' for '${parameter}' cannot use a prototype property.`)
+  let current: unknown = root
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!
+    const last = index === segments.length - 1
+    if (Array.isArray(current)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(segment))
+        throw new Tool.Error(`Body pointer '${pointer}' for '${parameter}' needs a numeric array index.`)
+      const position = Number(segment)
+      if (last) {
+        current[position] = value
+        return
+      }
+      if (current[position] === undefined) current[position] = {}
+      const next = current[position]
+      if (!next || typeof next !== "object")
+        throw new Tool.Error(`Body pointer '${pointer}' for '${parameter}' conflicts with another value.`)
+      current = next
+      continue
+    }
+    if (!isRecord(current))
+      throw new Tool.Error(`Body pointer '${pointer}' for '${parameter}' conflicts with another value.`)
+    if (last) {
+      defineOwn(current, segment, value)
+      return
+    }
+    if (!Object.hasOwn(current, segment)) defineOwn(current, segment, {})
+    const next = current[segment]
+    if (!next || typeof next !== "object")
+      throw new Tool.Error(`Body pointer '${pointer}' for '${parameter}' conflicts with another value.`)
+    current = next
+  }
+}
+
+async function sendRequest(input: HttpRequest.RequestInput, retryNonGet: boolean) {
+  if (!retryNonGet) return HttpRequest.send(input)
+  const attempts = (input.retries ?? 0) + 1
+  let last: HttpRequest.Failure | undefined
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await HttpRequest.send({ ...input, retries: 0 })
+    } catch (cause) {
+      const failure =
+        cause instanceof HttpRequest.Failure
+          ? cause
+          : new HttpRequest.Failure(cause instanceof Error ? cause.message : String(cause), "transport")
+      last = failure
+      if (attempt >= attempts - 1 || !retryableFailure(failure)) throw failure
+    }
+  }
+  throw last ?? new HttpRequest.Failure("Request failed.", "transport")
+}
+
+function retryableFailure(failure: HttpRequest.Failure) {
+  if (failure.kind === "timeout" || failure.kind === "transport") return true
+  return failure.kind === "http" && failure.status !== undefined && RETRYABLE_STATUS.has(failure.status)
+}
+
 function resolveHeaders(built: BuiltRequest, resolveSecret: (name: string) => string, used: string[]) {
   const headers: Record<string, string> = { ...built.headers }
   for (const credential of built.credentials) {
@@ -573,9 +854,13 @@ function resolveHeaders(built: BuiltRequest, resolveSecret: (name: string) => st
   return headers
 }
 
+type SelectStep = { kind: "key"; key: string } | { kind: "wildcard" }
+const MISSING = Symbol("missing")
+
 function project(body: string, operation: Toolbox.HttpOperation, usedSecrets: readonly string[]) {
-  const select = operation.response.select
-  if (!select) return redactText(body, usedSecrets)
+  const paths = operation.output?.select
+  const legacy = paths ? undefined : operation.response.select
+  if (!paths && !legacy) return redactText(body, usedSecrets)
   let parsed: unknown
   try {
     parsed = JSON.parse(body)
@@ -583,21 +868,94 @@ function project(body: string, operation: Toolbox.HttpOperation, usedSecrets: re
     throw new Tool.Error("Response was not JSON, so the selected fields could not be read.")
   }
   const redacted = redactValue(parsed, usedSecrets)
+  if (legacy) return projectFields(redacted, legacy)
+  return projectPaths(redacted, paths!)
+}
+
+function projectFields(redacted: unknown, fields: string[]) {
   if (Array.isArray(redacted)) {
     const entries = redacted.map((entry) => {
       if (!entry || typeof entry !== "object" || Array.isArray(entry))
         throw new Tool.Error("Response array entries were not objects, so the selected fields could not be read.")
-      return pick(entry as Record<string, unknown>, select)
+      return pick(entry as Record<string, unknown>, fields)
     })
     return JSON.stringify(entries)
   }
   if (!redacted || typeof redacted !== "object")
     throw new Tool.Error("Response was not a JSON object, so the selected fields could not be read.")
-  return JSON.stringify(pick(redacted as Record<string, unknown>, select))
+  return JSON.stringify(pick(redacted as Record<string, unknown>, fields))
 }
 
 function pick(value: Record<string, unknown>, fields: string[]) {
-  return Object.fromEntries(fields.filter((field) => field in value).map((field) => [field, value[field]]))
+  return Object.fromEntries(fields.filter((field) => Object.hasOwn(value, field)).map((field) => [field, value[field]]))
+}
+
+function projectPaths(redacted: unknown, select: string[]) {
+  const paths = select.map(parseSelectPath)
+  if (Array.isArray(redacted)) {
+    const entries = redacted.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        throw new Tool.Error("Response array entries were not objects, so the selected fields could not be read.")
+      const picked = applySelectPaths(entry, paths)
+      return picked === MISSING ? {} : picked
+    })
+    return JSON.stringify(entries)
+  }
+  if (!redacted || typeof redacted !== "object")
+    throw new Tool.Error("Response was not a JSON object, so the selected fields could not be read.")
+  const picked = applySelectPaths(redacted, paths)
+  return JSON.stringify(picked === MISSING ? {} : picked)
+}
+
+function parseSelectPath(path: string): SelectStep[] {
+  const steps: SelectStep[] = []
+  for (const segment of path.split(".")) {
+    if (segment === "*") {
+      steps.push({ kind: "wildcard" })
+      continue
+    }
+    const match = /^([^[\]]*)((?:\[[^\]]*\])*)$/.exec(segment)
+    if (!match || (!match[1] && !match[2])) throw new Tool.Error(`Unsupported response selection path '${path}'.`)
+    if (match[1]) steps.push({ kind: "key", key: match[1] })
+    for (const bracket of match[2]!.match(/\[[^\]]*\]/g) ?? []) {
+      if (bracket !== "[*]") throw new Tool.Error(`Unsupported response selection path '${path}'.`)
+      steps.push({ kind: "wildcard" })
+    }
+  }
+  return steps
+}
+
+function applySelectPaths(value: unknown, paths: SelectStep[][]): unknown | typeof MISSING {
+  if (paths.some((path) => path.length === 0)) return value
+  if (Array.isArray(value)) {
+    if (!paths.every((path) => path[0]?.kind === "wildcard")) return MISSING
+    const rest = paths.map((path) => path.slice(1))
+    return value.map((item) => {
+      const picked = applySelectPaths(item, rest)
+      return picked === MISSING ? {} : picked
+    })
+  }
+  if (!isRecord(value)) return MISSING
+  const wildcardPaths = paths.filter((path) => path[0]?.kind === "wildcard").map((path) => path.slice(1))
+  const keys: string[] = []
+  for (const path of paths) {
+    const first = path[0]
+    if (first?.kind === "key" && !keys.includes(first.key)) keys.push(first.key)
+  }
+  if (wildcardPaths.length) {
+    for (const key of Object.keys(value)) if (!keys.includes(key)) keys.push(key)
+  }
+  const result: Record<string, unknown> = {}
+  for (const key of keys) {
+    const childPaths = [
+      ...paths.filter((path) => path[0]?.kind === "key" && path[0].key === key).map((path) => path.slice(1)),
+      ...wildcardPaths,
+    ]
+    if (!childPaths.length || !(key in value)) continue
+    const picked = applySelectPaths(value[key], childPaths)
+    if (picked !== MISSING) result[key] = picked
+  }
+  return result
 }
 
 function redactText(text: string, secrets: readonly string[]) {
