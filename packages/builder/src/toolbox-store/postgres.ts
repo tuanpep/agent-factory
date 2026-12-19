@@ -7,6 +7,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { SQL } from "bun"
 
+import { ConnectionMigration } from "../connection-store/migration"
 import type {
   Expected,
   HeadRecord,
@@ -113,6 +114,8 @@ const STEPS = [
     );
     CREATE UNIQUE INDEX toolbox_review_pending ON toolbox_review (toolbox_id) WHERE state = 'pending';
     CREATE INDEX toolbox_review_recent ON toolbox_review (created_at DESC, id DESC);`,
+  ConnectionMigration.schema,
+  ConnectionMigration.migrateLegacyCredentials,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
