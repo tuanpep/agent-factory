@@ -14,6 +14,7 @@ import {
   IconShieldCheck,
   IconShieldX,
   IconTool,
+  IconTrash,
   IconUsers,
   IconWorld,
   IconX,
@@ -26,8 +27,9 @@ const icons: Record<string, typeof IconTool> = {
   list_files: IconFolder,
   read_file: IconFileText,
   write_file: IconFilePencil,
-  save_note: IconNote,
-  read_notes: IconNotes,
+  memory_save: IconNote,
+  memory_search: IconNotes,
+  memory_forget: IconTrash,
   http_fetch: IconWorld,
   get_current_time: IconClock,
   task: IconUsers,
@@ -88,9 +90,11 @@ export function useDecisionLabel() {
       case "reject":
         return permission.timedOut ? t("timedOut") : t("rejected");
       case "always":
-        return t(permission.remembered ? "approvalSaveRequested" : "approved");
+        return permission.edit
+          ? t("approvedEdited")
+          : t(permission.remembered ? "approvalSaveRequested" : "approved");
       case "once":
-        return t("allowedOnce");
+        return t(permission.edit ? "approvedEdited" : "allowedOnce");
     }
   };
 }

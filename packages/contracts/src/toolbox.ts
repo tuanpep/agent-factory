@@ -243,13 +243,31 @@ export const NATIVE_TOOLS = [
   "list_files",
   "read_file",
   "write_file",
-  "save_note",
-  "read_notes",
+  "memory_save",
+  "memory_search",
+  "memory_forget",
   "get_current_time",
   "http_fetch",
 ] as const
 export const NativeTool = z.enum(NATIVE_TOOLS)
 export type NativeTool = z.infer<typeof NativeTool>
+
+/** Core tool names from before scoped memory replaced the shared notes file, mapped to their replacements. */
+const LEGACY_NATIVE_TOOLS: Record<string, string> = {
+  save_note: "memory_save",
+  read_notes: "memory_search",
+}
+
+/** Maps a legacy core tool name to the memory tool that replaced it; other names are returned unchanged. */
+export function canonicalToolName(name: string): string {
+  return LEGACY_NATIVE_TOOLS[name] ?? name
+}
+
+/** Stored native toolbox versions from before scoped memory replaced the shared notes file still name these. */
+const LegacyNativeTool = z.enum(["save_note", "read_notes"])
+const SelectedNativeTool = z
+  .union([NativeTool, LegacyNativeTool])
+  .transform((name): NativeTool => canonicalToolName(name) as NativeTool)
 
 /** A toolbox source backed by built-in core tools from @xone/tools. No agent-supplied code or URLs. */
 export const NativeSource = z.strictObject({
@@ -259,7 +277,7 @@ export const NativeSource = z.strictObject({
     .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
     .default("core"),
   name: z.string().min(1).max(80).default("Core tools"),
-  tools: z.array(NativeTool).default([]),
+  tools: z.array(SelectedNativeTool).default([]),
   /** Author restriction for `http_fetch`; never approves internal destinations. */
   allowHosts: z.array(z.string().min(1)).default([]),
 })

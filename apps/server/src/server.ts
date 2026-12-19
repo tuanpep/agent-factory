@@ -3,6 +3,7 @@ export * as Server from "./server"
 import path from "node:path"
 
 import type { Config } from "@xone/agent/config"
+import type { Model } from "@xone/agent/model"
 import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { AuditStore } from "@xone/builder/audit-store"
@@ -12,6 +13,7 @@ import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
 import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
+import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
@@ -28,6 +30,7 @@ import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
 import { authHandlers } from "./handlers/auth"
 import { healthHandlers } from "./handlers/health"
+import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
@@ -38,6 +41,8 @@ import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
 import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
+import { triggerHandlers } from "./handlers/trigger"
+import { usageHandlers } from "./handlers/usage"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { Unique } from "./unique"
@@ -46,13 +51,13 @@ import { Unique } from "./unique"
 const MAX_BODY_BYTES = 1024 * 1024
 /** Expired sessions are swept from the server app once an hour. */
 export const SESSION_CLEANUP_MS = 60 * 60 * 1000
-/** File uploads, the one route whose body is not JSON. */
-const UPLOAD = /^\/api\/registry\/[^/]+\/files$/
+/** File uploads, the routes whose body is not JSON. */
+const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files)$/
 
 const limit = (maxSize: number) =>
   bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
 const jsonLimit = limit(MAX_BODY_BYTES)
-const uploadLimit = limit(Registry.MAX_FILE_BYTES)
+const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES))
 
 type Application = {
   builder: Builder.Info
@@ -159,6 +164,17 @@ export async function compose(
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
   const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  const runSession = async (runID: string) => (await holder.builder?.engine.store.get(runID))?.sessionID ?? null
+  const attachments: Model.AttachmentSource = {
+    info: async (runID, artifactID) => {
+      const sessionID = await runSession(runID)
+      return sessionID ? artifacts.sessionInfo(sessionID, artifactID) : artifacts.workspaceInfo(runID, artifactID)
+    },
+    read: async (runID, artifactID) => {
+      const sessionID = await runSession(runID)
+      return sessionID ? artifacts.sessionAttachment(sessionID, artifactID) : artifacts.attachment(runID, artifactID)
+    },
+  }
   const builderOptions: BuilderOptions = {
     ...options,
     audit,
@@ -166,6 +182,7 @@ export async function compose(
     secretKeyring,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
+    attachments,
     native: {
       workspaceDir: () => path.resolve(config.directory, settings().workspace),
       artifacts,
@@ -211,7 +228,9 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings }))
+      .use(
+        Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }),
+      )
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -232,7 +251,9 @@ export function create(
       .route("/", tokenHandlers(identity, { audit }))
       .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
       .route("/", secretHandlers(app))
+      .route("/", memoryHandlers(app))
       .route("/", agentHandlers(app))
+      .route("/", triggerHandlers(app, identity))
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts))
       .route("/", runHandlers(app, artifacts))
@@ -241,6 +262,7 @@ export function create(
       .route("/", permissionHandlers(app))
       .route("/", registryHandlers(app))
       .route("/", settingsHandlers(app))
+      .route("/", usageHandlers(app))
       .route("/", toolboxHandlers(app, identity))
       .route("/", auditHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))

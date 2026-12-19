@@ -12,6 +12,7 @@ import { Catalog } from "./catalog"
 import { Event } from "./event"
 import { Health } from "./health"
 import { McpReview } from "./mcp-review"
+import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
 import { Preferences } from "./preferences"
@@ -25,6 +26,8 @@ import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
 import { ToolboxManifest } from "./toolbox-manifest"
 import { ToolboxReview } from "./toolbox-review"
+import { Trigger } from "./trigger"
+import { Usage } from "./usage"
 
 /** Re-reads a new OpenAPI document into an openapi source, keeping its overlay. */
 export const SyncInput = z.object({
@@ -198,6 +201,11 @@ export const routes = {
     put: { method: "PUT", path: "/api/secrets/:name", body: Secret.PutInput, response: Secret.Metadata },
     remove: { method: "DELETE", path: "/api/secrets/:name" },
   },
+  memory: {
+    /** Memories owned by the signed-in user, across their user and user-agent namespaces. */
+    list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
+    remove: { method: "DELETE", path: "/api/memory/:memoryID" },
+  },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
     create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
@@ -225,6 +233,43 @@ export const routes = {
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+  },
+  trigger: {
+    list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/triggers",
+      body: Trigger.CreateInput,
+      response: Trigger.Result,
+    },
+    update: {
+      method: "PUT",
+      path: "/api/agents/:agentID/triggers/:triggerID",
+      body: Trigger.UpdateInput,
+      response: Trigger.Result,
+    },
+    remove: { method: "DELETE", path: "/api/agents/:agentID/triggers/:triggerID" },
+    rotate: { method: "POST", path: "/api/agents/:agentID/triggers/:triggerID/rotate", response: Trigger.Result },
+    /**
+     * Public route: the trigger's secret in `Trigger.WEBHOOK_SECRET_HEADER` authenticates the call, and the JSON
+     * object body is rendered into the trigger's task template.
+     */
+    webhook: {
+      method: "POST",
+      path: "/api/triggers/webhook/:triggerID",
+      body: Trigger.WebhookBody,
+      response: Run.Info,
+    },
+  },
+  agentKey: {
+    list: { method: "GET", path: "/api/agents/:agentID/keys", response: z.array(Trigger.Key) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/keys",
+      body: Trigger.KeyCreateInput,
+      response: Trigger.KeyResult,
+    },
+    revoke: { method: "POST", path: "/api/agents/:agentID/keys/:keyID/revoke", response: Trigger.Key },
   },
   provider: {
     list: { method: "GET", path: "/api/providers", response: z.array(Provider.Info) },
@@ -505,6 +550,9 @@ export const routes = {
     fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
   },
+  usage: {
+    get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
+  },
   settings: {
     get: { method: "GET", path: "/api/settings", response: Settings.Info },
     update: { method: "PUT", path: "/api/settings", body: Settings.Info, response: Settings.Info },
@@ -539,6 +587,8 @@ export const routes = {
      */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
+    /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
+    input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },
@@ -553,6 +603,11 @@ export const routes = {
     },
     update: { method: "PATCH", path: "/api/sessions/:sessionID", body: Session.UpdateInput, response: Session.Info },
     remove: { method: "DELETE", path: "/api/sessions/:sessionID" },
+    /**
+     * Uploads a file into the session workspace (raw body, `X-File-Name` header, at most
+     * `Artifact.MAX_UPLOAD_BYTES`). Run attachments refer to the returned artifact ID.
+     */
+    upload: { method: "POST", path: "/api/sessions/:sessionID/files", response: Artifact.Info },
   },
   permission: {
     list: { method: "GET", path: "/api/permissions", response: z.array(Permission.Request) },

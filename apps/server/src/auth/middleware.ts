@@ -10,6 +10,12 @@ import { Http } from "../http"
 import { Policy } from "./policy"
 import { Session } from "./session"
 
+export interface AgentKeyResolver {
+  authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
+}
+
+export type AgentKeyActor = { id: string; agentID: string }
+
 /** How long a sign-in (or step-up re-authentication) keeps `recent` routes available. */
 export const RECENT_WINDOW_MS = 10 * 60_000
 
@@ -27,10 +33,11 @@ type SessionSettings = Settings.Info["session"]
 export type AuthEnv = {
   Variables: {
     actor: Auth.Actor
-    authMethod: "bearer" | "cookie" | "pat"
+    authMethod: "bearer" | "cookie" | "pat" | "agentKey"
     credentialHash: string
     sessionTokenHash?: string
     tokenScopes?: Auth.Scope[]
+    agentKey?: AgentKeyActor
   }
 }
 
@@ -105,6 +112,11 @@ export function actorOf(c: Context): Auth.Actor {
   return actor
 }
 
+/** The agent-scoped API key that authenticated this request, when there is one. */
+export function agentKeyOf(c: Context): AgentKeyActor | undefined {
+  return (c as unknown as Context<AuthEnv>).get("agentKey")
+}
+
 /** The digest of the current session token when the request used a session; undefined for a PAT. */
 export function sessionHashOf(c: Context): string | undefined {
   return (c as unknown as Context<AuthEnv>).get("sessionTokenHash")
@@ -129,7 +141,7 @@ function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
 /** True when `Origin` is present and its host passes the same allowed-host rules as `Host`. */
-export function originAllowed(req: Request, allowedHosts: readonly string[]): boolean {
+export function originAllowed(req: Request, allowedHosts: readonly string[]) {
   const origin = req.headers.get("origin")
   if (!origin || !URL.canParse(origin)) return false
   return Hosts.allowed(new URL(origin).host, allowedHosts)
@@ -137,7 +149,8 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]): bo
 
 /**
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
- * cookies. Unsafe cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * cookies. An agent-scoped API key is accepted only as a bearer token and only on `run.create`. Unsafe
+ * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
  * most once per five minutes.
@@ -145,6 +158,7 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]): bo
 export function authenticate(options: {
   identity: IdentityStore.Store
   allowedHosts?: readonly string[]
+  agentKeys?: AgentKeyResolver
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
   session?: () => SessionSettings
 }) {
@@ -160,10 +174,12 @@ export function authenticate(options: {
         return Http.error("forbidden", "Origin is required and must be allowed")
       return next()
     }
-    const resolved = await resolve(c.req.raw, options.identity, sessionSettings)
+    const resolved = await resolve(c.req.raw, options.identity, options.agentKeys, sessionSettings)
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
+    if (resolved.method === "agentKey" && route.key !== "run.create")
+      return Http.error("forbidden", "Agent API keys may only start runs")
     const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
     if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
     if (resolved.method === "pat") {
@@ -171,9 +187,10 @@ export function authenticate(options: {
       if (!hasScope(resolved.token.scopes, required))
         return Http.error("forbidden", `This token lacks the ${required} scope`)
     }
-    const credential = resolved.method === "pat" ? resolved.token : resolved.session
+    const credential =
+      resolved.method === "pat" ? resolved.token : resolved.method === "agentKey" ? undefined : resolved.session
     if (route.policy === "recent" || route.policy === "admin-recent") {
-      if (!isRecent(options.identity, credential))
+      if (!credential || !isRecent(options.identity, credential))
         return Http.error("reauth_required", "Confirm your identity to continue")
     }
     if (enrollmentRequired(options.identity, resolved.account) && !ENROLLMENT_ROUTES.has(route.key))
@@ -186,20 +203,54 @@ export function authenticate(options: {
       role: resolved.account.role,
     })
     context.set("authMethod", resolved.method)
-    context.set("credentialHash", credential.tokenHash)
+    if (credential) context.set("credentialHash", credential.tokenHash)
     if (resolved.method === "pat") context.set("tokenScopes", resolved.token.scopes)
+    else if (resolved.method === "agentKey") context.set("agentKey", resolved.agentKey)
     else context.set("sessionTokenHash", resolved.session.tokenHash)
     return next()
   }
 }
 
-async function resolve(req: Request, identity: IdentityStore.Store, sessionSettings: () => SessionSettings) {
+type Resolved =
+  | {
+      account: IdentityStore.Account
+      session: IdentityStore.Session
+      method: "bearer" | "cookie"
+    }
+  | {
+      account: IdentityStore.Account
+      token: IdentityStore.PersonalAccessToken
+      method: "pat"
+    }
+  | {
+      account: IdentityStore.Account
+      method: "agentKey"
+      agentKey: AgentKeyActor
+    }
+
+async function resolve(
+  req: Request,
+  identity: IdentityStore.Store,
+  agentKeys: AgentKeyResolver | undefined,
+  sessionSettings: () => SessionSettings,
+): Promise<Resolved | undefined> {
   const authorization = req.headers.get("authorization")
   if (authorization !== null) {
     const token = /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1]
     if (token === undefined) return undefined
     if (token.startsWith(PAT_PREFIX)) return resolvePersonalAccessToken(identity, token)
-    return resolveToken(identity, token, "bearer", sessionSettings)
+    const session = await resolveToken(identity, token, "bearer", sessionSettings)
+    if (session) return session
+    if (!agentKeys) return undefined
+    const key = await agentKeys.authenticate(token)
+    if (!key) return undefined
+    const account = await identity.user(key.userID)
+    if (!account || account.disabled) return undefined
+    return {
+      account,
+      method: "agentKey",
+      agentKey: { id: key.keyID, agentID: key.agentID },
+    }
   }
   const token = Session.fromCookie(req.headers.get("cookie"))
   return token === undefined ? undefined : resolveToken(identity, token, "cookie", sessionSettings)

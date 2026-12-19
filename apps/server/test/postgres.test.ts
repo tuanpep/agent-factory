@@ -14,6 +14,7 @@ import { ArtifactStore } from "@xone/builder/artifact-store"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
@@ -39,6 +40,7 @@ function makeStores(databaseUrl: string) {
     identity: PostgresIdentityStore.connect(sql),
     secretStore: PostgresSecretStore.connect(sql),
     providers: PostgresProviderStore.connect(sql),
+    memoryStore: PostgresMemoryStore.connect(sql),
   }
 }
 
@@ -57,6 +59,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     PostgresIdentityStore.migration,
     PostgresSecretStore.migration,
     PostgresProviderStore.migration,
+    PostgresMemoryStore.migration,
   ])
   await setupSql.close()
   const one = makeStores(database.url)
@@ -79,6 +82,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
       identity: stores.identity,
       secretStore: stores.secretStore,
       providers: stores.providers,
+      memoryStore: stores.memoryStore,
       files,
       artifacts,
       env: {},

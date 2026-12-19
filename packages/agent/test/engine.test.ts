@@ -230,7 +230,7 @@ describe("Engine", () => {
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     }
     const orphan = async (id: string, options: { checkpoint?: boolean; parentRunID?: string } = {}) => {
       await store.create({
@@ -334,7 +334,7 @@ describe("Engine", () => {
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     })
     const recovered = await engine.recover({ resume: true })
     expect(seen[0]?.parts).toEqual(parts)
@@ -357,6 +357,81 @@ describe("Engine", () => {
       },
     )
     expect((await priced.engine.run({ task: "go" })).status).toBe("budget_exceeded")
+  })
+
+  test("the agent's cost budget stops work with a cost budget event", async () => {
+    const budgeted = { ...assistant, budget: { maxCost: 0.5 } }
+    const priced = setup(
+      [
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 1000, output: 500, total: 1500, cached: 0, cost: 1 },
+        },
+      ],
+      { agents: [budgeted] },
+    )
+    const result = await priced.engine.run({ task: "go" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(priced.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      step: 1,
+      limit: "cost",
+      used: 1,
+      max: 0.5,
+    })
+  })
+
+  test("a user cost quota stops the run at start before any model call", async () => {
+    const store = Store.memory()
+    await store.create({
+      id: "run_old",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_old",
+      userID: "usr_alice",
+    })
+    await store.finish("run_old", "proc_old", {
+      status: "completed",
+      answer: "ok",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 1 },
+      messages: [],
+    })
+    const ctx = setup([], { store, quotas: { user: { daily: 0.5 }, agent: {} } })
+    const result = await ctx.engine.run({ task: "go", userID: "usr_alice" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(ctx.scripted.requests).toHaveLength(0)
+    expect(ctx.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      step: 0,
+      limit: "quota",
+      used: 1,
+      max: 0.5,
+    })
+  })
+
+  test("an agent cost quota stops the run between steps before running tools", async () => {
+    const ctx = setup(
+      [
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 100, output: 50, total: 150, cached: 0, cost: 1 },
+        },
+      ],
+      { quotas: { user: {}, agent: { daily: 0.5 } } },
+    )
+    const result = await ctx.engine.run({ task: "go" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(result.steps).toBe(1)
+    expect(ctx.events.some((event) => event.type === "tool.called")).toBe(false)
+    expect(ctx.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      step: 1,
+      limit: "quota",
+      used: 1,
+      max: 0.5,
+    })
   })
 
   describe("agents", () => {

@@ -61,6 +61,7 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
 export type AgentDetail = AgentSpec.Detail & {
@@ -413,6 +414,13 @@ export function AgentEditor({
                       label: t("tabs.versions"),
                       content: id ? <AgentVersionsPanel agentID={id} /> : null,
                     },
+                    {
+                      value: "triggers",
+                      label: t("tabs.triggers"),
+                      content: id ? (
+                        <TriggersPanel agentID={id} readOnly={readOnly} />
+                      ) : null,
+                    },
                   ]}
                 />
               ) : (
@@ -441,7 +449,7 @@ export function AgentEditor({
             </Stack>
           }
         />
-        {!readOnly && (
+        {!readOnly && tab === "editor" && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}

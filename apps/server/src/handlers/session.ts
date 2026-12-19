@@ -1,8 +1,10 @@
 import { Engine } from "@xone/agent/engine"
 import { Store } from "@xone/agent/store"
+import { Tool } from "@xone/agent/tool"
 import { Access } from "@xone/builder/access"
-import type { Artifacts } from "@xone/builder/artifacts"
+import { Artifacts } from "@xone/builder/artifacts"
 import { Api } from "@xone/contracts/api"
+import { Artifact } from "@xone/contracts/artifact"
 import type { Auth } from "@xone/contracts/auth"
 import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
@@ -37,6 +39,34 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       if (!session || !Access.canManage(session.userID ?? null, actor))
         return Http.error("not_found", "No session with that ID")
       return Http.json({ session, runs: await visibleRuns(session.id, actor) })
+    })
+    .post(Api.routes.session.upload.path, async (c) => {
+      const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
+      const session = await engine.getSession(sessionID)
+      if (!session || !Access.canManage(session.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      // Required: a page on another site cannot send a custom header without a preflight, which this server refuses.
+      const header = c.req.header(Api.FILE_NAME_HEADER)
+      const decoded = header === undefined ? undefined : safeDecode(header)
+      const name = decoded?.split(/[\\/]/).at(-1)?.trim()
+      if (!name)
+        return Http.error("bad_request", `Give the file name, URI-encoded, in the ${Api.FILE_NAME_HEADER} header`)
+      const mediaType = c.req.header("content-type") ?? "application/octet-stream"
+      if (mediaType.startsWith("multipart/form-data"))
+        return Http.error("bad_request", "Send the file itself as the body, not a form")
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
+      if (bytes.byteLength > Artifact.MAX_UPLOAD_BYTES)
+        return Http.error("bad_request", `Request body is larger than ${Artifact.MAX_UPLOAD_BYTES} bytes`, 413)
+      try {
+        const saved = await artifacts.upload(sessionID, { filename: name, bytes, mediaType }, c.req.raw.signal)
+        return Http.json(saved, 201)
+      } catch (cause) {
+        if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)
+        if (cause instanceof Tool.Error) return Http.error("bad_request", cause.message)
+        throw cause
+      }
     })
     .patch(Api.routes.session.update.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.update.body)
@@ -74,6 +104,15 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       }
       if (!deleted) return Http.error("not_found", "No session with that ID")
       await artifacts.deleteRuns(runs.map((run) => run.id))
+      await artifacts.deleteSessions([sessionID])
       return Http.empty()
     })
+}
+
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return undefined
+  }
 }
