@@ -17,13 +17,7 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DeleteButton } from "@/app/_components/delete-button";
@@ -37,8 +31,9 @@ import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
+import { useEditorSession } from "@/app/_lib/editor-session";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
-import { fieldLabel, type Issues } from "@/app/_lib/issues";
+import { fieldLabel } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
@@ -66,6 +61,11 @@ export type AgentDetail = AgentSpec.Detail & {
   effective?: Agent.Effective;
 };
 
+type AgentConflict = {
+  message: string;
+  current?: AgentSpec.Info;
+};
+
 export type AgentEditorProps = {
   detail?: AgentDetail;
   items: Registry.Summary[];
@@ -91,34 +91,28 @@ export function AgentEditor({
   const tRules = useTranslations("Rules");
   const router = useRouter();
   const id = detail?.spec.id;
-  const [draft, setDraft] = useState<AgentDraft>(() =>
+  const {
+    draft,
+    baseline,
+    issues,
+    conflict,
+    saved,
+    failure: saveError,
+    issueFocusTick,
+    dispatch,
+  } = useEditorSession<AgentDraft, AgentConflict>(() =>
     detail ? toDraft(detail.spec) : emptyDraft(),
   );
-  const [baseline, setBaseline] = useState<AgentDraft>(() =>
-    detail ? toDraft(detail.spec) : emptyDraft(),
-  );
-  const [issues, setIssues] = useState<Issues>({});
-  const [saveError, setSaveError] = useState<string>();
-  const [conflict, setConflict] = useState<{
-    message: string;
-    current?: AgentSpec.Info;
-  }>();
   const [reloadOpen, setReloadOpen] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const guard = useDirtyGuard(draft, baseline, { disabled: readOnly });
 
   useEffect(() => {
-    if (!focusRequest.current) return;
-    focusRequest.current = false;
-    focusFirstInvalid(issues);
-  }, [issues]);
+    if (issueFocusTick > 0) focusFirstInvalid(issues);
+  }, [issueFocusTick, issues]);
 
   const update = (patch: Partial<AgentDraft>) => {
-    setDraft((last) => ({ ...last, ...patch }));
-    setSaved(false);
-    setSaveError(undefined);
+    dispatch({ type: "edit", draft: { ...draft, ...patch } });
   };
 
   const ruleMessages = {
@@ -130,13 +124,10 @@ export function AgentEditor({
     if (readOnly || pending || conflict) return;
     const found = toInput(draft, ruleMessages);
     if ("issues" in found) {
-      focusRequest.current = true;
-      setIssues(found.issues);
-      setSaveError(undefined);
+      dispatch({ type: "failed", issues: found.issues });
       return;
     }
-    setIssues({});
-    setSaveError(undefined);
+    dispatch({ type: "saveStarted" });
     const result = await runDetailed(() =>
       id ? updateAgent(id, found.input) : createAgent(found.input),
     );
@@ -144,28 +135,28 @@ export function AgentEditor({
       const foundConflict = conflictOf(result.failure);
       if (foundConflict) {
         const parsed = AgentSpec.Info.safeParse(foundConflict.current);
-        setConflict({
-          message: errorMessage(result.failure),
-          ...(parsed.success ? { current: parsed.data } : {}),
+        dispatch({
+          type: "conflict",
+          conflict: {
+            message: errorMessage(result.failure),
+            ...(parsed.success ? { current: parsed.data } : {}),
+          },
+          issues: {},
+          failure: errorMessage(result.failure),
         });
         return;
       }
       const mapped = mapError(result.failure);
-      setSaveError(mapped.message);
-      if (Object.keys(mapped.issues).length > 0) {
-        focusRequest.current = true;
-        setIssues(mapped.issues);
-      }
+      dispatch({
+        type: "failed",
+        failure: mapped.message,
+        issues: mapped.issues,
+      });
       return;
     }
     const savedInfo = result.value;
     if (id) {
-      const next = toDraft(savedInfo);
-      setDraft(next);
-      setBaseline(next);
-      setSaved(true);
-      setConflict(undefined);
-      setSaveError(undefined);
+      dispatch({ type: "saved", draft: toDraft(savedInfo) });
       return;
     }
     router.push(`/agents/${savedInfo.id}`);
@@ -187,7 +178,11 @@ export function AgentEditor({
     if (!id) return false;
     const result = await runDetailed(() => removeAgent(id));
     if ("failure" in result) {
-      setSaveError(errorMessage(result.failure));
+      dispatch({
+        type: "failed",
+        failure: errorMessage(result.failure),
+        issues: {},
+      });
       return false;
     }
     router.push("/agents");
@@ -201,19 +196,19 @@ export function AgentEditor({
         const fresh = await fetchAgent(id);
         current = fresh.spec;
       } catch (cause) {
-        setSaveError(errorMessage(cause));
+        dispatch({
+          type: "failed",
+          failure: errorMessage(cause),
+          issues: {},
+        });
         return false;
       }
     }
     if (current) {
-      const next = toDraft(current);
-      setDraft(next);
-      setBaseline(next);
+      dispatch({ type: "reloaded", draft: toDraft(current), saved: false });
+    } else {
+      dispatch({ type: "reloaded", saved: false });
     }
-    setConflict(undefined);
-    setIssues({});
-    setSaveError(undefined);
-    setSaved(false);
     onReload?.();
     return true;
   }
