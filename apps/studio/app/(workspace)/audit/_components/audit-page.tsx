@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Group,
+  Select,
   SimpleGrid,
   Stack,
   Text,
@@ -28,9 +29,10 @@ import {
 import { FormSection } from "@/app/_components/form-section";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
-import type { Issues } from "@/app/_lib/issues";
+import { errorMessage } from "@/app/_lib/errors";
+import { choices, type Issues } from "@/app/_lib/issues";
 import { withQuery } from "@/app/_lib/list-search";
-import { useAction } from "@/app/_lib/use-request";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import {
   callRowKey,
   emptyFilters,
@@ -46,6 +48,8 @@ import {
   type FilterDraft,
   type FilterKey,
 } from "../_lib/filters";
+
+const loadToolboxes = () => client.toolbox.list();
 
 /** Write the redacted export as a JSON attachment and release its object URL. */
 export function downloadExport(data: Audit.Export): void {
@@ -86,7 +90,9 @@ export function AuditPage() {
   const [issues, setIssues] = useState<Issues>({});
   const [failedSubmit, setFailedSubmit] = useState(0);
   const [exported, setExported] = useState<Audit.Export>();
+  const [lastQuery, setLastQuery] = useState<Audit.Query>();
   const { pending, error, runDetailed } = useAction();
+  const toolboxes = useResource("toolbox.list", loadToolboxes);
   const written = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -136,6 +142,13 @@ export function AuditPage() {
     setIssues({});
   }
 
+  async function runQuery(query: Audit.Query) {
+    setExported(undefined);
+    const result = await runDetailed(() => client.audit.toolboxCalls(query));
+    if ("failure" in result) return;
+    setExported(result.value);
+  }
+
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsed = validateFilters(draft);
@@ -145,12 +158,8 @@ export function AuditPage() {
       return;
     }
     replaceUrl(parsed.filters);
-    setExported(undefined);
-    const result = await runDetailed(() =>
-      client.audit.toolboxCalls(parsed.query),
-    );
-    if ("failure" in result) return;
-    setExported(result.value);
+    setLastQuery(parsed.query);
+    await runQuery(parsed.query);
   }
 
   const columns: DataTableColumn<Audit.Call>[] = [
@@ -239,6 +248,10 @@ export function AuditPage() {
   ];
 
   const hasFilters = FILTER_KEYS.some((key) => draft[key].trim() !== "");
+  const toolboxLoadError =
+    toolboxes.data === undefined && toolboxes.error !== undefined
+      ? errorMessage(toolboxes.error)
+      : undefined;
 
   return (
     <PageContainer variant="full">
@@ -269,14 +282,18 @@ export function AuditPage() {
                 />
               </Box>
               <Box id={fieldAnchorId("toolboxID")}>
-                <TextInput
+                <Select
                   label={t("filters.toolboxID")}
-                  placeholder={t("filters.toolboxIDPlaceholder")}
-                  value={draft.toolboxID}
+                  placeholder={t("filters.toolboxPlaceholder")}
+                  data={choices(
+                    toolboxes.data ?? [],
+                    draft.toolboxID ? [draft.toolboxID] : [],
+                  )}
+                  value={draft.toolboxID || null}
+                  onChange={(value) => change("toolboxID", value ?? "")}
                   error={issues.toolboxID}
-                  onChange={(event) =>
-                    change("toolboxID", event.currentTarget.value)
-                  }
+                  searchable
+                  clearable
                 />
               </Box>
               <Box id={fieldAnchorId("runID")}>
@@ -303,6 +320,22 @@ export function AuditPage() {
                 />
               </Box>
             </SimpleGrid>
+            {toolboxLoadError && (
+              <Alert color="yellow" title={t("toolboxLoadFailed")} role="alert">
+                <Stack gap="sm">
+                  <Text size="sm">{toolboxLoadError}</Text>
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="xs"
+                    w="fit-content"
+                    onClick={toolboxes.reload}
+                  >
+                    {tCommon("retry")}
+                  </Button>
+                </Stack>
+              </Alert>
+            )}
             <Group gap="sm" align="center">
               <Button
                 type="submit"
@@ -322,7 +355,20 @@ export function AuditPage() {
         </form>
         {error && (
           <Alert color="red" title={t("failed")} role="alert">
-            {error}
+            <Stack gap="sm">
+              <Text size="sm">{error}</Text>
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                w="fit-content"
+                loading={pending}
+                disabled={pending || !lastQuery}
+                onClick={() => lastQuery && void runQuery(lastQuery)}
+              >
+                {tCommon("retry")}
+              </Button>
+            </Stack>
           </Alert>
         )}
         {exported && (

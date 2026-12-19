@@ -177,3 +177,10 @@ export function findCatalogTool(
 ): Catalog.Tool | undefined {
   return name === "" ? undefined : tools.find((tool) => tool.name === name);
 }
+
+/** Tools whose MCP review definition changed or still awaits an operator. */
+export function toolsNeedingReview(
+  tools: readonly Catalog.Tool[],
+): Catalog.Tool[] {
+  return tools.filter((tool) => tool.review.state !== "approved");
+}

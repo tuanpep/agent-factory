@@ -21,6 +21,11 @@ import { useCallback, useMemo, useState } from "react";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
+import {
+  FieldIssueSummary,
+  fieldAnchorId,
+  focusFirstInvalid,
+} from "@/app/_components/field-issue-summary";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
@@ -68,6 +73,7 @@ function ResetPasswordModal({
     const found = validateResetPassword({ password });
     if ("issues" in found) {
       setIssues(found.issues);
+      focusFirstInvalid(found.issues, document, "reset-");
       return false;
     }
     setIssues({});
@@ -78,6 +84,9 @@ function ResetPasswordModal({
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
       setError(mapped.message);
+      if (Object.keys(mapped.issues).length > 0) {
+        focusFirstInvalid(mapped.issues, document, "reset-");
+      }
       return false;
     }
     setPassword("");
@@ -96,7 +105,13 @@ function ResetPasswordModal({
     >
       <Stack gap="sm">
         <Text size="sm">{t("reset.message", { name: user.name })}</Text>
+        <FieldIssueSummary
+          issues={issues}
+          id="reset-password-issues"
+          anchorPrefix="reset-"
+        />
         <PasswordInput
+          id={fieldAnchorId("password", "reset-")}
           label={t("fields.password")}
           description={t("passwordHint")}
           autoComplete="new-password"

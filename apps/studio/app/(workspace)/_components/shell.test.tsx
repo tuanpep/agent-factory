@@ -10,10 +10,21 @@ import { Shell } from "./shell";
 const mocks = vi.hoisted(() => ({
   pathname: "/",
   logout: vi.fn(),
+  replace: vi.fn(),
+  password: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
+  useRouter: () => ({ replace: mocks.replace }),
+}));
+
+vi.mock("@/app/_lib/client", () => ({
+  client: {
+    auth: {
+      password: (...args: unknown[]) => mocks.password(...args),
+    },
+  },
 }));
 
 const STAMP = "2026-01-01T00:00:00.000Z";
@@ -58,6 +69,8 @@ function shellTree(user: typeof contributor | typeof admin) {
 beforeEach(() => {
   mocks.pathname = "/";
   mocks.logout.mockReset().mockResolvedValue(undefined);
+  mocks.replace.mockReset();
+  mocks.password.mockReset();
   localStorage.clear();
   document.title = "";
 });
@@ -93,7 +106,13 @@ it("renders grouped role-aware navigation for contributors", () => {
     "href",
     "/ceiling",
   );
-  for (const hidden of ["Providers", "Reviews", "Users", "Audit"]) {
+  for (const hidden of [
+    "Platform settings",
+    "Providers",
+    "Reviews",
+    "Users",
+    "Audit",
+  ]) {
     expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
 });
@@ -181,6 +200,91 @@ it("shows account details, settings and logout in the account popover", async ()
   expect(mocks.logout).toHaveBeenCalledTimes(1);
 });
 
+it("changes the account password from the popover and routes to sign in", async () => {
+  mocks.password.mockResolvedValue(contributor);
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const popover = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(popover).getByRole("button", { name: "Change password" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Change password",
+  });
+  const current = within(dialog).getByLabelText(/^Current password/);
+  const next = within(dialog).getByLabelText(/^New password/);
+
+  fireEvent.change(current, { target: { value: "old-password" } });
+  fireEvent.change(next, { target: { value: "short" } });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change password" }),
+  );
+  await waitFor(() => expect(next).toHaveAttribute("data-invalid", "true"));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Fix these issues",
+  );
+  await waitFor(() => expect(next).toHaveFocus());
+  expect(mocks.password).not.toHaveBeenCalled();
+
+  fireEvent.change(next, { target: { value: "new-password-123" } });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change password" }),
+  );
+  await waitFor(() =>
+    expect(mocks.password).toHaveBeenCalledWith({
+      currentPassword: "old-password",
+      newPassword: "new-password-123",
+    }),
+  );
+  await waitFor(() =>
+    expect(mocks.replace).toHaveBeenCalledWith("/login?passwordChanged=1"),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Change password" }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByDisplayValue("new-password-123")).toBeNull();
+  expect(screen.queryByText("new-password-123")).toBeNull();
+});
+
+it("keeps the password dialog open on a wrong current password without redirecting", async () => {
+  mocks.password.mockRejectedValueOnce(
+    Object.assign(new Error("Current password is incorrect"), { status: 401 }),
+  );
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const popover = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(popover).getByRole("button", { name: "Change password" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Change password",
+  });
+  fireEvent.change(within(dialog).getByLabelText(/^Current password/), {
+    target: { value: "wrong-password" },
+  });
+  fireEvent.change(within(dialog).getByLabelText(/^New password/), {
+    target: { value: "new-password-123" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change password" }),
+  );
+
+  expect(
+    await within(dialog).findByText("Current password is incorrect"),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Could not change password",
+  );
+  expect(
+    screen.getByRole("dialog", { name: "Change password" }),
+  ).toBeInTheDocument();
+  expect(mocks.replace).not.toHaveBeenCalled();
+});
+
 it("focuses main content and announces the page title after a route change", async () => {
   document.title = "Studio";
   const view = render(shellTree(contributor));
@@ -199,4 +303,44 @@ it("focuses main content and announces the page title after a route change", asy
     "aria-current",
     "page",
   );
+});
+
+it("opens the mobile navigation drawer and closes it with Escape", async () => {
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+  const drawer = await screen.findByRole("dialog");
+  expect(within(drawer).getByRole("link", { name: "Agents" })).toHaveAttribute(
+    "href",
+    "/agents",
+  );
+  expect(
+    within(drawer).getByRole("link", { name: "Overview" }),
+  ).toHaveAttribute("aria-current", "page");
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("closes the account popover with Escape from the trigger or menu", async () => {
+  render(shellTree(contributor));
+
+  const trigger = screen.getByRole("button", { name: "Account menu" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger);
+  const popover = await screen.findByRole("dialog");
+  const settings = within(popover).getByRole("button", { name: "Settings" });
+  settings.focus();
+  fireEvent.keyDown(settings, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(trigger).toHaveFocus());
 });

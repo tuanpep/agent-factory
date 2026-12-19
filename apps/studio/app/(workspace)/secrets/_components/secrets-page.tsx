@@ -169,6 +169,7 @@ export function SecretsPage() {
           empty={
             <EmptyState
               title={t("list.emptyTitle")}
+              description={t("list.description")}
               action={{ label: t("form.title"), href: "/secrets/new" }}
             />
           }

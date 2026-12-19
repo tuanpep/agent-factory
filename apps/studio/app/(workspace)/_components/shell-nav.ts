@@ -9,6 +9,7 @@ import {
   IconLibrary,
   IconPlugConnected,
   IconRobot,
+  IconSettings,
   IconTools,
   IconUsers,
   type Icon,
@@ -57,6 +58,12 @@ const NAVIGATION: {
         href: "/providers",
         label: "providers",
         icon: IconPlugConnected,
+        adminOnly: true,
+      },
+      {
+        href: "/settings",
+        label: "settings",
+        icon: IconSettings,
         adminOnly: true,
       },
       {

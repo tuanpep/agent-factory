@@ -193,6 +193,12 @@ function TestOperationBody({
         setArgIssues(converted.issues);
         setArgumentError(undefined);
         setFailure(undefined);
+        const [first] = Object.keys(converted.issues);
+        if (first) {
+          document
+            .getElementById(fieldAnchorId(`test.arguments.${first}`))
+            ?.focus();
+        }
         return;
       }
       setArgIssues({});
@@ -203,6 +209,7 @@ function TestOperationBody({
       if ("error" in parsed) {
         setArgumentError(t(`test.argumentErrors.${parsed.error}`));
         setFailure(undefined);
+        document.getElementById(fieldAnchorId("test.arguments"))?.focus();
         return;
       }
       setArgumentError(undefined);

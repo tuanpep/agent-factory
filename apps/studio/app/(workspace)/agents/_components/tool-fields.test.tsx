@@ -123,3 +123,21 @@ it("shows MCP cards with all-tools coverage and a free tool list", () => {
     screen.getByRole("button", { name: "Remove GitHub" }),
   ).toBeInTheDocument();
 });
+
+it("adds an MCP server and a published toolbox pinned to its published version", async () => {
+  const onChange = vi.fn();
+  render(<Harness onChange={onChange} initial={[]} />);
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Add tool" }));
+  fireEvent.click(await screen.findByText("GitHub"));
+  expect(onChange).toHaveBeenLastCalledWith([
+    { source: "mcp", ref: MCP_ID, tools: [] },
+  ]);
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Add tool" }));
+  fireEvent.click(await screen.findByText("Orders v2"));
+  expect(onChange).toHaveBeenLastCalledWith([
+    { source: "mcp", ref: MCP_ID, tools: [] },
+    { source: "toolbox", ref: TOOLBOX_ID, version: 2, tools: [] },
+  ]);
+});

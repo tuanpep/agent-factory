@@ -159,7 +159,7 @@ it("runs a read test with structured arguments and shows the result", async () =
   expect(screen.getByText('{"id":"123"}')).toBeInTheDocument();
 });
 
-it("validates structured arguments before calling the server", () => {
+it("validates structured arguments before calling the server", async () => {
   render(
     <TestPanel
       toolboxID={TOOLBOX_ID}
@@ -173,6 +173,9 @@ it("validates structured arguments before calling the server", () => {
   expect(screen.getByText("Check test arguments")).toBeInTheDocument();
   expect(screen.getAllByText("Required").length).toBeGreaterThan(0);
   expect(screen.getByText(/id: Required/)).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.getByLabelText(/^id(?! \d)/)).toHaveFocus(),
+  );
   expect(mocks.test).not.toHaveBeenCalled();
 });
 

@@ -21,6 +21,7 @@ import { useCallback, useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { StatusBadge } from "@/app/_components/status-badge";
@@ -498,6 +499,7 @@ function SavedVersionsPanel(
   const [rollbackTarget, setRollbackTarget] = useState<Toolbox.VersionDetail>();
   const [preparingRollback, setPreparingRollback] = useState<number>();
   const [rollbackError, setRollbackError] = useState<string>();
+  const [decisionTarget, setDecisionTarget] = useState<"approve" | "reject">();
 
   const directPublish = canDirectPublish(user, detail);
   const rollbackAllowed = canRollback(user, detail);
@@ -526,16 +528,19 @@ function SavedVersionsPanel(
     setReviewError(mapped.message);
   }
 
-  function applyLocalIssues(issues: Issues) {
+  function applyLocalIssues(issues: Issues, anchor?: string) {
     setReviewIssues(issues);
     const messages = Object.values(issues);
     setReviewError(issues.note ? undefined : messages.join(" "));
+    if (issues.note && anchor) {
+      document.getElementById(anchor)?.focus();
+    }
   }
 
   async function handlePublish() {
     const found = publishInput(publishNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("publishNote"));
       return;
     }
     setReviewIssues({});
@@ -554,7 +559,7 @@ function SavedVersionsPanel(
   async function handleSubmit() {
     const found = submitReviewInput(submitNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("submitNote"));
       return;
     }
     setReviewIssues({});
@@ -570,13 +575,37 @@ function SavedVersionsPanel(
     onReviewChange(done.value);
   }
 
-  async function handleDecision(kind: "approve" | "reject") {
-    const review = detail.review;
-    if (!review) return;
+  function openDecision(kind: "approve" | "reject") {
     const found = decideReviewInput(decisionNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("decisionNote"));
       return;
+    }
+    setReviewIssues({});
+    setReviewError(undefined);
+    setDecisionTarget(kind);
+  }
+
+  function handleDecisionFailure(cause: unknown): boolean {
+    const conflict = conflictFromFailure(cause);
+    if (conflict) {
+      setReviewIssues({});
+      setReviewError(undefined);
+      onConflict(conflict);
+      return true;
+    }
+    handleActionFailure(cause);
+    return false;
+  }
+
+  async function handleDecision(): Promise<boolean> {
+    const review = detail.review;
+    const kind = decisionTarget;
+    if (!review || !kind) return true;
+    const found = decideReviewInput(decisionNote, expected);
+    if ("issues" in found) {
+      applyLocalIssues(found.issues, fieldAnchorId("decisionNote"));
+      return false;
     }
     setReviewIssues({});
     setReviewError(undefined);
@@ -584,23 +613,18 @@ function SavedVersionsPanel(
       const done = await approveAction.runDetailed(() =>
         client.toolbox.approve(id, review.id, found.input),
       );
-      if ("failure" in done) {
-        handleActionFailure(done.failure);
-        return;
-      }
+      if ("failure" in done) return handleDecisionFailure(done.failure);
       setDecisionNote("");
       onDetailChange(done.value);
-      return;
+      return true;
     }
     const done = await rejectAction.runDetailed(() =>
       client.toolbox.reject(id, review.id, found.input),
     );
-    if ("failure" in done) {
-      handleActionFailure(done.failure);
-      return;
-    }
+    if ("failure" in done) return handleDecisionFailure(done.failure);
     setDecisionNote("");
     onReviewChange(done.value);
+    return true;
   }
 
   async function openRollback(version: number) {
@@ -907,10 +931,12 @@ function SavedVersionsPanel(
                 {t("review.publishHint")}
               </Text>
               <Textarea
+                id={fieldAnchorId("publishNote")}
                 label={t("review.publishNote")}
                 value={publishNote}
                 onChange={(event) => setPublishNote(event.currentTarget.value)}
                 error={reviewIssues.note}
+                errorProps={{ role: "alert" }}
                 maxLength={500}
                 autosize
                 minRows={2}
@@ -959,10 +985,12 @@ function SavedVersionsPanel(
                 {t("review.submitHint")}
               </Text>
               <Textarea
+                id={fieldAnchorId("submitNote")}
                 label={t("review.submitNote")}
                 value={submitNote}
                 onChange={(event) => setSubmitNote(event.currentTarget.value)}
                 error={reviewIssues.note}
+                errorProps={{ role: "alert" }}
                 maxLength={500}
                 autosize
                 minRows={2}
@@ -1003,10 +1031,12 @@ function SavedVersionsPanel(
                 {t("review.decisionHint")}
               </Text>
               <Textarea
+                id={fieldAnchorId("decisionNote")}
                 label={t("review.decisionNote")}
                 value={decisionNote}
                 onChange={(event) => setDecisionNote(event.currentTarget.value)}
                 error={reviewIssues.note}
+                errorProps={{ role: "alert" }}
                 maxLength={500}
                 autosize
                 minRows={2}
@@ -1017,7 +1047,7 @@ function SavedVersionsPanel(
                   color="green"
                   loading={approveAction.pending}
                   disabled={blocked}
-                  onClick={() => void handleDecision("approve")}
+                  onClick={() => openDecision("approve")}
                 >
                   {t("review.approve")}
                 </Button>
@@ -1027,7 +1057,7 @@ function SavedVersionsPanel(
                   variant="default"
                   loading={rejectAction.pending}
                   disabled={blocked}
-                  onClick={() => void handleDecision("reject")}
+                  onClick={() => openDecision("reject")}
                 >
                   {t("review.reject")}
                 </Button>
@@ -1103,6 +1133,42 @@ function SavedVersionsPanel(
             {rollbackError && (
               <Alert color="red" role="alert">
                 <Text size="sm">{rollbackError}</Text>
+              </Alert>
+            )}
+          </Stack>
+        )}
+      </ConfirmModal>
+      <ConfirmModal
+        opened={decisionTarget !== undefined}
+        onClose={() => setDecisionTarget(undefined)}
+        onConfirm={handleDecision}
+        title={
+          decisionTarget === "approve"
+            ? t("review.approveTitle")
+            : decisionTarget === "reject"
+              ? t("review.rejectTitle")
+              : ""
+        }
+        confirmLabel={
+          decisionTarget === "approve"
+            ? t("review.approve")
+            : t("review.reject")
+        }
+        color={decisionTarget === "approve" ? "green" : "red"}
+        pending={approveAction.pending || rejectAction.pending}
+      >
+        {decisionTarget && detail.review && (
+          <Stack gap="sm">
+            <Text size="sm">
+              {decisionTarget === "approve"
+                ? t("review.approveBody", {
+                    version: detail.review.version,
+                  })
+                : t("review.rejectBody")}
+            </Text>
+            {reviewError && (
+              <Alert color="red" role="alert">
+                <Text size="sm">{reviewError}</Text>
               </Alert>
             )}
           </Stack>

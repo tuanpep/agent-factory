@@ -2,6 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { UsersPage } from "./users-page";
 
@@ -52,7 +54,7 @@ const alice = {
   disabled: false,
   createdAt: STAMP,
   updatedAt: STAMP,
-};
+} as const;
 
 beforeEach(() => {
   clearClientCache();
@@ -63,6 +65,23 @@ beforeEach(() => {
 });
 
 afterEach(() => clearClientCache());
+
+it("shows the AdminOnly refusal to contributors and loads nothing", () => {
+  render(
+    <AuthProvider value={{ user: alice, logout: vi.fn() }}>
+      <AdminOnly>
+        <UsersPage />
+      </AdminOnly>
+    </AuthProvider>,
+  );
+
+  expect(screen.getByText("Admin role required")).toBeInTheDocument();
+  expect(
+    screen.getByText("This page is limited to administrators."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
+  expect(mocks.list).not.toHaveBeenCalled();
+});
 
 it("lists users as a P1 catalog with create and edit routes", async () => {
   mocks.list.mockResolvedValue([admin, alice]);
@@ -132,6 +151,10 @@ it("resets a password in the modal, clears state on cancel and never shows the v
   await waitFor(() =>
     expect(invalidInput).toHaveAttribute("data-invalid", "true"),
   );
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Fix these issues",
+  );
+  await waitFor(() => expect(invalidInput).toHaveFocus());
   expect(mocks.resetPassword).not.toHaveBeenCalled();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -165,4 +188,38 @@ it("resets a password in the modal, clears state on cancel and never shows the v
   );
   expect(screen.queryByDisplayValue("new-password-123")).toBeNull();
   expect(screen.queryByText("new-password-123")).toBeNull();
+  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+});
+
+it("keeps the reset modal open when the server rejects the new password", async () => {
+  mocks.list.mockResolvedValue([admin, alice]);
+  mocks.resetPassword.mockRejectedValueOnce(
+    Object.assign(new Error("Password policy rejected"), { status: 400 }),
+  );
+  render(<UsersPage />);
+  await screen.findByRole("cell", { name: "Alice" });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reset password for Alice" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Reset password for Alice",
+  });
+  fireEvent.change(within(dialog).getByLabelText(/^Password/), {
+    target: { value: "new-password-123" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Reset password" }),
+  );
+
+  expect(
+    await within(dialog).findByText("Password policy rejected"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("dialog", { name: "Reset password for Alice" }),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "Could not reset password",
+  );
+  expect(mocks.list).toHaveBeenCalledTimes(1);
 });

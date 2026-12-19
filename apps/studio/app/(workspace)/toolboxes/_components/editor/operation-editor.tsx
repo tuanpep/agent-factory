@@ -209,7 +209,9 @@ export function OperationEditor({
           {t("risk.description")}
         </Text>
         <SegmentedControl
+          id={anchor("risk")}
           aria-label={t("sections.risk")}
+          aria-describedby={issues.risk ? `${anchor("risk")}-error` : undefined}
           data={RISKS.map((risk) => ({
             value: risk,
             label: t(`risk.${risk}`),
@@ -224,7 +226,7 @@ export function OperationEditor({
           fullWidth
         />
         {issues.risk && (
-          <Text size="sm" c="red" role="alert">
+          <Text id={`${anchor("risk")}-error`} size="sm" c="red" role="alert">
             {issues.risk}
           </Text>
         )}

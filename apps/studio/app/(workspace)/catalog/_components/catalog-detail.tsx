@@ -2,6 +2,7 @@
 
 import {
   Anchor,
+  Badge,
   Box,
   Breadcrumbs,
   Paper,
@@ -118,7 +119,9 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
         </Stack>
         <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
           <DetailField label={t("detail.category")}>
-            <Text size="sm">{tool.category}</Text>
+            <Badge variant="light" color="gray" size="sm">
+              {tool.category}
+            </Badge>
           </DetailField>
           <DetailField label={t("detail.risk")}>
             <StatusBadge kind="risk" value={tool.risk} />

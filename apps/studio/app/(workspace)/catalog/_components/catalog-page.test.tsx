@@ -189,6 +189,29 @@ describe("CatalogPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns when loaded tools have changed or pending reviews", async () => {
+    render(<CatalogPage />);
+
+    const warning = await screen.findByRole("status", {
+      name: "Reviews need attention",
+    });
+    expect(warning).toHaveTextContent(
+      "1 tool in this view has a changed or pending review.",
+    );
+  });
+
+  it("omits the review warning when every loaded tool review is approved", async () => {
+    mocks.tools.mockResolvedValue([toolboxTool]);
+    render(<CatalogPage />);
+
+    await screen.findByRole("link", {
+      name: "View details for orders_list",
+    });
+    expect(
+      screen.queryByRole("status", { name: "Reviews need attention" }),
+    ).toBeNull();
+  });
+
   it("shows the global empty state when there are no compiled tools", async () => {
     mocks.tools.mockResolvedValue([]);
     render(<CatalogPage />);
@@ -295,5 +318,8 @@ describe("CatalogPage", () => {
       "placeholder",
       "Tất cả danh mục (5)",
     );
+    expect(
+      await screen.findByRole("status", { name: "Bản duyệt cần xem xét" }),
+    ).toBeInTheDocument();
   });
 });

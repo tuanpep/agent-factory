@@ -55,6 +55,31 @@ it("lists secret metadata only", async () => {
   expect(times[0]).toHaveAttribute("datetime", STAMP);
 });
 
+it("explains that secrets are referenced by name and shows the empty state", async () => {
+  mocks.list.mockResolvedValue([]);
+  render(<SecretsPage />);
+
+  expect(await screen.findByText("No secrets stored.")).toBeInTheDocument();
+  expect(
+    screen.getByText(/MCP allowEnv entries reference secrets by name/),
+  ).toBeInTheDocument();
+});
+
+it("shows a load failure and retries the metadata list", async () => {
+  mocks.list
+    .mockRejectedValueOnce(new Error("Server unavailable"))
+    .mockResolvedValueOnce([{ name: "ORDERS_TOKEN", updatedAt: STAMP }]);
+  render(<SecretsPage />);
+
+  expect(await screen.findByText("Server unavailable")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+  expect(
+    await screen.findByRole("cell", { name: "ORDERS_TOKEN" }),
+  ).toBeInTheDocument();
+  expect(mocks.list).toHaveBeenCalledTimes(2);
+});
+
 it("deletes a secret through the confirmation and reloads metadata", async () => {
   const second = "2026-03-03T00:00:00.000Z";
   mocks.list

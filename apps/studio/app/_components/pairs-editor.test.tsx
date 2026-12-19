@@ -20,6 +20,8 @@ describe("PairsEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add row" }));
     const key = screen.getByLabelText("Key 1");
     const value = screen.getByLabelText("Value 1");
+    expect(key).toHaveAttribute("placeholder", "key");
+    expect(value).toHaveAttribute("placeholder", "value");
     fireEvent.change(key, { target: { value: "limit" } });
     fireEvent.change(value, { target: { value: "10" } });
     expect(key).toHaveValue("limit");
@@ -38,8 +40,12 @@ describe("PairsEditor", () => {
         error="Headers cannot be empty"
       />,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Headers cannot be empty",
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Headers cannot be empty");
+    expect(screen.getByRole("group", { name: "Headers" })).toHaveAttribute(
+      "aria-describedby",
+      alert.id,
     );
+    expect(alert).toHaveAttribute("id");
   });
 });

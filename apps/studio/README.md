@@ -1,7 +1,9 @@
 # @xone/studio
 
 Xone Studio: the site where people build agents. Next.js 16 + Mantine UI; depends only on `@xone/contracts` and
-`@xone/ui`.
+`@xone/ui`. All console features are implemented on the current server APIs: overview workbench, agents, toolboxes
+(draft, test, OpenAPI import, versions and review), registry (policies, skills with files, prompts and MCP servers),
+catalog, ceiling, providers, platform settings, reviews, users, secrets, audit, account settings and password change.
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.
 
@@ -12,9 +14,14 @@ Xone Studio: the site where people build agents. Next.js 16 + Mantine UI; depend
 | `/agents`, `/toolboxes`, `/registry`, `/catalog` | Browse lists. Catalog detail is `/catalog/[tool]`                                    |
 | `/users`, `/providers`, `/secrets`               | Lists. Create and edit live on `/new` and `/[id]` (secrets: `/secrets/new`)          |
 | `/reviews`                                       | Admin work queue. A pending row opens the toolbox Versions tab to decide             |
-| `/ceiling`, `/audit`                             | Permission ceiling and toolbox-call audit                                            |
+| `/ceiling`, `/settings`, `/audit`                | Permission ceiling, platform behavior settings and toolbox-call audit                |
 
 Design language: `docs/proposals/studio-design-language.md`.
+
+Shell chrome (`app/(workspace)/_components/`) provides grouped role-aware navigation, the mobile drawer, the account
+popover with settings/password/logout, the skip link target (`#main-content`), route-change focus and live title
+announcement, and the 401 redirect to `/login?next=…`. Role checks in Studio only shape navigation and controls;
+the server enforces route policy, ownership and admin checks.
 
 The server requires a signed-in session; the first admin is created at startup from `XONE_BOOTSTRAP_ADMIN_EMAIL` and
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` when no accounts exist. The site still binds to localhost by default. `/api/*` is
