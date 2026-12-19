@@ -6,7 +6,7 @@ import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { AgentEditor, type AgentDetail } from "./agent-editor";
@@ -22,7 +22,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/agents",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -176,6 +178,10 @@ beforeEach(() => {
   mocks.get.mockReset();
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 it("validates first, focuses the first issue and redirects after create", async () => {
   mocks.create.mockResolvedValue(
     AgentSpec.Info.parse({ id: NEW_ID, name: "created-agent" }),
@@ -218,6 +224,38 @@ it("saves an admin edit, updates the baseline and reports Saved", async () => {
   await screen.findByText("Saved");
   expect(screen.queryByText("Unsaved changes")).toBeNull();
   expect(nameField()).toHaveValue("renamed-agent");
+});
+
+it("shows version tabs for saved agents and sends a trimmed changelog on save", async () => {
+  mocks.update.mockResolvedValue(spec("renamed-agent"));
+  renderEditor({ detail: detail(), onReload: vi.fn() });
+
+  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Versions" })).toBeInTheDocument();
+  const changelog = screen.getByLabelText("Changelog (optional)");
+  fireEvent.change(changelog, { target: { value: "  Better prompt  " } });
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      AGENT_ID,
+      expect.objectContaining({ changelog: "Better prompt" }),
+    ),
+  );
+  await waitFor(() => expect(changelog).toHaveValue(""));
+});
+
+it("keeps the changelog field on a new agent without version tabs", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor();
+
+  expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
+  expect(screen.getByLabelText("Changelog (optional)")).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("renders read-only contributor view without save or delete actions", () => {

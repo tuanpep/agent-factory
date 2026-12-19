@@ -353,6 +353,30 @@
     "outcome": {
       "ok": "Thành công",
       "error": "Lỗi"
+    },
+    "resolved": {
+      "title": "Đã phân giải",
+      "description": "Các ghim thành phần được ghi nhận cho từng lượt chạy trong bản xuất này.",
+      "runTitle": "Lượt chạy",
+      "caption": "Các ghim thành phần đã phân giải cho",
+      "loading": "Đang tải các thành phần đã phân giải…",
+      "notRecorded": "Chưa được ghi nhận",
+      "empty": "Không có thành phần đã phân giải nào được ghi nhận cho lượt chạy này.",
+      "noLabel": "—",
+      "version": "v{version}",
+      "columns": {
+        "kind": "Loại",
+        "id": "ID",
+        "version": "Phiên bản",
+        "label": "Nhãn",
+        "hash": "Mã băm"
+      },
+      "kinds": {
+        "agent": "Trợ lý",
+        "skill": "Kỹ năng",
+        "prompt": "Khối gợi ý",
+        "policy": "Chính sách"
+      }
     }
   },
   "Rules": {
@@ -430,6 +454,43 @@
     "reloadTitle": "Tải lại trợ lý đã lưu mới nhất?",
     "reloadHint": "Thao tác này thay thế các thay đổi chưa lưu của bạn bằng phiên bản mới nhất từ máy chủ.",
     "cannotRun": "Trợ lý này không thể chạy",
+    "tabs": {
+      "label": "Các phần của trợ lý",
+      "editor": "Trình biên tập",
+      "versions": "Phiên bản"
+    },
+    "changelog": {
+      "title": "Nhật ký phiên bản",
+      "label": "Nhật ký thay đổi (tùy chọn)",
+      "hint": "Ghi chú tùy chọn được lưu cùng phiên bản mà lần lưu này xuất bản. Tối đa 500 ký tự."
+    },
+    "versions": {
+      "title": "Lịch sử phiên bản",
+      "description": "Các phiên bản đã xuất bản của trợ lý này, cũ nhất trước.",
+      "caption": "Các phiên bản trợ lý",
+      "empty": "Chưa có phiên bản xuất bản nào.",
+      "versionLabel": "v{version}",
+      "noChangelog": "Không có nhật ký thay đổi",
+      "columns": {
+        "version": "Phiên bản",
+        "hash": "Mã băm",
+        "changelog": "Nhật ký thay đổi",
+        "author": "Tác giả",
+        "createdAt": "Tạo lúc"
+      },
+      "diff": {
+        "title": "So sánh phiên bản",
+        "description": "Chọn hai phiên bản bất kỳ để xem khác biệt cạnh nhau.",
+        "from": "Từ phiên bản",
+        "to": "Đến phiên bản",
+        "caption": "Khác biệt phiên bản",
+        "path": "Trường",
+        "before": "Phiên bản {version}",
+        "after": "Phiên bản {version}",
+        "missing": "Chưa đặt",
+        "noChanges": "Không có khác biệt giữa các phiên bản đã chọn."
+      }
+    },
     "sections": {
       "basics": "Thông tin cơ bản",
       "prompt": "Lời nhắc",
@@ -1132,6 +1193,46 @@
       "skill": "Kỹ năng",
       "mcp": "Máy chủ MCP",
       "prompt": "Khối gợi ý"
+    },
+    "tabs": {
+      "label": "Các phần của mục kho đăng ký",
+      "editor": "Trình biên tập",
+      "versions": "Phiên bản"
+    },
+    "changelog": {
+      "title": "Nhật ký phiên bản",
+      "label": "Nhật ký thay đổi (tùy chọn)",
+      "hint": "Ghi chú tùy chọn được lưu cùng phiên bản mà lần lưu này xuất bản. Tối đa 500 ký tự."
+    },
+    "versions": {
+      "title": "Lịch sử phiên bản",
+      "description": "Các phiên bản đã xuất bản của mục này, cũ nhất trước.",
+      "caption": "Các phiên bản mục kho đăng ký",
+      "empty": "Chưa có phiên bản xuất bản nào.",
+      "versionLabel": "v{version}",
+      "noChangelog": "Không có nhật ký thay đổi",
+      "columns": {
+        "version": "Phiên bản",
+        "hash": "Mã băm",
+        "changelog": "Nhật ký thay đổi",
+        "author": "Tác giả",
+        "createdAt": "Tạo lúc"
+      },
+      "diff": {
+        "title": "So sánh phiên bản",
+        "description": "Chọn hai phiên bản bất kỳ để xem khác biệt cạnh nhau.",
+        "from": "Từ phiên bản",
+        "to": "Đến phiên bản",
+        "caption": "Khác biệt phiên bản",
+        "path": "Trường",
+        "before": "Phiên bản {version}",
+        "after": "Phiên bản {version}",
+        "missing": "Chưa đặt",
+        "noChanges": "Không có khác biệt giữa các phiên bản đã chọn.",
+        "filesTitle": "Thay đổi tệp kỹ năng",
+        "filesCaption": "Thay đổi tệp kỹ năng giữa các phiên bản",
+        "fileName": "Tệp"
+      }
     },
     "searchLabel": "Tìm trong kho đăng ký",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",
