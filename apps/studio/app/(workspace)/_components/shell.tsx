@@ -45,6 +45,7 @@ import {
 
 import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
 const NAV_WIDTH = 220;
@@ -383,6 +384,7 @@ export function Shell({ children }: { children: ReactNode }) {
         onClose={settingsDialog.close}
         account={accountSettings}
       />
+      <ReauthDialog />
     </AppShell>
   );
 }

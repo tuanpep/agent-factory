@@ -15,6 +15,68 @@
       "divider": "hoặc",
       "button": "Đăng nhập với {name}",
       "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại."
+    },
+    "mfa": {
+      "title": "Xác minh hai bước",
+      "code": "Mã xác minh",
+      "verify": "Xác minh",
+      "invalid": "Mã xác minh không đúng. Hãy thử lại.",
+      "back": "Quay lại đăng nhập"
+    },
+    "passkey": {
+      "signIn": "Đăng nhập bằng khóa truy cập",
+      "use": "Dùng khóa truy cập",
+      "unsupported": "Trình duyệt này không hỗ trợ khóa truy cập.",
+      "cancelled": "Yêu cầu khóa truy cập đã bị hủy.",
+      "failed": "Không thể xác minh khóa truy cập. Hãy thử lại."
+    },
+    "reauth": {
+      "title": "Xác nhận danh tính",
+      "password": "Mật khẩu",
+      "code": "Mã xác thực",
+      "codeHint": "Bắt buộc khi đã bật xác minh hai bước.",
+      "submit": "Xác nhận",
+      "cancel": "Hủy",
+      "close": "Đóng",
+      "required": "Bắt buộc",
+      "invalid": "Không thể xác nhận danh tính. Kiểm tra mật khẩu và mã."
+    },
+    "security": {
+      "title": "Bảo mật",
+      "close": "Đóng",
+      "loading": "Đang tải cài đặt bảo mật",
+      "loadFailed": "Không tải được cài đặt bảo mật.",
+      "retry": "Thử lại",
+      "mfa": {
+        "title": "Ứng dụng xác thực",
+        "start": "Thiết lập ứng dụng xác thực",
+        "scan": "Quét mã QR này bằng ứng dụng xác thực.",
+        "qrLabel": "Mã QR thiết lập ứng dụng xác thực",
+        "secret": "Khóa thiết lập",
+        "code": "Mã xác thực",
+        "confirm": "Xác nhận",
+        "invalid": "Mã xác nhận không đúng. Hãy thử lại.",
+        "failed": "Không thể thiết lập ứng dụng xác thực."
+      },
+      "recovery": {
+        "title": "Mã khôi phục",
+        "once": "Hãy lưu các mã này ngay. Chúng sẽ không hiển thị lại.",
+        "download": "Tải mã",
+        "done": "Xong"
+      },
+      "passkeys": {
+        "title": "Khóa truy cập",
+        "empty": "Chưa có khóa truy cập nào.",
+        "name": "Tên khóa truy cập",
+        "nameInvalid": "Nhập tên tối đa 100 ký tự.",
+        "add": "Thêm khóa truy cập",
+        "remove": "Xóa",
+        "removeLabel": "Xóa {name}",
+        "created": "Đã thêm {date}",
+        "lastUsed": "Dùng lần cuối {date}",
+        "added": "Đã thêm khóa truy cập.",
+        "failed": "Không thể cập nhật khóa truy cập."
+      }
     }
   },
   "Shell": {
@@ -207,6 +269,7 @@
       "tokens": "token"
     },
     "subagentRunning": "Đã giao cho {agent}",
-    "subagentFinished": "{agent} xong: {status} · {tokens} token"
+    "subagentFinished": "{agent} xong: {status} · {tokens} token",
+    "security": "Bảo mật"
   }
 }

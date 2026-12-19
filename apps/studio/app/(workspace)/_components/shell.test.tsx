@@ -84,10 +84,12 @@ it("renders grouped role-aware navigation for contributors", () => {
       href,
     );
   }
+  const account = screen.getByRole("group", { name: "Account" });
   expect(
-    within(screen.getByRole("group", { name: "Account" })).getByRole("link", {
-      name: "Secrets",
-    }),
+    within(account).getByRole("link", { name: "Security" }),
+  ).toHaveAttribute("href", "/security");
+  expect(
+    within(account).getByRole("link", { name: "Secrets" }),
   ).toHaveAttribute("href", "/secrets");
   expect(screen.getByRole("link", { name: "Ceiling" })).toHaveAttribute(
     "href",
