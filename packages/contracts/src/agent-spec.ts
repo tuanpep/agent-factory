@@ -6,6 +6,14 @@ import { Agent } from "./agent"
 import { Id } from "./id"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
+import { Toolbox } from "./toolbox"
+
+/** How a tool resolves one auth scheme: the org connection, or the connection of the run's user. */
+export const AuthMode = z.union([
+  z.enum(["shared", "per-user"]),
+  z.strictObject({ mode: z.literal("per-user"), allowShared: z.literal(true) }),
+])
+export type AuthMode = z.infer<typeof AuthMode>
 
 /** An MCP server from the registry, with the tools it offers (all when unset), named without the server's prefix. */
 export const McpRef = z.strictObject({
@@ -21,6 +29,11 @@ export const ToolboxRef = z.strictObject({
   tools: z.array(z.string().min(1)).optional(),
   /** When true, the model gets one `tool_search` tool and matched tool definitions are activated on demand. */
   discover: z.boolean().optional(),
+  /**
+   * Per auth scheme: `shared` uses the org connection; `per-user` uses the run user's connection and fails in a
+   * non-interactive run unless `{ mode: "per-user", allowShared: true }` explicitly allows the shared fallback.
+   */
+  auth: z.record(Toolbox.AuthSchemeID, AuthMode).optional(),
 })
 export type ToolboxRef = z.infer<typeof ToolboxRef>
 

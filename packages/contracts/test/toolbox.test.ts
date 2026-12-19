@@ -85,12 +85,8 @@ describe("Toolbox contracts", () => {
       tools: ["read_file", "http_fetch"],
       allowHosts: ["api.example.com"],
     })
-    expect(
-      Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success,
-    ).toBe(false)
-    expect(
-      Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success,
-    ).toBe(false)
+    expect(Toolbox.ToolboxSourceRef.safeParse({ type: "native", tools: ["not_a_tool"] }).success).toBe(false)
+    expect(Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success).toBe(false)
   })
 
   test("rejects bad secret references, header names, risk and prefixes", () => {
@@ -340,5 +336,143 @@ describe("Toolbox contracts", () => {
       method: "POST",
       path: "/api/registry/:itemID/reviews/:toolName/accept",
     })
+  })
+
+  test("auth schemes cover apiKey, bearer, basic and oauth2 with exact host bindings", () => {
+    const apiKey = Toolbox.AuthScheme.parse({
+      id: "orders_key",
+      type: "apiKey",
+      name: "X-Api-Key",
+      hosts: ["api.orders.example.com"],
+    })
+    expect(apiKey).toMatchObject({
+      id: "orders_key",
+      type: "apiKey",
+      in: "header",
+      name: "X-Api-Key",
+      hosts: ["api.orders.example.com"],
+      scheme: "https",
+    })
+    expect(
+      Toolbox.AuthScheme.parse({ id: "orders_bearer", type: "bearer", hosts: ["127.0.0.1:8443"], scheme: "http" }),
+    ).toMatchObject({ type: "bearer", hosts: ["127.0.0.1:8443"], scheme: "http" })
+    expect(
+      Toolbox.AuthScheme.parse({ id: "orders_basic", type: "basic", hosts: ["api.orders.example.com"] }).type,
+    ).toBe("basic")
+    const oauth = Toolbox.AuthScheme.parse({
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "authorizationCode",
+      authorizationUrl: "https://auth.example.com/authorize",
+      tokenUrl: "https://auth.example.com/token",
+      scopes: ["orders.read"],
+      hosts: ["api.orders.example.com"],
+    })
+    expect(oauth).toMatchObject({
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "authorizationCode",
+      scopes: ["orders.read"],
+    })
+    expect(
+      Toolbox.AuthScheme.parse({
+        id: "orders_client",
+        type: "oauth2",
+        flow: "clientCredentials",
+        tokenUrl: "https://auth.example.com/token",
+        hosts: ["api.orders.example.com"],
+      }),
+    ).toMatchObject({ flow: "clientCredentials", scopes: [] })
+  })
+
+  test("auth schemes reject wildcard, upper-case, suffixed or scheme-bearing hosts and bad OAuth URLs", () => {
+    for (const host of [
+      "*.orders.example.com",
+      "Orders.Example.com",
+      "https://api.orders.example.com",
+      "api.orders.example.com/path",
+      "user@api.orders.example.com",
+      "api.orders.example.com:99999",
+      ".orders.example.com",
+      "api.orders.example.com.",
+    ]) {
+      expect(Toolbox.AuthScheme.safeParse({ id: "orders_key", type: "bearer", hosts: [host] }).success, host).toBe(
+        false,
+      )
+    }
+    expect(Toolbox.AuthScheme.safeParse({ id: "orders_key", type: "bearer", hosts: [] }).success).toBe(false)
+    const oauth = {
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "authorizationCode",
+      authorizationUrl: "https://auth.example.com/authorize",
+      tokenUrl: "https://auth.example.com/token",
+      hosts: ["api.orders.example.com"],
+    }
+    expect(Toolbox.AuthScheme.safeParse({ ...oauth, authorizationUrl: undefined }).success).toBe(false)
+    expect(
+      Toolbox.AuthScheme.safeParse({
+        ...oauth,
+        flow: "clientCredentials",
+        authorizationUrl: "https://auth.example.com/authorize",
+      }).success,
+    ).toBe(false)
+    for (const url of [
+      "http://auth.example.com/token",
+      "https://user:pass@auth.example.com/token",
+      "https://auth.example.com/token?x=1",
+      "https://auth.example.com/token#frag",
+      "not a url",
+    ]) {
+      expect(Toolbox.AuthScheme.safeParse({ ...oauth, tokenUrl: url }).success, url).toBe(false)
+    }
+    expect(
+      Toolbox.AuthScheme.safeParse({
+        id: "orders_oauth",
+        type: "oauth2",
+        flow: "implicit",
+        tokenUrl: oauth.tokenUrl,
+        hosts: ["api.orders.example.com"],
+      }).success,
+    ).toBe(false)
+  })
+
+  test("toolbox specs allow omitted auth and reject duplicate scheme ids", () => {
+    expect(Toolbox.Spec.parse({ name: "orders", prefix: "orders" }).auth).toBeUndefined()
+    const scheme = {
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "clientCredentials",
+      tokenUrl: "https://auth.example.com/token",
+      hosts: ["api.orders.example.com"],
+    }
+    expect(
+      Toolbox.Spec.safeParse({
+        name: "orders",
+        prefix: "orders",
+        auth: [scheme, scheme],
+      }).success,
+    ).toBe(false)
+  })
+
+  test("agent toolbox refs map auth scheme ids to shared, per-user or explicit allowShared modes", () => {
+    const ref: AgentSpec.ToolboxRef = {
+      toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+      version: 2,
+      auth: {
+        orders_key: "shared",
+        orders_oauth: "per-user",
+        orders_admin: { mode: "per-user", allowShared: true },
+      },
+    }
+    expect(AgentSpec.ToolboxRef.parse(ref).auth).toEqual(ref.auth)
+    expect(
+      AgentSpec.ToolboxRef.safeParse({
+        ...ref,
+        auth: { orders_key: "per-user", orders_admin: { mode: "per-user", allowShared: false } },
+      }).success,
+    ).toBe(false)
+    expect(AgentSpec.ToolboxRef.safeParse({ ...ref, auth: { "Bad Scheme": "shared" } }).success).toBe(false)
+    expect(AgentSpec.ToolboxRef.safeParse({ ...ref, auth: { orders_key: "impersonate" } }).success).toBe(false)
   })
 })

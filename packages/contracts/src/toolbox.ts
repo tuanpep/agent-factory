@@ -41,6 +41,117 @@ export const Credential = z.strictObject({
 })
 export type Credential = z.infer<typeof Credential>
 
+/** ID of one auth scheme within a toolbox. Unique in the toolbox and immutable because connections bind to it. */
+export const AuthSchemeID = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]*$/, "Use lowercase letters, digits and _")
+  .max(48)
+export type AuthSchemeID = z.infer<typeof AuthSchemeID>
+
+/** An exact lowercase host with an optional explicit port. No wildcard, suffix matching, scheme, path or userinfo. */
+export const Host = z
+  .string()
+  .regex(
+    /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:]+\])(?::\d{1,5})?$/,
+    "Use an exact lowercase host, such as api.orders.example.com, without wildcards, a scheme or a path",
+  )
+  .refine((value) => {
+    const port = value.match(/:(\d{1,5})$/)?.[1]
+    return port === undefined || (Number(port) >= 1 && Number(port) <= 65535)
+  }, "Use a port from 1 to 65535")
+export type Host = z.infer<typeof Host>
+
+/** Transport scheme a bound host must use. HTTP is only for an explicitly approved internal development target. */
+export const TransportScheme = z.enum(["https", "http"])
+export type TransportScheme = z.infer<typeof TransportScheme>
+
+export const AuthType = z.enum(["apiKey", "bearer", "basic", "oauth2"])
+export type AuthType = z.infer<typeof AuthType>
+
+export const OAuthFlow = z.enum(["authorizationCode", "clientCredentials"])
+export type OAuthFlow = z.infer<typeof OAuthFlow>
+
+/** An OAuth endpoint: absolute https with a host and no credentials, query or fragment. */
+export const OAuthUrl = z
+  .string()
+  .max(2048, "Use an OAuth URL of at most 2048 characters")
+  .refine((value) => {
+    if (value.includes("?") || value.includes("#")) return false
+    try {
+      const url = new URL(value)
+      return url.protocol === "https:" && url.host.length > 0 && url.username === "" && url.password === ""
+    } catch {
+      return false
+    }
+  }, "Use an absolute https URL with a host and no credentials, query or fragment")
+export type OAuthUrl = z.infer<typeof OAuthUrl>
+
+const authCredentialName = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_.~-]+$/, "Use a header or query parameter name")
+
+const schemeBinding = {
+  id: AuthSchemeID,
+  /** Exact hosts that may receive the credential. Every request must match one of them and the transport scheme. */
+  hosts: z.array(Host).min(1),
+  scheme: TransportScheme.default("https"),
+}
+
+/** API key placed in one declared header or query parameter. */
+export const ApiKeyScheme = z.strictObject({
+  ...schemeBinding,
+  type: z.literal("apiKey"),
+  in: z.enum(["header", "query"]).default("header"),
+  name: authCredentialName,
+})
+export type ApiKeyScheme = z.infer<typeof ApiKeyScheme>
+
+export const BearerScheme = z.strictObject({
+  ...schemeBinding,
+  type: z.literal("bearer"),
+})
+export type BearerScheme = z.infer<typeof BearerScheme>
+
+export const BasicScheme = z.strictObject({
+  ...schemeBinding,
+  type: z.literal("basic"),
+})
+export type BasicScheme = z.infer<typeof BasicScheme>
+
+/** OAuth 2 requirements only: no client secret, token or user consent lives in the toolbox version. */
+export const OAuth2Scheme = z
+  .strictObject({
+    ...schemeBinding,
+    type: z.literal("oauth2"),
+    flow: OAuthFlow,
+    /** Required for authorization-code flow and absent for client-credentials flow. */
+    authorizationUrl: OAuthUrl.optional(),
+    tokenUrl: OAuthUrl,
+    scopes: z.array(z.string().min(1)).default([]),
+  })
+  .refine((value) => value.flow !== "authorizationCode" || value.authorizationUrl !== undefined, {
+    path: ["authorizationUrl"],
+    message: "Authorization-code flow needs an authorizationUrl",
+  })
+  .refine((value) => value.flow !== "clientCredentials" || value.authorizationUrl === undefined, {
+    path: ["authorizationUrl"],
+    message: "Client-credentials flow has no authorizationUrl",
+  })
+export type OAuth2Scheme = z.infer<typeof OAuth2Scheme>
+
+/** Declarative auth requirements of a toolbox version. Values live in connections, never in the spec. */
+export const AuthScheme = z.union([ApiKeyScheme, BearerScheme, BasicScheme, OAuth2Scheme])
+export type AuthScheme = z.infer<typeof AuthScheme>
+
+const authSchemes = z
+  .array(AuthScheme)
+  .refine(
+    (schemes) => new Set(schemes.map((scheme) => scheme.id)).size === schemes.length,
+    "List each auth scheme id once",
+  )
+
 /** Limits a source applies to every operation. */
 export const Limits = z
   .object({
@@ -132,7 +243,10 @@ export type NativeTool = z.infer<typeof NativeTool>
 /** A toolbox source backed by built-in core tools from @xone/tools. No agent-supplied code or URLs. */
 export const NativeSource = z.strictObject({
   type: z.literal("native"),
-  id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -").default("core"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("core"),
   name: z.string().min(1).max(80).default("Core tools"),
   tools: z.array(NativeTool).default([]),
   /** Author restriction for `http_fetch`; never approves internal destinations. */
@@ -151,6 +265,8 @@ export const Spec = z.object({
   /** Tools are named `<prefix>_<operation>`. Immutable after creation because permission rules key on names. */
   prefix: Prefix,
   enabled: z.boolean().default(true),
+  /** Auth requirements only; connections supply the values. */
+  auth: authSchemes.optional(),
   sources: z.array(ToolboxSourceRef).default([]),
 })
 export type Spec = z.infer<typeof Spec>
