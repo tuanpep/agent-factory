@@ -314,6 +314,52 @@ test("the operator publishes an API toolbox and a real run uses the pinned publi
   }
 })
 
+test("toolboxes keep their creator as first maintainer and stay private across restarts", async () => {
+  const api = serve()
+  const toolboxes = ToolboxStore.memory()
+  const creator: Auth.Actor = {
+    id: "usr_00000000-0000-7000-8000-000000000011",
+    email: "creator@test.local",
+    name: "Creator",
+    role: "contributor",
+  }
+  const other: Auth.Actor = {
+    id: "usr_00000000-0000-7000-8000-000000000012",
+    email: "other@test.local",
+    name: "Other",
+    role: "contributor",
+  }
+  await using first = await setup({ toolboxes })
+  try {
+    const created = await first.raw.toolboxes.create(toolboxInput(api.url), creator)
+    if (!("detail" in created)) throw new Error(JSON.stringify(created))
+    expect(created.detail).toMatchObject({
+      ownerID: creator.id,
+      visibility: "private",
+      maintainers: [{ id: creator.id, name: creator.id }],
+    })
+
+    const stored = await toolboxes.load()
+    expect(stored.heads.find((head) => head.id === created.detail.id)?.visibility).toBe("private")
+    expect(
+      stored.maintainers.filter((entry) => entry.toolboxID === created.detail.id).map((entry) => entry.userID),
+    ).toEqual([creator.id])
+
+    await using second = await setup({ toolboxes })
+    expect(second.builder.toolboxes.get(created.detail.id, creator)).toMatchObject({
+      visibility: "private",
+      maintainers: [{ id: creator.id, name: creator.id }],
+    })
+    expect(second.builder.toolboxes.get(created.detail.id, other)).toBeUndefined()
+    expect(second.builder.toolboxes.list(other)).toEqual([])
+    await expect(second.raw.toolboxes.update(created.detail.id, toolboxInput(api.url), other)).rejects.toThrow(
+      "Only the toolbox maintainers",
+    )
+  } finally {
+    api.server.stop(true)
+  }
+})
+
 test("toolbox writes validate field errors, enforce unique names and prefixes, and never store the prefix change", async () => {
   const api = serve()
   await using ctx = await setup()

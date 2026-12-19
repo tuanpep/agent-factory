@@ -191,8 +191,9 @@ export interface Info extends Host.Info {
   }
   /** Versioned toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
   toolboxes: {
-    list(): Toolbox.Summary[]
-    get(id: string): Toolbox.Detail | undefined
+    /** With an actor, hides private toolboxes they do not maintain. */
+    list(actor?: Auth.Actor): Toolbox.Summary[]
+    get(id: string, actor?: Auth.Actor): Toolbox.Detail | undefined
     create(input: Toolbox.Input, actor: Auth.Actor): Promise<SavedToolbox>
     update(id: string, input: Toolbox.UpdateInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     remove(id: string, actor: Auth.Actor): Promise<Removed>
@@ -203,9 +204,9 @@ export interface Info extends Host.Info {
       actor: Auth.Actor,
     ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] } | undefined>
     publish(id: string, input: Toolbox.PublishInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
-    versions(id: string): Toolbox.VersionSummary[] | undefined
-    version(id: string, version: number): Toolbox.VersionDetail | undefined
-    reviews(id: string): ToolboxReview.Record[] | undefined
+    versions(id: string, actor?: Auth.Actor): Toolbox.VersionSummary[] | undefined
+    version(id: string, version: number, actor?: Auth.Actor): Toolbox.VersionDetail | undefined
+    reviews(id: string, actor?: Auth.Actor): ToolboxReview.Record[] | undefined
     rollback(id: string, input: Toolbox.RollbackInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     import(id: string, input: OpenApiContract.Input, actor: Auth.Actor): Promise<SavedImport | undefined>
     submit(id: string, input: ToolboxReview.SubmitInput, actor: Auth.Actor): Promise<SavedReview | undefined>
@@ -271,6 +272,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
   // A server with no stored review records predates definition review; seed its tools as the approved baseline.
   const trackedMcpServers = new Set((toolboxState.mcpDefinitions ?? []).map((record) => record.serverID))
   const toolboxHeads = new Map(toolboxState.heads.map((head) => [head.id, head]))
+  const toolboxMaintainers = new Map<string, string[]>()
+  for (const record of toolboxState.maintainers ?? []) {
+    const list = toolboxMaintainers.get(record.toolboxID) ?? []
+    list.push(record.userID)
+    toolboxMaintainers.set(record.toolboxID, list)
+  }
   const toolboxVersions = new Map<string, ToolboxStore.VersionRecord[]>()
   const toolboxSnapshots = new Map<string, ToolboxStore.SnapshotRecord[]>()
   const toolboxTests = [...toolboxState.tests]
@@ -871,28 +878,28 @@ export async function create(config: Config.Resolved, options: Options): Promise
       remove: (ownerID, name) => serialize(() => removeSecret(ownerID, name)),
     },
     toolboxes: {
-      list: () =>
+      list: (actor) =>
         [...toolboxHeads.values()]
-          .filter((head) => !head.deletedAt)
+          .filter((head) => !head.deletedAt && (!actor || canReadHead(head, actor)))
           .map(summarizeToolbox)
           .toSorted((a, b) => a.name.localeCompare(b.name)),
-      get: (id) => {
+      get: (id, actor) => {
         const head = activeHead(id)
-        return head && detailOf(head)
+        return head && (!actor || canReadHead(head, actor)) ? detailOf(head) : undefined
       },
       create: (input, actor) => serialize(() => saveToolbox(input, undefined, actor)),
       update: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
           if (!head) return undefined
-          Access.requireOwnerOrAdmin(head.ownerID, actor)
+          Access.requireMaintain(maintainersOf(head), actor)
           return saveToolbox(input, head, actor)
         }),
       remove: (id, actor) =>
         serialize(async () => {
           const head = activeHead(id)
           if (!head) return false
-          Access.requireOwnerOrAdmin(head.ownerID, actor)
+          Access.requireMaintain(maintainersOf(head), actor)
           const users = [...specs.values()].filter((spec) =>
             spec.tools.some((ref) => "toolbox" in ref && ref.toolbox === id),
           )
@@ -911,7 +918,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       test: async (id, input, actor) => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireOwnerOrAdmin(head.ownerID, actor)
+        Access.requireMaintain(maintainersOf(head), actor)
         return testToolbox(head, input, actor)
       },
       publish: (id, input, actor) =>
@@ -925,17 +932,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
             }
           return publishToolbox(head, input)
         }),
-      versions: (id) => {
+      versions: (id, actor) => {
         const head = activeHead(id)
-        return head && versionsOf(id).map(toVersionSummary)
+        return head && (!actor || canReadHead(head, actor)) ? versionsOf(id).map(toVersionSummary) : undefined
       },
-      version: (id, version) => {
+      version: (id, version, actor) => {
         const head = activeHead(id)
-        if (!head) return undefined
+        if (!head || (actor && !canReadHead(head, actor))) return undefined
         const record = versionsOf(id).find((entry) => entry.version === version)
         return record && versionDetail(record)
       },
-      reviews: (id) => (activeHead(id) ? summariesOfReviews(id) : undefined),
+      reviews: (id, actor) => {
+        const head = activeHead(id)
+        return head && (!actor || canReadHead(head, actor)) ? summariesOfReviews(id) : undefined
+      },
       rollback: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
@@ -957,14 +967,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const head = activeHead(id)
           if (!head) return undefined
-          Access.requireOwnerOrAdmin(head.ownerID, actor)
+          Access.requireMaintain(maintainersOf(head), actor)
           return importToolbox(head, input, actor)
         }),
       submit: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
           if (!head) return undefined
-          Access.requireOwnerOrAdmin(head.ownerID, actor)
+          Access.requireMaintain(maintainersOf(head), actor)
           return submitToolbox(head, input, actor)
         }),
       approve: (id, reviewID, input, actor) =>
@@ -1221,6 +1231,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const fresh = await toolboxStore.load()
     toolboxHeads.clear()
     for (const head of fresh.heads) toolboxHeads.set(head.id, head)
+    toolboxMaintainers.clear()
+    for (const record of fresh.maintainers ?? []) {
+      const list = toolboxMaintainers.get(record.toolboxID) ?? []
+      list.push(record.userID)
+      toolboxMaintainers.set(record.toolboxID, list)
+    }
     toolboxVersions.clear()
     for (const version of fresh.versions) {
       const list = toolboxVersions.get(version.id) ?? []
@@ -1263,6 +1279,25 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function activeHead(id: string) {
     const head = toolboxHeads.get(id)
     return head && !head.deletedAt ? head : undefined
+  }
+
+  /** Stored maintainers; a toolbox that predates them keeps its owner as the first maintainer. */
+  function maintainersOf(head: ToolboxStore.HeadRecord): string[] {
+    const stored = toolboxMaintainers.get(head.id)
+    if (stored) return stored
+    return head.ownerID === null ? [] : [head.ownerID]
+  }
+
+  function visibilityOf(head: ToolboxStore.HeadRecord): Toolbox.Visibility {
+    return head.visibility ?? "private"
+  }
+
+  function canReadHead(head: ToolboxStore.HeadRecord, actor: Auth.Actor): boolean {
+    return Access.canRead(maintainersOf(head), visibilityOf(head), actor)
+  }
+
+  function maintainerInfos(head: ToolboxStore.HeadRecord): Toolbox.Maintainer[] {
+    return maintainersOf(head).map((id) => ({ id: id as Toolbox.Maintainer["id"], name: ownerNameOf(id) ?? id }))
   }
 
   /** The head always materializes name and enabled from the active version's spec. */
@@ -1391,6 +1426,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       publishedOperations: published ? publishedOperations(published.spec) : [],
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
+      visibility: visibilityOf(head),
+      maintainers: maintainerInfos(head),
       reviewState: latest?.state ?? null,
       updatedAt: head.updatedAt,
     }
@@ -1418,6 +1455,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       lastTest,
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
+      visibility: visibilityOf(head),
+      maintainers: maintainerInfos(head),
       reviewState: latest?.state ?? null,
       review: latest,
       createdAt: head.createdAt,
@@ -1734,6 +1773,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       publishedVersion: null,
       ownerID,
       envFallback,
+      visibility: "private",
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
@@ -1775,7 +1815,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
         ])
       }
-    } else await toolboxStore.create(head, version)
+    } else {
+      await toolboxStore.create(head, version)
+      await toolboxStore.saveMaintainers(head, [actor.id])
+      toolboxMaintainers.set(id, [actor.id])
+    }
     if (previous) await supersedePendingReviews(id, now)
     toolboxHeads.set(id, head)
     toolboxVersions.set(
