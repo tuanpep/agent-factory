@@ -11,6 +11,7 @@ import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { Mailer } from "@xone/builder/mailer"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
@@ -85,6 +86,7 @@ const artifacts = Artifacts.create({
   writes: () => activeApp?.settings.current().artifactWrites ?? initialSettings.artifactWrites,
   report: (entry) => console.info("artifact", entry),
 })
+const mailer = openMailer(process.env)
 const application = await Server.compose(config, {
   runs,
   agents: store,
@@ -99,6 +101,8 @@ const application = await Server.compose(config, {
   files,
   artifacts,
   env: process.env,
+  mailer,
+  publicUrl: process.env.XONE_PUBLIC_URL,
 })
 const app = application.builder
 activeApp = app
@@ -165,3 +169,29 @@ const shutdown = () => {
 }
 process.on("SIGINT", shutdown)
 process.on("SIGTERM", shutdown)
+
+/** Reads optional mail configuration. Without XONE_MAILER the server sends no mail and returns copyable links. */
+function openMailer(env: Record<string, string | undefined>): Mailer.Port | undefined {
+  const mode = env.XONE_MAILER?.trim().toLowerCase()
+  if (!mode) return undefined
+  if (mode === "console") return Mailer.console()
+  if (mode !== "smtp") throw new Error('XONE_MAILER must be "console" or "smtp"')
+  const host = env.XONE_SMTP_HOST?.trim()
+  if (!host) throw new Error("XONE_SMTP_HOST is required when XONE_MAILER=smtp")
+  const rawPort = env.XONE_SMTP_PORT?.trim()
+  const port = rawPort ? Number(rawPort) : undefined
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
+    throw new Error("XONE_SMTP_PORT must be an integer between 1 and 65535")
+  const from = env.XONE_MAIL_FROM?.trim()
+  if (!from) throw new Error("XONE_MAIL_FROM is required when XONE_MAILER=smtp")
+  const secure = ["1", "true"].includes(env.XONE_SMTP_SECURE?.trim().toLowerCase() ?? "")
+  const user = env.XONE_SMTP_USER?.trim()
+  return Mailer.smtp({
+    host,
+    port,
+    secure,
+    user: user || undefined,
+    password: user ? (env.XONE_SMTP_PASSWORD ?? "") : undefined,
+    from,
+  })
+}

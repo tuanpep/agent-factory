@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -18,14 +18,14 @@ vi.mock("next/navigation", () => ({
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  resetPassword: vi.fn(),
+  resetLink: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
     user: {
       list: (...args: unknown[]) => mocks.list(...args),
-      resetPassword: (...args: unknown[]) => mocks.resetPassword(...args),
+      resetLink: (...args: unknown[]) => mocks.resetLink(...args),
     },
   },
 }));
@@ -59,7 +59,7 @@ beforeEach(() => {
   navigation.search = "";
   navigation.replace.mockReset();
   mocks.list.mockReset();
-  mocks.resetPassword.mockReset();
+  mocks.resetLink.mockReset();
 });
 
 afterEach(() => clearClientCache());
@@ -112,57 +112,24 @@ it("writes a new search to the URL", async () => {
   );
 });
 
-it("resets a password in the modal, clears state on cancel and never shows the value", async () => {
+it("issues a one-time reset link from the row action and shows it", async () => {
   mocks.list.mockResolvedValue([admin, alice]);
-  mocks.resetPassword.mockResolvedValue({ ...alice, updatedAt: STAMP });
+  mocks.resetLink.mockResolvedValue({
+    user: alice,
+    link: "http://localhost/reset-password?token=raw-token",
+    expiresAt: STAMP,
+  });
   render(<UsersPage />);
   await screen.findByRole("cell", { name: "Alice" });
 
   fireEvent.click(
     screen.getByRole("button", { name: "Reset password for Alice" }),
   );
-  const dialog = await screen.findByRole("dialog", {
-    name: "Reset password for Alice",
-  });
-  const invalidInput = within(dialog).getByLabelText(/^Password/);
-  fireEvent.change(invalidInput, { target: { value: "short" } });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Reset password" }),
+  await waitFor(() => expect(mocks.resetLink).toHaveBeenCalledWith(ALICE_ID));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Reset link for Alice.",
   );
-  await waitFor(() =>
-    expect(invalidInput).toHaveAttribute("data-invalid", "true"),
-  );
-  expect(mocks.resetPassword).not.toHaveBeenCalled();
-
-  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-  );
-
-  fireEvent.click(
-    screen.getByRole("button", { name: "Reset password for Alice" }),
-  );
-  const reopened = await screen.findByRole("dialog", {
-    name: "Reset password for Alice",
-  });
-  const input = within(reopened).getByLabelText(/^Password/);
-  expect((input as HTMLInputElement).value).toBe("");
-  fireEvent.change(input, { target: { value: "new-password-123" } });
-  fireEvent.click(
-    within(reopened).getByRole("button", { name: "Reset password" }),
-  );
-
-  await waitFor(() =>
-    expect(mocks.resetPassword).toHaveBeenCalledWith(ALICE_ID, {
-      password: "new-password-123",
-    }),
-  );
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-  );
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "Reset password for Alice.",
-  );
-  expect(screen.queryByDisplayValue("new-password-123")).toBeNull();
-  expect(screen.queryByText("new-password-123")).toBeNull();
+  expect(
+    screen.getByText("http://localhost/reset-password?token=raw-token"),
+  ).toBeInTheDocument();
 });

@@ -81,19 +81,16 @@ test("Settings.Info carries the rate-limit defaults and contracts cap passwords 
   const tooLong = "x".repeat(257)
   expect(Auth.LoginInput.safeParse({ email: "a@example.test", password: max }).success).toBe(true)
   expect(Auth.LoginInput.safeParse({ email: "a@example.test", password: tooLong }).success).toBe(false)
-  expect(
-    Auth.CreateUserInput.safeParse({ email: "a@example.test", name: "A", role: "admin", password: tooLong }).success,
-  ).toBe(false)
-  expect(
-    Auth.CreateUserInput.safeParse({ email: "a@example.test", name: "A", role: "admin", password: max }).success,
-  ).toBe(true)
+  expect(Auth.AcceptInviteInput.safeParse({ token: "token", password: tooLong }).success).toBe(false)
+  expect(Auth.AcceptInviteInput.safeParse({ token: "token", password: max }).success).toBe(true)
   expect(Auth.PasswordInput.safeParse({ currentPassword: tooLong, newPassword: "valid-password-123" }).success).toBe(
     false,
   )
   expect(Auth.PasswordInput.safeParse({ currentPassword: "current", newPassword: tooLong }).success).toBe(false)
   expect(Auth.PasswordInput.safeParse({ currentPassword: max, newPassword: max }).success).toBe(true)
-  expect(Auth.ResetPasswordInput.safeParse({ password: tooLong }).success).toBe(false)
-  expect(Auth.ResetPasswordInput.safeParse({ password: max }).success).toBe(true)
+  expect(Auth.AcceptResetInput.safeParse({ token: "token", password: tooLong }).success).toBe(false)
+  expect(Auth.AcceptResetInput.safeParse({ token: "token", password: max }).success).toBe(true)
+  expect(Auth.AcceptResetInput.safeParse({ token: "token", password: "too-short" }).success).toBe(false)
 })
 
 test("sign-in blocks per normalized email with 429 rate_limited and Retry-After", async () => {

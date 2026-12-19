@@ -12,6 +12,7 @@ import { ToolboxReview } from "../src/toolbox-review"
 
 const userID = Id.create("user")
 const tokenID = Id.create("pat")
+const authTokenID = Id.create("authToken")
 const reviewID = Id.create("toolboxReview")
 const toolboxID = Id.create("toolbox")
 
@@ -20,7 +21,10 @@ describe("Phase 4 contracts", () => {
     expect(Id.prefixes.user).toBe("usr")
     expect(Id.prefixes.toolboxReview).toBe("tbr")
     expect(Id.prefixes.pat).toBe("pat")
+    expect(Id.prefixes.authToken).toBe("atk")
     expect(Id.User.safeParse(Id.create("user")).success).toBe(true)
+    expect(Id.AuthToken.safeParse(authTokenID).success).toBe(true)
+    expect(Id.AuthToken.safeParse(Id.create("user")).success).toBe(false)
     expect(Id.ToolboxReview.safeParse(Id.create("toolboxReview")).success).toBe(true)
     expect(Id.Token.safeParse(Id.create("pat")).success).toBe(true)
     expect(Id.Token.safeParse(Id.create("user")).success).toBe(false)
@@ -42,21 +46,29 @@ describe("Phase 4 contracts", () => {
     expect(Auth.Actor.parse({ id: userID, email: user.email, name: user.name, role: user.role }).role).toBe("admin")
     expect(Auth.Role.safeParse("owner").success).toBe(false)
     expect(Auth.LoginInput.safeParse({ email: "a@example.com", password: "x" }).success).toBe(true)
-    expect(
-      Auth.CreateUserInput.safeParse({ email: "a@example.com", name: "Ada", role: "contributor", password: "short" })
-        .success,
-    ).toBe(false)
-    expect(
-      Auth.CreateUserInput.safeParse({
-        email: "a@example.com",
-        name: "Ada",
-        role: "contributor",
-        password: "long-enough-password",
-      }).success,
-    ).toBe(true)
+    expect(Auth.InviteUserInput.parse({ email: "a@example.com", name: "Ada", role: "contributor" })).toEqual({
+      email: "a@example.com",
+      name: "Ada",
+      role: "contributor",
+    })
+    expect(Auth.InviteUserInput.safeParse({ email: "a@example.com", name: "Ada", role: "owner" }).success).toBe(false)
     expect(Auth.UpdateUserInput.parse({ disabled: true })).toEqual({ disabled: true })
     expect(Auth.PasswordInput.safeParse({ currentPassword: "a", newPassword: "short" }).success).toBe(false)
-    expect(Auth.ResetPasswordInput.safeParse({ password: "long-enough-password" }).success).toBe(true)
+    expect(Auth.AcceptInviteInput.safeParse({ token: "t", password: "x".repeat(257) }).success).toBe(false)
+    expect(Auth.AcceptInviteInput.safeParse({ token: "t", password: "x".repeat(256) }).success).toBe(true)
+    expect(Auth.AcceptResetInput.safeParse({ token: "t", password: "short" }).success).toBe(false)
+    expect(Auth.AcceptResetInput.safeParse({ token: "t", password: "long-enough-password" }).success).toBe(true)
+    expect(Auth.ForgotPasswordInput.parse({ email: " a@example.com " })).toEqual({ email: "a@example.com" })
+    expect(Auth.ForgotPasswordResult.parse({ ok: true })).toEqual({ ok: true })
+    expect(
+      Auth.IssuedLink.parse({ user, link: "http://example.test/accept-invite?token=t", expiresAt: now }).user.id,
+    ).toBe(userID)
+    expect(Auth.inviteLink("http://example.test/", "raw token")).toBe(
+      "http://example.test/accept-invite?token=raw%20token",
+    )
+    expect(Auth.resetLink("http://example.test", "raw-token")).toBe(
+      "http://example.test/reset-password?token=raw-token",
+    )
     expect(Auth.Scope.safeParse("read").success).toBe(true)
     expect(Auth.Scope.safeParse("owner").success).toBe(false)
     expect(Auth.CreateTokenInput.safeParse({ name: "ci", scopes: ["read"] }).success).toBe(true)
@@ -187,13 +199,16 @@ describe("Phase 4 contracts", () => {
     expect("token" in Api.routes.auth).toBe(false)
     expect(Api.routes.auth.logout).toMatchObject({ method: "POST", path: "/api/auth/logout" })
     expect(Api.routes.auth.password).toMatchObject({ method: "POST", path: "/api/auth/password" })
+    expect(Api.routes.auth.forgotPassword).toMatchObject({ method: "POST", path: "/api/auth/forgot-password" })
+    expect(Api.routes.auth.acceptInvite).toMatchObject({ method: "POST", path: "/api/auth/invite/accept" })
+    expect(Api.routes.auth.acceptReset).toMatchObject({ method: "POST", path: "/api/auth/reset/accept" })
     expect(Api.routes.token.list).toMatchObject({ method: "GET", path: "/api/tokens" })
     expect(Api.routes.token.create).toMatchObject({ method: "POST", path: "/api/tokens" })
     expect(Api.routes.token.revoke).toMatchObject({ method: "DELETE", path: "/api/tokens/:tokenID" })
     expect(Api.routes.user.list).toMatchObject({ method: "GET", path: "/api/users" })
-    expect(Api.routes.user.create).toMatchObject({ method: "POST", path: "/api/users" })
+    expect(Api.routes.user.invite).toMatchObject({ method: "POST", path: "/api/users/invite" })
     expect(Api.routes.user.update).toMatchObject({ method: "PATCH", path: "/api/users/:userID" })
-    expect(Api.routes.user.resetPassword).toMatchObject({ method: "POST", path: "/api/users/:userID/password" })
+    expect(Api.routes.user.resetLink).toMatchObject({ method: "POST", path: "/api/users/:userID/reset-link" })
     expect(Api.routes.secret.list).toMatchObject({ method: "GET", path: "/api/secrets" })
     expect(Api.routes.secret.put).toMatchObject({ method: "PUT", path: "/api/secrets/:name" })
     expect(Api.routes.secret.remove).toMatchObject({ method: "DELETE", path: "/api/secrets/:name" })

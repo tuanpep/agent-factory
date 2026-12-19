@@ -1,10 +1,11 @@
 import { AuditStore } from "@xone/builder/audit-store"
 import type { IdentityStore } from "@xone/builder/identity-store"
+import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
 import { Api } from "@xone/contracts/api"
-import type { Auth } from "@xone/contracts/auth"
+import { Auth } from "@xone/contracts/auth"
 import { Settings } from "@xone/contracts/settings"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 
 import { Account } from "../auth/account"
 import { Middleware } from "../auth/middleware"
@@ -12,6 +13,7 @@ import { Password } from "../auth/password"
 import { Session } from "../auth/session"
 import { Throttle } from "../auth/throttle"
 import { Http } from "../http"
+import { baseUrlFor, issueLink, mailLink } from "./user"
 
 type SessionSettings = Settings.Info["session"]
 const DEFAULT_SESSION = Settings.Info.parse({}).session
@@ -30,17 +32,23 @@ export function authHandlers(
     audit?: AuditStore.Store
     rateLimit?: RateLimit.Store
     limits?: () => Throttle.Limits
+    mailer?: Mailer.Port
+    publicUrl?: string
   } = {},
 ) {
   const cookieSecure = options.cookieSecure ?? false
   const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
   const audit = options.audit ?? AuditStore.memory()
   const limits = options.limits ?? (() => DEFAULT_LIMITS)
-  const throttle = Throttle.create(options.rateLimit ?? RateLimit.memory(), limits, "login")
+  const rateLimit = options.rateLimit ?? RateLimit.memory()
+  const throttle = Throttle.create(rateLimit, limits, "login")
+  const inviteThrottle = Throttle.create(rateLimit, limits, "invite")
+  const resetThrottle = Throttle.create(rateLimit, limits, "reset")
+  const forgotThrottle = Throttle.create(rateLimit, limits, "forgot")
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
-  const tooMany = (retryAfterSeconds: number) =>
-    Http.error("rate_limited", "Too many sign-in attempts. Try again later.", 429, {
+  const tooMany = (retryAfterSeconds: number, message = "Too many sign-in attempts. Try again later.") =>
+    Http.error("rate_limited", message, 429, {
       "Retry-After": String(Math.max(1, Math.ceil(retryAfterSeconds))),
     })
 
@@ -93,6 +101,72 @@ export function authHandlers(
     return Session.create(identity, userID, new Date(), request, {
       idleTimeoutSeconds: policy.idleTimeoutSeconds,
       absoluteTimeoutSeconds: policy.absoluteTimeoutSeconds,
+    })
+  }
+
+  async function acceptLink(c: Context, kind: IdentityStore.TokenKind, input: { token: string; password: string }) {
+    const invalid = () => Http.error("bad_request", "Invalid or expired link")
+    const tokenHash = Session.hashToken(input.token)
+    const record = await identity.authToken(tokenHash)
+    const account = record && record.kind === kind ? await identity.user(record.userID) : undefined
+    const meta = AuditStore.requestMeta(c.req.raw, c.env)
+    const subject = { email: account?.email ?? `token:${tokenHash}`, ip: meta.ip }
+    const limiter = kind === "invite" ? inviteThrottle : resetThrottle
+    const limited = await limiter.blocked(subject)
+    if (limited.blocked) return tooMany(limited.retryAfterSeconds, "Too many attempts. Try again later.")
+    if (!record || !account || record.kind !== kind) {
+      await limiter.fail(subject)
+      return invalid()
+    }
+    if (Date.parse(record.expiresAt) <= Date.now()) {
+      await identity.deleteAuthToken(tokenHash)
+      await limiter.fail(subject)
+      return invalid()
+    }
+    const now = new Date().toISOString()
+    const updated: IdentityStore.Account = {
+      ...account,
+      passwordHash: await Password.hash(input.password),
+      updatedAt: now,
+    }
+    const consumed = await identity.consumeAuthToken({ tokenHash, kind, account: updated, now })
+    if (!consumed) {
+      await limiter.fail(subject)
+      return invalid()
+    }
+    await limiter.reset(subject)
+    await audit.append({
+      type: kind === "invite" ? "auth.invite_accepted" : "auth.password_changed",
+      actor: account.id,
+      subject: account.id,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: kind === "invite" ? "invite" : "password_reset",
+    })
+    return Http.json(Account.publicUser(updated), 200, Session.clearCookieHeaders(cookieSecure))
+  }
+
+  /** Runs off the forgot-password request path: lookup, token issuance and mail latency never reveal whether email exists. */
+  async function deliverResetLink(email: string, baseUrl: string, meta: AuditStore.RequestMeta) {
+    const account = await identity.userByEmail(email)
+    if (!account || account.disabled) return
+    if (options.mailer) {
+      const issued = await issueLink(identity, {
+        userID: account.id,
+        kind: "reset",
+        baseUrl,
+      })
+      await mailLink(options.mailer, { to: account.email, kind: "reset", link: issued.link })
+    }
+    await audit.append({
+      type: "auth.password_reset_requested",
+      actor: null,
+      subject: account.id,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: "forgot_password",
     })
   }
 
@@ -200,5 +274,34 @@ export function authHandlers(
         reason: "password_changed",
       })
       return Http.json(Account.publicUser(updated), 200, Session.clearCookieHeaders(cookieSecure))
+    })
+    .post(Api.routes.auth.forgotPassword.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.forgotPassword.body)
+      if ("response" in input) return input.response
+      const email = Account.normalizeEmail(input.data.email)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      const subject = { email, ip: meta.ip }
+      const limited = await forgotThrottle.blocked(subject)
+      if (!limited.blocked) {
+        await forgotThrottle.fail(subject)
+        const baseUrl = baseUrlFor(c.req.raw, options.publicUrl)
+        void deliverResetLink(email, baseUrl, meta).catch((cause: unknown) =>
+          console.error(
+            "Could not process password reset request.",
+            cause instanceof Error ? cause.message : "unknown error",
+          ),
+        )
+      }
+      return Http.json({ ok: true } satisfies Auth.ForgotPasswordResult)
+    })
+    .post(Api.routes.auth.acceptInvite.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.acceptInvite.body)
+      if ("response" in input) return input.response
+      return acceptLink(c, "invite", input.data)
+    })
+    .post(Api.routes.auth.acceptReset.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.auth.acceptReset.body)
+      if ("response" in input) return input.response
+      return acceptLink(c, "reset", input.data)
     })
 }

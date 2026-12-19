@@ -5,13 +5,13 @@ import type { Auth } from "@xone/contracts/auth"
 /** User agents longer than this are truncated; a request header is untrusted and can be huge. */
 export const USER_AGENT_MAX_LENGTH = 256
 
-/** Stored account. The server hashes passwords before they reach the store. */
+/** Stored account. The server hashes passwords before they reach the store; an invitee has no password yet. */
 export interface Account {
   id: string
   email: string
   name: string
   role: Auth.Role
-  passwordHash: string
+  passwordHash: string | null
   disabled: boolean
   createdAt: string
   updatedAt: string
@@ -31,6 +31,18 @@ export interface Session {
 /** Input to `createSession`; metadata omitted by older callers defaults to the creation and expiry times. */
 export type SessionInput = Pick<Session, "tokenHash" | "userID" | "expiresAt" | "createdAt"> &
   Partial<Pick<Session, "lastSeenAt" | "idleExpiresAt" | "ip" | "userAgent">>
+
+export type TokenKind = "invite" | "reset"
+
+/** One single-use invite or password-reset token. Only the SHA-256 digest of the raw link token is persisted. */
+export interface AuthToken {
+  id: string
+  userID: string
+  kind: TokenKind
+  tokenHash: string
+  expiresAt: string
+  createdAt: string
+}
 
 /** Stored personal access token. Only the SHA-256 digest of the raw token is persisted. */
 export interface PersonalAccessToken {
@@ -65,9 +77,20 @@ export interface Store {
   userByEmail(email: string): Promise<Account | undefined>
   createUser(account: Account): Promise<void>
   updateUser(account: Account): Promise<void>
-  /** Updates an account and revokes all its sessions and personal access tokens in one transaction. */
+  /** Updates an account and revokes all its sessions, personal access tokens and link tokens in one transaction. */
   updateUserAndRevokeSessions(account: Account): Promise<void>
   deleteSessionsForUser(userID: string): Promise<void>
+  createAuthToken(token: AuthToken): Promise<void>
+  /** Looks a link token up by its stored SHA-256 digest. */
+  authToken(tokenHash: string): Promise<AuthToken | undefined>
+  deleteAuthToken(tokenHash: string): Promise<boolean>
+  /** Removes a user's link tokens, all kinds when `kind` is omitted. */
+  deleteAuthTokensForUser(userID: string, kind?: TokenKind): Promise<void>
+  /**
+   * Atomically consumes one unexpired token of `kind`: deletes it, updates the account, and revokes every session,
+   * personal access token and remaining link token for that user. False when no matching token exists.
+   */
+  consumeAuthToken(input: { tokenHash: string; kind: TokenKind; account: Account; now: string }): Promise<boolean>
   createSession(session: SessionInput): Promise<void>
   session(tokenHash: string): Promise<Session | undefined>
   /** Oldest first, ties broken by token hash. */
@@ -94,6 +117,7 @@ export function memory(): Store {
   const accounts = new Map<string, Account>()
   const sessions = new Map<string, Session>()
   const tokens = new Map<string, PersonalAccessToken>()
+  const authTokens = new Map<string, AuthToken>()
   const clone = <T>(value: T): T => structuredClone(value)
   return {
     listUsers: async () => [...accounts.values()].toSorted((a, b) => a.id.localeCompare(b.id)).map(clone),
@@ -112,9 +136,30 @@ export function memory(): Store {
       accounts.set(account.id, clone(account))
       for (const [tokenHash, session] of sessions) if (session.userID === account.id) sessions.delete(tokenHash)
       for (const [id, token] of tokens) if (token.userID === account.id) tokens.delete(id)
+      for (const [tokenHash, token] of authTokens) if (token.userID === account.id) authTokens.delete(tokenHash)
     },
     deleteSessionsForUser: async (userID) => {
       for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)
+    },
+    createAuthToken: async (token) => void authTokens.set(token.tokenHash, clone(token)),
+    authToken: async (tokenHash) => {
+      const found = authTokens.get(tokenHash)
+      return found ? clone(found) : undefined
+    },
+    deleteAuthToken: async (tokenHash) => authTokens.delete(tokenHash),
+    deleteAuthTokensForUser: async (userID, kind) => {
+      for (const [tokenHash, token] of authTokens)
+        if (token.userID === userID && (kind === undefined || token.kind === kind)) authTokens.delete(tokenHash)
+    },
+    consumeAuthToken: async ({ tokenHash, kind, account, now }) => {
+      const found = authTokens.get(tokenHash)
+      if (!found || found.kind !== kind || Date.parse(found.expiresAt) <= Date.parse(now)) return false
+      authTokens.delete(tokenHash)
+      accounts.set(account.id, clone(account))
+      for (const [hash, session] of sessions) if (session.userID === account.id) sessions.delete(hash)
+      for (const [id, token] of tokens) if (token.userID === account.id) tokens.delete(id)
+      for (const [hash, token] of authTokens) if (token.userID === account.id) authTokens.delete(hash)
+      return true
     },
     createSession: async (session) => void sessions.set(session.tokenHash, clone(normalizeSession(session))),
     session: async (tokenHash) => {

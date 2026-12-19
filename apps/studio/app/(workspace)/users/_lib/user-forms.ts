@@ -6,7 +6,6 @@ export type CreateUserForm = {
   email: string;
   name: string;
   role: string;
-  password: string;
 };
 
 export type UpdateUserForm = {
@@ -15,19 +14,14 @@ export type UpdateUserForm = {
   disabled: boolean;
 };
 
-export type ResetPasswordForm = {
-  password: string;
-};
-
-/** Validates a new account with the contracts schema; email and name are trimmed. */
+/** Validates a new account invite with the contracts schema; email and name are trimmed. */
 export function validateCreateUser(
   form: CreateUserForm,
-): { input: Auth.CreateUserInput } | { issues: Issues } {
-  const parsed = Auth.CreateUserInput.safeParse({
+): { input: Auth.InviteUserInput } | { issues: Issues } {
+  const parsed = Auth.InviteUserInput.safeParse({
     email: form.email.trim(),
     name: form.name.trim(),
     role: form.role,
-    password: form.password,
   });
   return parsed.success
     ? { input: parsed.data }
@@ -42,18 +36,6 @@ export function validateUpdateUser(
     name: form.name.trim(),
     role: form.role,
     disabled: form.disabled,
-  });
-  return parsed.success
-    ? { input: parsed.data }
-    : { issues: toIssues(parsed.error.issues) };
-}
-
-/** Validates an admin password reset with the contracts schema. */
-export function validateResetPassword(
-  form: ResetPasswordForm,
-): { input: Auth.ResetPasswordInput } | { issues: Issues } {
-  const parsed = Auth.ResetPasswordInput.safeParse({
-    password: form.password,
   });
   return parsed.success
     ? { input: parsed.data }
