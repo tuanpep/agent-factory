@@ -201,6 +201,8 @@ export interface Info extends Host.Info {
     get(id: string, actor?: Auth.Actor): Toolbox.Detail | undefined
     create(input: Toolbox.Input, actor: Auth.Actor): Promise<SavedToolbox>
     update(id: string, input: Toolbox.UpdateInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
+    /** Copies a visible version into a new private draft toolbox; the actor becomes its maintainer. */
+    fork(id: string, input: Toolbox.ForkInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     remove(id: string, actor: Auth.Actor): Promise<Removed>
     validate(id: string): Toolbox.Validation | undefined
     test(
@@ -935,6 +937,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!head) return undefined
           Access.requireMaintain(maintainersOf(head), actor)
           return saveToolbox(input, head, actor)
+        }),
+      fork: (id, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head || !canReadHead(head, actor)) return undefined
+          return forkToolbox(head, input, actor)
         }),
       remove: (id, actor) =>
         serialize(async () => {
@@ -2035,6 +2043,41 @@ export async function create(config: Config.Resolved, options: Options): Promise
     await scrubMcpDefinitions()
     refresh()
     return { detail: detailOf(head) }
+  }
+
+  async function forkToolbox(
+    head: ToolboxStore.HeadRecord,
+    rawInput: Toolbox.ForkInput,
+    actor: Auth.Actor,
+  ): Promise<SavedToolbox> {
+    const parsed = Toolbox.ForkInput.safeParse(rawInput)
+    if (!parsed.success)
+      return {
+        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
+      }
+    const source =
+      parsed.data.version === undefined
+        ? (publishedOf(head) ?? draftOf(head))
+        : versionsOf(head.id).find((entry) => entry.version === parsed.data.version)
+    if (!source)
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message:
+              parsed.data.version === undefined
+                ? "The toolbox has no version to fork"
+                : `Version ${parsed.data.version} does not exist`,
+          },
+        ],
+      }
+    const spec: Toolbox.Input = {
+      ...source.spec,
+      name: parsed.data.name,
+      prefix: parsed.data.prefix,
+      description: parsed.data.description,
+    }
+    return saveToolbox(spec, undefined, actor)
   }
 
   function validateToolbox(head: ToolboxStore.HeadRecord): Toolbox.Validation {
