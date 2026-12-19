@@ -76,6 +76,21 @@ export const routes = {
       response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
     },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
+    versions: {
+      method: "GET",
+      path: "/api/agents/:agentID/versions",
+      response: z.array(AgentSpec.VersionSummary),
+    },
+    version: {
+      method: "GET",
+      path: "/api/agents/:agentID/versions/:version",
+      response: AgentSpec.Version,
+    },
+    diff: {
+      method: "GET",
+      path: "/api/agents/:agentID/versions/:from/diff/:to",
+      response: Registry.Diff,
+    },
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
@@ -202,6 +217,21 @@ export const routes = {
     get: { method: "GET", path: "/api/registry/:itemID", response: Registry.Item },
     /** Refused when `kind` or an MCP server's `prefix` changes. */
     update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.Input, response: Registry.Item },
+    versions: {
+      method: "GET",
+      path: "/api/registry/:itemID/versions",
+      response: z.array(Registry.VersionSummary),
+    },
+    version: {
+      method: "GET",
+      path: "/api/registry/:itemID/versions/:version",
+      response: Registry.Version,
+    },
+    diff: {
+      method: "GET",
+      path: "/api/registry/:itemID/versions/:from/diff/:to",
+      response: Registry.Diff,
+    },
     /** Refused while an agent uses the item or it is the ceiling. */
     remove: { method: "DELETE", path: "/api/registry/:itemID" },
     usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },

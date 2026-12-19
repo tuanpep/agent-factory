@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { AgentSpec } from "../src/agent-spec"
+import { Api } from "../src/api"
 import { Id } from "../src/id"
 
 describe("Id", () => {
@@ -107,11 +108,61 @@ describe("AgentSpec.Info", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, limits: { maxSteps: 0 } }).success).toBe(false)
   })
 
-  test("the input has no ID", () => {
+  test("the input has no ID and accepts an optional changelog that is not stored", () => {
     expect(AgentSpec.Input.safeParse({ name: "a" }).success).toBe(true)
+    expect(AgentSpec.Input.parse({ name: "a", changelog: "  New tools  " }).changelog).toBe("New tools")
+    expect(AgentSpec.Input.safeParse({ name: "a", changelog: "x".repeat(501) }).success).toBe(false)
+    expect(AgentSpec.Info.parse({ ...minimal, changelog: "New tools" })).not.toHaveProperty("changelog")
   })
 
   test("drops fields it does not know, such as those of older specs", () => {
     expect(AgentSpec.Info.parse({ ...minimal, legacy: null, hooks: [] })).not.toHaveProperty("hooks")
+  })
+})
+
+describe("AgentSpec versions and routes", () => {
+  const agentID = "agt_00000000-0000-7000-8000-000000000001"
+  const summary = {
+    agentID,
+    version: 2,
+    hash: "sha256:def",
+    changelog: "Add a skill",
+    author: "usr_00000000-0000-7000-8000-000000000001",
+    createdAt: "2026-12-14T00:00:00.000Z",
+  }
+
+  test("a version adds its spec snapshot to the summary fields", () => {
+    expect(AgentSpec.VersionSummary.parse({ ...summary, spec: { id: agentID } })).toEqual(summary)
+    expect(AgentSpec.Version.parse({ ...summary, spec: { id: agentID, name: "researcher" } })).toMatchObject({
+      ...summary,
+      spec: { id: agentID, name: "researcher" },
+    })
+    expect(
+      AgentSpec.Version.safeParse({ ...summary, agentID: "skl_00000000-0000-7000-8000-000000000001", spec: {} })
+        .success,
+    ).toBe(false)
+    expect(AgentSpec.Version.safeParse({ ...summary, version: 0, spec: { id: agentID, name: "r" } }).success).toBe(
+      false,
+    )
+  })
+
+  test("history, version and diff routes are wired under the agent ID", () => {
+    expect(Api.routes.agent.versions).toMatchObject({
+      method: "GET",
+      path: "/api/agents/:agentID/versions",
+    })
+    expect(Api.routes.agent.version).toMatchObject({
+      method: "GET",
+      path: "/api/agents/:agentID/versions/:version",
+    })
+    expect(Api.routes.agent.diff).toMatchObject({
+      method: "GET",
+      path: "/api/agents/:agentID/versions/:from/diff/:to",
+    })
+    expect(Api.routes.agent.versions.response.safeParse([summary]).success).toBe(true)
+    expect(
+      Api.routes.agent.version.response.safeParse({ ...summary, spec: { id: agentID, name: "researcher" } }).success,
+    ).toBe(true)
+    expect(Api.routes.agent.diff.response.safeParse({ fields: [] }).success).toBe(true)
   })
 })
