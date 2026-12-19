@@ -6,6 +6,9 @@
     "XONE_PORT",
     "XONE_HOST",
     "XONE_SERVER_URL",
+    "XONE_TOKEN",
+    "XONE_EMAIL",
+    "XONE_PASSWORD",
     "XONE_DATABASE_URL",
     "XONE_TEST_DATABASE_URL"
   ],
