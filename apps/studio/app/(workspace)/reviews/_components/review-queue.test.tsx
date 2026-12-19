@@ -561,6 +561,11 @@ describe("ReviewQueue", () => {
     expect(
       screen.getByRole("dialog", { name: "Approve orders v3?" }),
     ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("textbox", { name: "Decision note (optional)" }),
+      ).toHaveFocus(),
+    );
   });
 
   it("clears the decision note after closing a decision", async () => {

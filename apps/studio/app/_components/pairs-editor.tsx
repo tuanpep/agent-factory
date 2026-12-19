@@ -10,6 +10,7 @@ import {
 } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import { useId } from "react";
 
 export type PairRow = { key: string; value: string };
 
@@ -30,6 +31,8 @@ export function PairsEditor({
   id?: string;
 }) {
   const t = useTranslations("Components");
+  const generatedId = useId();
+  const errorId = `${id ?? generatedId}-error`;
 
   function update(index: number, patch: Partial<PairRow>) {
     onChange(
@@ -40,30 +43,36 @@ export function PairsEditor({
   }
 
   return (
-    <Stack gap="xs" id={id} role="group" aria-label={label}>
+    <Stack
+      gap="xs"
+      id={id}
+      role="group"
+      aria-label={label}
+      aria-describedby={error ? errorId : undefined}
+    >
       {value.map((row, index) => {
         const number = index + 1;
         return (
           <Group key={index} gap="xs" align="flex-start" wrap="nowrap">
             <TextInput
               aria-label={t("pairs.key", { count: number })}
-              placeholder="key"
+              placeholder={t("pairs.keyPlaceholder")}
               value={row.key}
               onChange={(event) =>
                 update(index, { key: event.currentTarget.value })
               }
               disabled={disabled}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
             />
             <TextInput
               aria-label={t("pairs.value", { count: number })}
-              placeholder="value"
+              placeholder={t("pairs.valuePlaceholder")}
               value={row.value}
               onChange={(event) =>
                 update(index, { value: event.currentTarget.value })
               }
               disabled={disabled}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
             />
             <ActionIcon
               variant="subtle"
@@ -81,7 +90,7 @@ export function PairsEditor({
         );
       })}
       {error && (
-        <Text size="sm" c="red" role="alert">
+        <Text id={errorId} size="sm" c="red" role="alert">
           {error}
         </Text>
       )}

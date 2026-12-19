@@ -20,6 +20,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
@@ -137,6 +138,7 @@ export function ReviewQueue() {
     const found = queueDecisionInput(decision.review, decisionNote);
     if ("issues" in found) {
       setNoteError(found.issues.note ?? Object.values(found.issues)[0] ?? "");
+      document.getElementById(fieldAnchorId("note"))?.focus();
       return false;
     }
     setNoteError(undefined);
@@ -484,11 +486,13 @@ export function ReviewQueue() {
               )}
             </Text>
             <Textarea
+              id={fieldAnchorId("note")}
               label={t("decision.note")}
               description={t("decision.noteHint")}
               value={decisionNote}
               onChange={(event) => setDecisionNote(event.currentTarget.value)}
               error={noteError}
+              errorProps={{ role: "alert" }}
               disabled={pending}
               maxLength={500}
               autosize

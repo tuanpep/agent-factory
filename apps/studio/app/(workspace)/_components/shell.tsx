@@ -196,6 +196,12 @@ function Account({
         collapsed ? undefined : <IconSelector size={14} aria-hidden />
       }
       onClick={() => setOpened((value) => !value)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && opened) {
+          event.preventDefault();
+          setOpened(false);
+        }
+      }}
     />
   );
 
@@ -207,6 +213,7 @@ function Account({
       width={250}
       shadow="md"
       withinPortal
+      returnFocus
     >
       <Popover.Target>{trigger}</Popover.Target>
       <Popover.Dropdown p="xs">

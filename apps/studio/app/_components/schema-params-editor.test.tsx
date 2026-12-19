@@ -116,4 +116,21 @@ describe("SchemaParamsEditor", () => {
     );
     expect(screen.getByLabelText("Name 1")).toHaveValue("id");
   });
+
+  it("announces an error and describes the structured group with it", () => {
+    render(
+      <SchemaParamsEditor
+        label="Parameters"
+        value={flatSchema}
+        onChange={() => {}}
+        error="Parameters are invalid"
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Parameters are invalid");
+    expect(screen.getByRole("group", { name: "Parameters" })).toHaveAttribute(
+      "aria-describedby",
+      alert.id,
+    );
+  });
 });

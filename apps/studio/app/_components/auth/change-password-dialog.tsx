@@ -11,8 +11,13 @@ import {
 } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
+import {
+  FieldIssueSummary,
+  fieldAnchorId,
+  focusFirstInvalid,
+} from "@/app/_components/field-issue-summary";
 import { PASSWORD_CHANGED_PATH, validatePasswordChange } from "@/app/_lib/auth";
 import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
@@ -35,6 +40,7 @@ export function ChangePasswordDialog({
   const [newPassword, setNewPassword] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<string>();
+  const formRef = useRef<HTMLFormElement>(null);
   const { pending, runDetailed } = useAction();
 
   function reset() {
@@ -55,12 +61,20 @@ export function ChangePasswordDialog({
     setError(undefined);
     const found = validatePasswordChange({ currentPassword, newPassword });
     setIssues("issues" in found ? found.issues : {});
-    if ("issues" in found) return;
+    if ("issues" in found) {
+      if (formRef.current) {
+        focusFirstInvalid(found.issues, formRef.current);
+      }
+      return;
+    }
     const result = await runDetailed(() => client.auth.password(found.input));
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
       setError(mapped.message);
+      if (formRef.current && Object.keys(mapped.issues).length > 0) {
+        focusFirstInvalid(mapped.issues, formRef.current);
+      }
       return;
     }
     reset();
@@ -80,7 +94,7 @@ export function ChangePasswordDialog({
       withCloseButton={!pending}
       closeButtonProps={{ "aria-label": tComponents("close") }}
     >
-      <form onSubmit={submit} noValidate>
+      <form ref={formRef} onSubmit={submit} noValidate>
         <Stack gap="md">
           <Text size="sm" c="dimmed">
             {t("changePassword.hint")}
@@ -90,7 +104,9 @@ export function ChangePasswordDialog({
               {error}
             </Alert>
           )}
+          <FieldIssueSummary issues={issues} id="change-password-issues" />
           <PasswordInput
+            id={fieldAnchorId("currentPassword")}
             label={t("changePassword.currentPassword")}
             autoComplete="current-password"
             value={currentPassword}
@@ -100,6 +116,7 @@ export function ChangePasswordDialog({
             required
           />
           <PasswordInput
+            id={fieldAnchorId("newPassword")}
             label={t("changePassword.newPassword")}
             description={t("changePassword.newPasswordHint")}
             autoComplete="new-password"

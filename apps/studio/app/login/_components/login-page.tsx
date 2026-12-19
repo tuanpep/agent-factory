@@ -13,8 +13,13 @@ import {
 } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import {
+  FieldIssueSummary,
+  fieldAnchorId,
+  focusFirstInvalid,
+} from "@/app/_components/field-issue-summary";
 import { client } from "@/app/_lib/client";
 import type { Issues } from "@/app/_lib/issues";
 import {
@@ -36,6 +41,11 @@ export function LoginPage() {
   const [issues, setIssues] = useState<Issues>({});
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (failed) document.getElementById("login-failed")?.focus();
+  }, [failed]);
 
   useEffect(() => {
     let live = true;
@@ -56,7 +66,12 @@ export function LoginPage() {
     event.preventDefault();
     const found = validateLogin({ email, password });
     setIssues("issues" in found ? found.issues : {});
-    if ("issues" in found) return;
+    if ("issues" in found) {
+      if (formRef.current) {
+        focusFirstInvalid(found.issues, formRef.current);
+      }
+      return;
+    }
     setPending(true);
     setFailed(false);
     try {
@@ -80,6 +95,7 @@ export function LoginPage() {
   return (
     <Center mih="100vh" px="md">
       <form
+        ref={formRef}
         onSubmit={submit}
         noValidate
         style={{ width: "100%", maxWidth: 360 }}
@@ -101,8 +117,14 @@ export function LoginPage() {
               {t("passwordChanged")}
             </Alert>
           )}
-          {failed && <Alert color="red">{t("invalid")}</Alert>}
+          {failed && (
+            <Alert id="login-failed" color="red" role="alert" tabIndex={-1}>
+              {t("invalid")}
+            </Alert>
+          )}
+          <FieldIssueSummary issues={issues} id="login-issues" />
           <TextInput
+            id={fieldAnchorId("email")}
             label={t("email")}
             type="email"
             autoComplete="username"
@@ -112,6 +134,7 @@ export function LoginPage() {
             required
           />
           <PasswordInput
+            id={fieldAnchorId("password")}
             label={t("password")}
             autoComplete="current-password"
             value={password}

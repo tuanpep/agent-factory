@@ -21,6 +21,7 @@ import { useCallback, useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { StatusBadge } from "@/app/_components/status-badge";
@@ -531,16 +532,19 @@ function SavedVersionsPanel(
     setReviewError(mapped.message);
   }
 
-  function applyLocalIssues(issues: Issues) {
+  function applyLocalIssues(issues: Issues, anchor?: string) {
     setReviewIssues(issues);
     const messages = Object.values(issues);
     setReviewError(issues.note ? undefined : messages.join(" "));
+    if (issues.note && anchor) {
+      document.getElementById(anchor)?.focus();
+    }
   }
 
   async function handlePublish() {
     const found = publishInput(publishNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("publishNote"));
       return;
     }
     setReviewIssues({});
@@ -559,7 +563,7 @@ function SavedVersionsPanel(
   async function handleSubmit() {
     const found = submitReviewInput(submitNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("submitNote"));
       return;
     }
     setReviewIssues({});
@@ -578,7 +582,7 @@ function SavedVersionsPanel(
   function openDecision(kind: "approve" | "reject") {
     const found = decideReviewInput(decisionNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("decisionNote"));
       return;
     }
     setReviewIssues({});
@@ -604,7 +608,7 @@ function SavedVersionsPanel(
     if (!review || !kind) return true;
     const found = decideReviewInput(decisionNote, expected);
     if ("issues" in found) {
-      applyLocalIssues(found.issues);
+      applyLocalIssues(found.issues, fieldAnchorId("decisionNote"));
       return false;
     }
     setReviewIssues({});
@@ -943,10 +947,12 @@ function SavedVersionsPanel(
                 {t("review.publishHint")}
               </Text>
               <Textarea
+                id={fieldAnchorId("publishNote")}
                 label={t("review.publishNote")}
                 value={publishNote}
                 onChange={(event) => setPublishNote(event.currentTarget.value)}
                 error={reviewIssues.note}
+                errorProps={{ role: "alert" }}
                 maxLength={500}
                 autosize
                 minRows={2}
@@ -995,10 +1001,12 @@ function SavedVersionsPanel(
                 {t("review.submitHint")}
               </Text>
               <Textarea
+                id={fieldAnchorId("submitNote")}
                 label={t("review.submitNote")}
                 value={submitNote}
                 onChange={(event) => setSubmitNote(event.currentTarget.value)}
                 error={reviewIssues.note}
+                errorProps={{ role: "alert" }}
                 maxLength={500}
                 autosize
                 minRows={2}
@@ -1039,10 +1047,12 @@ function SavedVersionsPanel(
                 {t("review.decisionHint")}
               </Text>
               <Textarea
+                id={fieldAnchorId("decisionNote")}
                 label={t("review.decisionNote")}
                 value={decisionNote}
                 onChange={(event) => setDecisionNote(event.currentTarget.value)}
                 error={reviewIssues.note}
+                errorProps={{ role: "alert" }}
                 maxLength={500}
                 autosize
                 minRows={2}

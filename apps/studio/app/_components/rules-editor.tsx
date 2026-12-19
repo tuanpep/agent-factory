@@ -14,6 +14,7 @@ import {
 import { Permission } from "@xone/contracts/permission";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import { useId } from "react";
 
 import { ruleLabel, type RuleRow } from "../_lib/rules";
 import { OrderedList } from "./ordered-list";
@@ -37,6 +38,11 @@ export function PermissionRulesEditor({
   id?: string;
 }) {
   const t = useTranslations("Rules");
+  const generatedId = useId();
+  const baseId = id ?? generatedId;
+  const descriptionId = `${baseId}-description`;
+  const errorId = `${baseId}-error`;
+  const describedBy = error ? `${descriptionId} ${errorId}` : descriptionId;
 
   const nameOf = (row: RuleRow, index: number) =>
     ruleLabel(row, t("row", { count: index + 1 }));
@@ -62,9 +68,12 @@ export function PermissionRulesEditor({
   return (
     <Box id={id}>
       <Input.Wrapper
+        id={baseId}
         label={label}
         error={error}
         description={description ?? t("hint")}
+        descriptionProps={{ id: descriptionId }}
+        errorProps={{ id: errorId, role: "alert" }}
       >
         <Stack gap="xs" mt={4}>
           {rows.length === 0 ? (
@@ -74,6 +83,7 @@ export function PermissionRulesEditor({
           ) : (
             <OrderedList
               label={label}
+              describedBy={describedBy}
               items={rows}
               getKey={(_row, index) => `rule-${index}`}
               getLabel={nameOf}

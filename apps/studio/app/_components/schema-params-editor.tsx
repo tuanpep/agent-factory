@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { JsonField } from "./json-field";
 
@@ -177,6 +177,8 @@ export function SchemaParamsEditor({
   id?: string;
 }) {
   const t = useTranslations("Components");
+  const generatedId = useId();
+  const errorId = `${id ?? generatedId}-error`;
   const groupLabel = label ?? t("schema.label");
   const [jsonMode, setJsonMode] = useState(
     value !== undefined && !isFlatSchema(value),
@@ -274,7 +276,13 @@ export function SchemaParamsEditor({
   }
 
   return (
-    <Stack gap="xs" id={id} role="group" aria-label={groupLabel}>
+    <Stack
+      gap="xs"
+      id={id}
+      role="group"
+      aria-label={groupLabel}
+      aria-describedby={error ? errorId : undefined}
+    >
       <Group justify="space-between" align="flex-start" gap="sm" wrap="wrap">
         <Stack gap={0}>
           <Text fw={600} size="sm">
@@ -304,7 +312,7 @@ export function SchemaParamsEditor({
         allRows.map((row, index) => {
           const number = index + 1;
           return (
-            <Group key={index} gap="xs" align="flex-end" wrap="nowrap">
+            <Group key={index} gap="xs" align="flex-end" wrap="wrap">
               <TextInput
                 aria-label={t("schema.name", { count: number })}
                 value={row.name}
@@ -312,7 +320,7 @@ export function SchemaParamsEditor({
                   updateRow(index, { name: event.currentTarget.value })
                 }
                 disabled={disabled}
-                style={{ flex: 1 }}
+                style={{ flex: "1 1 120px", minWidth: 0 }}
               />
               <NativeSelect
                 aria-label={t("schema.type", { count: number })}
@@ -343,7 +351,7 @@ export function SchemaParamsEditor({
                   updateRow(index, { description: event.currentTarget.value })
                 }
                 disabled={disabled}
-                style={{ flex: 1 }}
+                style={{ flex: "1 1 120px", minWidth: 0 }}
               />
               <ActionIcon
                 variant="subtle"
@@ -373,7 +381,7 @@ export function SchemaParamsEditor({
         {t("schema.add")}
       </Button>
       {error && (
-        <Text size="sm" c="red" role="alert">
+        <Text id={errorId} size="sm" c="red" role="alert">
           {error}
         </Text>
       )}

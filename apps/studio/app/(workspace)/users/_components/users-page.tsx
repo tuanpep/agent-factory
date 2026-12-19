@@ -193,6 +193,7 @@ function ResetPasswordModal({
     const found = validateResetPassword({ password });
     if ("issues" in found) {
       setIssues(found.issues);
+      focusFirstInvalid(found.issues, document, "reset-");
       return false;
     }
     setIssues({});
@@ -203,6 +204,9 @@ function ResetPasswordModal({
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
       setError(mapped.message);
+      if (Object.keys(mapped.issues).length > 0) {
+        focusFirstInvalid(mapped.issues, document, "reset-");
+      }
       return false;
     }
     setPassword("");
@@ -221,7 +225,13 @@ function ResetPasswordModal({
     >
       <Stack gap="sm">
         <Text size="sm">{t("reset.message", { name: user.name })}</Text>
+        <FieldIssueSummary
+          issues={issues}
+          id="reset-password-issues"
+          anchorPrefix="reset-"
+        />
         <PasswordInput
+          id={fieldAnchorId("password", "reset-")}
           label={t("fields.password")}
           description={t("passwordHint")}
           autoComplete="new-password"
@@ -285,6 +295,7 @@ function UsersTable({
     const found = validateUpdateUser(draft);
     if ("issues" in found) {
       setIssues(found.issues);
+      focusFirstInvalid(found.issues, document, "edit-");
       return;
     }
     setIssues({});
@@ -295,6 +306,9 @@ function UsersTable({
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
       setEditError(mapped.message);
+      if (Object.keys(mapped.issues).length > 0) {
+        focusFirstInvalid(mapped.issues, document, "edit-");
+      }
       return;
     }
     const updatedName = found.input.name ?? draft.name;
@@ -313,6 +327,7 @@ function UsersTable({
         if (editingID === user.id && draft) {
           return (
             <TextInput
+              id={fieldAnchorId("name", "edit-")}
               aria-label={t("edit.name", { name: user.name })}
               value={draft.name}
               onChange={(event) =>
@@ -346,6 +361,7 @@ function UsersTable({
         if (editingID === user.id && draft) {
           return (
             <Select
+              id={fieldAnchorId("role", "edit-")}
               aria-label={t("edit.role", { name: user.name })}
               data={roleOptions}
               value={draft.role}
@@ -366,6 +382,7 @@ function UsersTable({
         if (editingID === user.id && draft) {
           return (
             <Switch
+              id={fieldAnchorId("disabled", "edit-")}
               aria-label={t("edit.disabled", { name: user.name })}
               label={t("fields.disabled")}
               description={t("edit.disableHint")}
@@ -459,6 +476,11 @@ function UsersTable({
 
   return (
     <Stack gap="md">
+      <FieldIssueSummary
+        issues={issues}
+        id="edit-user-issues"
+        anchorPrefix="edit-"
+      />
       {editError && (
         <Alert color="red" title={t("edit.failed")} role="alert">
           {editError}
