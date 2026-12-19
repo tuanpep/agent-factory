@@ -2,6 +2,7 @@ export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { Permission } from "@xone/contracts/permission"
+import type { Run } from "@xone/contracts/run"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { Tool } from "./tool"
@@ -37,6 +38,8 @@ export interface Info {
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
+  /** The agent, prompt, skill and policy versions compiled into this agent, recorded on its runs. */
+  parts?: Run.PartPin[]
 }
 
 export type Input = Omit<Info, "id" | "maxSteps" | "mode"> & Partial<Pick<Info, "id" | "maxSteps" | "mode">>
@@ -62,7 +65,12 @@ export interface Registry {
   /** The first agent that takes tasks from people. Undefined while there is none. */
   default(): Info | undefined
   /** Recompiles a stored run's pinned dependencies when the registry supports pins. */
-  recover?(input: { id: string; agentID: string; pins?: Toolbox.ToolPin[] }): Recovery | undefined
+  recover?(input: {
+    id: string
+    agentID: string
+    pins?: Toolbox.ToolPin[]
+    parts?: Run.PartPin[]
+  }): Recovery | Promise<Recovery> | undefined
 }
 
 /** Throws on duplicate IDs or names, and when no agent can take a task from a person. */

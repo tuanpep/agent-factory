@@ -82,6 +82,12 @@ export function requireOwnerOrAdmin(ownerID: string | null, actor: Auth.Actor): 
   if (!canManage(ownerID, actor)) throw new ForbiddenError("Only the toolbox owner or an admin may change this toolbox")
 }
 
+/** Lifecycle changes (deprecate, yank, undeprecate) belong to the toolbox owner or an admin. */
+export function requireLifecycleManager(ownerID: string | null, actor: Auth.Actor): void {
+  if (!canManage(ownerID, actor))
+    throw new ForbiddenError("Only the toolbox owner or an admin may deprecate or yank its versions")
+}
+
 /** Direct publishing is limited to admins acting on legacy toolboxes or their own; other toolboxes need review. */
 export function canDirectPublish(ownerID: string | null, actor: Auth.Actor): boolean {
   return isAdmin(actor) && (ownerID === null || ownerID === actor.id)

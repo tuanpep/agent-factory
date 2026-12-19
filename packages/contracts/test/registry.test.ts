@@ -77,6 +77,31 @@ describe("Registry.Input", () => {
     expect(Registry.Input.safeParse({ ...skill, name: "travel policy" }).success).toBe(false)
     expect(Registry.Input.safeParse({ ...skill, name: "t", category: "Travel" }).success).toBe(false)
   })
+
+  test("accepts an optional changelog on save without storing it on the item", () => {
+    const input = Registry.Input.parse({
+      kind: "prompt",
+      name: "welcome",
+      spec: { body: "Hello" },
+      changelog: "  Tighten wording  ",
+    })
+    expect(input.changelog).toBe("Tighten wording")
+    expect(
+      Registry.Input.safeParse({ kind: "prompt", name: "p", spec: { body: "x" }, changelog: "x".repeat(501) }).success,
+    ).toBe(false)
+    const item = Registry.Item.parse({
+      id: "prm_00000000-0000-7000-8000-000000000001",
+      kind: "prompt",
+      name: "welcome",
+      category: "common",
+      description: "",
+      spec: { body: "Hello" },
+      createdAt: "2026-12-14T00:00:00.000Z",
+      updatedAt: "2026-12-14T00:00:00.000Z",
+      changelog: "Tighten wording",
+    })
+    expect(item).not.toHaveProperty("changelog")
+  })
 })
 
 describe("Registry.Item", () => {
@@ -94,4 +119,65 @@ test("registry routes live under /api and fill the item ID", () => {
     "/api/registry/pol_00000000-0000-7000-8000-000000000001/usage",
   )
   expect(Api.routes.registry.categories.path).not.toStartWith("/api/registry/")
+})
+
+describe("Registry versions", () => {
+  const summary = {
+    itemID: "skl_00000000-0000-7000-8000-000000000001",
+    version: 1,
+    hash: "sha256:abc",
+    changelog: null,
+    author: "usr_00000000-0000-7000-8000-000000000001",
+    createdAt: "2026-12-14T00:00:00.000Z",
+  }
+
+  test("a version adds its spec snapshot to the summary fields", () => {
+    expect(Registry.VersionSummary.parse({ ...summary, spec: { body: "ignored" } })).toEqual(summary)
+    expect(Registry.Version.parse({ ...summary, spec: { body: "Hello", files: [] } })).toEqual({
+      ...summary,
+      spec: { body: "Hello", files: [] },
+    })
+    expect(Registry.Version.safeParse({ ...summary, version: 0, spec: {} }).success).toBe(false)
+    expect(Registry.Version.safeParse({ ...summary, spec: "not an object" }).success).toBe(false)
+  })
+
+  test("a diff lists field changes and skill file changes by name and hash", () => {
+    const diff = Registry.Diff.parse({
+      fields: [{ path: "body", before: "Old", after: "New" }],
+      files: [
+        { name: "policy.pdf", before: "hash-1", after: "hash-2" },
+        { name: "new.pdf", before: null, after: "hash-3" },
+      ],
+    })
+    expect(diff).toEqual({
+      fields: [{ path: "body", before: "Old", after: "New" }],
+      files: [
+        { name: "policy.pdf", before: "hash-1", after: "hash-2" },
+        { name: "new.pdf", before: null, after: "hash-3" },
+      ],
+    })
+    expect(Registry.Diff.parse({ fields: [] }).files).toEqual([])
+    expect(Registry.Diff.safeParse({ fields: [{ path: "body" }] }).success).toBe(false)
+  })
+
+  test("history, version and diff routes are wired with summaries, versions and diffs", () => {
+    expect(Api.routes.registry.versions).toMatchObject({
+      method: "GET",
+      path: "/api/registry/:itemID/versions",
+    })
+    expect(Api.routes.registry.version).toMatchObject({
+      method: "GET",
+      path: "/api/registry/:itemID/versions/:version",
+    })
+    expect(Api.routes.registry.diff).toMatchObject({
+      method: "GET",
+      path: "/api/registry/:itemID/versions/:from/diff/:to",
+    })
+    expect(Api.routes.registry.versions.response.safeParse([summary]).success).toBe(true)
+    expect(Api.routes.registry.version.response.safeParse({ ...summary, spec: { body: "x" } }).success).toBe(true)
+    expect(Api.routes.registry.diff.response.safeParse({ fields: [] }).success).toBe(true)
+    expect(Api.path(Api.routes.registry.diff.path, { itemID: summary.itemID, from: "1", to: "2" })).toBe(
+      `/api/registry/${summary.itemID}/versions/1/diff/2`,
+    )
+  })
 })

@@ -75,3 +75,20 @@ it("reports when the language could not be saved", async () => {
     en.App.languageError,
   );
 });
+
+it("lists linked identities in Account and unlinks one", async () => {
+  const load = vi
+    .fn()
+    .mockResolvedValue([{ provider: "acme", name: "Acme", subject: "sub-1" }]);
+  const unlink = vi.fn().mockResolvedValue(undefined);
+  render(<SettingsPanel account={{ load, unlink }} />);
+
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.PersonalSettings.account.title }),
+  );
+  expect(await screen.findByText("Acme")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Unlink Acme" }));
+
+  await waitFor(() => expect(unlink).toHaveBeenCalledWith("acme", "sub-1"));
+  await waitFor(() => expect(screen.queryByText("Acme")).toBeNull());
+});

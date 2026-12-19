@@ -23,6 +23,25 @@ export function agentHandlers(app: Builder.Info) {
       const saved = await app.agents.update(c.req.param("agentID"), input.data)
       return saved ? respond(saved) : missing()
     })
+    .get(Api.routes.agent.versions.path, async (c) => {
+      const versions = await app.agents.versions(c.req.param("agentID"))
+      return versions ? Http.json(versions) : missing()
+    })
+    .get(Api.routes.agent.version.path, async (c) => {
+      const version = Number(c.req.param("version"))
+      if (!Number.isInteger(version) || version < 1)
+        return Http.error("bad_request", "Version must be a positive integer")
+      const found = await app.agents.version(c.req.param("agentID"), version)
+      return found ? Http.json(found) : missing()
+    })
+    .get(Api.routes.agent.diff.path, async (c) => {
+      const from = Number(c.req.param("from"))
+      const to = Number(c.req.param("to"))
+      if (!Number.isInteger(from) || from < 1 || !Number.isInteger(to) || to < 1)
+        return Http.error("bad_request", "Versions must be positive integers")
+      const diff = await app.agents.diff(c.req.param("agentID"), from, to)
+      return diff ? Http.json(diff) : missing()
+    })
     .delete(Api.routes.agent.remove.path, async (c) => {
       const removed = await app.agents.remove(c.req.param("agentID"))
       if (removed === false) return missing()
