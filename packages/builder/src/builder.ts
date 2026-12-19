@@ -42,6 +42,7 @@ import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxOpenApi } from "./toolbox-openapi"
+import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
 
 export interface Options {
@@ -76,6 +77,8 @@ export interface Options {
   confirmationTtlMs?: number
   /** In place of the model the config names, for tests. */
   model?: Model.Info
+  /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
+  lifecycleAudit?: AuditReport.LifecycleSink
 }
 
 type FieldError = AgentSpecContract.FieldError
@@ -93,6 +96,7 @@ export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
   { review: ToolboxReview.Record } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -207,6 +211,9 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Toolbox.VersionDetail | undefined
     reviews(id: string): ToolboxReview.Record[] | undefined
     rollback(id: string, input: Toolbox.RollbackInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
+    deprecate(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
+    yank(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
+    undeprecate(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
     import(id: string, input: OpenApiContract.Input, actor: Auth.Actor): Promise<SavedImport | undefined>
     submit(id: string, input: ToolboxReview.SubmitInput, actor: Auth.Actor): Promise<SavedReview | undefined>
     approve(
@@ -225,6 +232,8 @@ export interface Info extends Host.Info {
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
+  /** Lifecycle audit entries recorded by this builder, oldest first. */
+  auditToolboxLifecycle(): AuditReport.LifecycleEntry[]
   /** Operator review of discovered MCP tool definition changes. */
   mcpReviews: {
     /** Undefined when there is no such MCP server. */
@@ -286,6 +295,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     mcpDefinitions.set(mcpKey(record.serverID, record.toolName), record)
   const confirmationTtlMs = options.confirmationTtlMs ?? 5 * 60_000
   const confirmations = new Map<string, { binding: string; expiresAt: number }>()
+  const lifecycleAudit: AuditReport.LifecycleEntry[] = []
   const snapshotKey = (id: string, version: number) => `${id}:${version}`
   for (const version of toolboxState.versions) {
     const list = toolboxVersions.get(version.id) ?? []
@@ -953,6 +963,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
             }
           return rollbackToolbox(head, input)
         }),
+      deprecate: (id, version, actor) => serialize(() => changeLifecycle(id, version, "deprecate", actor)),
+      yank: (id, version, actor) => serialize(() => changeLifecycle(id, version, "yank", actor)),
+      undeprecate: (id, version, actor) => serialize(() => changeLifecycle(id, version, "undeprecate", actor)),
       import: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
@@ -1043,6 +1056,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         )
         return version ? knownSecrets(version.spec, version.ownerID, version.envFallback) : redactionValues()
       }),
+    auditToolboxLifecycle: () => structuredClone(lifecycleAudit),
     close: () => mcp.closeAll(),
   }
 
@@ -1374,9 +1388,50 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return source.type === "native" ? [...source.tools] : source.operations.map((operation) => operation.name)
   }
 
-  /** Build numbers map to stored server versions: build 1 is 1.0.0, then minor bumps for each later build. */
-  function semverOf(build: number): Toolbox.SemVer {
-    return `1.${build - 1}.0`
+  /**
+   * The stored semver of a published version. Legacy rows and drafts without a stored semver fall back to the old
+   * build-number mapping so responses remain valid shapes.
+   */
+  function semverOf(record: ToolboxStore.VersionRecord): Toolbox.SemVer {
+    if (record.semver) return record.semver
+    if (record.status === "draft") return `1.${Math.max(0, record.version - 1)}.0`
+    const published = versionsOf(record.id)
+      .filter((entry) => entry.status === "published")
+      .toSorted((a, b) => a.version - b.version)
+    const position = published.findIndex((entry) => entry.version === record.version)
+    return `1.${Math.max(0, position >= 0 ? position : record.version - 1)}.0`
+  }
+
+  function latestPublishedOf(head: ToolboxStore.HeadRecord): ToolboxStore.VersionRecord | undefined {
+    return (
+      publishedOf(head) ??
+      versionsOf(head.id)
+        .filter((entry) => entry.status === "published")
+        .toSorted((a, b) => b.version - a.version)[0]
+    )
+  }
+
+  function snapshotsOfRecord(record: ToolboxStore.VersionRecord): readonly Toolbox.Snapshot[] {
+    const stored = toolboxSnapshots.get(snapshotKey(record.id, record.version))
+    if (stored && stored.length) return stored
+    return snapshotsOf(record.spec, record.id, record.version, record.ownerID, record.envFallback)
+  }
+
+  function nextSemver(
+    head: ToolboxStore.HeadRecord,
+    targetSpec: Toolbox.Spec,
+    targetSnapshots: readonly Toolbox.Snapshot[],
+    release: { requestedBump?: Toolbox.Bump; rollback?: boolean },
+  ): Toolbox.SemVer {
+    const latest = latestPublishedOf(head)
+    if (!latest) return "0.1.0"
+    const current = semverOf(latest)
+    if (release.rollback) return bumpSemver(current, "patch")
+    const computed = ToolboxSemver.diff(
+      { spec: latest.spec, tools: snapshotsOfRecord(latest) },
+      { spec: targetSpec, tools: targetSnapshots },
+    ).bump
+    return bumpSemver(current, higherBump(computed, release.requestedBump))
   }
 
   function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
@@ -1393,10 +1448,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       enabled: head.enabled,
       draftVersion: head.draftVersion,
       publishedVersion: head.publishedVersion,
-      semver: published ? semverOf(published.version) : null,
+      semver: published ? semverOf(published) : null,
       build: published?.version ?? null,
-      deprecatedAt: null,
-      yankedAt: null,
+      deprecatedAt: published?.deprecatedAt ?? null,
+      yankedAt: published?.yankedAt ?? null,
       publishedOperations: published ? publishedOperations(published.spec) : [],
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
@@ -1438,14 +1493,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return {
       id: record.id as Toolbox.VersionSummary["id"],
       version: record.version,
-      semver: semverOf(record.version),
+      semver: semverOf(record),
       build: record.version,
       status: record.status,
       hash: record.hash,
       note: record.note === null ? null : redactData(record.note, record.spec, record.ownerID, record.envFallback),
       revertedFrom: record.revertedFrom,
-      deprecatedAt: null,
-      yankedAt: null,
+      deprecatedAt: record.deprecatedAt ?? null,
+      yankedAt: record.yankedAt ?? null,
       createdAt: record.createdAt,
       publishedAt: record.publishedAt,
     }
@@ -2016,14 +2071,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     note: string | null,
     revertedFrom: number | null,
     finalize?: { review: ToolboxReview.Record; actor: Auth.Actor; decisionNote: string | null },
+    release: { requestedBump?: Toolbox.Bump; rollback?: boolean } = {},
   ): Promise<SavedToolbox> {
     const errors = validateSpec(target.spec, head.ownerID, head.envFallback)
     if (errors.length) return { errors }
     const now = new Date().toISOString()
     const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
+    const snapshots = snapshotsOf(target.spec, head.id, versionNumber, head.ownerID, head.envFallback)
     const version: ToolboxStore.VersionRecord = {
       id: head.id,
       version: versionNumber,
+      semver: nextSemver(head, target.spec, snapshots, release),
       spec: target.spec,
       hash: Hash.sha256(target.spec),
       status: "published",
@@ -2045,7 +2103,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           decidedAt: now,
         }
       : undefined
-    const snapshots = snapshotsOf(target.spec, head.id, versionNumber, head.ownerID, head.envFallback)
     const updated = withActiveSpec(head, target.spec, { publishedVersion: versionNumber, updatedAt: now })
     const failed = await toolboxStore.publish(updated, version, snapshots, expectedOf(head), finalized).then(
       () => false,
@@ -2076,7 +2133,46 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (stale) return stale
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    return publishVersion(head, draft, input.note ?? null, null)
+    return publishVersion(head, draft, input.note ?? null, null, undefined, { requestedBump: input.bump })
+  }
+
+  async function changeLifecycle(
+    id: string,
+    versionNumber: number,
+    action: AuditReport.LifecycleAction,
+    actor: Auth.Actor,
+  ): Promise<SavedVersion | undefined> {
+    const head = activeHead(id)
+    if (!head) return undefined
+    Access.requireLifecycleManager(head.ownerID, actor)
+    const record = versionsOf(id).find((entry) => entry.version === versionNumber)
+    if (!record) return undefined
+    if (record.status !== "published")
+      return { errors: [{ path: ["version"], message: `Version ${versionNumber} is not a published version` }] }
+    const now = new Date().toISOString()
+    const updated: ToolboxStore.VersionRecord = {
+      ...record,
+      ...(action === "deprecate" ? { deprecatedAt: record.deprecatedAt ?? now } : {}),
+      ...(action === "undeprecate" ? { deprecatedAt: null } : {}),
+      ...(action === "yank" ? { yankedAt: record.yankedAt ?? now } : {}),
+    }
+    await toolboxStore.updateVersion(updated)
+    toolboxVersions.set(
+      id,
+      versionsOf(id).map((entry) => (entry.version === updated.version ? updated : entry)),
+    )
+    const entry = AuditReport.lifecycleEntry({
+      action,
+      toolboxID: head.id,
+      version: updated.version,
+      semver: semverOf(updated),
+      actorID: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+    })
+    lifecycleAudit.push(entry)
+    await options.lifecycleAudit?.(entry)
+    return { version: versionDetail(updated) }
   }
 
   async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
@@ -2085,7 +2181,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
     if (!target)
       return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
-    return publishVersion(head, target, null, target.version)
+    return publishVersion(head, target, null, target.version, undefined, { rollback: true })
   }
 
   async function importToolbox(
@@ -2812,6 +2908,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
     writing = next.catch(() => undefined)
     return next
   }
+}
+
+const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
+
+function higherBump(computed: Toolbox.Bump, requested: Toolbox.Bump | undefined): Toolbox.Bump {
+  if (!requested) return computed
+  return BUMP_RANK[requested] > BUMP_RANK[computed] ? requested : computed
+}
+
+function bumpSemver(semver: Toolbox.SemVer, bump: Toolbox.Bump): Toolbox.SemVer {
+  const [major, minor, patch] = semver.split(".").map(Number) as [number, number, number]
+  if (bump === "major") return `${major + 1}.0.0`
+  if (bump === "minor") return `${major}.${minor + 1}.0`
+  return `${major}.${minor}.${patch + 1}`
 }
 
 /** Where a skill file's original and its extracted text are kept. */

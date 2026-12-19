@@ -423,6 +423,14 @@ export function connect(sql: SQL): Store {
         await insertVersion(tx, version, snapshots)
         if (review) await writeReview(tx, review)
       }) as Promise<void>,
+    updateVersion: async (version) => {
+      const semver = version.status === "draft" ? null : (version.semver ?? null)
+      const rows = await sql`UPDATE toolbox_version SET semver = ${semver},
+        deprecated_at = ${version.deprecatedAt ?? null}::timestamptz,
+        yanked_at = ${version.yankedAt ?? null}::timestamptz
+        WHERE id = ${version.id} AND version = ${version.version} RETURNING id`
+      if (!rows.length) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
+    },
     remove: (head) => updateHead(sql, head) as Promise<void>,
     addTest: async (test) => {
       await sql`INSERT INTO toolbox_test (id, toolbox_id, version, operation, input, result, passed, created_at)

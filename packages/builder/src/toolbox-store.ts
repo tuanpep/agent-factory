@@ -99,6 +99,8 @@ export interface Store {
     expected?: Expected,
     review?: ReviewRecord,
   ): Promise<void>
+  /** Updates mutable lifecycle fields (semver/deprecated/yanked) on an existing stored version. */
+  updateVersion(version: VersionRecord): Promise<void>
   remove(head: HeadRecord): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
   saveReview(record: ReviewRecord): Promise<void>
@@ -167,6 +169,11 @@ export function memory(): Store {
       state.versions.push(storeVersion(version))
       state.snapshots.push(...clone(snapshots))
       if (review) putReview(review)
+    },
+    async updateVersion(version) {
+      const index = state.versions.findIndex((entry) => entry.id === version.id && entry.version === version.version)
+      if (index < 0) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
+      state.versions[index] = storeVersion(version)
     },
     async remove(head) {
       putHead(head)
