@@ -316,7 +316,7 @@ describe("Loop", () => {
     ])
   })
 
-  test("checkpoint is called after the reply, after each result and after each step", async () => {
+  test("checkpoint is called after the reply, before an unsafe call, after each result and after each step", async () => {
     const scripted = ScriptedModel.create([
       { text: "a", calls: [{ name: "add", arguments: {} }], usage: { input: 1, output: 1, total: 2 } },
       { text: "b", usage: { input: 2, output: 2, total: 4 } },
@@ -325,14 +325,17 @@ describe("Loop", () => {
     await run(scripted.model, { checkpoint: (snapshot) => snapshots.push(snapshot) }).outcome
     expect(snapshots.map((s) => [s.steps, s.toolCalls, s.toolErrors, s.usage.total])).toEqual([
       [1, 0, 0, 2],
+      [1, 0, 0, 2],
       [1, 1, 0, 2],
       [1, 1, 0, 2],
       [2, 1, 0, 6],
     ])
     // Each snapshot is a copy: later steps did not change it.
     expect(snapshots[0]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"])
-    expect(snapshots[1]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"])
-    expect(snapshots[3]?.messages.at(-1)).toMatchObject({ role: "assistant", content: "b" })
+    expect(snapshots[1]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"])
+    expect(snapshots[1]?.started).toEqual([{ step: 1, callID: "call_1_0" }])
+    expect(snapshots[2]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"])
+    expect(snapshots[4]?.messages.at(-1)).toMatchObject({ role: "assistant", content: "b" })
   })
 
   test("resume continues from a checkpoint, answers interrupted calls and counts the step budget", async () => {

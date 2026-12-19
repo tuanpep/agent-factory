@@ -44,6 +44,12 @@ export interface Options {
   signal?: AbortSignal
 }
 
+/** An `unsafe` call whose execution began before its result reached a checkpoint. */
+export interface StartedCall {
+  step: number
+  callID: string
+}
+
 /** Everything needed to continue a run after its process died. */
 export interface Checkpoint {
   messages: Model.Message[]
@@ -52,6 +58,8 @@ export interface Checkpoint {
   toolErrors: number
   usage: TokenUsage.Info
   visual?: Visual
+  /** Unsafe calls whose side effect may already have happened without a recorded result. */
+  started?: StartedCall[]
 }
 
 /** A run may show a single result, never select an arbitrary winner among multiple results. */
@@ -144,7 +152,8 @@ function unanswered(messages: Model.Message[]): Model.ToolCall[] {
 /**
  * The state to continue from after the process died. Checkpoints are taken after the model's reply and after each
  * tool result, so only the calls that were running or waiting for approval at the crash lack a result. Each one is
- * answered with `INTERRUPTED` and reported, so the trace does not show it running forever.
+ * answered with `INTERRUPTED` and reported, so the trace does not show it running forever, except an `unsafe` call
+ * with a started marker: its side effect may already have happened, so it asks permission again before running.
  */
 async function resume(options: Options, checkpoint: Checkpoint): Promise<State> {
   const calls = unanswered(checkpoint.messages)
@@ -153,7 +162,10 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
     fromStep: checkpoint.steps,
     interruptedCalls: calls.map((call) => call.id),
   })
+  const state = structuredClone(checkpoint)
   for (const call of calls) {
+    if (isStarted(state, checkpoint.steps, call.id) && (await retryUnsafe(options, state, checkpoint.steps, call)))
+      continue
     await options.publish({
       type: "tool.finished",
       step: checkpoint.steps,
@@ -163,15 +175,76 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<State> 
       isError: true,
       durationMs: 0,
     })
+    state.toolCalls++
+    state.toolErrors++
+    selectVisual(state, call.name)
+    state.messages.push({ role: "tool", callID: call.id, content: INTERRUPTED })
+    clearStarted(state, checkpoint.steps, call.id)
   }
-  const state = structuredClone(checkpoint)
-  for (const call of calls) selectVisual(state, call.name)
-  return {
-    ...state,
-    messages: [...state.messages, ...interrupted(checkpoint.messages)],
-    toolCalls: checkpoint.toolCalls + calls.length,
-    toolErrors: checkpoint.toolErrors + calls.length,
+  return state
+}
+
+/**
+ * Retries an unsafe call that may have run before the crash. It always asks a person, even when the policy or a
+ * saved approval would allow the tool, because repeating an effect is the decision being made. Returns false when
+ * the tool can no longer be prepared, so the caller falls back to `INTERRUPTED`.
+ */
+async function retryUnsafe(options: Options, state: State, step: number, call: Model.ToolCall): Promise<boolean> {
+  const prepared = options.tools.prepare(call.name, call.arguments)
+  if ("error" in prepared) return false
+  // A reconfirming gate asks even when the policy allows, keeps any deny in the governing ruleset, and ignores
+  // saved, remembered and `always` approvals.
+  const gate = options.permission.reconfirm(prepared.tool.name)
+  const decision = await gate.ask(
+    {
+      runID: options.runID,
+      callID: call.id,
+      tool: prepared.tool.name,
+      resources: prepared.resources,
+      arguments: call.arguments,
+    },
+    options.signal,
+  )
+  const approval: Approval = decision.allowed ? "allowed" : decision.reason === "denied" ? "denied" : "rejected"
+  const audit: Audit = { pin: prepared.tool.pin, resources: prepared.resources, approval }
+  const running: Running = {
+    call,
+    started: performance.now(),
+    parallel: false,
+    effect: Tool.effectOf(prepared.tool),
+    audit,
+    outcome: decision.allowed
+      ? options.tools.execute(prepared, {
+          runID: options.runID,
+          callID: call.id,
+          idempotencyKey: `${options.runID}:${call.id}`,
+          step,
+          signal: options.signal,
+        })
+      : Promise.resolve(
+          decision.reason === "denied"
+            ? Tool.failure(
+                `The permission policy does not allow ${prepared.tool.name} on ${prepared.resources.join(", ") || "this input"}.`,
+              )
+            : {
+                output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+                isError: false,
+              },
+        ),
   }
+  await finish(options, state, running)
+  return true
+}
+
+function isStarted(state: State, step: number, callID: string): boolean {
+  return (state.started ?? []).some((entry) => entry.step === step && entry.callID === callID)
+}
+
+function clearStarted(state: State, step: number, callID: string) {
+  if (!state.started?.length) return
+  const remaining = state.started.filter((entry) => entry.step !== step || entry.callID !== callID)
+  if (remaining.length) state.started = remaining
+  else delete state.started
 }
 
 function snapshot(state: State): Checkpoint {
@@ -330,6 +403,10 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
+    if (approved.effect === "unsafe") {
+      state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
+      await options.checkpoint?.(snapshot(state))
+    }
     await finish(options, state, start(approved))
   }
   await flush()
@@ -343,6 +420,8 @@ type Running = {
   started: number
   outcome: Promise<Tool.Outcome>
   parallel: boolean
+  /** Set only for a call that may execute; undefined for one refused before running. */
+  effect?: Tool.Effect
   audit: Audit
 }
 
@@ -403,10 +482,18 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     options.tools.execute(prepared, {
       runID: options.runID,
       callID: call.id,
+      idempotencyKey: `${options.runID}:${call.id}`,
       step,
       signal: options.signal,
     })
-  return { call, run, parallel: prepared.tool.readOnly === true, audit: { ...audit, approval: "allowed" } }
+  const effect = Tool.effectOf(prepared.tool)
+  return {
+    call,
+    run,
+    parallel: effect === "read",
+    effect,
+    audit: { ...audit, approval: "allowed" },
+  }
 }
 
 async function cancelled(options: Options, step: number, call: Model.ToolCall): Promise<Running> {
@@ -457,6 +544,7 @@ async function finish(options: Options, state: State, running: Running) {
   if (outcome.isError) state.toolErrors++
   selectVisual(state, running.call.name, outcome.visual)
   state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
+  clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
 }

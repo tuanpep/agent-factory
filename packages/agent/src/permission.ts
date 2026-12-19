@@ -154,14 +154,39 @@ export function create(options: Options): Gate {
     }
   }
 
+  /** A gate sharing this one's pending requests and `always` grants but deciding by the given scope. */
+  function scopedGate(
+    base: Gate,
+    ruleset: PermissionContract.Ruleset,
+    agentID: string | null,
+    noRemember: string[],
+    timeoutMs?: number,
+    userID?: string,
+  ): Gate {
+    return {
+      ...base,
+      ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID),
+      reconfirm: (tool) =>
+        scopedGate(
+          base,
+          PermissionPolicy.strictest(ruleset, { "*": "ask" }),
+          agentID,
+          [...new Set([...noRemember, tool])],
+          timeoutMs,
+          userID,
+        ),
+    }
+  }
+
   const gate: Gate = {
     ask: (input, signal) => ask(input, options.ruleset, null, [], signal),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
-    scoped: (ruleset, agentID, noRemember, timeoutMs, userID) => ({
-      ...gate,
-      ask: (input, signal) => ask(input, ruleset, agentID ?? null, noRemember, signal, timeoutMs, userID),
-    }),
+    scoped: (ruleset, agentID, noRemember, timeoutMs, userID) =>
+      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID),
+
+    reconfirm: (tool) =>
+      scopedGate(gate, PermissionPolicy.strictest(options.ruleset, { "*": "ask" }), null, [tool], undefined, undefined),
 
     /** Returns false when no request with that ID is waiting. */
     reply(requestID: string, reply: PermissionContract.Reply, message?: string, remember?: boolean) {
@@ -201,6 +226,12 @@ export interface Gate {
     timeoutMs?: number,
     userID?: string,
   ): Gate
+  /**
+   * The same gate (shared pending requests and grants) for re-confirming a call that may already have run: asks
+   * even where the policy would allow `tool`, while a `deny` in its ruleset still denies. Saved, remembered and
+   * `always` approvals never cover it, and the gate's agent, timeout and user are kept.
+   */
+  reconfirm(tool: string): Gate
   /**
    * Returns false when no request with that ID is waiting. `remember` with `always` saves the grant for the run's
    * agent beyond this run.
