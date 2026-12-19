@@ -44,6 +44,7 @@ import {
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { canManageToolbox } from "@/app/_lib/roles";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { AuthSchemesPanel } from "./auth-schemes-panel";
 import { GeneralPanel } from "./general-panel";
 import { OperationsPanel } from "./operations-panel";
 import { SourcesPanel } from "./sources-panel";
@@ -57,6 +58,7 @@ import {
   emptyDraft,
   toDraft,
   toInput,
+  type AuthSchemeDraft,
   type ExpectedVersions,
   type SourceDraft,
   type ToolboxDraft,
@@ -158,6 +160,10 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const guard = useDirtyGuard(draft, baseline, { disabled: !canManage });
   const labels = useMemo<PathLabelOptions>(() => {
     const items: Record<string, string> = {};
+    draft.auth.forEach((scheme, index) => {
+      items[`auth.${index}`] =
+        scheme.id.trim() || t("authSchemes.untitled", { count: index + 1 });
+    });
     draft.sources.forEach((source, index) => {
       items[`sources.${index}`] =
         source.name.trim() || t("sources.untitled", { count: index + 1 });
@@ -176,7 +182,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       });
     });
     return { items };
-  }, [draft.sources, t]);
+  }, [draft.auth, draft.sources, t]);
 
   useEffect(() => {
     if (issueFocusTick === 0 || Object.keys(issues).length === 0) return;
@@ -197,6 +203,10 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
 
   function changeSources(sources: SourceDraft[]) {
     applyDraft({ ...draft, sources });
+  }
+
+  function changeAuth(auth: AuthSchemeDraft[]) {
+    applyDraft({ ...draft, auth });
   }
 
   function changeTab(next: string) {
@@ -560,6 +570,19 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                     readOnly={!canManage}
                     prefixEditable={isNew && canManage}
                     onChange={(patch) => applyDraft({ ...draft, ...patch })}
+                  />
+                ),
+              },
+              {
+                value: "auth",
+                label: tTabs("auth"),
+                badge: badge(tabCounts.auth),
+                content: (
+                  <AuthSchemesPanel
+                    schemes={draft.auth}
+                    issues={issues}
+                    readOnly={!canManage}
+                    onChange={changeAuth}
                   />
                 ),
               },
