@@ -37,12 +37,21 @@ export async function seedUser(identity: IdentityStore.Store, input: SeedInput) 
   return { account, password }
 }
 
-/** Exchanges credentials for a bearer token through the real token route. */
-export async function tokenFor(baseUrl: string, email: string, password: string): Promise<string> {
-  const response = await fetch(`${baseUrl}/api/auth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password }),
+/** Signs in with a cookie session, then creates a personal access token through the real token route. */
+export async function tokenFor(
+  baseUrl: string,
+  email: string,
+  password: string,
+  scopes?: Auth.Scope[],
+): Promise<string> {
+  const jar = cookieJar(baseUrl)
+  const login = await jar.request("/api/auth/login", { body: { email, password }, origin: baseUrl })
+  if (!login.ok) throw new Error(`Sign-in request failed: ${login.status} ${await login.text()}`)
+  const user = (await login.json()) as Auth.User
+  const granted = scopes ?? (user.role === "admin" ? ["read", "write", "admin"] : ["read", "write"])
+  const response = await jar.request("/api/tokens", {
+    body: { name: "test-token", scopes: granted },
+    origin: baseUrl,
   })
   if (!response.ok) throw new Error(`Token request failed: ${response.status} ${await response.text()}`)
   const body = (await response.json()) as { token: string }
@@ -71,6 +80,7 @@ export function cookieJar(baseUrl: string) {
       body?: unknown
       origin?: string | null
       headers?: Record<string, string>
+      redirect?: RequestRedirect
     } = {},
   ) {
     const headers = new Headers(init.headers)
@@ -82,6 +92,7 @@ export function cookieJar(baseUrl: string) {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      redirect: init.redirect,
     })
     const header = response.headers as Headers & { getSetCookie?: () => string[] }
     const setCookies = header.getSetCookie?.() ?? (header.get("set-cookie") ? [header.get("set-cookie")!] : [])

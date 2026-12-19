@@ -10,10 +10,11 @@
     "dev:server": "bun run --cwd apps/server dev",
     "dev:chat": "bun run --cwd apps/chat dev",
     "dev:studio": "bun run --cwd apps/studio dev",
+    "xone": "bun run apps/cli/src/main.ts",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "format": "prettier --write \"packages/**/*.{ts,json,md}\" \"apps/server/**/*.{ts,json,md}\" \"*.{json,md}\"",
+    "format": "prettier --write \"packages/**/*.{ts,json,md}\" \"apps/server/**/*.{ts,json,md}\" \"apps/cli/**/*.{ts,json,md}\" \"*.{json,md}\"",
     "check": "turbo run typecheck lint",
     "test": "turbo run test"
   },

@@ -36,6 +36,8 @@ export interface CreateInput {
   userID?: string
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
+  /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
+  parts?: Run.PartPin[]
 }
 
 export interface Outcome {
@@ -50,6 +52,16 @@ export interface Outcome {
   messages: Model.Message[]
 }
 
+/** Which runs to sum cost over for quota checks. */
+export interface CostQuery {
+  /** ISO time; runs finished (or created) before it are excluded. */
+  since: string
+  userID?: string
+  agentID?: string
+  /** The run currently open, whose usage the caller adds itself. */
+  excludeRunID?: string
+}
+
 export interface ListSessionsQuery {
   /** Matches title or agent name, ignoring case. */
   q?: string
@@ -57,6 +69,8 @@ export interface ListSessionsQuery {
   archived?: boolean
   /** ISO time; sessions updated before it are left out. */
   since?: string
+  /** Only sessions created by this user. Absent lists every session, legacy unowned ones included. */
+  userID?: string
   limit?: number
   offset?: number
 }
@@ -90,6 +104,12 @@ export interface Store {
   getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
+  /** Every run started by this user, newest first, without the list page limit. */
+  listByUser(userID: string): Promise<Run.Info[]>
+  /** Direct child runs this run delegated, oldest first. */
+  children(parentRunID: string): Promise<Run.Info[]>
+  /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
+  costSince(query: CostQuery): Promise<number>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -104,7 +124,13 @@ export interface Store {
    * processes find the same orphan only one wins. Returns whether this call took it.
    */
   adopt(runID: string, from: string, to: string): Promise<boolean>
-  createSession(input: { id: string; agentID: string; agent: string; title: string }): Promise<Session.Info>
+  createSession(input: {
+    id: string
+    agentID: string
+    agent: string
+    title: string
+    userID?: string
+  }): Promise<Session.Info>
   getSession(sessionID: string): Promise<Session.Info | undefined>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<Session.Info | undefined>
   deleteSession(sessionID: string): Promise<boolean>
@@ -126,6 +152,20 @@ export interface Store {
   /** Returns false when no rule has that ID. */
   deleteRule(id: string): Promise<boolean>
   close(): Promise<void>
+}
+
+/**
+ * Each run's own usage: its recorded usage minus any direct child runs already folded into it. A parent records its
+ * children's totals, and each child also records its own, so aggregates must count every run's own share once.
+ * `runs` must include the direct children of every run whose own usage is read.
+ */
+export function ownUsage(runs: readonly Run.Info[]): Map<string, TokenUsage.Info> {
+  const folded = new Map<string, TokenUsage.Info>()
+  for (const run of runs) {
+    if (!run.parentRunID) continue
+    folded.set(run.parentRunID, TokenUsage.add(folded.get(run.parentRunID) ?? TokenUsage.empty(), run.usage))
+  }
+  return new Map(runs.map((run) => [run.id, TokenUsage.subtract(run.usage, folded.get(run.id) ?? TokenUsage.empty())]))
 }
 
 /** In-memory adapter: tests and evals, when nothing should be kept. */
@@ -190,6 +230,26 @@ export function memory(): Store {
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
+    listByUser: async (userID) =>
+      [...runs.values()]
+        .filter((run) => run.info.userID === userID)
+        .map((run) => run.info)
+        .reverse(),
+    children: async (parentRunID) =>
+      [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
+    costSince: async (query) => {
+      const all = [...runs.values()].map((run) => run.info)
+      const own = ownUsage(all)
+      return all
+        .filter(
+          (info) =>
+            info.id !== query.excludeRunID &&
+            (query.userID === undefined || info.userID === query.userID) &&
+            (query.agentID === undefined || info.agentID === query.agentID) &&
+            (info.finishedAt ?? info.createdAt) >= query.since,
+        )
+        .reduce((sum, info) => sum + (own.get(info.id)?.cost ?? 0), 0)
+    },
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),
@@ -205,7 +265,14 @@ export function memory(): Store {
     },
     async createSession(input) {
       const now = new Date().toISOString()
-      const info = { ...input, pinned: false, archived: false, createdAt: now, updatedAt: now, lastRunID: null }
+      const info: Session.Info = {
+        ...input,
+        pinned: false,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        lastRunID: null,
+      }
       sessions.set(input.id, info)
       return info
     },
@@ -235,7 +302,9 @@ export function memory(): Store {
       return true
     },
     async listSessions(query = {}) {
-      const all = [...sessions.values()]
+      const all = [...sessions.values()].filter(
+        (session) => query.userID === undefined || session.userID === query.userID,
+      )
       const counts = { active: 0, archived: 0 }
       all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))
       const term = query.q?.trim().toLowerCase()
@@ -277,6 +346,7 @@ export function initial(input: CreateInput): Run.Info {
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
+    ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",
     createdAt: new Date().toISOString(),
     finishedAt: null,

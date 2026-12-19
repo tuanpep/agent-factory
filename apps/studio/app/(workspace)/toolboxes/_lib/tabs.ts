@@ -1,9 +1,12 @@
 export const TOOLBOX_TABS = [
   "general",
+  "auth",
   "sources",
   "operations",
   "test",
   "versions",
+  "changes",
+  "settings",
 ] as const;
 
 export type ToolboxTab = (typeof TOOLBOX_TABS)[number];
@@ -22,11 +25,15 @@ export function validationTabCounts(
   const counts: Partial<Record<ToolboxTab, number>> = {};
   for (const error of errors) {
     const tab: ToolboxTab =
-      error.path[0] === "sources"
-        ? error.path.includes("operations")
-          ? "operations"
-          : "sources"
-        : "general";
+      error.path[0] === "auth"
+        ? "auth"
+        : error.path[0] === "tests"
+          ? "test"
+          : error.path[0] === "sources"
+          ? error.path.includes("operations")
+            ? "operations"
+            : "sources"
+          : "general";
     counts[tab] = (counts[tab] ?? 0) + 1;
   }
   return counts;

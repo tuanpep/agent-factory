@@ -7,9 +7,12 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { SQL } from "bun"
 
+import { ConnectionMigration } from "../connection-store/migration"
 import type {
+  ChangeRequestRecord,
   Expected,
   HeadRecord,
+  MaintainerRecord,
   McpDefinitionRecord,
   ReviewRecord,
   SnapshotRecord,
@@ -23,7 +26,9 @@ import type { Store } from "../toolbox-store"
  * Versioned toolbox storage in its own `toolbox` scope, following the current per-scope store pattern (like the
  * agent and registry stores): `toolbox` head, immutable `toolbox_version`, per-version `tool_definition_snapshot`
  * and append-only `toolbox_test`. The unified `config`/`config_version` store proposal remains a future
- * cross-cutting migration. `mcp_tool_review` persists discovered MCP definitions and their approved baseline.
+ * cross-cutting migration. `mcp_tool_review` persists discovered MCP definitions and their approved baseline,
+ * `toolbox_maintainer` the toolbox's maintainers with visibility on the head, and `toolbox_change_request`
+ * private drafts proposed against published versions.
  */
 const STEPS = [
   `CREATE TABLE toolbox (
@@ -113,6 +118,77 @@ const STEPS = [
     );
     CREATE UNIQUE INDEX toolbox_review_pending ON toolbox_review (toolbox_id) WHERE state = 'pending';
     CREATE INDEX toolbox_review_recent ON toolbox_review (created_at DESC, id DESC);`,
+  `ALTER TABLE toolbox_version ADD COLUMN semver TEXT;
+    ALTER TABLE toolbox_version ADD COLUMN deprecated_at TIMESTAMPTZ;
+    ALTER TABLE toolbox_version ADD COLUMN yanked_at TIMESTAMPTZ;
+
+    WITH published AS (
+      SELECT id, version, row_number() OVER (PARTITION BY id ORDER BY version) AS position
+      FROM toolbox_version
+      WHERE status = 'published'
+    )
+    UPDATE toolbox_version AS target
+    SET semver = '1.' || (published.position - 1) || '.0'
+    FROM published
+    WHERE target.id = published.id AND target.version = published.version;`,
+  `CREATE TABLE toolbox_maintainer (
+      toolbox_id TEXT COLLATE "C" NOT NULL REFERENCES toolbox (id),
+      user_id    TEXT COLLATE "C" NOT NULL,
+      ordinal    INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (toolbox_id, user_id)
+    );
+    CREATE INDEX toolbox_maintainer_user ON toolbox_maintainer (user_id);
+
+    ALTER TABLE toolbox ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'
+      CHECK (visibility IN ('private', 'org'));
+    UPDATE toolbox SET visibility = 'org';
+
+    CREATE TABLE toolbox_change_request (
+      id           TEXT COLLATE "C" PRIMARY KEY,
+      toolbox_id   TEXT COLLATE "C" NOT NULL REFERENCES toolbox (id),
+      base_version INTEGER NOT NULL,
+      revision     INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+      state        TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'approved', 'rejected', 'superseded')),
+      title        TEXT NOT NULL DEFAULT '',
+      description  TEXT NOT NULL DEFAULT '',
+      spec         JSON NOT NULL,
+      hash         TEXT NOT NULL,
+      author_id    TEXT COLLATE "C" NOT NULL,
+      author_name  TEXT NOT NULL,
+      conflicts    JSON,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      updated_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      FOREIGN KEY (toolbox_id, base_version) REFERENCES toolbox_version (id, version)
+    );
+    CREATE INDEX toolbox_change_request_recent ON toolbox_change_request (toolbox_id, updated_at DESC, id DESC);
+
+    ALTER TABLE toolbox_review ADD COLUMN change_id TEXT COLLATE "C";
+    ALTER TABLE toolbox_review ADD COLUMN revision INTEGER;
+    DROP INDEX toolbox_review_pending;
+    CREATE UNIQUE INDEX toolbox_review_pending_draft ON toolbox_review (toolbox_id)
+      WHERE state = 'pending' AND change_id IS NULL;
+    CREATE UNIQUE INDEX toolbox_review_pending_change ON toolbox_review (change_id)
+      WHERE state = 'pending' AND change_id IS NOT NULL;
+
+    INSERT INTO toolbox_maintainer (toolbox_id, user_id, ordinal)
+    SELECT id, owner_id, 0 FROM toolbox WHERE owner_id IS NOT NULL
+    ON CONFLICT (toolbox_id, user_id) DO NOTHING;
+
+    DO $$
+    BEGIN
+      IF to_regclass('account') IS NOT NULL THEN
+        INSERT INTO toolbox_maintainer (toolbox_id, user_id, ordinal)
+        SELECT t.id, a.id, (row_number() OVER (PARTITION BY t.id ORDER BY a.id) - 1)::int
+        FROM toolbox t
+        JOIN account a ON a.role = 'admin'
+        WHERE t.owner_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM toolbox_maintainer m WHERE m.toolbox_id = t.id)
+        ON CONFLICT (toolbox_id, user_id) DO NOTHING;
+      END IF;
+    END $$;`,
+  ConnectionMigration.schema,
+  ConnectionMigration.migrateLegacyCredentials,
   // Each legacy registry HTTP MCP item with at least one approved review row and no changed rows becomes a toolbox
   // with one MCP source, published as version 1 from its approved baselines in mcp_tool_review. Servers with changed
   // rows keep their legacy registry item and McpRefs: publishing their unapproved drifted definitions would silently
@@ -166,19 +242,27 @@ const STEPS = [
         '},"type":"mcp"}]}';
       version_hash := encode(sha256(convert_to(spec_text, 'UTF8')), 'hex');
       INSERT INTO toolbox
-        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at,
-          deleted_at)
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, visibility, created_at,
+          updated_at, deleted_at)
       VALUES
-        (toolbox_id, toolbox_name, true, 1, 1, null, true, source.created_at, source.updated_at, null);
+        (toolbox_id, toolbox_name, true, 1, 1, null, true, 'org', source.created_at, source.updated_at, null);
       INSERT INTO toolbox_version
-        (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
+        (id, version, semver, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at,
+          published_at)
       VALUES
-        (toolbox_id, 1, spec_text::json, version_hash, 'published', null, null, null, true, source.created_at,
-          source.created_at);
+        (toolbox_id, 1, '1.0.0', spec_text::json, version_hash, 'published', null, null, null, true,
+          source.created_at, source.created_at);
       INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
       SELECT toolbox_id, 1, review.tool_name, review.baseline, review.baseline_hash
       FROM mcp_tool_review AS review
       WHERE review.server_id = source.id AND review.state = 'approved';
+      IF to_regclass('account') IS NOT NULL AND to_regclass('toolbox_maintainer') IS NOT NULL THEN
+        INSERT INTO toolbox_maintainer (toolbox_id, user_id, ordinal)
+        SELECT toolbox_id, account.id, (row_number() OVER (ORDER BY account.id) - 1)::int
+        FROM account
+        WHERE account.role = 'admin'
+        ON CONFLICT (toolbox_id, user_id) DO NOTHING;
+      END IF;
     END LOOP;
   END
   $migration$;`,
@@ -203,6 +287,7 @@ interface HeadRow {
   published_version: number | null
   owner_id: string | null
   env_fallback: boolean
+  visibility: string
   created_at: Date | string
   updated_at: Date | string
   deleted_at: Date | string | null
@@ -211,11 +296,14 @@ interface HeadRow {
 interface VersionRow {
   id: string
   version: number
+  semver: string | null
   spec: string
   hash: string
   status: string
   note: string | null
   reverted_from: number | null
+  deprecated_at: Date | string | null
+  yanked_at: Date | string | null
   owner_id: string | null
   env_fallback: boolean
   created_at: Date | string
@@ -269,8 +357,32 @@ interface ReviewRow {
   reviewer_id: string | null
   reviewer_name: string | null
   published_version: number | null
+  change_id: string | null
+  revision: number | null
   created_at: Date | string
   decided_at: Date | string | null
+}
+
+interface MaintainerRow {
+  toolbox_id: string
+  user_id: string
+}
+
+interface ChangeRequestRow {
+  id: string
+  toolbox_id: string
+  base_version: number
+  revision: number
+  state: string
+  title: string
+  description: string
+  spec: string
+  hash: string
+  author_id: string
+  author_name: string
+  conflicts: string | null
+  created_at: Date | string
+  updated_at: Date | string
 }
 
 function iso(value: Date | string) {
@@ -286,6 +398,7 @@ function readHead(row: HeadRow): HeadRecord {
     publishedVersion: row.published_version,
     ownerID: row.owner_id,
     envFallback: row.env_fallback,
+    visibility: Toolbox.Visibility.parse(row.visibility),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     deletedAt: row.deleted_at === null ? null : iso(row.deleted_at),
@@ -296,11 +409,14 @@ function readVersion(row: VersionRow): VersionRecord {
   return {
     id: row.id,
     version: row.version,
+    semver: row.semver === null ? null : Toolbox.SemVer.parse(row.semver),
     spec: Toolbox.Spec.parse(JSON.parse(row.spec)),
     hash: row.hash,
     status: Toolbox.VersionStatus.parse(row.status),
     note: row.note,
     revertedFrom: row.reverted_from,
+    deprecatedAt: row.deprecated_at === null ? null : iso(row.deprecated_at),
+    yankedAt: row.yanked_at === null ? null : iso(row.yanked_at),
     ownerID: row.owner_id,
     envFallback: row.env_fallback,
     createdAt: iso(row.created_at),
@@ -322,9 +438,34 @@ function readReview(row: ReviewRow): ReviewRecord {
     reviewerID: row.reviewer_id,
     reviewerName: row.reviewer_name,
     publishedVersion: row.published_version,
+    ...(row.change_id === null ? {} : { changeID: row.change_id }),
+    ...(row.revision === null ? {} : { revision: row.revision }),
     createdAt: iso(row.created_at),
     decidedAt: row.decided_at === null ? null : iso(row.decided_at),
   })
+}
+
+function readMaintainer(row: MaintainerRow): MaintainerRecord {
+  return { toolboxID: row.toolbox_id, userID: row.user_id }
+}
+
+function readChangeRequest(row: ChangeRequestRow): ChangeRequestRecord {
+  return {
+    id: row.id,
+    toolboxID: row.toolbox_id,
+    baseVersion: row.base_version,
+    revision: row.revision,
+    state: ToolboxReview.ChangeState.parse(row.state),
+    title: row.title,
+    description: row.description,
+    spec: Toolbox.Spec.parse(JSON.parse(row.spec)),
+    hash: row.hash,
+    authorID: row.author_id,
+    authorName: row.author_name,
+    ...(row.conflicts === null ? {} : { conflicts: Toolbox.FieldError.array().parse(JSON.parse(row.conflicts)) }),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  }
 }
 
 function readSnapshot(row: SnapshotRow): SnapshotRecord {
@@ -373,10 +514,13 @@ function json(value: unknown) {
 
 export function connect(sql: SQL): Store {
   const insertVersion = async (executor: SQL, version: VersionRecord, snapshots: SnapshotRecord[] = []) => {
+    const semver = version.status === "draft" ? null : (version.semver ?? null)
     await executor`INSERT INTO toolbox_version
-      (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-      VALUES (${version.id}, ${version.version}, ${json(version.spec)}::text::json, ${version.hash},
-        ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.ownerID}, ${version.envFallback},
+      (id, version, semver, spec, hash, status, note, reverted_from, deprecated_at, yanked_at, owner_id, env_fallback,
+        created_at, published_at)
+      VALUES (${version.id}, ${version.version}, ${semver}, ${json(version.spec)}::text::json, ${version.hash},
+        ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.deprecatedAt ?? null}::timestamptz,
+        ${version.yankedAt ?? null}::timestamptz, ${version.ownerID}, ${version.envFallback},
         ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz)`
     for (const snapshot of snapshots) {
       await executor`INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
@@ -389,7 +533,9 @@ export function connect(sql: SQL): Store {
       ? await executor`UPDATE toolbox SET
           name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
           published_version = ${head.publishedVersion}, owner_id = ${head.ownerID},
-          env_fallback = ${head.envFallback}, updated_at = ${head.updatedAt}::timestamptz,
+          env_fallback = ${head.envFallback},
+          visibility = COALESCE(${head.visibility ?? null}::text, visibility),
+          updated_at = ${head.updatedAt}::timestamptz,
           deleted_at = ${head.deletedAt}::timestamptz
           WHERE id = ${head.id} AND draft_version = ${expected.draftVersion}
             AND published_version IS NOT DISTINCT FROM ${expected.publishedVersion}
@@ -398,7 +544,9 @@ export function connect(sql: SQL): Store {
       : await executor`UPDATE toolbox SET
           name = ${head.name}, enabled = ${head.enabled}, draft_version = ${head.draftVersion},
           published_version = ${head.publishedVersion}, owner_id = ${head.ownerID},
-          env_fallback = ${head.envFallback}, updated_at = ${head.updatedAt}::timestamptz,
+          env_fallback = ${head.envFallback},
+          visibility = COALESCE(${head.visibility ?? null}::text, visibility),
+          updated_at = ${head.updatedAt}::timestamptz,
           deleted_at = ${head.deletedAt}::timestamptz
           WHERE id = ${head.id}
           RETURNING id`
@@ -407,35 +555,75 @@ export function connect(sql: SQL): Store {
   const writeReview = async (executor: SQL, record: ReviewRecord) => {
     await executor`INSERT INTO toolbox_review
       (id, toolbox_id, version, hash, submitter_id, submitter_name, state, note, decision_note,
-        reviewer_id, reviewer_name, published_version, created_at, decided_at)
+        reviewer_id, reviewer_name, published_version, change_id, revision, created_at, decided_at)
       VALUES (${record.id}, ${record.toolboxID}, ${record.version}, ${record.hash}, ${record.submitterID},
         ${record.submitterName}, ${record.state}, ${record.note}, ${record.decisionNote}, ${record.reviewerID},
-        ${record.reviewerName}, ${record.publishedVersion}, ${record.createdAt}::timestamptz,
-        ${record.decidedAt}::timestamptz)
+        ${record.reviewerName}, ${record.publishedVersion}, ${record.changeID ?? null}, ${record.revision ?? null},
+        ${record.createdAt}::timestamptz, ${record.decidedAt}::timestamptz)
       ON CONFLICT (id) DO UPDATE SET
         state = EXCLUDED.state, note = EXCLUDED.note, decision_note = EXCLUDED.decision_note,
         reviewer_id = EXCLUDED.reviewer_id, reviewer_name = EXCLUDED.reviewer_name,
-        published_version = EXCLUDED.published_version, decided_at = EXCLUDED.decided_at`
+        published_version = EXCLUDED.published_version, change_id = EXCLUDED.change_id,
+        revision = EXCLUDED.revision, decided_at = EXCLUDED.decided_at`
+  }
+  const writeChangeRequest = async (
+    executor: SQL,
+    record: ChangeRequestRecord,
+    expectedRevision: number | undefined,
+  ) => {
+    if (expectedRevision === undefined) {
+      await executor`INSERT INTO toolbox_change_request
+        (id, toolbox_id, base_version, revision, state, title, description, spec, hash, author_id, author_name,
+          conflicts, created_at, updated_at)
+        VALUES (${record.id}, ${record.toolboxID}, ${record.baseVersion}, ${record.revision}, ${record.state},
+          ${record.title}, ${record.description}, ${json(record.spec)}::text::json, ${record.hash},
+          ${record.authorID}, ${record.authorName},
+          ${record.conflicts === undefined ? null : json(record.conflicts)}::text::json,
+          ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)
+        ON CONFLICT (id) DO UPDATE SET
+          base_version = EXCLUDED.base_version, revision = EXCLUDED.revision, state = EXCLUDED.state,
+          title = EXCLUDED.title, description = EXCLUDED.description, spec = EXCLUDED.spec, hash = EXCLUDED.hash,
+          author_id = EXCLUDED.author_id, author_name = EXCLUDED.author_name, conflicts = EXCLUDED.conflicts,
+          updated_at = EXCLUDED.updated_at`
+      return
+    }
+    const rows = await executor`UPDATE toolbox_change_request SET
+        base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
+        title = ${record.title}, description = ${record.description}, spec = ${json(record.spec)}::text::json,
+        hash = ${record.hash}, author_id = ${record.authorID}, author_name = ${record.authorName},
+        conflicts = ${record.conflicts === undefined ? null : json(record.conflicts)}::text::json,
+        updated_at = ${record.updatedAt}::timestamptz
+      WHERE id = ${record.id} AND revision = ${expectedRevision}
+      RETURNING id`
+    if (!rows.length) throw new ConflictError(`Change request ${record.id} changed while saving`)
   }
   return {
     async load(): Promise<State> {
       // JSON columns are selected as text, as the other Postgres adapters do: the driver may return them already parsed.
-      const [heads, versions, snapshots, tests, mcpDefinitions, reviews] = await Promise.all([
-        sql<HeadRow[]>`SELECT * FROM toolbox ORDER BY created_at, id`,
-        sql<
-          VersionRow[]
-        >`SELECT id, version, spec::text AS spec, hash, status, note, reverted_from, owner_id, env_fallback,
-            created_at, published_at
-          FROM toolbox_version ORDER BY id, version`,
-        sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
-          FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
-        sql<TestRow[]>`SELECT id, toolbox_id, version, operation, input::text AS input, result::text AS result, passed,
-          created_at FROM toolbox_test ORDER BY created_at, id`,
-        sql<McpDefinitionRow[]>`SELECT server_id, tool_name, server_name, remote_name, baseline::text AS baseline,
-          current::text AS current, baseline_hash, current_hash, state, changed_at, reviewed_at, note
-          FROM mcp_tool_review ORDER BY server_id, tool_name`,
-        sql<ReviewRow[]>`SELECT * FROM toolbox_review ORDER BY toolbox_id, created_at, id`,
-      ])
+      const [heads, versions, snapshots, tests, mcpDefinitions, reviews, maintainers, changeRequests] =
+        await Promise.all([
+          sql<HeadRow[]>`SELECT * FROM toolbox ORDER BY created_at, id`,
+          sql<
+            VersionRow[]
+          >`SELECT id, version, semver, spec::text AS spec, hash, status, note, reverted_from, deprecated_at, yanked_at,
+              owner_id, env_fallback, created_at, published_at
+            FROM toolbox_version ORDER BY id, version`,
+          sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
+            FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
+          sql<
+            TestRow[]
+          >`SELECT id, toolbox_id, version, operation, input::text AS input, result::text AS result, passed,
+            created_at FROM toolbox_test ORDER BY created_at, id`,
+          sql<McpDefinitionRow[]>`SELECT server_id, tool_name, server_name, remote_name, baseline::text AS baseline,
+            current::text AS current, baseline_hash, current_hash, state, changed_at, reviewed_at, note
+            FROM mcp_tool_review ORDER BY server_id, tool_name`,
+          sql<ReviewRow[]>`SELECT * FROM toolbox_review ORDER BY toolbox_id, created_at, id`,
+          sql<MaintainerRow[]>`SELECT toolbox_id, user_id FROM toolbox_maintainer
+            ORDER BY toolbox_id, ordinal, user_id`,
+          sql<ChangeRequestRow[]>`SELECT id, toolbox_id, base_version, revision, state, title, description,
+              spec::text AS spec, hash, author_id, author_name, conflicts::text AS conflicts, created_at, updated_at
+            FROM toolbox_change_request ORDER BY toolbox_id, created_at, id`,
+        ])
       return {
         heads: heads.map(readHead),
         versions: versions.map(readVersion),
@@ -443,6 +631,8 @@ export function connect(sql: SQL): Store {
         tests: tests.map(readTest),
         mcpDefinitions: mcpDefinitions.map(readMcpDefinition),
         reviews: reviews.map(readReview),
+        maintainers: maintainers.map(readMaintainer),
+        changeRequests: changeRequests.map(readChangeRequest),
       }
     },
     async head(id) {
@@ -452,11 +642,11 @@ export function connect(sql: SQL): Store {
     create: (head, version) =>
       sql.begin(async (tx) => {
         await tx`INSERT INTO toolbox
-          (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at,
-            deleted_at)
+          (id, name, enabled, draft_version, published_version, owner_id, env_fallback, visibility, created_at,
+            updated_at, deleted_at)
           VALUES (${head.id}, ${head.name}, ${head.enabled}, ${head.draftVersion},
-            ${head.publishedVersion}, ${head.ownerID}, ${head.envFallback}, ${head.createdAt}::timestamptz,
-            ${head.updatedAt}::timestamptz, ${head.deletedAt}::timestamptz)`
+            ${head.publishedVersion}, ${head.ownerID}, ${head.envFallback}, ${head.visibility ?? "private"},
+            ${head.createdAt}::timestamptz, ${head.updatedAt}::timestamptz, ${head.deletedAt}::timestamptz)`
         await insertVersion(tx, version)
       }) as Promise<void>,
     save: (head, version, expected) =>
@@ -470,7 +660,28 @@ export function connect(sql: SQL): Store {
         await insertVersion(tx, version, snapshots)
         if (review) await writeReview(tx, review)
       }) as Promise<void>,
+    updateVersion: async (version) => {
+      const semver = version.status === "draft" ? null : (version.semver ?? null)
+      const rows = await sql`UPDATE toolbox_version SET semver = ${semver},
+        deprecated_at = ${version.deprecatedAt ?? null}::timestamptz,
+        yanked_at = ${version.yankedAt ?? null}::timestamptz
+        WHERE id = ${version.id} AND version = ${version.version} RETURNING id`
+      if (!rows.length) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
+    },
     remove: (head) => updateHead(sql, head) as Promise<void>,
+    saveMaintainers: (head, maintainers) =>
+      sql.begin(async (tx) => {
+        await updateHead(tx, head)
+        await tx`DELETE FROM toolbox_maintainer WHERE toolbox_id = ${head.id}`
+        for (const [ordinal, userID] of [...new Set(maintainers)].entries()) {
+          await tx`INSERT INTO toolbox_maintainer (toolbox_id, user_id, ordinal)
+            VALUES (${head.id}, ${userID}, ${ordinal})`
+        }
+      }) as Promise<void>,
+    saveChangeRequest: (record, expectedRevision) =>
+      sql.begin(async (tx) => {
+        await writeChangeRequest(tx, record, expectedRevision)
+      }) as Promise<void>,
     addTest: async (test) => {
       await sql`INSERT INTO toolbox_test (id, toolbox_id, version, operation, input, result, passed, created_at)
         VALUES (${test.id}, ${test.toolboxID}, ${test.version}, ${test.operation}, ${json(test.input)}::text::json,

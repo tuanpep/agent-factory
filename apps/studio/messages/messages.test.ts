@@ -37,6 +37,7 @@ it.each([
       baseline: "x",
       current: "x",
       tool: "x",
+      date: "x",
     }),
   );
   expect(failed).toEqual([]);

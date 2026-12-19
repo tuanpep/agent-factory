@@ -1,9 +1,13 @@
+"use client";
+
 import { Client } from "@xone/contracts/client";
 
-import { isAuthEndpoint } from "./auth";
+import { authMethods } from "./auth-api";
+import { isAuthEndpoint, responseErrorCode } from "./auth";
 
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
+const reauthListeners = new Set<() => void>();
 
 /** Called when an API request answers 401, so the workspace can return to sign-in. */
 export function onUnauthorized(listener: UnauthorizedListener) {
@@ -13,7 +17,15 @@ export function onUnauthorized(listener: UnauthorizedListener) {
   };
 }
 
-const fetchWithSession: typeof fetch = async (input, init) => {
+/** Called when a request answers `reauth_required`, so the workspace can ask to confirm identity. */
+export function onReauthRequired(listener: () => void) {
+  reauthListeners.add(listener);
+  return () => {
+    reauthListeners.delete(listener);
+  };
+}
+
+const sessionFetch: typeof fetch = async (input, init) => {
   const response = await fetch(input, init);
   if (response.status === 401) {
     const url =
@@ -22,6 +34,10 @@ const fetchWithSession: typeof fetch = async (input, init) => {
         : input instanceof URL
           ? input.href
           : input.url;
+    if ((await responseErrorCode(response)) === "reauth_required") {
+      reauthListeners.forEach((listener) => listener());
+      return response;
+    }
     if (!isAuthEndpoint(url)) {
       unauthorizedListeners.forEach((listener) => listener());
     }
@@ -29,5 +45,10 @@ const fetchWithSession: typeof fetch = async (input, init) => {
   return response;
 };
 
+const base = Client.create({ fetch: sessionFetch });
+
 /** Same origin: Next.js forwards /api/* to the agent server, so the browser never holds a key. */
-export const client = Client.create({ fetch: fetchWithSession });
+export const client = {
+  ...base,
+  auth: { ...base.auth, ...authMethods(sessionFetch) },
+};

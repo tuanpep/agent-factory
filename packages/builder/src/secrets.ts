@@ -13,8 +13,9 @@ export interface Resolver {
 }
 
 /**
- * Scoped resolution for multi-user toolboxes: a user's own secret is checked first; only when the toolbox allows
- * environment fallback (`admin`-owned or legacy toolboxes) may an unresolved name fall back to the environment.
+ * Scoped resolution for multi-user toolboxes and their auth connections: a secret owner's own secret is checked
+ * first; only when the toolbox allows environment fallback (`admin`-owned or legacy toolboxes) may an unresolved
+ * name fall back to the environment.
  */
 export interface Scoped {
   resolve(ownerID: string | null, name: string, envFallback: boolean): string
@@ -23,6 +24,15 @@ export interface Scoped {
   values(): string[]
   /** Environment/fallback plaintexts plus that owner's decrypted secret values. */
   valuesFor(ownerID: string): string[]
+}
+
+/** Environment fallback is allowed only for admin-owned or legacy ownerless toolboxes, never contributors. */
+export function envFallbackAllowed(
+  ownerID: string | null,
+  envFallback: boolean,
+  isAdminOwner: (userID: string) => boolean,
+): boolean {
+  return envFallback && (ownerID === null || isAdminOwner(ownerID))
 }
 
 export interface UserSecrets {

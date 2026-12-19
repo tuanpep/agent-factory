@@ -3,6 +3,7 @@
 import { Group, Stack, Text } from "@mantine/core";
 import {
   IconArrowsMinimize,
+  IconBrain,
   IconBulb,
   IconCoin,
   IconPlayerPlay,
@@ -48,6 +49,7 @@ const noteIcon: Record<Note["kind"], typeof IconBulb> = {
   resumed: IconPlayerPlay,
   retried: IconRefresh,
   loop: IconRepeat,
+  memory: IconBrain,
   budget: IconCoin,
 };
 
@@ -94,6 +96,10 @@ export function TraceNote({ item }: { item: Note }) {
         return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
           repeats: item.repeats,
         });
+      case "memory":
+        return item.action === "saved"
+          ? t("memorySaved", { text: item.text ?? item.id })
+          : t("memoryForgotten");
       case "budget":
         return t("budgetExceeded", {
           limit: t(`budgetLimit.${item.limit}`),

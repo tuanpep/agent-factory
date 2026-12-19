@@ -6,6 +6,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
@@ -20,6 +21,7 @@ const stores = {
   identity: PostgresIdentityStore.connect,
   secret: PostgresSecretStore.connect,
   provider: PostgresProviderStore.connect,
+  memory: PostgresMemoryStore.connect,
 }
 
 for (const [name, connect] of Object.entries(stores)) {
@@ -34,6 +36,7 @@ for (const [name, connect] of Object.entries(stores)) {
         PostgresIdentityStore.migration,
         PostgresSecretStore.migration,
         PostgresProviderStore.migration,
+        PostgresMemoryStore.migration,
       ])
       const runs = PostgresStore.connect(sql)
       const agents = PostgresAgentStore.connect(sql)
@@ -41,6 +44,7 @@ for (const [name, connect] of Object.entries(stores)) {
       const identity = PostgresIdentityStore.connect(sql)
       const secret = PostgresSecretStore.connect(sql)
       const provider = PostgresProviderStore.connect(sql)
+      const memory = PostgresMemoryStore.connect(sql)
 
       await connect(sql).close()
       expect(await runs.list()).toEqual([])
@@ -49,6 +53,7 @@ for (const [name, connect] of Object.entries(stores)) {
       expect(await identity.listUsers()).toEqual([])
       expect(await secret.all()).toEqual([])
       expect(await provider.list()).toEqual([])
+      expect(await memory.all()).toEqual([])
     } finally {
       await sql.close()
     }

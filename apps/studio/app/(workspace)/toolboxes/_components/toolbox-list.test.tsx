@@ -8,6 +8,7 @@ import { ToolboxList } from "./toolbox-list";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  importManifest: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -15,6 +16,12 @@ vi.mock("@/app/_lib/client", () => ({
     toolbox: {
       list: (...args: unknown[]) => mocks.list(...args),
     },
+  },
+}));
+
+vi.mock("../_lib/manifest-api", () => ({
+  manifestApi: {
+    import: (...args: unknown[]) => mocks.importManifest(...args),
   },
 }));
 
@@ -64,6 +71,8 @@ beforeEach(() => {
   clearClientCache();
   nav.search = "";
   nav.replace.mockReset();
+  nav.push.mockReset();
+  mocks.importManifest.mockReset();
   mocks.list.mockReset().mockResolvedValue([
     summary(ORDERS_ID, "orders", {
       description: "Read orders.",
@@ -134,6 +143,30 @@ it("shows the global empty state when there are no toolboxes", async () => {
   expect(
     screen.getAllByRole("link", { name: "New toolbox" }).length,
   ).toBeGreaterThan(0);
+});
+
+it("imports a manifest from the dialog and opens the new draft", async () => {
+  mocks.importManifest.mockResolvedValueOnce({ id: ORDERS_ID });
+  render(<ToolboxList />);
+  await screen.findByRole("table", { name: "Toolboxes" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Import manifest" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(/Manifest JSON/), {
+    target: {
+      value: JSON.stringify({
+        apiVersion: "xone.dev/toolbox/v1",
+        name: "orders",
+        prefix: "orders",
+      }),
+    },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+
+  await waitFor(() => expect(mocks.importManifest).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(nav.push).toHaveBeenCalledWith(`/toolboxes/${ORDERS_ID}`),
+  );
 });
 
 it("shows a filtered empty state and clears filters back to the list URL", async () => {

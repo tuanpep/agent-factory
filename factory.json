@@ -1,6 +1,21 @@
 {
+  "test": ["bun", "test", "--config", "/dev/null", "{test}"],
+  "setup": ["bun", "install", "--frozen-lockfile"],
   "runner": "opencode",
+  "concurrency": 1,
+  "maxAttempts": 2,
+  "phaseTimeoutSeconds": 3600,
   "integrate": ["bun", "run", "check"],
-  "autoConcurrency": 3,
-  "autoApprove": true
+  "autoConcurrency": 4,
+  "maxMergeAttempts": 2,
+  "autoApprove": true,
+  "ship": {
+    "pr": "ready",
+    "autoMerge": "squash",
+    "remote": "origin",
+    "deleteBranch": true,
+    "requireChecks": false,
+    "watchMinutes": 60
+  },
+  "maxRuns": 10
 }
