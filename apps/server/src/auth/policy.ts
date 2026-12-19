@@ -104,6 +104,7 @@ export const MATRIX: Record<string, Policy> = {
   "run.download": "authenticated",
   "run.events": "authenticated",
   "run.cancel": "authenticated",
+  "run.input": "authenticated",
 
   "search.query": "authenticated",
 

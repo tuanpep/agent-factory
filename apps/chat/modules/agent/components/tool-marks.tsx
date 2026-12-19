@@ -90,9 +90,11 @@ export function useDecisionLabel() {
       case "reject":
         return permission.timedOut ? t("timedOut") : t("rejected");
       case "always":
-        return t(permission.remembered ? "approvalSaveRequested" : "approved");
+        return permission.edit
+          ? t("approvedEdited")
+          : t(permission.remembered ? "approvalSaveRequested" : "approved");
       case "once":
-        return t("allowedOnce");
+        return t(permission.edit ? "approvedEdited" : "allowedOnce");
     }
   };
 }

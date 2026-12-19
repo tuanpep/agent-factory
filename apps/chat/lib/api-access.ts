@@ -28,6 +28,7 @@ const allowed = [
   run.artifacts,
   run.download,
   run.cancel,
+  run.input,
   search.query,
   session.list,
   session.create,

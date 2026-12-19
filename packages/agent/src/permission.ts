@@ -6,7 +6,8 @@ import type { Permission as PermissionContract } from "@xone/contracts/permissio
 
 import { PermissionPolicy } from "./permission/policy"
 
-export type Decision = { allowed: true } | { allowed: false; reason: "denied" | "rejected"; message?: string }
+export type Decision =
+  { allowed: true; arguments?: string } | { allowed: false; reason: "denied" | "rejected"; message?: string }
 
 export interface AskInput {
   runID: string
@@ -14,6 +15,18 @@ export interface AskInput {
   tool: string
   resources: string[]
   arguments: string
+}
+
+export interface QuestionInput {
+  runID: string
+  callID: string
+  question: string
+  choices?: string[]
+}
+
+export interface QuestionResult {
+  answer: string | null
+  timedOut: boolean
 }
 
 export interface Options {
@@ -38,7 +51,20 @@ export function create(options: Options): Gate {
     string,
     {
       request: PermissionContract.Request
-      settle: (reply: PermissionContract.Reply, timedOut: boolean, message?: string, remember?: boolean) => void
+      settle: (
+        reply: PermissionContract.Reply,
+        timedOut: boolean,
+        message?: string,
+        remember?: boolean,
+        edit?: PermissionContract.Edit,
+      ) => void
+    }
+  >()
+  const pendingQuestions = new Map<
+    string,
+    {
+      request: PermissionContract.Question
+      settle: (answer: string | null, timedOut: boolean) => void
     }
   >()
   // `always` replies, per run: run ID -> tool name -> the resources approved for the rest of that run. A tool whose
@@ -83,17 +109,25 @@ export function create(options: Options): Gate {
       timedOut: boolean
       message?: string
       remember: boolean
+      edit?: PermissionContract.Edit
     }>((resolve) => {
       const timer = setTimeout(() => settle("reject", true), timeoutMs ?? options.timeoutMs)
-      const settle = (reply: PermissionContract.Reply, timedOut: boolean, message?: string, remember?: boolean) => {
+      const settle = (
+        reply: PermissionContract.Reply,
+        timedOut: boolean,
+        message?: string,
+        remember?: boolean,
+        edit?: PermissionContract.Edit,
+      ) => {
         clearTimeout(timer)
         pending.delete(request.id)
-        // A message only means something with a rejection, and remembering only with `always`.
+        // A message only means something with a rejection, remembering only with `always`, and editing only an allow.
         resolve({
           reply,
           timedOut,
           remember: reply === "always" && remember === true && options.saved !== undefined,
           ...(reply === "reject" && message ? { message } : {}),
+          ...(reply !== "reject" && edit ? { edit } : {}),
         })
       }
       pending.set(request.id, { request, settle })
@@ -107,13 +141,14 @@ export function create(options: Options): Gate {
     }
     const answered = await answer
     // A locked tool asks every time: its `always` neither saves a rule nor covers the rest of the run.
-    const { remember, ...result } = locked ? { ...answered, remember: false } : answered
+    const { remember, edit, ...result } = locked ? { ...answered, remember: false } : answered
     await options.publish(input.runID, {
       type: "permission.replied",
       requestID: request.id,
       callID: input.callID,
       ...result,
       ...(remember ? { remembered: true } : {}),
+      ...(edit ? { edit: { original: input.arguments, edited: edit.arguments } } : {}),
     })
     if (remember) await save(input, agentID, userID)
     if (result.reply === "always" && !locked) {
@@ -124,7 +159,43 @@ export function create(options: Options): Gate {
     }
     return result.reply === "reject"
       ? { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
-      : { allowed: true }
+      : { allowed: true, ...(edit ? { arguments: edit.arguments } : {}) }
+  }
+
+  async function askQuestion(input: QuestionInput, signal?: AbortSignal, timeoutMs?: number): Promise<QuestionResult> {
+    if (signal?.aborted) return { answer: null, timedOut: false }
+    const request: PermissionContract.Question = {
+      id: Id.create("input"),
+      runID: input.runID,
+      callID: input.callID,
+      question: input.question,
+      ...(input.choices?.length ? { choices: input.choices } : {}),
+    }
+    // Register before publishing: a listener may answer synchronously, inside publish.
+    const answer = new Promise<QuestionResult>((resolve) => {
+      const timer = setTimeout(() => settle(null, true), timeoutMs ?? options.timeoutMs)
+      const settle = (value: string | null, timedOut: boolean) => {
+        clearTimeout(timer)
+        pendingQuestions.delete(request.id)
+        resolve({ answer: value, timedOut })
+      }
+      pendingQuestions.set(request.id, { request, settle })
+    })
+    try {
+      await options.publish(input.runID, { type: "input.requested", request })
+    } catch (cause) {
+      pendingQuestions.get(request.id)?.settle(null, false)
+      throw cause
+    }
+    const result = await answer
+    await options.publish(input.runID, {
+      type: "input.replied",
+      requestID: request.id,
+      callID: input.callID,
+      answer: result.answer,
+      timedOut: result.timedOut,
+    })
+    return result
   }
 
   /** One rule per resource the call touched, or one for the whole tool when it touched none. It covers `userID` only. */
@@ -135,10 +206,7 @@ export function create(options: Options): Gate {
       (pattern) =>
         !existing.some(
           (rule) =>
-            rule.agentID === agentID &&
-            rule.userID === userID &&
-            rule.tool === input.tool &&
-            rule.pattern === pattern,
+            rule.agentID === agentID && rule.userID === userID && rule.tool === input.tool && rule.pattern === pattern,
         ),
     )
     for (const pattern of missing) {
@@ -166,6 +234,7 @@ export function create(options: Options): Gate {
     return {
       ...base,
       ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID),
+      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs),
       reconfirm: (tool) =>
         scopedGate(
           base,
@@ -181,6 +250,8 @@ export function create(options: Options): Gate {
   const gate: Gate = {
     ask: (input, signal) => ask(input, options.ruleset, null, [], signal),
 
+    askQuestion: (input, signal) => askQuestion(input, signal, options.timeoutMs),
+
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
     scoped: (ruleset, agentID, noRemember, timeoutMs, userID) =>
       scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID),
@@ -189,9 +260,22 @@ export function create(options: Options): Gate {
       scopedGate(gate, PermissionPolicy.strictest(options.ruleset, { "*": "ask" }), null, [tool], undefined, undefined),
 
     /** Returns false when no request with that ID is waiting. */
-    reply(requestID: string, reply: PermissionContract.Reply, message?: string, remember?: boolean) {
+    reply(
+      requestID: string,
+      reply: PermissionContract.Reply,
+      message?: string,
+      remember?: boolean,
+      edit?: PermissionContract.Edit,
+    ) {
       const entry = pending.get(requestID)
-      entry?.settle(reply, false, message, remember)
+      entry?.settle(reply, false, message, remember, edit)
+      return entry !== undefined
+    },
+
+    /** Returns false when no question with that ID is waiting. */
+    answerQuestion(requestID: string, answer: string) {
+      const entry = pendingQuestions.get(requestID)
+      entry?.settle(answer, false)
       return entry !== undefined
     },
 
@@ -199,11 +283,20 @@ export function create(options: Options): Gate {
       return [...pending.values()].map((entry) => entry.request).filter((request) => !runID || request.runID === runID)
     },
 
-    /** Ends a run: its pending requests count as rejected, and its `always` grants are dropped. */
+    questions(runID?: string) {
+      return [...pendingQuestions.values()]
+        .map((entry) => entry.request)
+        .filter((request) => !runID || request.runID === runID)
+    },
+
+    /** Ends a run: its pending requests count as rejected, its questions get no answer, and its grants are dropped. */
     release(runID: string) {
       ;[...pending.values()]
         .filter((entry) => entry.request.runID === runID)
         .forEach((entry) => entry.settle("reject", false))
+      ;[...pendingQuestions.values()]
+        .filter((entry) => entry.request.runID === runID)
+        .forEach((entry) => entry.settle(null, false))
       always.delete(runID)
     },
   }
@@ -213,6 +306,8 @@ export function create(options: Options): Gate {
 export interface Gate {
   /** `signal` is the run's: once aborted, nobody is asked any more. */
   ask(input: AskInput, signal?: AbortSignal): Promise<Decision>
+  /** Asks a person a question with the gate's timeout; resolves with no answer and `timedOut` when nobody replies. */
+  askQuestion(input: QuestionInput, signal?: AbortSignal): Promise<QuestionResult>
   /**
    * A gate that shares this one's pending requests and `always` grants but decides by `ruleset`. An `always` reply
    * covers the rest of the run only for the resources the request named: a later call is covered when every resource
@@ -234,10 +329,19 @@ export interface Gate {
   reconfirm(tool: string): Gate
   /**
    * Returns false when no request with that ID is waiting. `remember` with `always` saves the grant for the run's
-   * agent beyond this run.
+   * agent beyond this run. `edit` with `once` or `always` replaces the call's arguments before it runs.
    */
-  reply(requestID: string, reply: PermissionContract.Reply, message?: string, remember?: boolean): boolean
+  reply(
+    requestID: string,
+    reply: PermissionContract.Reply,
+    message?: string,
+    remember?: boolean,
+    edit?: PermissionContract.Edit,
+  ): boolean
+  /** Returns false when no question with that ID is waiting. */
+  answerQuestion(requestID: string, answer: string): boolean
   list(runID?: string): PermissionContract.Request[]
-  /** Ends a run: its pending requests count as rejected, and its `always` grants are dropped. */
+  questions(runID?: string): PermissionContract.Question[]
+  /** Ends a run: its pending requests count as rejected, its questions get no answer, and its `always` grants are dropped. */
   release(runID: string): void
 }

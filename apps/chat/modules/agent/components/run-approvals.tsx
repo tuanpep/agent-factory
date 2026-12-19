@@ -3,35 +3,52 @@
 import { Group, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 
-import type { OnReply } from "../lib/reply";
+import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
-import { ApprovalPrompt } from "./approval-prompt";
+import { ApprovalPrompt, QuestionPrompt } from "./approval-prompt";
 import { DecisionMark, useDecisionLabel } from "./tool-marks";
 
 /** The calls waiting for the user. */
 export function RunApprovals({
   run,
   onReply,
+  onAnswer,
 }: {
   run: RunView;
   onReply: OnReply;
+  onAnswer: OnAnswer;
 }) {
   if (run.status !== "running") return null;
-  return run.trace.map(
-    (item) =>
-      item.kind === "tool" &&
-      item.permission?.state === "pending" && (
-        <ApprovalPrompt
-          key={`${item.step}:${item.callID}`}
-          tool={item.tool}
-          agentName={run.agent}
-          request={item.permission.request}
-          arguments={item.arguments}
-          onReply={onReply}
-        />
-      ),
-  );
+  return run.trace.flatMap((item) => {
+    if (item.kind !== "tool") return [];
+    return [
+      ...(item.permission?.state === "pending"
+        ? [
+            <ApprovalPrompt
+              key={`${item.step}:${item.callID}:permission`}
+              tool={item.tool}
+              agentName={run.agent}
+              request={item.permission.request}
+              arguments={item.arguments}
+              onReply={onReply}
+            />,
+          ]
+        : []),
+      ...(item.input?.state === "pending"
+        ? [
+            <QuestionPrompt
+              key={`${item.step}:${item.callID}:input`}
+              agentName={run.agent}
+              request={item.input.request}
+              onAnswer={(requestID, answer) =>
+                onAnswer(run.runID, requestID, answer)
+              }
+            />,
+          ]
+        : []),
+    ];
+  });
 }
 
 /** A delegated run's steps are not in the conversation, so its past decisions are listed here. */

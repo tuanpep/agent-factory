@@ -678,6 +678,128 @@ describe("memory events", () => {
   });
 });
 
+describe("human input events", () => {
+  const question = {
+    id: "inp_00000000-0000-7000-8000-000000000001",
+    runID,
+    callID: "c1",
+    question: "Which file?",
+    choices: ["a.md", "b.md"],
+  };
+
+  it("folds an ask_user question and its answer into the tool call", () => {
+    const called: Event.Info = {
+      ...base,
+      seq: 1,
+      type: "tool.called",
+      step: 1,
+      callID: "c1",
+      tool: "ask_user",
+      arguments: JSON.stringify({ question: "Which file?" }),
+    };
+    const requested: Event.Info = {
+      ...base,
+      seq: 2,
+      type: "input.requested",
+      request: question,
+    };
+    const asked = [called, requested].reduce(applyEvent, start);
+    const tool = asked.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.input).toEqual({ state: "pending", request: question });
+    expect(toolState(tool)).toBe("waiting");
+    expect(pendingApprovals(asked)).toBe(1);
+
+    const answered = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "input.replied",
+      requestID: question.id,
+      callID: "c1",
+      answer: "a.md",
+      timedOut: false,
+    });
+    const done = answered.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(done.input).toEqual({
+      state: "answered",
+      requestID: question.id,
+      answer: "a.md",
+      timedOut: false,
+    });
+    expect(pendingApprovals(answered)).toBe(0);
+  });
+
+  it("marks a pending question unanswered when the run resumes or ends", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "tool.called",
+        step: 1,
+        callID: "c1",
+        tool: "ask_user",
+        arguments: "{}",
+      },
+      { ...base, seq: 2, type: "input.requested", request: question },
+    ];
+    const asked = events.reduce(applyEvent, start);
+    const resumed = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "run.resumed",
+      fromStep: 1,
+      interruptedCalls: ["c1"],
+    });
+    const tool = resumed.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.input).toEqual({ state: "unanswered", request: question });
+  });
+
+  it("keeps an edited permission reply's original and edited arguments", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "tool.called",
+        step: 1,
+        callID: "c1",
+        tool: "write_file",
+        arguments: JSON.stringify({ content: "old" }),
+      },
+      { ...base, seq: 2, type: "permission.asked", request },
+    ];
+    const asked = events.reduce(applyEvent, start);
+    const replied = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "permission.replied",
+      requestID: "per_1",
+      callID: "c1",
+      reply: "once",
+      timedOut: false,
+      edit: {
+        original: JSON.stringify({ content: "old" }),
+        edited: JSON.stringify({ content: "new" }),
+      },
+    });
+    const tool = replied.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.permission).toEqual({
+      state: "once",
+      timedOut: false,
+      edit: {
+        original: JSON.stringify({ content: "old" }),
+        edited: JSON.stringify({ content: "new" }),
+      },
+    });
+  });
+});
+
 describe("currentPlan", () => {
   it("keeps a step's plan until the next step speaks", () => {
     const asked = asking.reduce(applyEvent, start);
