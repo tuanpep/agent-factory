@@ -194,6 +194,86 @@ describe("Permission gate", () => {
     expect(ctx.published.at(-1)).not.toHaveProperty("message")
   })
 
+  test("an edit with once returns the new arguments and records original and edited", async () => {
+    const ctx = gate()
+    const decision = ctx.gate.ask(input)
+    await Bun.sleep(0)
+    const edited = JSON.stringify({ content: "fixed" })
+    ctx.gate.reply(ctx.gate.list()[0]!.id, "once", undefined, undefined, { arguments: edited })
+    expect(await decision).toEqual({ allowed: true, arguments: edited })
+    expect(ctx.published.at(-1)).toMatchObject({
+      type: "permission.replied",
+      reply: "once",
+      edit: { original: "{}", edited },
+    })
+  })
+
+  test("a rejection ignores an edit", async () => {
+    const ctx = gate()
+    const decision = ctx.gate.ask(input)
+    await Bun.sleep(0)
+    ctx.gate.reply(ctx.gate.list()[0]!.id, "reject", "never mind", undefined, { arguments: "{}" })
+    expect(await decision).toEqual({ allowed: false, reason: "rejected", message: "never mind" })
+    expect(ctx.published.at(-1)).not.toHaveProperty("edit")
+  })
+
+  describe("questions", () => {
+    const question = { runID: "run_1", callID: "c1", question: "Which file?", choices: ["a.md", "b.md"] }
+
+    test("askQuestion publishes input.requested and waits for an answer", async () => {
+      const ctx = gate()
+      const asked = ctx.gate.askQuestion(question)
+      await Bun.sleep(0)
+      const request = ctx.gate.questions("run_1")[0]!
+      expect(ctx.published[0]).toMatchObject({ type: "input.requested", request: { ...question } })
+      expect(request.id).toStartWith("inp_")
+      expect(ctx.gate.answerQuestion(request.id, "a.md")).toBe(true)
+      expect(await asked).toEqual({ answer: "a.md", timedOut: false })
+      expect(ctx.published.at(-1)).toMatchObject({
+        type: "input.replied",
+        requestID: request.id,
+        callID: "c1",
+        answer: "a.md",
+        timedOut: false,
+      })
+      expect(ctx.gate.questions()).toEqual([])
+      expect(ctx.gate.answerQuestion(request.id, "again")).toBe(false)
+    })
+
+    test("a synchronous answer inside publish is not lost", async () => {
+      const published: Event.Input[] = []
+      let gate: Permission.Gate
+      gate = Permission.create({
+        ruleset: {},
+        timeoutMs: 60_000,
+        publish(_, event) {
+          published.push(event)
+          if (event.type === "input.requested") gate.answerQuestion(event.request.id, "yes")
+        },
+      })
+      expect(await gate.askQuestion({ runID: "run_1", callID: "c1", question: "Ready?" })).toEqual({
+        answer: "yes",
+        timedOut: false,
+      })
+      expect(published.map((event) => event.type)).toEqual(["input.requested", "input.replied"])
+    })
+
+    test("no answer within the permission timeout ends the question", async () => {
+      const ctx = gate(10)
+      expect(await ctx.gate.askQuestion(question)).toEqual({ answer: null, timedOut: true })
+      expect(ctx.published.at(-1)).toMatchObject({ type: "input.replied", answer: null, timedOut: true })
+    })
+
+    test("releasing a run ends what it was waiting for", async () => {
+      const ctx = gate()
+      const asked = ctx.gate.askQuestion(question)
+      await Bun.sleep(0)
+      ctx.gate.release("run_1")
+      expect(await asked).toEqual({ answer: null, timedOut: false })
+      expect(ctx.gate.questions()).toEqual([])
+    })
+  })
+
   describe("saved approvals", () => {
     const withSaved = () => {
       const rules: PermissionContract.SavedRule[] = []

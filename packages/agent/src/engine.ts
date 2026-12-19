@@ -132,7 +132,10 @@ export class UnknownError extends Error {
 export function create(options: Options) {
   const listeners = new Map<string, Set<Listener>>()
   const everyRun = new Set<Listener>()
-  const active = new Map<string, { controller: AbortController; finishing?: true }>()
+  const active = new Map<
+    string,
+    { controller: AbortController; finishing?: true; queued: string[]; done?: Promise<Store.Outcome> }
+  >()
   const maxDepth = options.maxDepth ?? 2
   const owner = options.owner ?? Id.create("process")
   const now = options.now ?? Date.now
@@ -222,8 +225,10 @@ export function create(options: Options) {
     }
   }
 
-  /** Rejects duplicate names and a `tool_search` collision when deferred tools need the search tool. */
+  /** Rejects duplicate names, a built-in `ask_user` collision and a `tool_search` collision with deferred tools. */
   function validateTools(agent: Agent.Info) {
+    if ([...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Loop.ASK_USER))
+      throw new globalThis.Error(`'${Loop.ASK_USER}' is a built-in tool and cannot be defined by an agent`)
     if (!agent.deferred?.length) {
       Tool.registry(agent.tools)
       return
@@ -334,7 +339,13 @@ export function create(options: Options) {
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
     const tools = toolsFor(agent)
     const previous = session?.lastRunID ? await options.store.get(session.lastRunID) : undefined
-    if (previous?.status === "running") throw stillRunning()
+    if (previous?.status === "running") {
+      const running = active.get(previous.id)
+      if (!running || running.finishing || !running.done) throw stillRunning()
+      // A message for a running session waits for the loop to append it before the next step.
+      running.queued.push(input.task)
+      return { info: previous, done: running.done }
+    }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
     const history = previous ? ((await conversation(previous.id)) ?? []) : []
     // Hold a lease before owning a run, so no other process takes it for an orphan.
@@ -424,6 +435,7 @@ export function create(options: Options) {
       children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
     }
     const controller = new AbortController()
+    const queued: string[] = []
     // Cancelling must also answer a pending approval, or the loop would wait on it, and stop the children.
     controller.signal.addEventListener(
       "abort",
@@ -479,6 +491,7 @@ export function create(options: Options) {
           checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),
           publishEphemeral: (event) => publishEphemeral(info.id, event),
           publish: (event) => publish(info.id, event),
+          takeQueued: () => queued.splice(0),
           signal: controller.signal,
         }),
       )
@@ -508,7 +521,7 @@ export function create(options: Options) {
         })
         return total
       })
-    active.set(info.id, { controller })
+    active.set(info.id, { controller, queued, done })
     return done
   }
 
@@ -604,6 +617,14 @@ export function create(options: Options) {
       const run = active.get(runID)
       if (!run || run.finishing) return false
       run.controller.abort()
+      return true
+    },
+
+    /** Queues a follow-up message for a running run to append before its next step. False when it is not running. */
+    send(runID: string, message: string) {
+      const run = active.get(runID)
+      if (!run || run.finishing) return false
+      run.queued.push(message)
       return true
     },
 

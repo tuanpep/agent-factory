@@ -246,6 +246,47 @@ test("a run starts at once, streams, and a permission reply lets the write happe
   expect((await ctx.client.run.list()).map((item) => item.id)).toEqual([run.id])
 })
 
+test("ask_user waits for an answer posted to the run input route", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "ask_user", arguments: { question: "Proceed?", choices: ["yes", "no"] } }] },
+    { text: "Done." },
+  ])
+  const run = await ctx.client.run.create({ task: "ask me" })
+  const events: Event.Streamed[] = []
+  await ctx.client.run.events(run.id, {
+    onEvent(event) {
+      events.push(event)
+      if (event.type === "input.requested")
+        void ctx.client.run.input(run.id, { requestID: event.request.id, answer: "yes" })
+    },
+  })
+  expect(events.find((event) => event.type === "input.requested")).toMatchObject({
+    request: { question: "Proceed?", choices: ["yes", "no"] },
+  })
+  expect(events.find((event) => event.type === "input.replied")).toMatchObject({ answer: "yes", timedOut: false })
+  expect(events.find((event) => event.type === "run.finished")).toMatchObject({ status: "completed", answer: "Done." })
+  await expect(ctx.client.run.input(run.id, { requestID: "inp_missing", answer: "yes" })).rejects.toMatchObject({
+    status: 404,
+  })
+})
+
+test("a permission edit replaces the call's arguments and records original and edited", async () => {
+  const ctx = await setup(writeScript())
+  const run = await ctx.client.run.create({ task: "write an edited report" })
+  const edited = JSON.stringify({ filename: "r.md", content: "# edited" })
+  const events = await follow(ctx.client, run.id, 0, (event) => {
+    if (event.type === "permission.asked")
+      void ctx.client.permission.reply(event.request.id, "once", undefined, undefined, { arguments: edited })
+    return event.type === "run.finished"
+  })
+  expect(events.find((event) => event.type === "permission.replied")).toMatchObject({
+    reply: "once",
+    edit: { original: JSON.stringify({ filename: "r.md", content: "# hi" }), edited },
+  })
+  const [artifact] = await ctx.client.run.artifacts(run.id)
+  expect(await (await ctx.client.run.download(run.id, artifact!.id)).text()).toBe("# edited")
+})
+
 test("artifact HTTP: tool reads and listings are isolated by run and survive a later model failure", async () => {
   const ctx = await setup([writeScript()[0]!])
   const first = await ctx.client.run.create({ task: "save a report and fail" })
@@ -699,7 +740,7 @@ test("a session continues its history across runs and reports its runs", async (
   expect((await ctx.client.session.list()).items.map((item) => item.id)).toEqual([session.id])
 })
 
-test("session errors: unknown session is 404, agent mismatch and a running previous run are 400", async () => {
+test("session errors: unknown session is 404, agent mismatch is 400, and a running run queues messages", async () => {
   const ctx = await setup(writeScript())
   await expect(ctx.client.session.get("session_missing")).rejects.toMatchObject({ status: 404 })
   await expect(ctx.client.run.create({ task: "hi", sessionID: "session_missing" })).rejects.toMatchObject({
@@ -715,13 +756,11 @@ test("session errors: unknown session is 404, agent mismatch and a running previ
   ).rejects.toMatchObject({
     status: 400,
   })
-  // The first run waits for permission, so it is still running.
+  // The first run waits for permission, so it is still running and accepts queued messages.
   const run = await ctx.client.run.create({ task: "write", sessionID: session.id })
   await follow(ctx.client, run.id, 0, (event) => event.type === "permission.asked")
-  await expect(ctx.client.run.create({ task: "again", sessionID: session.id })).rejects.toMatchObject({
-    status: 400,
-    message: expect.stringContaining("wait for the previous run"),
-  })
+  const queued = await ctx.client.run.create({ task: "again", sessionID: session.id })
+  expect(queued.id).toBe(run.id)
   await ctx.client.run.cancel(run.id)
 })
 

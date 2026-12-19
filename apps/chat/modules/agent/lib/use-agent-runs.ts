@@ -689,7 +689,13 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       value: Permission.Reply,
       message?: string,
       remember?: boolean,
-    ) => client.permission.reply(requestID, value, message, remember),
+      edit?: Permission.Edit,
+    ) => client.permission.reply(requestID, value, message, remember, edit),
+    [],
+  );
+  const answer = useCallback(
+    (runID: string, requestID: string, text: string) =>
+      client.run.input(runID, { requestID, answer: text }),
     [],
   );
   const loadRules = useCallback(async () => {
@@ -762,6 +768,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     start,
     cancel,
     reply,
+    answer,
     rules,
     loadRules,
     forget,

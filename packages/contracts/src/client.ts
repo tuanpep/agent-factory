@@ -360,6 +360,9 @@ export function create(options: Options = {}) {
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
       cancel: async (runID: string) => void (await send(Api.routes.run.cancel, { params: { runID } })),
+      /** Answers a pending `ask_user` question, or queues a follow-up message for a running run. */
+      input: async (runID: string, input: z.input<typeof Api.routes.run.input.body>) =>
+        void (await send(Api.routes.run.input, { params: { runID }, body: input })),
 
       /**
        * Calls `onEvent` for every event after `after` (0 = from the start), then for live ones, until the run
@@ -413,8 +416,17 @@ export function create(options: Options = {}) {
 
     permission: {
       list: async () => read(await send(Api.routes.permission.list), Api.routes.permission.list.response),
-      reply: async (requestID: string, reply: Permission.Reply, message?: string, remember?: boolean) =>
-        void (await send(Api.routes.permission.reply, { params: { requestID }, body: { reply, message, remember } })),
+      reply: async (
+        requestID: string,
+        reply: Permission.Reply,
+        message?: string,
+        remember?: boolean,
+        edit?: Permission.Edit,
+      ) =>
+        void (await send(Api.routes.permission.reply, {
+          params: { requestID },
+          body: { reply, message, remember, edit },
+        })),
       rules: async () => read(await send(Api.routes.permission.rules), Api.routes.permission.rules.response),
       forget: async (ruleID: string) => void (await send(Api.routes.permission.forget, { params: { ruleID } })),
     },

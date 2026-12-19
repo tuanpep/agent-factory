@@ -67,7 +67,7 @@ describe("subagents", () => {
 
     expect(result.status).toBe("completed")
     expect(ctx.parent.requests[1]!.messages.at(-1)).toMatchObject({ role: "tool", content: "Found it." })
-    expect(ctx.parent.requests[0]!.tools?.map((tool) => tool.name)).toEqual(["list_files", "task"])
+    expect(ctx.parent.requests[0]!.tools?.map((tool) => tool.name)).toEqual(["list_files", "task", "ask_user"])
 
     const started = ctx.events.find((event) => event.type === "subagent.started")!
     const finished = ctx.events.find((event) => event.type === "subagent.finished")!

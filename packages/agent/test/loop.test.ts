@@ -64,6 +64,160 @@ describe("Tool.definitions", () => {
   })
 })
 
+describe("Human input", () => {
+  test("the built-in ask_user tool waits for an answer through the run's gate", async () => {
+    const scripted = ScriptedModel.create([
+      { calls: [{ name: "ask_user", arguments: { question: "Which color?", choices: ["red", "blue"] } }] },
+      { text: "Blue it is." },
+    ])
+    const engine = Engine.create({
+      model: scripted.model,
+      store: Store.memory(),
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      agents: Agent.registry([Agent.define({ name: "test", description: "test", prompt: "test", tools: [] })]),
+    })
+    const events: Event.Info[] = []
+    engine.subscribeAll((event) => {
+      if (!("seq" in event)) return
+      events.push(event)
+      if (event.type === "input.requested") void engine.permission.answerQuestion(event.request.id, "blue")
+    })
+    const run = await engine.run({ task: "pick a color" })
+    expect(run.status).toBe("completed")
+    expect(run.answer).toBe("Blue it is.")
+    expect(scripted.requests[0]!.tools?.some((definition) => definition.name === "ask_user")).toBe(true)
+    expect(events.find((event) => event.type === "input.requested")).toMatchObject({
+      request: { question: "Which color?", choices: ["red", "blue"] },
+    })
+    expect(events.find((event) => event.type === "tool.finished" && event.tool === "ask_user")).toMatchObject({
+      output: "blue",
+      isError: false,
+    })
+    expect(scripted.requests[1]!.messages.at(-1)).toMatchObject({ role: "tool", content: "blue" })
+  })
+
+  test("an unanswered ask_user call is asked again on resume instead of interrupted", async () => {
+    const events: Event.Input[] = []
+    let gate: Permission.Gate
+    gate = Permission.create({
+      ruleset: { "*": "allow" },
+      timeoutMs: 60_000,
+      publish: (_, event) => {
+        events.push(event)
+        if (event.type === "input.requested") gate.answerQuestion(event.request.id, "Blue")
+      },
+    })
+    const model = ScriptedModel.create([{ text: "Done." }])
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "pick a color",
+      tools: Tool.registry([]),
+      permission: gate,
+      maxSteps: 3,
+      model: model.model,
+      resume: {
+        messages: [
+          { role: "system", content: "test" },
+          { role: "user", content: "pick a color" },
+          {
+            role: "assistant",
+            content: null,
+            toolCalls: [{ id: "call_1", name: "ask_user", arguments: JSON.stringify({ question: "Which color?" }) }],
+          },
+        ],
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+      },
+      publish: (event) => {
+        events.push(event)
+      },
+    })
+    expect(result.status).toBe("completed")
+    expect(events.some((event) => event.type === "input.requested")).toBe(true)
+    expect(events.some((event) => event.type === "tool.finished" && event.output === Loop.INTERRUPTED)).toBe(false)
+    expect(model.requests[0]!.messages.at(-1)).toMatchObject({ role: "tool", content: "Blue" })
+  })
+
+  test("a message queued while the model finishes gets one more step", async () => {
+    const queued: string[] = []
+    const scripted = ScriptedModel.create([{ text: "First answer." }, { text: "Second answer." }])
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "start",
+      tools: Tool.registry([]),
+      permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 1000, publish: () => {} }),
+      maxSteps: 3,
+      model: {
+        id: "scripted",
+        generate: async (request) => {
+          const response = await scripted.model.generate(request)
+          if (scripted.requests.length === 1) queued.push("Also explain.")
+          return response
+        },
+      },
+      takeQueued: () => queued.splice(0),
+      publish: () => {},
+    })
+    expect(result.status).toBe("completed")
+    expect(result.answer).toBe("Second answer.")
+    expect(scripted.requests[1]!.messages.at(-1)).toMatchObject({ role: "user", content: "Also explain." })
+  })
+
+  test("an edit reply runs the tool with the edited arguments", async () => {
+    const seen: unknown[] = []
+    const echo = Tool.define({
+      name: "echo",
+      description: "Echo a value.",
+      input: z.object({ value: z.string() }),
+      effect: "read",
+      async execute(input) {
+        seen.push(input)
+        return input.value
+      },
+    })
+    const events: Event.Input[] = []
+    let gate: Permission.Gate
+    gate = Permission.create({
+      ruleset: { echo: "ask" },
+      timeoutMs: 60_000,
+      publish: (_, event) => {
+        events.push(event)
+        if (event.type === "permission.asked")
+          gate.reply(event.request.id, "once", undefined, undefined, {
+            arguments: JSON.stringify({ value: "edited" }),
+          })
+      },
+    })
+    const model = ScriptedModel.create([
+      { calls: [{ name: "echo", arguments: { value: "original" } }] },
+      { text: "Done." },
+    ])
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "echo something",
+      tools: Tool.registry([echo]),
+      permission: gate,
+      maxSteps: 3,
+      model: model.model,
+      publish: (event) => {
+        events.push(event)
+      },
+    })
+    expect(result.status).toBe("completed")
+    expect(seen).toEqual([{ value: "edited" }])
+    expect(model.requests[1]!.messages.at(-1)).toMatchObject({ role: "tool", content: "edited" })
+    expect(events.find((event) => event.type === "permission.replied")).toMatchObject({
+      edit: { original: JSON.stringify({ value: "original" }), edited: JSON.stringify({ value: "edited" }) },
+    })
+  })
+})
+
 describe("Loop", () => {
   test("a presentation survives compaction and resume, unless its producer was interrupted", async () => {
     const presentation = { format: "openui", library: "test", version: 1, document: "test document" }
