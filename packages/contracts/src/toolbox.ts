@@ -162,6 +162,60 @@ export const ApiSource = z.strictObject({
 })
 export type ApiSource = z.infer<typeof ApiSource>
 
+/** A stored OpenAPI document: the file-store ID plus the SHA-256 of its UTF-8 bytes. */
+export const OpenApiDocument = z.strictObject({
+  fileID: Id.File,
+  hash: z.string().regex(/^[0-9a-f]{64}$/, "Use the lowercase hex SHA-256 of the document bytes"),
+})
+export type OpenApiDocument = z.infer<typeof OpenApiDocument>
+
+/** Curation keys an OpenAPI Overlay 1.0 action can set on an operation. */
+export const OpenApiOverlayUpdate = z.looseObject({
+  "x-xone-include": z.boolean().optional(),
+  "x-xone-name": OperationName.optional(),
+  "x-xone-risk": Risk.optional(),
+  "x-xone-select": z.array(z.string().min(1)).optional(),
+})
+export type OpenApiOverlayUpdate = z.infer<typeof OpenApiOverlayUpdate>
+
+/** One OpenAPI Overlay 1.0 action. `update` merges into every node matched by `target`. */
+export const OpenApiOverlayAction = z.strictObject({
+  target: z.string().min(1),
+  update: OpenApiOverlayUpdate.default({}),
+})
+export type OpenApiOverlayAction = z.infer<typeof OpenApiOverlayAction>
+
+/** An OpenAPI Overlay 1.0 document carrying `x-xone-*` curation for an openapi source. */
+export const OpenApiOverlay = z.strictObject({
+  overlay: z
+    .string()
+    .regex(/^1\.0\.\d+$/, "Only OpenAPI Overlay 1.0 is supported")
+    .default("1.0.0"),
+  info: z.object({ title: z.string().optional(), version: z.string().optional() }).optional(),
+  actions: z.array(OpenApiOverlayAction).default([]),
+})
+export type OpenApiOverlay = z.infer<typeof OpenApiOverlay>
+
+/** A linked OpenAPI document plus the overlay curation that compiles into HTTP operations. */
+export const OpenApiSource = z.strictObject({
+  type: z.literal("openapi"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("openapi"),
+  name: z.string().min(1).max(80).default("OpenAPI"),
+  baseUrl: z.string().min(1),
+  credentials: z.array(Credential).default([]),
+  /** Author restriction: when set, even an allowed public host must match this list. It never approves internal hosts. */
+  allowHosts: z.array(z.string().min(1)).default([]),
+  limits: Limits,
+  document: OpenApiDocument,
+  overlay: OpenApiOverlay.prefault({}),
+  /** Compiled from the document and overlay; refreshed when the source is saved or re-synced. */
+  operations: z.array(HttpOperation).default([]),
+})
+export type OpenApiSource = z.infer<typeof OpenApiSource>
+
 /** Core built-in tools a native toolbox source can offer. Names are fixed because permission rules key on them. */
 export const NATIVE_TOOLS = [
   "list_files",
@@ -178,7 +232,10 @@ export type NativeTool = z.infer<typeof NativeTool>
 /** A toolbox source backed by built-in core tools from @xone/tools. No agent-supplied code or URLs. */
 export const NativeSource = z.strictObject({
   type: z.literal("native"),
-  id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -").default("core"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("core"),
   name: z.string().min(1).max(80).default("Core tools"),
   tools: z.array(NativeTool).default([]),
   /** Author restriction for `http_fetch`; never approves internal destinations. */
@@ -187,7 +244,7 @@ export const NativeSource = z.strictObject({
 export type NativeSource = z.infer<typeof NativeSource>
 
 /** Every toolbox source kind the builder can compile. */
-export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource])
+export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource, OpenApiSource])
 export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 
 export const Spec = z.object({
