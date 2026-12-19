@@ -33,6 +33,7 @@ import type { AgentStore } from "./agent-store"
 import { AuditReport } from "./audit"
 import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
+import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
@@ -413,6 +414,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const broken = new Map<string, FieldError[]>()
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
+  await migrateSkillFiles()
   refresh()
 
   const registry: Agent.Registry = {
@@ -737,6 +739,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
           const users = usersOf(id)
           if (users.length) return inUse(["id"], "Used by", users)
+          const skillFiles =
+            item.kind === "skill"
+              ? [
+                  ...item.spec.files,
+                  ...(await options.registry.versions(id)).flatMap((version) => SkillFiles.fromSnapshot(version.spec)),
+                ]
+              : []
           await options.registry.remove(id)
           items.delete(id)
           itemRevisions.delete(id)
@@ -745,8 +754,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
             await toolboxStore.removeMcpDefinitions(id)
           }
-          if (item.kind === "skill")
-            await options.files.remove(item.spec.files.flatMap((file) => keys(item.id, file.id)))
+          if (item.kind === "skill") await releaseUnreferencedFiles(skillFiles)
           refresh()
           return true
         }),
@@ -790,41 +798,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
             chars: text.length,
             uploadedAt: new Date().toISOString(),
           }
-          const [original, extracted] = keys(skill.id, file.id)
-          await options.files.put(original!, upload.bytes, upload.contentType)
-          await options.files.put(extracted!, text, "text/plain; charset=utf-8")
+          await SkillFiles.put(options.files, file, upload.bytes, text)
           const replaced = await replaceItem(
             { ...skill, spec: { ...skill.spec, files: [...skill.spec.files, file] } },
             actor,
           )
           if (!replaced.ok) {
-            await options.files.remove(keys(skill.id, file.id))
+            await releaseUnreferencedFiles([file])
             return { conflict: replaced.conflict }
           }
           return { file }
         }),
       async download(id, fileID) {
         const file = fileOf(id, fileID)
-        const blob = file && (await options.files.get(keys(id, fileID)[0]!))
+        const blob = file && (await options.files.get(SkillFiles.keys(file)[0]))
         return file && blob ? { file, blob } : undefined
       },
       async fileText(id, fileID) {
-        if (!fileOf(id, fileID)) return undefined
-        return (await options.files.get(keys(id, fileID)[1]!))?.text()
+        const file = fileOf(id, fileID)
+        return file ? (await options.files.get(SkillFiles.keys(file)[1]))?.text() : undefined
       },
       removeFile: (id, fileID, actor) =>
         serialize(async () => {
           const skill = items.get(id)
-          if (skill?.kind !== "skill" || !fileOf(id, fileID)) return false
+          const file = fileOf(id, fileID)
+          if (skill?.kind !== "skill" || !file) return false
           const replaced = await replaceItem(
             {
               ...skill,
-              spec: { ...skill.spec, files: skill.spec.files.filter((file) => file.id !== fileID) },
+              spec: { ...skill.spec, files: skill.spec.files.filter((entry) => entry.id !== fileID) },
             },
             actor,
           )
           if (!replaced.ok) return { conflict: replaced.conflict }
-          await options.files.remove(keys(id, fileID))
+          await releaseUnreferencedFiles([file])
           return true
         }),
     },
@@ -1256,7 +1263,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version),
         readFile: async (skillID, fileID) => {
-          const blob = await options.files.get(keys(skillID, fileID)[1]!)
+          const file = fileOf(skillID, fileID)
+          if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
+          const blob = await options.files.get(SkillFiles.keys(file)[1])
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
           return blob.text()
         },
@@ -2824,8 +2833,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /**
-   * Stores an item and publishes its immutable version when the content hash differs from the latest one. MCP servers
-   * are never versioned. A publish conflict leaves the cached item at the store's latest state.
+   * Stores an item and publishes its immutable version through one path for body saves and file uploads/removals when
+   * the content hash differs from the latest one. MCP servers are never versioned. A publish conflict leaves the
+   * cached item at the store's latest state.
    */
   async function persistItem(
     item: Registry.Item,
@@ -2885,6 +2895,35 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return item?.kind === "skill" ? item.spec.files.find((file) => file.id === fileID) : undefined
   }
 
+  /** Copies legacy skill-scoped blobs to content-addressed keys; version 1 is the first reference checked. */
+  async function migrateSkillFiles() {
+    for (const item of items.values()) {
+      if (item.kind !== "skill") continue
+      const versions = await options.registry.versions(item.id)
+      const files = [...versions.flatMap((version) => SkillFiles.fromSnapshot(version.spec)), ...item.spec.files]
+      await SkillFiles.migrate(options.files, item.id, files)
+    }
+  }
+
+  /** Deletes content-addressed blobs only when no current item or published version references them. */
+  async function releaseUnreferencedFiles(candidates: readonly Registry.SkillFile[]) {
+    if (!candidates.length) return
+    const referenced = new Set<string>()
+    const remember = (files: readonly Registry.SkillFile[]) =>
+      files.forEach((file) => referenced.add(SkillFiles.hash(file)))
+    for (const item of items.values()) {
+      if (item.kind !== "skill") continue
+      remember(item.spec.files)
+      for (const version of await options.registry.versions(item.id)) remember(SkillFiles.fromSnapshot(version.spec))
+    }
+    const keys = new Set<string>()
+    for (const file of candidates) {
+      if (referenced.has(SkillFiles.hash(file))) continue
+      for (const key of SkillFiles.keys(file)) keys.add(key)
+    }
+    if (keys.size) await options.files.remove([...keys])
+  }
+
   function usersOf(id: string) {
     return [...specs.values()].filter(
       (spec) =>
@@ -2915,11 +2954,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     writing = next.catch(() => undefined)
     return next
   }
-}
-
-/** Where a skill file's original and its extracted text are kept. */
-function keys(skillID: string, fileID: string) {
-  return [`skills/${skillID}/${fileID}/original`, `skills/${skillID}/${fileID}/text.txt`]
 }
 
 function sameAllowEnv(a: readonly string[], b: readonly string[]) {
