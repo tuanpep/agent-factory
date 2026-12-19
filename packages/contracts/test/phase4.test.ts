@@ -11,6 +11,7 @@ import { Toolbox } from "../src/toolbox"
 import { ToolboxReview } from "../src/toolbox-review"
 
 const userID = Id.create("user")
+const tokenID = Id.create("pat")
 const reviewID = Id.create("toolboxReview")
 const toolboxID = Id.create("toolbox")
 
@@ -18,8 +19,11 @@ describe("Phase 4 contracts", () => {
   test("user and toolbox review IDs are prefixed and validated", () => {
     expect(Id.prefixes.user).toBe("usr")
     expect(Id.prefixes.toolboxReview).toBe("tbr")
+    expect(Id.prefixes.pat).toBe("pat")
     expect(Id.User.safeParse(Id.create("user")).success).toBe(true)
     expect(Id.ToolboxReview.safeParse(Id.create("toolboxReview")).success).toBe(true)
+    expect(Id.Token.safeParse(Id.create("pat")).success).toBe(true)
+    expect(Id.Token.safeParse(Id.create("user")).success).toBe(false)
     expect(Id.User.safeParse(Id.create("toolbox")).success).toBe(false)
     expect(Id.ToolboxReview.safeParse(Id.create("user")).success).toBe(false)
   })
@@ -53,7 +57,22 @@ describe("Phase 4 contracts", () => {
     expect(Auth.UpdateUserInput.parse({ disabled: true })).toEqual({ disabled: true })
     expect(Auth.PasswordInput.safeParse({ currentPassword: "a", newPassword: "short" }).success).toBe(false)
     expect(Auth.ResetPasswordInput.safeParse({ password: "long-enough-password" }).success).toBe(true)
-    expect(Auth.TokenResult.parse({ token: "t", expiresAt: now, user }).user.id).toBe(userID)
+    expect(Auth.Scope.safeParse("read").success).toBe(true)
+    expect(Auth.Scope.safeParse("owner").success).toBe(false)
+    expect(Auth.CreateTokenInput.safeParse({ name: "ci", scopes: ["read"] }).success).toBe(true)
+    expect(Auth.CreateTokenInput.safeParse({ name: "ci", scopes: ["read"], expiresInDays: 366 }).success).toBe(false)
+    expect(Auth.CreateTokenInput.safeParse({ name: "ci", scopes: ["read"], expiresInDays: 0 }).success).toBe(false)
+    expect(Auth.CreateTokenInput.safeParse({ name: "ci", scopes: [] }).success).toBe(false)
+    const token = Auth.Token.parse({
+      id: tokenID,
+      name: "ci",
+      scopes: ["read"],
+      expiresAt: now,
+      createdAt: now,
+      lastUsedAt: null,
+    })
+    expect(token.id).toBe(tokenID)
+    expect(Auth.CreatedToken.parse({ ...token, token: "xone_pat_value" }).token).toBe("xone_pat_value")
   })
 
   test("secret names match toolbox secret references and carry write-only metadata", () => {
@@ -162,12 +181,15 @@ describe("Phase 4 contracts", () => {
     expect(ErrorBody.Info.parse({ error: { code: "unauthorized", message: "login" } }).error.code).toBe("unauthorized")
   })
 
-  test("routes expose auth, users, secrets, reviews and audit under /api", () => {
+  test("routes expose auth, tokens, users, secrets, reviews and audit under /api", () => {
     expect(Api.routes.auth.me).toMatchObject({ method: "GET", path: "/api/auth/me" })
     expect(Api.routes.auth.login).toMatchObject({ method: "POST", path: "/api/auth/login" })
-    expect(Api.routes.auth.token).toMatchObject({ method: "POST", path: "/api/auth/token" })
+    expect("token" in Api.routes.auth).toBe(false)
     expect(Api.routes.auth.logout).toMatchObject({ method: "POST", path: "/api/auth/logout" })
     expect(Api.routes.auth.password).toMatchObject({ method: "POST", path: "/api/auth/password" })
+    expect(Api.routes.token.list).toMatchObject({ method: "GET", path: "/api/tokens" })
+    expect(Api.routes.token.create).toMatchObject({ method: "POST", path: "/api/tokens" })
+    expect(Api.routes.token.revoke).toMatchObject({ method: "DELETE", path: "/api/tokens/:tokenID" })
     expect(Api.routes.user.list).toMatchObject({ method: "GET", path: "/api/users" })
     expect(Api.routes.user.create).toMatchObject({ method: "POST", path: "/api/users" })
     expect(Api.routes.user.update).toMatchObject({ method: "PATCH", path: "/api/users/:userID" })
@@ -212,6 +234,22 @@ describe("Phase 4 contracts", () => {
       })
       if (url.pathname === "/api/auth/me") return Response.json(user)
       if (url.pathname === "/api/secrets/ORDERS_TOKEN") return Response.json({ name: "ORDERS_TOKEN", updatedAt: now })
+      if (url.pathname === "/api/tokens" && init?.method === "POST")
+        return Response.json({
+          id: tokenID,
+          name: "ci",
+          scopes: ["read"],
+          expiresAt: now,
+          createdAt: now,
+          lastUsedAt: null,
+          token: "xone_pat_abc",
+        })
+      if (url.pathname === "/api/tokens")
+        return Response.json([
+          { id: tokenID, name: "ci", scopes: ["read"], expiresAt: now, createdAt: now, lastUsedAt: null },
+        ])
+      if (url.pathname === `/api/tokens/${tokenID}` && init?.method === "DELETE")
+        return new Response(null, { status: 204 })
       if (url.pathname === "/api/toolbox-reviews") return Response.json([])
       if (url.pathname === "/api/audit/toolbox-calls")
         return Response.json({ generatedAt: now, items: [], truncated: false })
@@ -220,12 +258,20 @@ describe("Phase 4 contracts", () => {
     }) as typeof globalThis.fetch
     const client = Client.create({ baseUrl: "http://test.local", fetch, token: "token-123" })
     expect((await client.auth.me()).id).toBe(userID)
+    expect((await client.token.list()).map((token) => token.id)).toEqual([tokenID])
+    expect(await client.token.create({ name: "ci", scopes: ["read"] })).toMatchObject({ token: "xone_pat_abc" })
+    await client.token.revoke(tokenID)
     expect(await client.secret.put("ORDERS_TOKEN", { value: "secret-value" })).toMatchObject({ name: "ORDERS_TOKEN" })
     expect(await client.review.queue({ state: "pending" })).toEqual([])
     expect((await client.audit.toolboxCalls({ limit: 5, toolboxID })).truncated).toBe(false)
     await client.auth.logout()
     expect(requests.every((request) => request.authorization === "Bearer token-123")).toBe(true)
     expect(requests.find((request) => request.url.includes("/api/secrets/ORDERS_TOKEN"))?.method).toBe("PUT")
+    expect(requests.filter((request) => request.url.endsWith("/api/tokens")).map((request) => request.method)).toEqual([
+      "GET",
+      "POST",
+    ])
+    expect(requests.find((request) => request.url.endsWith(`/api/tokens/${tokenID}`))?.method).toBe("DELETE")
     expect(requests.find((request) => request.url.includes("/api/toolbox-reviews"))?.url).toContain("state=pending")
     expect(requests.find((request) => request.url.includes("/api/audit/toolbox-calls"))?.url).toContain("limit=5")
     expect(requests.find((request) => request.url.endsWith("/api/auth/logout"))?.method).toBe("POST")

@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
 import { SQL } from "bun"
 
-import type { Account, Session } from "../identity-store"
+import type { Account, PersonalAccessToken, Session } from "../identity-store"
 import type { Store } from "../identity-store"
 import { normalizeSession } from "../identity-store"
 
@@ -37,6 +37,17 @@ const STEPS = [
       ADD COLUMN user_agent TEXT;
     UPDATE auth_session SET last_seen_at = created_at, idle_expires_at = expires_at;
     CREATE INDEX auth_session_idle_expires ON auth_session (idle_expires_at);`,
+  `CREATE TABLE personal_access_token (
+      id           TEXT COLLATE "C" PRIMARY KEY,
+      user_id      TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      name         TEXT NOT NULL,
+      token_hash   TEXT COLLATE "C" NOT NULL UNIQUE,
+      scopes       JSONB NOT NULL,
+      expires_at   TIMESTAMPTZ NOT NULL,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      last_used_at TIMESTAMPTZ
+    );
+    CREATE INDEX personal_access_token_user ON personal_access_token (user_id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -72,6 +83,17 @@ interface SessionRow {
   user_agent: string | null
 }
 
+interface PersonalAccessTokenRow {
+  id: string
+  user_id: string
+  name: string
+  token_hash: string
+  scopes: string
+  expires_at: Date | string
+  created_at: Date | string
+  last_used_at: Date | string | null
+}
+
 function iso(value: Date | string) {
   return new Date(value).toISOString()
 }
@@ -100,6 +122,19 @@ function readSession(row: SessionRow): Session {
     ip: row.ip,
     userAgent: row.user_agent,
   })
+}
+
+function readPersonalAccessToken(row: PersonalAccessTokenRow): PersonalAccessToken {
+  return {
+    id: row.id,
+    userID: row.user_id,
+    name: row.name,
+    tokenHash: row.token_hash,
+    scopes: Auth.Scope.array().parse(JSON.parse(row.scopes)),
+    expiresAt: iso(row.expires_at),
+    createdAt: iso(row.created_at),
+    lastUsedAt: row.last_used_at === null ? null : iso(row.last_used_at),
+  }
 }
 
 export function connect(sql: SQL): Store {
@@ -137,6 +172,7 @@ export function connect(sql: SQL): Store {
           updated_at = ${account.updatedAt}::timestamptz
           WHERE id = ${account.id}`
         await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`
+        await tx`DELETE FROM personal_access_token WHERE user_id = ${account.id}`
       })
     },
     async deleteSessionsForUser(userID) {
@@ -177,6 +213,35 @@ export function connect(sql: SQL): Store {
     async deleteExpiredSessions(now = new Date().toISOString()) {
       await sql`DELETE FROM auth_session
         WHERE expires_at <= ${now}::timestamptz OR idle_expires_at <= ${now}::timestamptz`
+    },
+    async createPersonalAccessToken(token) {
+      await sql`INSERT INTO personal_access_token
+        (id, user_id, name, token_hash, scopes, expires_at, created_at, last_used_at)
+        VALUES (${token.id}, ${token.userID}, ${token.name}, ${token.tokenHash},
+          ${JSON.stringify(token.scopes)}::text::jsonb, ${token.expiresAt}::timestamptz,
+          ${token.createdAt}::timestamptz, ${token.lastUsedAt ?? null}::timestamptz)`
+    },
+    async personalAccessToken(tokenHash) {
+      const rows = await sql<PersonalAccessTokenRow[]>`SELECT id, user_id, name, token_hash, scopes::text AS scopes,
+        expires_at, created_at, last_used_at
+        FROM personal_access_token WHERE token_hash = ${tokenHash}`
+      return rows[0] ? readPersonalAccessToken(rows[0]) : undefined
+    },
+    async listPersonalAccessTokensForUser(userID) {
+      const rows = await sql<PersonalAccessTokenRow[]>`SELECT id, user_id, name, token_hash, scopes::text AS scopes,
+        expires_at, created_at, last_used_at
+        FROM personal_access_token WHERE user_id = ${userID} ORDER BY created_at, id`
+      return rows.map(readPersonalAccessToken)
+    },
+    async touchPersonalAccessToken(tokenHash, now) {
+      const rows: unknown[] = await sql`UPDATE personal_access_token SET last_used_at = ${now}::timestamptz
+        WHERE token_hash = ${tokenHash} RETURNING id`
+      return rows.length > 0
+    },
+    async deletePersonalAccessTokenForUser(userID, id) {
+      const rows: unknown[] = await sql`DELETE FROM personal_access_token
+        WHERE user_id = ${userID} AND id = ${id} RETURNING id`
+      return rows.length > 0
     },
     close: async () => {},
   }

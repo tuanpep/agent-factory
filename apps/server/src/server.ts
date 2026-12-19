@@ -33,6 +33,7 @@ import { searchHandlers } from "./handlers/search"
 import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
+import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
@@ -114,6 +115,11 @@ export async function compose(
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
     deleteSessionForUser: (userID, tokenHash) => identity.deleteSessionForUser(userID, tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
+    createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
+    personalAccessToken: (tokenHash) => identity.personalAccessToken(tokenHash),
+    listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
+    touchPersonalAccessToken: (tokenHash, now) => identity.touchPersonalAccessToken(tokenHash, now),
+    deletePersonalAccessTokenForUser: (userID, id) => identity.deletePersonalAccessTokenForUser(userID, id),
     close: () => identity.close(),
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
@@ -182,6 +188,7 @@ export function create(
           limits: () => app.settings.current().rateLimit,
         }),
       )
+      .route("/", tokenHandlers(identity, { audit }))
       .route("/", userHandlers(identity, { audit }))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))

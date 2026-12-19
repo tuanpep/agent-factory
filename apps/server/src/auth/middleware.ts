@@ -13,10 +13,16 @@ import { Session } from "./session"
 export type AuthEnv = {
   Variables: {
     actor: Auth.Actor
-    authMethod: "bearer" | "cookie"
-    sessionTokenHash: string
+    authMethod: "bearer" | "cookie" | "pat"
+    sessionTokenHash?: string
+    tokenScopes?: Auth.Scope[]
   }
 }
+
+/** Personal access tokens carry this prefix; sessions use an unprefixed opaque token. */
+export const PAT_PREFIX = "xone_pat_"
+
+const SCOPE_RANK: Record<Auth.Scope, number> = { read: 1, write: 2, admin: 3 }
 
 /** Sliding idle expiry is written at most once per session in this window. */
 export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000
@@ -31,11 +37,18 @@ export function actorOf(c: Context): Auth.Actor {
   return actor
 }
 
-/** The digest of the current session token, for logout and password changes. */
-export function sessionHashOf(c: Context): string {
-  const hash = (c as unknown as Context<AuthEnv>).get("sessionTokenHash")
-  if (!hash) throw new Error("The current session is missing")
-  return hash
+/** The digest of the current session token when the request used a session; undefined for a PAT. */
+export function sessionHashOf(c: Context): string | undefined {
+  return (c as unknown as Context<AuthEnv>).get("sessionTokenHash")
+}
+
+/** Scopes of the personal access token used for this request, or undefined when the caller used a session. */
+export function tokenScopesOf(c: Context): Auth.Scope[] | undefined {
+  return (c as unknown as Context<AuthEnv>).get("tokenScopes")
+}
+
+function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
+  return scopes.some((scope) => SCOPE_RANK[scope] >= SCOPE_RANK[required])
 }
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
@@ -77,6 +90,11 @@ export function authenticate(options: {
       return Http.error("forbidden", "Origin is required and must be allowed")
     if (route.policy === "admin" && resolved.account.role !== "admin")
       return Http.error("forbidden", "Admin role required")
+    if (resolved.method === "pat") {
+      const required: Auth.Scope = route.policy === "admin" ? "admin" : UNSAFE.has(method) ? "write" : "read"
+      if (!hasScope(resolved.token.scopes, required))
+        return Http.error("forbidden", `This token lacks the ${required} scope`)
+    }
     const context = c as unknown as Context<AuthEnv>
     context.set("actor", {
       id: resolved.account.id as Auth.Actor["id"],
@@ -85,7 +103,8 @@ export function authenticate(options: {
       role: resolved.account.role,
     })
     context.set("authMethod", resolved.method)
-    context.set("sessionTokenHash", resolved.session.tokenHash)
+    if (resolved.method === "pat") context.set("tokenScopes", resolved.token.scopes)
+    else context.set("sessionTokenHash", resolved.session.tokenHash)
     return next()
   }
 }
@@ -94,10 +113,30 @@ async function resolve(req: Request, identity: IdentityStore.Store, sessionSetti
   const authorization = req.headers.get("authorization")
   if (authorization !== null) {
     const token = /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1]
-    return token === undefined ? undefined : resolveToken(identity, token, "bearer", sessionSettings)
+    if (token === undefined) return undefined
+    if (token.startsWith(PAT_PREFIX)) return resolvePersonalAccessToken(identity, token)
+    return resolveToken(identity, token, "bearer", sessionSettings)
   }
   const token = Session.fromCookie(req.headers.get("cookie"))
   return token === undefined ? undefined : resolveToken(identity, token, "cookie", sessionSettings)
+}
+
+async function resolvePersonalAccessToken(identity: IdentityStore.Store, token: string) {
+  const tokenHash = Session.hashToken(token)
+  const record = await identity.personalAccessToken(tokenHash)
+  if (!record) return undefined
+  const now = Date.now()
+  if (Date.parse(record.expiresAt) <= now) {
+    await identity.deletePersonalAccessTokenForUser(record.userID, record.id)
+    return undefined
+  }
+  const account = await identity.user(record.userID)
+  if (!account || account.disabled) {
+    if (account?.disabled) await identity.deletePersonalAccessTokenForUser(record.userID, record.id)
+    return undefined
+  }
+  await identity.touchPersonalAccessToken(tokenHash, new Date(now).toISOString())
+  return { account, method: "pat" as const, token: record }
 }
 
 async function resolveToken(
@@ -128,5 +167,5 @@ async function resolveToken(
       new Date(now + policy.idleTimeoutSeconds * 1000).toISOString(),
     )
   }
-  return { account, session, method }
+  return { account, method, session }
 }

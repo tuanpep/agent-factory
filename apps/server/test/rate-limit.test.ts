@@ -123,14 +123,14 @@ test("sign-in blocks per normalized email with 429 rate_limited and Retry-After"
     origin: ctx.url,
   })
   expect(other.status).toBe(401)
-  const tokenLimited = await fetch(`${ctx.url}/api/auth/token`, {
+  const loginLimited = await fetch(`${ctx.url}/api/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", origin: ctx.url },
     body: JSON.stringify({ email: "user@example.test", password: "user-password-123" }),
   })
-  expect(tokenLimited.status).toBe(429)
-  expect(tokenLimited.headers.get("retry-after")).toMatch(/^\d+$/)
-  expect(await tokenLimited.json()).toMatchObject({ error: { code: "rate_limited" } })
+  expect(loginLimited.status).toBe(429)
+  expect(loginLimited.headers.get("retry-after")).toMatch(/^\d+$/)
+  expect(await loginLimited.json()).toMatchObject({ error: { code: "rate_limited" } })
 })
 
 test("sign-in blocks per IP using the settings threshold across different emails", async () => {

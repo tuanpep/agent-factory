@@ -117,22 +117,10 @@ export function authHandlers(
         Session.cookieHeaders(session.token, cookieSecure, policy.absoluteTimeoutSeconds),
       )
     })
-    .post(Api.routes.auth.token.path, async (c) => {
-      const input = await Http.body(c.req.raw, Api.routes.auth.token.body)
-      if ("response" in input) return input.response
-      const signed = await signIn(input.data.email, input.data.password, AuditStore.requestMeta(c.req.raw, c.env))
-      if ("response" in signed) return signed.response
-      const session = await createSession(signed.account.id, c.req.raw, sessionSettings())
-      const result: Auth.TokenResult = {
-        token: session.token,
-        expiresAt: session.expiresAt,
-        user: Account.publicUser(signed.account),
-      }
-      return Http.json(result)
-    })
     .post(Api.routes.auth.logout.path, async (c) => {
       const actor = Middleware.actorOf(c)
-      await identity.deleteSession(Middleware.sessionHashOf(c))
+      const hash = Middleware.sessionHashOf(c)
+      if (hash) await identity.deleteSession(hash)
       const meta = AuditStore.requestMeta(c.req.raw, c.env)
       await audit.append({
         type: "auth.signed_out",

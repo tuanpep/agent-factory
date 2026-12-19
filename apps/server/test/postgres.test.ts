@@ -19,6 +19,7 @@ import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
 import { SQL } from "bun"
@@ -108,6 +109,66 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     },
   }
 }
+
+test.skipIf(!url)(
+  "PostgreSQL: personal access tokens persist, touch, revoke and cascade on user revocation",
+  async () => {
+    await using database = await tmpDatabase()
+    const store = await PostgresIdentityStore.open(database.url)
+    const createdAt = "2026-01-01T00:00:00.000Z"
+    try {
+      const account = {
+        id: Id.create("user"),
+        email: "pat@example.test",
+        name: "Pat",
+        role: "contributor" as const,
+        passwordHash: "hash",
+        disabled: false,
+        createdAt,
+        updatedAt: createdAt,
+      }
+      await store.createUser(account)
+      const first = {
+        id: Id.create("pat"),
+        userID: account.id,
+        name: "first",
+        tokenHash: "hash-pat-1",
+        scopes: ["read"] as Auth.Scope[],
+        expiresAt: "2026-04-01T00:00:00.000Z",
+        createdAt,
+        lastUsedAt: null,
+      }
+      const second = {
+        ...first,
+        id: Id.create("pat"),
+        name: "second",
+        tokenHash: "hash-pat-2",
+        scopes: ["write"] as Auth.Scope[],
+        createdAt: "2026-01-01T00:00:01.000Z",
+      }
+      await store.createPersonalAccessToken(first)
+      await store.createPersonalAccessToken(second)
+      expect(await store.personalAccessToken("hash-pat-1")).toEqual(first)
+      expect(await store.listPersonalAccessTokensForUser(account.id)).toEqual([first, second])
+
+      const touchedAt = "2026-01-02T00:00:00.000Z"
+      expect(await store.touchPersonalAccessToken("hash-pat-1", touchedAt)).toBe(true)
+      expect(await store.touchPersonalAccessToken("missing", touchedAt)).toBe(false)
+      expect(await store.personalAccessToken("hash-pat-1")).toEqual({ ...first, lastUsedAt: touchedAt })
+      expect(await store.deletePersonalAccessTokenForUser("usr_00000000-0000-7000-8000-000000000000", first.id)).toBe(
+        false,
+      )
+      expect(await store.deletePersonalAccessTokenForUser(account.id, first.id)).toBe(true)
+      expect(await store.deletePersonalAccessTokenForUser(account.id, first.id)).toBe(false)
+
+      await store.updateUserAndRevokeSessions({ ...account, updatedAt: touchedAt })
+      expect(await store.listPersonalAccessTokensForUser(account.id)).toEqual([])
+      expect(await store.personalAccessToken("hash-pat-2")).toBeUndefined()
+    } finally {
+      await store.close()
+    }
+  },
+)
 
 test.skipIf(!url)("PostgreSQL: a stale config write through another server returns typed 409 and reloads", async () => {
   let agentID = ""

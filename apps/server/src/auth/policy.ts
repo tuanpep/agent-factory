@@ -10,12 +10,15 @@ export const MATRIX: Record<string, Policy> = {
 
   "auth.me": "authenticated",
   "auth.login": "public",
-  "auth.token": "public",
   "auth.logout": "authenticated",
   "auth.sessions": "authenticated",
   "auth.revokeSession": "authenticated",
   "auth.revokeOtherSessions": "authenticated",
   "auth.password": "authenticated",
+
+  "token.list": "authenticated",
+  "token.create": "authenticated",
+  "token.revoke": "authenticated",
 
   "user.list": "admin",
   "user.create": "admin",
