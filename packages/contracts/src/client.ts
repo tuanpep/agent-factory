@@ -99,6 +99,10 @@ export function create(options: Options = {}) {
       token: async (input: z.input<typeof Api.routes.auth.token.body>) =>
         read(await send(Api.routes.auth.token, { body: input }), Api.routes.auth.token.response),
       logout: async () => void (await send(Api.routes.auth.logout)),
+      sessions: async () => read(await send(Api.routes.auth.sessions), Api.routes.auth.sessions.response),
+      revokeSession: async (sessionID: string) =>
+        void (await send(Api.routes.auth.revokeSession, { params: { sessionID } })),
+      revokeOtherSessions: async () => void (await send(Api.routes.auth.revokeOtherSessions)),
       password: async (input: z.input<typeof Api.routes.auth.password.body>) =>
         read(await send(Api.routes.auth.password, { body: input }), Api.routes.auth.password.response),
     },

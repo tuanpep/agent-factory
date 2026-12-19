@@ -39,6 +39,9 @@ export const routes = {
     login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
     token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenResult },
     logout: { method: "POST", path: "/api/auth/logout" },
+    sessions: { method: "GET", path: "/api/auth/sessions", response: z.array(Auth.Session) },
+    revokeSession: { method: "DELETE", path: "/api/auth/sessions/:sessionID" },
+    revokeOtherSessions: { method: "POST", path: "/api/auth/sessions/revoke-others" },
     password: {
       method: "POST",
       path: "/api/auth/password",

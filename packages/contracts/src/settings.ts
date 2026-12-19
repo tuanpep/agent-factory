@@ -59,5 +59,20 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */
+  session: z
+    .object({
+      idleTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(24 * 60 * 60),
+      absoluteTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(7 * 24 * 60 * 60),
+    })
+    .prefault({}),
 })
 export type Info = z.infer<typeof Info>

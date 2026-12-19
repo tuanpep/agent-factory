@@ -124,6 +124,7 @@ export function create(
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
+  const sessionSettings = () => app.settings.current().session
   return (
     new Hono()
       .use(async (c, next) =>
@@ -147,9 +148,9 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(Middleware.authenticate({ identity, allowedHosts }))
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings }))
       .route("/", healthHandlers(app))
-      .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure }))
+      .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure, session: sessionSettings }))
       .route("/", userHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))

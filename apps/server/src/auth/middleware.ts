@@ -3,6 +3,7 @@ export * as Middleware from "./middleware"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
+import { Settings } from "@xone/contracts/settings"
 import type { Context, Next } from "hono"
 
 import { Http } from "../http"
@@ -16,6 +17,12 @@ export type AuthEnv = {
     sessionTokenHash: string
   }
 }
+
+/** Sliding idle expiry is written at most once per session in this window. */
+export const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000
+
+const DEFAULT_SESSION = Settings.Info.parse({}).session
+type SessionSettings = Settings.Info["session"]
 
 /** The authenticated actor for a protected route. */
 export function actorOf(c: Context): Auth.Actor {
@@ -43,9 +50,17 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]): bo
 /**
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
  * cookies. Unsafe cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
+ * most once per five minutes.
  */
-export function authenticate(options: { identity: IdentityStore.Store; allowedHosts?: readonly string[] }) {
+export function authenticate(options: {
+  identity: IdentityStore.Store
+  allowedHosts?: readonly string[]
+  /** Live session lifetimes from platform settings; defaults to the schema defaults. */
+  session?: () => SessionSettings
+}) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
+  const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
   return async (c: Context, next: Next) => {
     const method = c.req.method.toUpperCase()
     const route = Policy.match(method, c.req.path)
@@ -56,7 +71,7 @@ export function authenticate(options: { identity: IdentityStore.Store; allowedHo
         return Http.error("forbidden", "Origin is required and must be allowed")
       return next()
     }
-    const resolved = await resolve(c.req.raw, options.identity)
+    const resolved = await resolve(c.req.raw, options.identity, sessionSettings)
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
@@ -75,21 +90,29 @@ export function authenticate(options: { identity: IdentityStore.Store; allowedHo
   }
 }
 
-async function resolve(req: Request, identity: IdentityStore.Store) {
+async function resolve(req: Request, identity: IdentityStore.Store, sessionSettings: () => SessionSettings) {
   const authorization = req.headers.get("authorization")
   if (authorization !== null) {
     const token = /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1]
-    return token === undefined ? undefined : resolveToken(identity, token, "bearer")
+    return token === undefined ? undefined : resolveToken(identity, token, "bearer", sessionSettings)
   }
   const token = Session.fromCookie(req.headers.get("cookie"))
-  return token === undefined ? undefined : resolveToken(identity, token, "cookie")
+  return token === undefined ? undefined : resolveToken(identity, token, "cookie", sessionSettings)
 }
 
-async function resolveToken(identity: IdentityStore.Store, token: string, method: "bearer" | "cookie") {
+async function resolveToken(
+  identity: IdentityStore.Store,
+  token: string,
+  method: "bearer" | "cookie",
+  sessionSettings: () => SessionSettings,
+) {
   const tokenHash = Session.hashToken(token)
   const session = await identity.session(tokenHash)
   if (!session) return undefined
-  if (Date.parse(session.expiresAt) <= Date.now()) {
+  const now = Date.now()
+  const policy = sessionSettings()
+  const absoluteExpiry = Date.parse(session.createdAt) + policy.absoluteTimeoutSeconds * 1000
+  if (Date.parse(session.expiresAt) <= now || Date.parse(session.idleExpiresAt) <= now || absoluteExpiry <= now) {
     await identity.deleteSession(tokenHash)
     return undefined
   }
@@ -97,6 +120,13 @@ async function resolveToken(identity: IdentityStore.Store, token: string, method
   if (!account || account.disabled) {
     if (account?.disabled) await identity.deleteSession(tokenHash)
     return undefined
+  }
+  if (now - Date.parse(session.lastSeenAt) >= SESSION_TOUCH_INTERVAL_MS) {
+    await identity.touchSession(
+      tokenHash,
+      new Date(now).toISOString(),
+      new Date(now + policy.idleTimeoutSeconds * 1000).toISOString(),
+    )
   }
   return { account, session, method }
 }

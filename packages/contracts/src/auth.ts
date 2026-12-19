@@ -64,3 +64,16 @@ export const TokenResult = z.object({
   user: User,
 })
 export type TokenResult = z.infer<typeof TokenResult>
+
+/** Public view of an authenticated session. Tokens and token hashes are never returned; `id` is opaque. */
+export const Session = z.object({
+  id: z.string().min(1),
+  createdAt: z.string(),
+  lastSeenAt: z.string(),
+  expiresAt: z.string(),
+  idleExpiresAt: z.string(),
+  ip: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  current: z.boolean(),
+})
+export type Session = z.infer<typeof Session>

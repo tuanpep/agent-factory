@@ -14,6 +14,8 @@ export interface CreateInfo {
   trustedProxy?: boolean
   /** Override the idle timeout; defaults to `IDLE_TIMEOUT_SECONDS`. */
   idleTimeoutSeconds?: number
+  /** Override the absolute lifetime; defaults to `MAX_AGE_SECONDS`. */
+  absoluteTimeoutSeconds?: number
 }
 
 /** Only the token's digest is stored, so a leaked identity store cannot be replayed as a session. */
@@ -47,7 +49,13 @@ export async function create(
 ) {
   const info: CreateInfo =
     requestOrInfo instanceof Request ? { request: requestOrInfo, ...options } : { ...requestOrInfo, ...options }
-  const { request, remoteAddress, trustedProxy = false, idleTimeoutSeconds = IDLE_TIMEOUT_SECONDS } = info
+  const {
+    request,
+    remoteAddress,
+    trustedProxy = false,
+    idleTimeoutSeconds = IDLE_TIMEOUT_SECONDS,
+    absoluteTimeoutSeconds = MAX_AGE_SECONDS,
+  } = info
   const ip = (trustedProxy ? forwardedFor(request?.headers.get("x-forwarded-for")) : null) ?? address(remoteAddress)
   const header = request?.headers.get("user-agent")
   const userAgent = header ? header.slice(0, IdentityStore.USER_AGENT_MAX_LENGTH) : null
@@ -55,7 +63,7 @@ export async function create(
   const tokenHash = hashToken(token)
   const createdAt = now.toISOString()
   const lastSeenAt = createdAt
-  const expiresAt = new Date(now.getTime() + MAX_AGE_SECONDS * 1000).toISOString()
+  const expiresAt = new Date(now.getTime() + absoluteTimeoutSeconds * 1000).toISOString()
   const idleExpiresAt = new Date(now.getTime() + idleTimeoutSeconds * 1000).toISOString()
   await identity.createSession({
     tokenHash,
@@ -90,8 +98,8 @@ function attributes(cookieSecure: boolean) {
   return `HttpOnly; Path=/; SameSite=Lax${cookieSecure ? "; Secure" : ""}`
 }
 
-export function cookieHeader(token: string, cookieSecure: boolean) {
-  return `${COOKIE}=${token}; ${attributes(cookieSecure)}; Max-Age=${MAX_AGE_SECONDS}`
+export function cookieHeader(token: string, cookieSecure: boolean, maxAgeSeconds = MAX_AGE_SECONDS) {
+  return `${COOKIE}=${token}; ${attributes(cookieSecure)}; Max-Age=${maxAgeSeconds}`
 }
 
 export function clearCookieHeader(cookieSecure: boolean) {
