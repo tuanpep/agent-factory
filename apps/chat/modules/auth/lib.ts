@@ -4,6 +4,88 @@ export const DEFAULT_AFTER_LOGIN = "/";
 
 export type LoginIssues = Partial<Record<keyof Auth.LoginInput, "required">>;
 
+const PASSWORD_MIN_LENGTH = 12;
+const PASSWORD_MAX_LENGTH = 256;
+
+export type PasswordIssues = Partial<
+  Record<
+    "token" | "password" | "confirmPassword",
+    "missing" | "tooShort" | "tooLong" | "mismatch"
+  >
+>;
+
+export type ForgotIssues = Partial<Record<"email", "required">>;
+
+function decoded(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function pathToken(pathname: string, basePath: string): string | null {
+  const prefix = `${basePath}/`;
+  if (!pathname.startsWith(prefix)) return null;
+  const rest = pathname.slice(prefix.length);
+  if (!rest || rest.includes("/")) return null;
+  return rest;
+}
+
+function fragmentToken(hash: string): string | null {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!raw) return null;
+  if (raw.includes("=")) {
+    const value = new URLSearchParams(raw).get("token")?.trim();
+    return value ? value : null;
+  }
+  const value = decoded(raw)?.trim();
+  return value ? value : null;
+}
+
+/** Reads a link token from the first place present: path, query, then fragment. */
+export function tokenFromLink(
+  location: { pathname: string; search: string; hash: string },
+  basePath: string,
+  explicitPathToken?: string | null,
+): string | null {
+  const fromPath =
+    explicitPathToken?.trim() || pathToken(location.pathname, basePath);
+  if (fromPath) return decoded(fromPath);
+  const query = new URLSearchParams(location.search).get("token")?.trim();
+  if (query) return query;
+  return fragmentToken(location.hash);
+}
+
+export type LinkLocation = {
+  pathname: string;
+  search: string;
+  hash: string;
+};
+
+export type LinkHistory = {
+  state: unknown;
+  replaceState(data: unknown, unused: string, url?: string | URL | null): void;
+};
+
+/**
+ * Captures a one-time link token once and strips it from browser history, so
+ * repeated effect runs (such as React Strict Mode) keep the original token.
+ */
+export function captureLinkToken(
+  captured: { current: string | null | undefined },
+  location: LinkLocation,
+  history: LinkHistory,
+  basePath: string,
+  explicitPathToken?: string | null,
+): string | null {
+  if (captured.current !== undefined) return captured.current;
+  const found = tokenFromLink(location, basePath, explicitPathToken);
+  captured.current = found;
+  history.replaceState(history.state, "", basePath);
+  return found;
+}
+
 /** A safe same-site relative path from `next`, or the fallback. */
 export function safeNext(
   value: string | null | undefined,
@@ -73,4 +155,38 @@ export function validateLogin(form: {
     if (field === "email" || field === "password") issues[field] = "required";
   }
   return { issues };
+}
+
+export function validatePasswordSetup(form: {
+  token: string | null;
+  password: string;
+  confirmPassword: string;
+}): { input: Auth.AcceptInviteInput } | { issues: PasswordIssues } {
+  const issues: PasswordIssues = {};
+  if (!form.token?.trim()) issues.token = "missing";
+  if (!form.password) issues.password = "missing";
+  else if (form.password.length < PASSWORD_MIN_LENGTH)
+    issues.password = "tooShort";
+  else if (form.password.length > PASSWORD_MAX_LENGTH)
+    issues.password = "tooLong";
+  if (!form.confirmPassword) issues.confirmPassword = "missing";
+  else if (form.confirmPassword !== form.password)
+    issues.confirmPassword = "mismatch";
+  if (Object.keys(issues).length > 0) return { issues };
+  const parsed = Auth.AcceptInviteInput.safeParse({
+    token: form.token?.trim(),
+    password: form.password,
+  });
+  return parsed.success
+    ? { input: parsed.data }
+    : { issues: { token: "missing" } };
+}
+
+export function validateForgotPassword(form: {
+  email: string;
+}): { input: Auth.ForgotPasswordInput } | { issues: ForgotIssues } {
+  const parsed = Auth.ForgotPasswordInput.safeParse({ email: form.email });
+  return parsed.success
+    ? { input: parsed.data }
+    : { issues: { email: "required" } };
 }

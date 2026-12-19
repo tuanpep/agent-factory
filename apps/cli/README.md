@@ -6,7 +6,7 @@ the store; a manifest is portable input/output for `ToolboxManifest.Info` (`xone
 ```bash
 # Against a local server with `bun run dev` or `bun run dev:server`
 export XONE_SERVER_URL=http://localhost:3001
-export XONE_TOKEN=...                    # bearer token from POST /api/auth/token
+export XONE_TOKEN=...                    # personal access token from POST /api/tokens
 # or let the CLI obtain one:
 export XONE_EMAIL=admin@example.com
 export XONE_PASSWORD=change-this-password
@@ -27,7 +27,7 @@ bun run xone toolbox test orders.yaml --id tbx_...
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `--url <url>`                 | Server origin. Defaults to `XONE_SERVER_URL`, then `http://localhost:${XONE_PORT                          |     | 3001}`. |
 | `XONE_TOKEN`                  | Bearer token sent on every API call.                                                                      |
-| `XONE_EMAIL`, `XONE_PASSWORD` | When `XONE_TOKEN` is unset, exchange these at `POST /api/auth/token`.                                     |
+| `XONE_EMAIL`, `XONE_PASSWORD` | When `XONE_TOKEN` is unset, sign in and create a personal access token.                                   |
 | `--json`                      | Print structured results to stdout for `validate`, `diff`, `push` and `test`.                             |
 | `--id <toolbox-id>`           | Target a specific toolbox instead of resolving the manifest's `name` (or the positional name for `pull`). |
 
