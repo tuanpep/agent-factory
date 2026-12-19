@@ -7,6 +7,8 @@ import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { Builder } from "@xone/builder/builder"
 import { IdentityStore } from "@xone/builder/identity-store"
+import { SecretBox } from "@xone/builder/secret-box"
+import { SecretStore } from "@xone/builder/secret-store"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
@@ -45,7 +47,12 @@ const limit = (maxSize: number) =>
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Registry.MAX_FILE_BYTES)
 
-type Application = { builder: Builder.Info; artifacts: Artifacts.Service; identity: IdentityStore.Store }
+type Application = {
+  builder: Builder.Info
+  artifacts: Artifacts.Service
+  identity: IdentityStore.Store
+  resolveSecret: (name: string) => Promise<string | undefined>
+}
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
   artifacts: Artifacts.Service
@@ -57,8 +64,27 @@ type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boo
 /** Use one artifact service for HTTP and the built-in files tools. */
 export async function compose(
   config: Config.Resolved,
-  { artifacts, identity = IdentityStore.memory(), secretStore, secretKeyring, ...options }: ComposeOptions,
+  {
+    artifacts,
+    identity = IdentityStore.memory(),
+    secretStore: configuredSecretStore,
+    secretKeyring,
+    ...options
+  }: ComposeOptions,
 ): Promise<Application> {
+  const secretStore = configuredSecretStore ?? SecretStore.memory()
+  const secretBox = secretKeyring ? await SecretBox.create(secretKeyring) : undefined
+  // Server-level secret references (such as OIDC client secrets) resolve from an active admin's sealed secret.
+  const resolveSecret = async (name: string) => {
+    const admins = (await identity.listUsers()).filter((account) => account.role === "admin" && !account.disabled)
+    for (const admin of admins) {
+      const record = await secretStore.get(admin.id, name)
+      if (!record) continue
+      if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
+      return secretBox.open(admin.id, name, record.sealed)
+    }
+    return undefined
+  }
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
   const settings = () => holder.builder?.settings.current() ?? initial
@@ -91,6 +117,8 @@ export async function compose(
     session: (tokenHash) => identity.session(tokenHash),
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
+    identity: (provider, subject) => identity.identity(provider, subject),
+    createIdentity: (link) => identity.createIdentity(link),
     close: () => identity.close(),
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
@@ -109,7 +137,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity }
+  return { builder, artifacts, identity: liveIdentity, resolveSecret }
 }
 
 /**
@@ -117,7 +145,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity }: Application,
+  { builder: app, artifacts, identity, resolveSecret }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -146,7 +174,15 @@ export function create(
       })
       .use(Middleware.authenticate({ identity, allowedHosts }))
       .route("/", healthHandlers(app))
-      .route("/", authHandlers(identity, { cookieSecure: options.cookieSecure }))
+      .route(
+        "/",
+        authHandlers(identity, {
+          cookieSecure: options.cookieSecure,
+          allowedHosts,
+          settings: () => app.settings.current(),
+          resolveSecret,
+        }),
+      )
       .route("/", userHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", agentHandlers(app))

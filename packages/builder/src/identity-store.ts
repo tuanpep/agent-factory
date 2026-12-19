@@ -21,6 +21,13 @@ export interface Session {
   createdAt: string
 }
 
+/** A linked external identity: the provider's subject mapped to one local account. Unique on provider + subject. */
+export interface Identity {
+  provider: string
+  subject: string
+  userID: string
+}
+
 export interface Store {
   listUsers(): Promise<Account[]>
   user(id: string): Promise<Account | undefined>
@@ -36,12 +43,17 @@ export interface Store {
   /** False when no session has that token hash. */
   deleteSession(tokenHash: string): Promise<boolean>
   deleteExpiredSessions(now?: string): Promise<void>
+  /** The linked account for an external subject, if any. */
+  identity(provider: string, subject: string): Promise<Identity | undefined>
+  createIdentity(identity: Identity): Promise<void>
   close(): Promise<void>
 }
 
 export function memory(): Store {
   const accounts = new Map<string, Account>()
   const sessions = new Map<string, Session>()
+  const identities = new Map<string, Identity>()
+  const identityKey = (provider: string, subject: string) => `${provider}\u0000${subject}`
   const clone = <T>(value: T): T => structuredClone(value)
   return {
     listUsers: async () => [...accounts.values()].toSorted((a, b) => a.id.localeCompare(b.id)).map(clone),
@@ -73,6 +85,15 @@ export function memory(): Store {
       const cutoff = Date.parse(now)
       for (const [tokenHash, session] of sessions)
         if (Date.parse(session.expiresAt) <= cutoff) sessions.delete(tokenHash)
+    },
+    identity: async (provider, subject) => {
+      const found = identities.get(identityKey(provider, subject))
+      return found ? clone(found) : undefined
+    },
+    createIdentity: async (identity) => {
+      const key = identityKey(identity.provider, identity.subject)
+      if (identities.has(key)) throw new Error("That identity is already linked")
+      identities.set(key, clone(identity))
     },
     close: async () => {},
   }

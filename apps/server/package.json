@@ -18,6 +18,7 @@
     "@xone/contracts": "workspace:*",
     "@xone/tools": "workspace:*",
     "hono": "4.13.26",
+    "oauth4webapi": "3.8.9",
     "zod": "catalog:"
   },
   "devDependencies": {
