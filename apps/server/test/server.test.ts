@@ -45,7 +45,8 @@ async function setup(
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   const config = await Config.load({ directory })
   const files = backing?.files ?? FileStore.memory()
-  const artifacts = Artifacts.create({ store: backing?.artifacts ?? ArtifactStore.memory(), files, writes: true })
+  const store = backing?.artifacts ?? ArtifactStore.memory()
+  const artifacts = Artifacts.create({ store, files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
@@ -90,6 +91,8 @@ async function setup(
     app,
     application,
     config,
+    files,
+    store,
     stop,
     assistantID: assistant.spec.id,
     url: server.url.origin,
@@ -1109,6 +1112,20 @@ test("deleting a session removes its ready artifacts and index rows", async () =
   await ctx.client.session.remove(session.id)
   expect((await ctx.client.artifact.list()).items.filter((item) => item.runID === run.id)).toEqual([])
   await expect(ctx.client.run.artifacts(run.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("deleting a session removes uploaded session files even when its runs produced no artifacts", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const session = await ctx.client.session.create({})
+  const run = await ctx.client.run.create({ task: "no files", sessionID: session.id })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect((await ctx.client.artifact.list()).items.filter((item) => item.runID === run.id)).toEqual([])
+  const uploaded = await ctx.application.artifacts.upload(session.id, { filename: "input.csv", content: "a,b\n" })
+  expect(await ctx.store.listSessionFiles(session.id)).toHaveLength(1)
+  expect(await ctx.files.get(`sessions/${session.id}/${uploaded.id}`)).toBeDefined()
+  await ctx.client.session.remove(session.id)
+  expect(await ctx.store.listSessionFiles(session.id)).toEqual([])
+  expect(await ctx.files.get(`sessions/${session.id}/${uploaded.id}`)).toBeUndefined()
 })
 
 test("invalid SSE after cursors are refused with 400 before replaying events", async () => {

@@ -74,6 +74,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       }
       if (!deleted) return Http.error("not_found", "No session with that ID")
       await artifacts.deleteRuns(runs.map((run) => run.id))
+      await artifacts.deleteSessions([sessionID])
       return Http.empty()
     })
 }
