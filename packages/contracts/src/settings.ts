@@ -83,5 +83,16 @@ export const Info = z.object({
       providers: z.array(SsoProvider).default([]),
     })
     .prefault({}),
+  /**
+   * MFA enrollment requirement. Accounts without MFA may sign in during `graceDays` after creation; once the grace
+   * period ends, their next sign-in can only enroll an MFA factor (or sign out) until enrollment is confirmed.
+   */
+  mfa: z
+    .object({
+      requireForAdmins: z.boolean().default(false),
+      requireForEveryone: z.boolean().default(false),
+      graceDays: z.number().int().nonnegative().default(7),
+    })
+    .prefault({}),
 })
 export type Info = z.infer<typeof Info>

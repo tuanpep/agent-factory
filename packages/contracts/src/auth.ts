@@ -53,6 +53,18 @@ export const PasswordInput = z.object({
 })
 export type PasswordInput = z.infer<typeof PasswordInput>
 
+/** Step-up confirmation for sensitive actions. A fresh MFA code is required when TOTP is enrolled. */
+export const ReauthInput = z.object({
+  password: z.string().min(1),
+  code: z.string().min(1).optional(),
+})
+export type ReauthInput = z.infer<typeof ReauthInput>
+
+export const ReauthResult = z.object({
+  authenticatedAt: z.string(),
+})
+export type ReauthResult = z.infer<typeof ReauthResult>
+
 export const ResetPasswordInput = z.object({
   password: z.string().min(12),
 })

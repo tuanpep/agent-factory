@@ -12,7 +12,17 @@ export type Field = z.infer<typeof Field>
 /** Every non-2xx JSON response from the server has this body. Conflict responses also carry field errors and state. */
 export const Info = z.object({
   error: z.object({
-    code: z.enum(["bad_request", "conflict", "forbidden", "not_found", "unauthorized", "upstream", "internal"]),
+    code: z.enum([
+      "bad_request",
+      "conflict",
+      "forbidden",
+      "not_found",
+      "unauthorized",
+      "reauth_required",
+      "mfa_enrollment_required",
+      "upstream",
+      "internal",
+    ]),
     message: z.string(),
     fields: z.array(Field).optional(),
     /** The latest server state for a conflict, in the route's response shape. */
