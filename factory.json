@@ -1,6 +1,20 @@
 {
+  "test": ["bun", "test", "--config", "/dev/null", "{test}"],
   "runner": "opencode",
+  "concurrency": 1,
+  "maxAttempts": 2,
+  "phaseTimeoutSeconds": 3600,
   "integrate": ["bun", "run", "check"],
   "autoConcurrency": 3,
-  "autoApprove": true
+  "maxMergeAttempts": 2,
+  "autoApprove": true,
+  "ship": {
+    "pr": "ready",
+    "autoMerge": "squash",
+    "remote": "origin",
+    "deleteBranch": true,
+    "requireChecks": true,
+    "watchMinutes": 60
+  },
+  "maxRuns": 2
 }
