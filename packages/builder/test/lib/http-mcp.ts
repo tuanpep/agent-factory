@@ -2,9 +2,18 @@
  * A tiny real MCP server over streamable HTTP, answering with plain JSON. It keeps the headers of every request, so
  * tests can see what a client sent.
  */
+export interface ToolDefinition {
+  name: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+  outputSchema?: Record<string, unknown>
+  annotations?: Record<string, unknown>
+}
+
 export function httpMcp(
   options: {
     names?: () => string[]
+    tools?: () => ToolDefinition[]
     description?: () => string
     inputSchema?: () => Record<string, unknown>
     outputSchema?: () => Record<string, unknown> | undefined
@@ -34,13 +43,15 @@ export function httpMcp(
             }
           : message.method === "tools/list"
             ? {
-                tools: (options.names?.() ?? ["ping", "add"]).map((name) => {
-                  const outputSchema = options.outputSchema?.()
-                  const annotations = options.annotations?.()
+                tools: (
+                  options.tools?.() ?? (options.names?.() ?? ["ping", "add"]).map((name): ToolDefinition => ({ name }))
+                ).map((definition) => {
+                  const outputSchema = "outputSchema" in definition ? definition.outputSchema : options.outputSchema?.()
+                  const annotations = "annotations" in definition ? definition.annotations : options.annotations?.()
                   return {
-                    name,
-                    description: options.description?.() ?? "Answer.",
-                    inputSchema: options.inputSchema?.() ?? { type: "object" },
+                    name: definition.name,
+                    description: definition.description ?? options.description?.() ?? "Answer.",
+                    inputSchema: definition.inputSchema ?? options.inputSchema?.() ?? { type: "object" },
                     ...(outputSchema === undefined ? {} : { outputSchema }),
                     ...(annotations === undefined ? {} : { annotations }),
                   }

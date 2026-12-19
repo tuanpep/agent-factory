@@ -603,92 +603,57 @@ it("shows an unsupported legacy stdio server without transport editing or save",
   ).toBeInTheDocument();
 });
 
-it("shows MCP prefix, allowEnv hint, test connection and review/accept flow", async () => {
-  mocks.reviews
-    .mockResolvedValueOnce([review("changed")])
-    .mockResolvedValueOnce([review("approved")]);
-  mocks.test.mockResolvedValueOnce({
-    tools: [{ name: "gh_search", description: "Search issues" }],
-  });
-  mocks.acceptReview.mockResolvedValueOnce(review("approved"));
+it("shows MCP fields and reviews read-only with a migration notice", async () => {
+  mocks.reviews.mockResolvedValueOnce([review("changed")]);
   render(<RegistryEditor detail={mcp()} usage={unused} />);
 
   expect(
     await screen.findByRole("heading", { name: "GitHub" }),
   ).toBeInTheDocument();
+  expect(
+    await screen.findByText("MCP servers moved to toolboxes"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Registry MCP servers are read-only/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Create an MCP source in a toolbox" }),
+  ).toHaveAttribute("href", "/toolboxes/new");
   const prefix = screen.getByLabelText(/^Prefix/);
   expect(prefix).toHaveValue("gh");
-  expect(prefix).toHaveAttribute("readonly");
+  expect(prefix).toBeDisabled();
   expect(screen.getByLabelText(/^URL/)).toHaveValue(
     "https://mcp.example.test/rpc",
   );
+  expect(screen.getByLabelText(/^URL/)).toBeDisabled();
   const headers = screen.getByRole("group", { name: "Headers" });
   expect(within(headers).getByLabelText("Value 1")).toHaveValue(
     "Bearer ${env:GITHUB_TOKEN}",
   );
-  expect(
-    await screen.findByText("Allowed environment names: GITHUB_TOKEN"),
-  ).toBeInTheDocument();
+  expect(within(headers).getByLabelText("Value 1")).toBeDisabled();
 
   expect(await screen.findByText("Changed")).toBeInTheDocument();
   expect(screen.getByText("a".repeat(64))).toBeInTheDocument();
   expect(screen.getByText("b".repeat(64))).toBeInTheDocument();
   expect(screen.getByText("Baseline definition")).toBeInTheDocument();
   expect(screen.getByText("Current definition")).toBeInTheDocument();
-  expect(screen.getByText(/Baseline tool description/)).toBeInTheDocument();
-  expect(screen.getByText(/Changed tool description/)).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  expect(await screen.findByText(/Search issues/)).toBeInTheDocument();
-  expect(mocks.test).toHaveBeenCalledWith(MCP_ID);
-
-  fireEvent.click(
-    screen.getByRole("button", { name: "Accept current definition" }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText(/^Note/), {
-    target: { value: " approved change " },
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Accept definition" }),
-  );
-  await waitFor(() =>
-    expect(mocks.acceptReview).toHaveBeenCalledWith(MCP_ID, "gh_search", {
-      note: "approved change",
-    }),
-  );
+  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
   expect(
-    await screen.findByText("Accepted the current definition of gh_search."),
-  ).toBeInTheDocument();
-  expect(await screen.findByText("Approved")).toBeInTheDocument();
+    screen.queryByRole("button", { name: "Accept current definition" }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(screen.getByLabelText(/^Name/)).toBeDisabled();
+  expect(mocks.test).not.toHaveBeenCalled();
 });
 
-it("maps MCP test and accept failures inside their surfaces", async () => {
-  mocks.reviews.mockResolvedValueOnce([review("pending")]);
-  mocks.test.mockRejectedValueOnce(new Client.Error(502, "upstream down"));
-  mocks.acceptReview.mockRejectedValueOnce(
-    new Client.Error(400, "Bad note", [
-      { path: ["note"], message: "Note is too long" },
-    ]),
-  );
-  render(<RegistryEditor detail={mcp()} usage={unused} />);
-  await screen.findByText("Pending review");
-
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  expect(await screen.findByText("upstream down")).toBeInTheDocument();
-  expect(screen.getByText("Connection failed")).toBeInTheDocument();
-
-  fireEvent.click(
-    screen.getByRole("button", { name: "Accept current definition" }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Accept definition" }),
-  );
-  expect(await within(dialog).findByText("Bad note")).toBeInTheDocument();
+it("does not allow creating a new registry MCP server", () => {
+  render(<RegistryEditor kind="mcp" />);
   expect(
-    within(dialog).getByRole("button", { name: "Accept definition" }),
+    screen.getByText("MCP servers moved to toolboxes"),
   ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.getByLabelText(/^URL/)).toBeDisabled();
 });
 
 it("shows MCP reviews read-only for contributors and warns on disallowed env refs", async () => {

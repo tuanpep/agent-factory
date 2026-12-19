@@ -394,8 +394,29 @@ export const NativeSource = z.strictObject({
 })
 export type NativeSource = z.infer<typeof NativeSource>
 
+/** The HTTP transport of an MCP server source. `${env:NAME}` may appear in header values, never in the URL. */
+export const Http = z.object({
+  type: z.literal("http"),
+  url: z.url().refine((url) => !url.includes("${env:"), "The URL cannot use ${env:NAME}; put secrets in headers"),
+  headers: z.record(z.string(), z.string()).default({}),
+})
+export type Http = z.infer<typeof Http>
+
+/** An MCP server reached over HTTP, offering all of its tools when `tools` is unset. */
+export const McpSource = z.strictObject({
+  type: z.literal("mcp"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("mcp"),
+  name: z.string().min(1).max(80).default("MCP"),
+  transport: Http,
+  tools: z.array(z.string().min(1)).optional(),
+})
+export type McpSource = z.infer<typeof McpSource>
+
 /** Every toolbox source kind the builder can compile. */
-export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource, OpenApiSource])
+export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, OpenApiSource, NativeSource, McpSource])
 export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 
 /** Who can see and use a toolbox: `private` for maintainers only, `org` for everyone who can propose changes. */
@@ -713,6 +734,39 @@ export const Validation = z.object({
   tools: z.array(Snapshot),
 })
 export type Validation = z.infer<typeof Validation>
+
+/** Re-reads an MCP source from its server into a new draft, optionally compare-and-set. */
+export const SyncInput = z.object({
+  /** The MCP source to re-read; optional when the toolbox has one MCP source. */
+  sourceID: z.string().min(1).optional(),
+  expectedDraftVersion: z.number().int().positive().optional(),
+  expectedPublishedVersion: z.number().int().positive().nullable().optional(),
+})
+export type SyncInput = z.infer<typeof SyncInput>
+
+/** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
+export const SyncChange = z.object({
+  toolName: z.string(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+})
+export type SyncChange = z.infer<typeof SyncChange>
+
+export const SyncDiff = z.object({ tools: z.array(SyncChange) })
+export type SyncDiff = z.infer<typeof SyncDiff>
+
+export const SyncResult = z.object({ detail: Detail, diff: SyncDiff })
+export type SyncResult = z.infer<typeof SyncResult>
+
+/** Which saved MCP source to connect to; optional when the toolbox has one MCP source. */
+export const SourceTestInput = z.object({ sourceID: z.string().min(1).optional() })
+export type SourceTestInput = z.infer<typeof SourceTestInput>
+
+/** A live MCP connection's tools, without changing the stored draft. */
+export const SourceTestResult = z.object({
+  tools: z.array(z.object({ name: z.string(), description: z.string() })),
+})
+export type SourceTestResult = z.infer<typeof SourceTestResult>
 
 /** Create or replace a toolbox draft, optionally only while the stored draft is still at `expectedDraftVersion`. */
 export const UpdateInput = Input.extend({

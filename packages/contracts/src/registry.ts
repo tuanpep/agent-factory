@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Id } from "./id"
 import { Permission } from "./permission"
+import { Toolbox } from "./toolbox"
 
 /**
  * Parts that agents reuse instead of defining their own: permission policies, skills, MCP servers and prompt blocks.
@@ -85,11 +86,8 @@ export type Stdio = z.infer<typeof Stdio>
 /** `${env:NAME}` in a header value is filled from the server's environment when settings `registry.allowEnv` allows NAME. */
 export const ENV_REFERENCE = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
 
-export const Http = z.object({
-  type: z.literal("http"),
-  url: z.url().refine((url) => !url.includes("${env:"), "The URL cannot use ${env:NAME}; put secrets in headers"),
-  headers: z.record(z.string(), z.string()).default({}),
-})
+/** The HTTP MCP transport, shared with the toolbox `mcp` source. */
+export const Http = Toolbox.Http
 export type Http = z.infer<typeof Http>
 
 /** What the API takes: a stdio server is refused with a message instead of "invalid input". */

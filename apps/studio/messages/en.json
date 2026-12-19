@@ -965,11 +965,11 @@
     },
     "sources": {
       "title": "Sources",
-      "description": "Each source adds API operations or core tools to this toolbox.",
+      "description": "Each source adds API operations, core tools or MCP server tools to this toolbox.",
       "addApi": "Add API source",
       "addNative": "Add native source",
       "emptyTitle": "No sources yet",
-      "emptyDescription": "Add an API source or a native core tools source.",
+      "emptyDescription": "Add an API source, a native core tools source or an MCP source.",
       "untitled": "Source #{count}",
       "remove": "Remove {name}",
       "name": "Source name",
@@ -984,7 +984,31 @@
       "nativeAllowHostsHint": "Restriction for http_fetch; internal destinations still need operator approval.",
       "nativeTools": "Core tools",
       "nativeToolsDescription": "Built-in tools this source offers to agents.",
-      "openapi": "OpenAPI"
+      "openapi": "OpenAPI",
+      "addMcp": "Add MCP source",
+      "mcp": "MCP",
+      "mcpUrl": "URL",
+      "mcpUrlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
+      "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
+      "mcpHeaders": "Headers",
+      "mcpHeadersHint": "Header values may reference server environment variables allowed in settings registry.allowEnv:",
+      "mcpTools": "Tool allowlist",
+      "mcpToolsHint": "Leave empty to offer every tool the server lists.",
+      "mcpToolsPlaceholder": "Tool name, then Enter",
+      "mcpTest": "Test connection",
+      "mcpTestSucceeded": "Connection succeeded",
+      "mcpTestFailed": "Connection failed",
+      "mcpNoTools": "The server returned no tools.",
+      "mcpToolCount": "{count, plural, one {# tool} other {# tools}}",
+      "mcpSync": "Sync tools",
+      "mcpSyncSucceeded": "Sync complete",
+      "mcpSyncFailed": "Could not sync tools",
+      "mcpSyncNoChanges": "No tool definitions changed.",
+      "mcpSyncAdded": "added",
+      "mcpSyncRemoved": "removed",
+      "mcpSyncChanged": "changed",
+      "mcpSaveFirst": "Save the draft before testing or syncing the MCP source.",
+      "mcpDirtyHint": "Save your draft changes before testing or syncing the MCP source."
     },
     "nativeTools": {
       "list_files": "List workspace files",
@@ -1679,7 +1703,9 @@
       "category": "Category",
       "allCategories": "All categories",
       "allCategoriesCount": "All categories ({count})",
-      "categoryOption": "{name} ({count})"
+      "categoryOption": "{name} ({count})",
+      "source": "Source",
+      "allSources": "All sources"
     },
     "table": {
       "caption": "Compiled tools",
@@ -1700,7 +1726,7 @@
       "title": "No compiled tools yet",
       "description": "Published toolbox operations and approved MCP tools appear here.",
       "filteredTitle": "No tools match these filters",
-      "filteredDescription": "Try a different search or category."
+      "filteredDescription": "Try a different search, category or source."
     },
     "detail": {
       "sections": {
@@ -2021,7 +2047,10 @@
       "acceptFailed": "Could not accept the definition",
       "accepted": "Accepted the current definition of {tool}.",
       "legacyTitle": "Unsupported stdio server",
-      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead."
+      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead.",
+      "migrationTitle": "MCP servers moved to toolboxes",
+      "migrationHint": "Registry MCP servers are read-only. Define the server as an MCP source in a toolbox to edit it and sync its tools.",
+      "migrationLink": "Create an MCP source in a toolbox"
     }
   },
   "Settings": {

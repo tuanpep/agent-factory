@@ -16,8 +16,9 @@ export async function syncOpenApiSource(
   sourceID: string,
   input: Api.SyncInput,
 ): Promise<Api.SyncResult> {
-  const sync = (client.toolbox as typeof client.toolbox & { sync?: SyncMethod })
-    .sync;
+  const sync = (
+    client.toolbox as typeof client.toolbox & { syncSource?: SyncMethod }
+  ).syncSource;
   if (typeof sync === "function") {
     return sync(toolboxID, sourceID, input);
   }

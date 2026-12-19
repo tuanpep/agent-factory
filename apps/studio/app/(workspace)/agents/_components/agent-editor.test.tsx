@@ -123,7 +123,7 @@ function spec(name = "orders-agent") {
     category: "travel",
     prompts: [PROMPT_ID],
     prompt: "Help with orders.",
-    tools: [{ mcp: MCP_ID, tools: ["read_file"] }],
+    tools: [{ toolbox: TOOLBOX_ID, version: 2, tools: ["get_order"] }],
     skills: [SKILL_ID],
     policies: [POLICY_ID],
     permission: { "*": "ask", write_file: { "*.md": "allow" } },

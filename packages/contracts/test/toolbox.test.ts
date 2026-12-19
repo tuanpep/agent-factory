@@ -93,6 +93,60 @@ describe("Toolbox contracts", () => {
     expect(Toolbox.NativeSource.safeParse({ type: "native", code: "return 1" }).success).toBe(false)
   })
 
+  test("fills mcp source defaults and accepts an optional tool allowlist", () => {
+    const spec = Toolbox.Spec.parse({
+      name: "flights",
+      prefix: "flights",
+      sources: [{ type: "mcp", transport: { type: "http", url: "https://flights.example/mcp" } }],
+    })
+    expect(spec.sources[0]).toEqual({
+      type: "mcp",
+      id: "mcp",
+      name: "MCP",
+      transport: { type: "http", url: "https://flights.example/mcp", headers: {} },
+    })
+    const selected = Toolbox.Spec.parse({
+      name: "flights",
+      prefix: "flights",
+      sources: [
+        {
+          type: "mcp",
+          id: "flights-mcp",
+          name: "Flights",
+          transport: {
+            type: "http",
+            url: "https://flights.example/mcp",
+            headers: { authorization: "Bearer ${env:FLIGHTS_TOKEN}" },
+          },
+          tools: ["search_flights"],
+        },
+      ],
+    })
+    expect(selected.sources[0]).toMatchObject({
+      type: "mcp",
+      id: "flights-mcp",
+      name: "Flights",
+      tools: ["search_flights"],
+      transport: { headers: { authorization: "Bearer ${env:FLIGHTS_TOKEN}" } },
+    })
+    expect(Toolbox.McpSource.safeParse({ type: "mcp", transport: { type: "stdio", command: "bun" } }).success).toBe(
+      false,
+    )
+    expect(
+      Toolbox.McpSource.safeParse({
+        type: "mcp",
+        transport: { type: "http", url: "https://flights.example/${env:FLIGHTS_TOKEN}" },
+      }).success,
+    ).toBe(false)
+    expect(
+      Toolbox.McpSource.safeParse({
+        type: "mcp",
+        transport: { type: "http", url: "https://flights.example/mcp" },
+        code: "return 1",
+      }).success,
+    ).toBe(false)
+  })
+
   test("maps stored legacy notes tools to the scoped memory tools", () => {
     const spec = Toolbox.Spec.parse({
       name: "core",
@@ -539,6 +593,20 @@ describe("Toolbox contracts", () => {
       path: "/api/toolboxes/:toolboxID/validate",
     })
     expect(Api.routes.toolbox.test).toMatchObject({ method: "POST", path: "/api/toolboxes/:toolboxID/test" })
+    expect(Api.routes.toolbox.testSource).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sources/test",
+    })
+    expect(Api.routes.toolbox.syncMcp).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sync",
+    })
+    expect(Api.routes.toolbox.sync).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sources/:sourceID/sync",
+    })
+    expect(Toolbox.SyncInput.parse({ expectedPublishedVersion: null })).toEqual({ expectedPublishedVersion: null })
+    expect(Toolbox.SourceTestInput.parse({})).toEqual({})
     expect(Api.routes.toolbox.publish).toMatchObject({
       method: "POST",
       path: "/api/toolboxes/:toolboxID/publish",

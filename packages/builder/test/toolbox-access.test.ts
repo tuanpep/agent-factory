@@ -20,6 +20,7 @@ import { RegistryStore } from "../src/registry-store"
 import { SecretBox } from "../src/secret-box"
 import { SecretStore } from "../src/secret-store"
 import { ToolboxStore } from "../src/toolbox-store"
+import { httpMcp } from "./lib/http-mcp"
 
 const admin: Auth.Actor = {
   id: "usr_00000000-0000-7000-8000-000000000001",
@@ -37,6 +38,12 @@ const contributorB: Auth.Actor = {
   id: "usr_00000000-0000-7000-8000-000000000003",
   email: "b@example.com",
   name: "Ben",
+  role: "contributor",
+}
+const contributorC: Auth.Actor = {
+  id: "usr_00000000-0000-7000-8000-000000000004",
+  email: "c@example.com",
+  name: "Cy",
   role: "contributor",
 }
 
@@ -490,5 +497,25 @@ describe("builder toolbox access", () => {
     } finally {
       api.stop()
     }
+  })
+
+  test("a non-owner maintainer can test an MCP source, but a non-maintainer is refused", async () => {
+    await using remote = httpMcp({ names: () => ["ping"] })
+    const store = ToolboxStore.memory()
+    const input = Toolbox.Input.parse({
+      name: "mcp",
+      prefix: "mcp",
+      sources: [{ type: "mcp", transport: { type: "http", url: remote.url, headers: {} } }],
+    })
+    const head = await seed(store, input, {
+      ownerID: contributorA.id,
+      maintainers: [contributorA.id, contributorB.id],
+    })
+    await using ctx = await setup({ toolboxes: store })
+    const tested = await ctx.builder.toolboxes.testSource(head.id, {}, contributorB)
+    expect(tested).toMatchObject({ tools: [{ name: "mcp_ping", description: expect.any(String) }] })
+    await expect(ctx.builder.toolboxes.testSource(head.id, {}, contributorC)).rejects.toBeInstanceOf(
+      Access.ForbiddenError,
+    )
   })
 })

@@ -239,6 +239,21 @@ export function create(options: Options = {}) {
           await send(Api.routes.toolbox.test, { params: { toolboxID }, body: input }),
           Api.routes.toolbox.test.response,
         ),
+      testSource: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.testSource.body> = {}) =>
+        read(
+          await send(Api.routes.toolbox.testSource, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.testSource.response,
+        ),
+      sync: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.syncMcp.body> = {}) =>
+        read(
+          await send(Api.routes.toolbox.syncMcp, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.syncMcp.response,
+        ),
+      syncSource: async (toolboxID: string, sourceID: string, input: z.input<typeof Api.routes.toolbox.sync.body>) =>
+        read(
+          await send(Api.routes.toolbox.sync, { params: { toolboxID, sourceID }, body: input }),
+          Api.routes.toolbox.sync.response,
+        ),
       publish: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.publish.body> = {}) =>
         read(
           await send(Api.routes.toolbox.publish, { params: { toolboxID }, body: input }),

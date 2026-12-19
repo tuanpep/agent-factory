@@ -21,6 +21,7 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
+import { Id } from "@xone/contracts/id"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Native } from "@xone/tools/native"
@@ -35,6 +36,9 @@ const cleanup: (() => unknown)[] = []
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
+
+/** Legacy stored agents may still carry registry MCP refs, which API input refuses. */
+const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
 
 /** The real server on a free port, driven by the real client, with a scripted model. */
 async function setup(
@@ -705,7 +709,7 @@ test("a run records the agent it ran, and an unknown agent is a 400", async () =
   expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
 })
 
-test("an agent can be given tools from a registry MCP server", async () => {
+test("new agents refuse registry MCP refs, while stored legacy MCP agents still run", async () => {
   const remote = httpMcp()
   cleanup.push(() => remote[Symbol.asyncDispose]())
   const ctx = await setup([])
@@ -714,8 +718,13 @@ test("an agent can be given tools from a registry MCP server", async () => {
     name: "echo",
     spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
   })
-  const agent = await ctx.client.agent.create({ name: "mcp-user", tools: [{ mcp: server.id }] })
-  expect((await ctx.client.agent.get(agent.id)).effective?.tools).toEqual(
+  await expect(ctx.client.agent.create({ name: "mcp-user", tools: [{ mcp: server.id }] })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("MCP refs are read-only"),
+  })
+  const legacy = await ctx.app.agents.create(legacySpec({ name: "legacy-mcp-user", tools: [{ mcp: server.id }] }))
+  if (!("spec" in legacy)) throw new Error(JSON.stringify(legacy))
+  expect((await ctx.client.agent.get(legacy.spec.id)).effective?.tools).toEqual(
     expect.arrayContaining(["echo_add", "echo_ping"]),
   )
 })
@@ -930,13 +939,17 @@ test("registry items are created once and reused by agents through the API", asy
   })
   expect((await ctx.client.registry.test(server.id)).tools.map((tool) => tool.name)).toContain("echo_add")
 
-  const booker = await ctx.client.agent.create({
-    name: "booker",
-    category: "travel",
-    tools: [{ mcp: server.id, tools: ["add"] }],
-    skills: [skill.id],
-    policies: [policy.id],
-  })
+  const savedBooker = await ctx.app.agents.create(
+    legacySpec({
+      name: "booker",
+      category: "travel",
+      tools: [{ mcp: server.id, tools: ["add"] }],
+      skills: [skill.id],
+      policies: [policy.id],
+    }),
+  )
+  if (!("spec" in savedBooker)) throw new Error(JSON.stringify(savedBooker))
+  const booker = savedBooker.spec
   const listed = (await ctx.client.agent.list()).find((agent) => agent.id === booker.id)
   expect(listed?.tools).toEqual(["echo_add", "skill"])
   expect(await ctx.client.registry.usage(skill.id)).toEqual({

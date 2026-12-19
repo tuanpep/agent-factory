@@ -174,7 +174,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     draft.sources.forEach((source, index) => {
       items[`sources.${index}`] =
         source.name.trim() || t("sources.untitled", { count: index + 1 });
-      if (source.type === "native") return;
+      if (source.type === "native" || source.type === "mcp") return;
       source.credentials.forEach((credential, credentialIndex) => {
         const at = `sources.${index}.credentials.${credentialIndex}`;
         items[at] =
@@ -626,9 +626,9 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                     toolboxID={loaded?.id}
                     expectedDraftVersion={expected.draftVersion}
                     dirty={guard.dirty}
+                    onChange={changeSources}
                     onSynced={applyImportedDetail}
                     onConflict={showConflict}
-                    onChange={changeSources}
                   />
                 ),
               },

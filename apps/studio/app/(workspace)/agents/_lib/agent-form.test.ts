@@ -43,8 +43,11 @@ it("saves an untouched stored agent unchanged, including ordered references and 
         tools: ["get_order"],
         discover: true,
       },
-      { mcp: MCP_ID, tools: ["read_file"] },
-      { mcp: MCP_ID_2 },
+      {
+        toolbox: TOOLBOX_ID_2,
+        version: 1,
+        tools: ["get_customer"],
+      },
     ],
     permission: { "*": "allow", write_file: { "*": "ask" } },
     limits: { maxSteps: 5, budget: { maxTokens: 1000, maxCost: 2.5 } },
@@ -97,8 +100,6 @@ it("maps tool refs, keeps discover only when on and omits empty tool lists", () 
     ...emptyDraft(),
     name: "a",
     tools: [
-      { source: "mcp", ref: MCP_ID, tools: [] },
-      { source: "mcp", ref: MCP_ID_2, tools: ["read_file"] },
       {
         source: "toolbox",
         ref: TOOLBOX_ID,
@@ -118,8 +119,6 @@ it("maps tool refs, keeps discover only when on and omits empty tool lists", () 
   expect(result).toHaveProperty("input");
   if ("input" in result) {
     expect(result.input.tools).toEqual([
-      { mcp: MCP_ID },
-      { mcp: MCP_ID_2, tools: ["read_file"] },
       {
         toolbox: TOOLBOX_ID,
         version: 2,
@@ -128,6 +127,20 @@ it("maps tool refs, keeps discover only when on and omits empty tool lists", () 
       },
       { toolbox: TOOLBOX_ID_2, version: 1 },
     ]);
+  }
+
+  const legacyMcp = toInput({
+    ...emptyDraft(),
+    name: "a",
+    tools: [
+      { source: "mcp", ref: MCP_ID, tools: [] },
+      { source: "mcp", ref: MCP_ID_2, tools: ["read_file"] },
+    ],
+  });
+  expect(legacyMcp).toHaveProperty("issues");
+  if ("issues" in legacyMcp) {
+    expect(legacyMcp.issues["tools.0"]).toContain("MCP refs are read-only");
+    expect(legacyMcp.issues["tools.1"]).toContain("MCP refs are read-only");
   }
 
   const missingVersion = toInput({

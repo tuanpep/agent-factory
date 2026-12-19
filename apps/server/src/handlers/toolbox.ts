@@ -88,6 +88,27 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       if (!result) return missing()
       return "errors" in result ? invalid(result.errors) : Http.json(result)
     })
+    .post(Api.routes.toolbox.testSource.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.toolbox.testSource.body)
+      if ("response" in input) return input.response
+      const result = await toolboxes.testSource(c.req.param("toolboxID"), input.data, Middleware.actorOf(c))
+      if (!result) return missing()
+      return "errors" in result ? invalid(result.errors) : Http.json(result)
+    })
+    .post(Api.routes.toolbox.syncMcp.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.toolbox.syncMcp.body)
+      if ("response" in input) return input.response
+      const id = c.req.param("toolboxID")
+      const actor = Middleware.actorOf(c)
+      const saved =
+        input.data.sourceID === undefined
+          ? await toolboxes.sync(id, input.data, actor)
+          : await toolboxes.sync(id, input.data.sourceID, input.data, actor)
+      if (!saved) return missing()
+      if ("errors" in saved) return invalid(saved.errors)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
+      return Http.json({ detail: named(saved.detail, await names()), diff: saved.diff })
+    })
     .post(Api.routes.toolbox.publish.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.publish.body)
       if ("response" in input) return input.response
@@ -155,7 +176,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
     .post(Api.routes.toolbox.sync.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.sync.body)
       if ("response" in input) return input.response
-      const saved = await toolboxes.sync(
+      const saved = await toolboxes.syncSource(
         c.req.param("toolboxID"),
         c.req.param("sourceID"),
         input.data,

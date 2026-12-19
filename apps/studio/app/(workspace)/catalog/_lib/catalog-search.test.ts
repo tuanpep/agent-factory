@@ -8,6 +8,7 @@ import {
   catalogListHref,
   catalogToolHref,
   EMPTY_CATALOG_SEARCH,
+  filterCatalogTools,
   findCatalogTool,
   formatDateTime,
   formatHash,
@@ -81,6 +82,7 @@ it("parses known params, strips unknown keys and applies empty defaults", () => 
   expect(parseCatalogSearch(params)).toEqual({
     q: "orders",
     category: "sales",
+    source: "",
     tool: "orders_list",
   });
   expect(toCatalogSearch(parseCatalogSearch(params))).toBe(
@@ -103,18 +105,40 @@ it("validates bounds and trims category/tool while keeping search input spacing"
   ).toEqual({
     q: "",
     category: "sales",
+    source: "",
     tool: "orders_list",
   });
   expect(
     toCatalogSearch({
       q: "orders ",
       category: " sales ",
+      source: "",
       tool: " orders_list ",
     }),
   ).toBe("q=orders+&category=sales&tool=orders_list");
   expect(parseCatalogSearch(new URLSearchParams("q=orders+")).q).toBe(
     "orders ",
   );
+  expect(parseCatalogSearch(new URLSearchParams("source=mcp&tool=x"))).toEqual({
+    q: "",
+    category: "",
+    source: "mcp",
+    tool: "x",
+  });
+  expect(parseCatalogSearch(new URLSearchParams("source=toolbox")).source).toBe(
+    "toolbox",
+  );
+  expect(parseCatalogSearch(new URLSearchParams("source=other")).source).toBe(
+    "",
+  );
+  expect(
+    toCatalogSearch({
+      q: "",
+      category: "",
+      source: "mcp",
+      tool: "",
+    }),
+  ).toBe("source=mcp");
   expect(parseCatalogSearch(new URLSearchParams("q=%20%20"))).toEqual(
     EMPTY_CATALOG_SEARCH,
   );
@@ -136,33 +160,82 @@ it("validates bounds and trims category/tool while keeping search input spacing"
 
 it("builds server query and stable cache keys without tool selection", () => {
   expect(
-    catalogToolsQuery({ q: " orders ", category: " sales ", tool: "x" }),
+    catalogToolsQuery({
+      q: " orders ",
+      category: " sales ",
+      source: "mcp",
+      tool: "x",
+    }),
   ).toEqual({ q: "orders", category: "sales" });
-  expect(catalogToolsQuery({ q: "orders", category: "", tool: "" })).toEqual({
+  expect(
+    catalogToolsQuery({ q: "orders", category: "", source: "", tool: "" }),
+  ).toEqual({
     q: "orders",
   });
   expect(catalogToolsQuery(EMPTY_CATALOG_SEARCH)).toEqual({});
   expect(
-    catalogToolsKey({ q: " orders ", category: "sales", tool: "orders_list" }),
-  ).toBe(catalogToolsKey({ q: "orders", category: "sales", tool: "" }));
+    catalogToolsKey({
+      q: " orders ",
+      category: "sales",
+      source: "",
+      tool: "orders_list",
+    }),
+  ).toBe(
+    catalogToolsKey({ q: "orders", category: "sales", source: "", tool: "" }),
+  );
   expect(
-    catalogToolsKey({ q: "orders", category: "sales", tool: "" }),
-  ).not.toBe(catalogToolsKey({ q: "orders", category: "common", tool: "" }));
+    catalogToolsKey({ q: "orders", category: "sales", source: "", tool: "" }),
+  ).not.toBe(
+    catalogToolsKey({ q: "orders", category: "common", source: "", tool: "" }),
+  );
   expect(catalogToolsKey(EMPTY_CATALOG_SEARCH)).toBe("catalog.tools:");
 });
 
-it("counts active search and category filters but not tool selection", () => {
+it("counts active search, category and source filters but not tool selection", () => {
   expect(activeCatalogFilterCount(EMPTY_CATALOG_SEARCH)).toBe(0);
   expect(
-    activeCatalogFilterCount({ q: "", category: "", tool: "orders_list" }),
+    activeCatalogFilterCount({
+      q: "",
+      category: "",
+      source: "",
+      tool: "orders_list",
+    }),
   ).toBe(0);
   expect(
     activeCatalogFilterCount({
       q: "orders",
       category: "sales",
+      source: "toolbox",
       tool: "orders_list",
     }),
-  ).toBe(2);
+  ).toBe(3);
+  expect(
+    activeCatalogFilterCount({
+      q: "",
+      category: "",
+      source: "mcp",
+      tool: "",
+    }),
+  ).toBe(1);
+});
+
+it("filters loaded catalog tools by source kind", () => {
+  const mcpTool = tool({
+    source: mcpSource,
+    version: null,
+    pin: {
+      sourceID: MCP_ID,
+      toolName: "orders_list",
+      definitionHash: HASH,
+    },
+  });
+  expect(filterCatalogTools([tool(), mcpTool], { source: "" })).toHaveLength(2);
+  expect(filterCatalogTools([tool(), mcpTool], { source: "toolbox" })).toEqual([
+    tool(),
+  ]);
+  expect(filterCatalogTools([tool(), mcpTool], { source: "mcp" })).toEqual([
+    mcpTool,
+  ]);
 });
 
 it("builds unique row keys and source links", () => {
@@ -230,4 +303,14 @@ it("builds detail and list hrefs that keep catalog filters", () => {
     "/catalog?q=orders",
   );
   expect(catalogListHref({ q: "", category: "" })).toBe("/catalog");
+  expect(
+    catalogToolHref("gh_search", {
+      q: "gh",
+      category: "common",
+      source: "mcp",
+    }),
+  ).toBe("/catalog/gh_search?q=gh&category=common&source=mcp");
+  expect(catalogListHref({ q: "", category: "", source: "toolbox" })).toBe(
+    "/catalog?source=toolbox",
+  );
 });

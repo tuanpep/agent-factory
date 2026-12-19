@@ -36,6 +36,9 @@ import { adminActor, publishNative } from "./lib/native"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
 
+/** Legacy stored agents may still carry registry MCP refs, which new input refuses. */
+const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
+
 const item = (input: object) => Registry.Input.parse(input)
 
 async function setup(
@@ -95,6 +98,12 @@ async function created(builder: Builder.Info, input: object) {
 
 async function agent(builder: Builder.Info, input: object) {
   const saved = await builder.agents.create(spec(input))
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  return saved.spec
+}
+
+async function legacyAgent(builder: Builder.Info, input: object) {
+  const saved = await builder.agents.create(legacySpec(input))
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
@@ -323,13 +332,13 @@ describe("registry", () => {
         name: "x",
         skills: ["skl_00000000-0000-7000-8000-000000000000"],
         policies: [voice.id.replace("prm_", "pol_")],
-        tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000000" }],
+        tools: [{ toolbox: "tbx_00000000-0000-7000-8000-000000000000", version: 1 }],
       }),
     )
     expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
       "skills.0",
       "policies.0",
-      "tools.0.mcp",
+      "tools.0.toolbox",
     ])
   })
 
@@ -398,14 +407,16 @@ describe("registry", () => {
         { name: "ping_add", description: "[ping] Answer." },
       ],
     })
-    const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
+    const user = await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
     expect(ctx.builder.engine.agents.get(user.id)?.tools.map((tool) => tool.name)).toEqual(["ping_ping"])
     const effective = ctx.builder.agents.get(user.id)?.effective
     expect(effective?.tools).toEqual(["ping_ping"])
     for (const privateValue of [remote.url, "s3cret", "${env:TOKEN}", "authorization"]) {
       expect(JSON.stringify(effective)).not.toContain(privateValue)
     }
-    const missing = await ctx.builder.agents.create(spec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }))
+    const missing = await ctx.builder.agents.create(
+      legacySpec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }),
+    )
     expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'ping-server' has no tool ping_nope")
     const renamed = { kind: "mcp", name: "ping", spec: { prefix: "other", transport } }
     expect(await ctx.builder.registry.update(server.id, item(renamed))).toHaveProperty("errors")
@@ -431,7 +442,7 @@ describe("registry", () => {
       spec: { prefix: "test", transport: { type: "http", url } },
     })
     const mcp = await created(ctx.builder, server(remote.url))
-    const child = await agent(ctx.builder, {
+    const child = await legacyAgent(ctx.builder, {
       name: "child",
       mode: "subagent",
       tools: [{ mcp: mcp.id, tools: ["ping"] }],
@@ -475,7 +486,7 @@ describe("registry", () => {
       name: "ping-server",
       spec: { prefix: "ping", transport },
     })
-    const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id }] })
+    const user = await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: server.id }] })
     expect(ctx.builder.agents.get(user.id)?.errors).toEqual([])
     const oldTool = ctx.builder.engine.agents.get(user.id)!.tools[0]!
     const seenBeforeRevoke = remote.seen.length
@@ -515,7 +526,7 @@ describe("registry", () => {
       }),
     )
     await using ctx = await setup({ registry, env: { TOKEN: "s3cret" } })
-    const refused = await ctx.builder.agents.create(spec({ name: "user", tools: [{ mcp: serverID }] }))
+    const refused = await ctx.builder.agents.create(legacySpec({ name: "user", tools: [{ mcp: serverID }] }))
     expect(refused).toMatchObject({
       errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("not allowed") }],
     })
@@ -528,7 +539,7 @@ describe("registry", () => {
       ["ping_add", "pending"],
       ["ping_ping", "pending"],
     ])
-    expect(await ctx.builder.agents.create(spec({ name: "user", tools: [{ mcp: serverID }] }))).toMatchObject({
+    expect(await ctx.builder.agents.create(legacySpec({ name: "user", tools: [{ mcp: serverID }] }))).toMatchObject({
       errors: expect.arrayContaining([
         expect.objectContaining({
           path: ["tools", 0, "mcp"],
@@ -537,7 +548,7 @@ describe("registry", () => {
       ]),
     })
     for (const record of reviews) await ctx.builder.mcpReviews.accept(serverID, record.toolName, {})
-    expect(await agent(ctx.builder, { name: "user", tools: [{ mcp: serverID }] })).toMatchObject({ name: "user" })
+    expect(await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: serverID }] })).toMatchObject({ name: "user" })
     expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
   })
 
@@ -582,7 +593,7 @@ describe("registry", () => {
     })
     expect(await Bun.file(marker).exists()).toBe(false)
     const saved = await ctx.builder.agents.create(
-      spec({ name: "u", tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }] }),
+      legacySpec({ name: "u", tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }] }),
     )
     expect("errors" in saved && saved.errors[0]?.message).toBe(
       "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
@@ -662,7 +673,7 @@ test("recovery verifies MCP pins and refuses a changed accepted definition", asy
     name: "ping-server",
     spec: { prefix: "ping", transport },
   })
-  const user = await agent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
+  const user = await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
   const tool = ctx.builder.engine.agents.get(user.id)!.tools.find((candidate) => candidate.name === "ping_ping")!
   const pin = tool.pin!
   const store = ctx.builder.engine.store

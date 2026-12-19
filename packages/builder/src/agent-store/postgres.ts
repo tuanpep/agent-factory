@@ -68,6 +68,82 @@ const STEPS = [
     'system'
   FROM agent;
   DROP FUNCTION xone_agent_canonical(jsonb);`,
+  // Legacy registry McpRefs become exact ToolboxRefs for a migrated toolbox (same UUIDv7 under `tbx_`, published
+  // as version 1), keeping every other field and key order in the spec. Only servers with at least one approved
+  // review row and no changed rows were migrated to toolboxes, so refs to others (including drifted servers) stay
+  // legacy (the builder still seeds and compiles them); if the review table does not exist yet on a direct upgrade,
+  // no MCP item has baseline rows and every ref stays legacy. Legacy `tools` entries are the sanitized suffix of the
+  // tool name after `<prefix>_`, while ToolboxRef selects raw remote operation names, so each entry is mapped through
+  // the approved baseline definition the migrated toolbox snapshots.
+  `DO $migration$
+  DECLARE
+    agent_row RECORD;
+    tool_row RECORD;
+    entry RECORD;
+    tool JSON;
+    rewritten TEXT;
+    tools_text TEXT;
+    mapped_tools TEXT;
+    spec_text TEXT;
+    changed BOOLEAN;
+  BEGIN
+    IF to_regclass('mcp_tool_review') IS NULL THEN
+      RETURN;
+    END IF;
+    FOR agent_row IN SELECT id, spec FROM agent LOOP
+      IF agent_row.spec->'tools' IS NULL THEN
+        CONTINUE;
+      END IF;
+      changed := false;
+      tools_text := '[';
+      FOR tool_row IN SELECT value FROM json_array_elements(agent_row.spec->'tools') LOOP
+        tool := tool_row.value;
+        IF tool->'mcp' IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM mcp_tool_review review
+            WHERE review.server_id = tool->>'mcp' AND review.state = 'approved'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM mcp_tool_review review
+            WHERE review.server_id = tool->>'mcp' AND review.state = 'changed'
+          ) THEN
+          changed := true;
+          rewritten := '{"toolbox":' || to_json('tbx_' || substr(tool->>'mcp', 5))::text || ',"version":1';
+          IF tool->'tools' IS NOT NULL THEN
+            SELECT '[' || coalesce(string_agg(to_json(coalesce(
+                (SELECT coalesce(review.baseline->>'remoteName', review.remote_name)
+                  FROM mcp_tool_review review
+                  WHERE review.server_id = tool->>'mcp'
+                    AND review.state = 'approved'
+                    AND substr(review.tool_name, strpos(review.tool_name, '_') + 1) = allowed.value
+                  ORDER BY review.tool_name
+                  LIMIT 1),
+                allowed.value))::text, ',' ORDER BY allowed.ordinality), '') || ']'
+              INTO mapped_tools
+              FROM json_array_elements_text(tool->'tools') WITH ORDINALITY AS allowed(value, ordinality);
+            rewritten := rewritten || ',"tools":' || mapped_tools;
+          END IF;
+          rewritten := rewritten || '}';
+        ELSE
+          rewritten := tool::text;
+        END IF;
+        tools_text := tools_text || CASE WHEN tools_text = '[' THEN '' ELSE ',' END || rewritten;
+      END LOOP;
+      tools_text := tools_text || ']';
+      IF NOT changed THEN
+        CONTINUE;
+      END IF;
+      spec_text := '{';
+      FOR entry IN SELECT key, value FROM json_each(agent_row.spec) LOOP
+        spec_text := spec_text || CASE WHEN spec_text = '{' THEN '' ELSE ',' END ||
+          to_json(entry.key)::text || ':' ||
+          CASE WHEN entry.key = 'tools' THEN tools_text ELSE entry.value::text END;
+      END LOOP;
+      spec_text := spec_text || '}';
+      UPDATE agent SET spec = spec_text::json WHERE id = agent_row.id;
+    END LOOP;
+  END
+  $migration$;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }

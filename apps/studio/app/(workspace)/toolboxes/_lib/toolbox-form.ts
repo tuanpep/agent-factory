@@ -1,3 +1,4 @@
+import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 
 import { conflictOf } from "@/app/_lib/errors";
@@ -88,8 +89,20 @@ export type NativeSourceDraft = {
   allowHosts: string[];
 };
 
+export type HeaderRow = { key: string; value: string };
+
+export type McpSourceDraft = {
+  type: "mcp";
+  id: string;
+  name: string;
+  url: string;
+  headers: HeaderRow[];
+  /** Undefined offers every tool the server lists. */
+  tools?: string[];
+};
+
 export type SourceDraft =
-  ApiSourceDraft | OpenApiSourceDraft | NativeSourceDraft;
+  ApiSourceDraft | OpenApiSourceDraft | NativeSourceDraft | McpSourceDraft;
 
 export type AuthSchemeDraft = {
   id: string;
@@ -282,7 +295,7 @@ export function operationSourceEntries(
   sources: readonly SourceDraft[],
 ): OperationSourceEntry[] {
   return sources.flatMap((source, index) =>
-    source.type === "native" ? [] : [{ index, source }],
+    source.type === "api" || source.type === "openapi" ? [{ index, source }] : [],
   );
 }
 
@@ -332,6 +345,16 @@ export function newNativeSource(existingIDs: string[] = []): NativeSourceDraft {
     name: "Core tools",
     tools: [],
     allowHosts: [],
+  };
+}
+
+export function newMcpSource(existingIDs: string[] = []): McpSourceDraft {
+  return {
+    type: "mcp",
+    id: uniqueSourceID(existingIDs, "mcp"),
+    name: "MCP",
+    url: "https://",
+    headers: [],
   };
 }
 
@@ -455,6 +478,18 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
           allowHosts: [...source.allowHosts],
         };
       }
+      if (source.type === "mcp") {
+        return {
+          type: "mcp",
+          id: source.id,
+          name: source.name,
+          url: source.transport.url,
+          headers: Object.entries(source.transport.headers).map(
+            ([key, value]) => ({ key, value }),
+          ),
+          ...(source.tools === undefined ? {} : { tools: [...source.tools] }),
+        };
+      }
       const common = {
         id: source.id,
         name: source.name,
@@ -525,11 +560,11 @@ export function toInput(
   draft: ToolboxDraft,
 ): { input: Toolbox.Input } | { issues: Issues } {
   const local: Issues = {};
-  const sources = draft.sources.map((source, index) =>
-    source.type === "native"
-      ? nativeSourceInput(source)
-      : apiSourceInput(source, index, local),
-  );
+  const sources = draft.sources.map((source, index) => {
+    if (source.type === "native") return nativeSourceInput(source);
+    if (source.type === "mcp") return mcpSourceInput(source, index, local);
+    return apiSourceInput(source, index, local);
+  });
   const parsed = Toolbox.Input.safeParse({
     name: draft.name,
     description: draft.description,
@@ -557,6 +592,65 @@ function nativeSourceInput(source: NativeSourceDraft) {
     name: source.name,
     tools: [...source.tools],
     allowHosts: [...source.allowHosts],
+  };
+}
+
+/** Header rows as a map; a row with a value but no name is an issue, blank rows are ignored. */
+export function headersFromRows(
+  rows: readonly HeaderRow[],
+): { headers: Record<string, string> } | { error: "emptyKey" | "duplicate" } {
+  const entries: [string, string][] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (!key) {
+      if (row.value.trim() !== "") return { error: "emptyKey" };
+      continue;
+    }
+    const lower = key.toLowerCase();
+    if (seen.has(lower)) return { error: "duplicate" };
+    seen.add(lower);
+    entries.push([key, row.value]);
+  }
+  return { headers: Object.fromEntries(entries) };
+}
+
+export function headerEnvReferences(headers: Record<string, string>): string[] {
+  const names = new Set<string>();
+  for (const value of Object.values(headers)) {
+    for (const match of value.matchAll(new RegExp(Registry.ENV_REFERENCE))) {
+      if (match[1]) names.add(match[1]);
+    }
+  }
+  return [...names];
+}
+
+export function disallowedEnvReferences(
+  headers: Record<string, string>,
+  allowEnv: readonly string[],
+): string[] {
+  const allowed = new Set(allowEnv);
+  return headerEnvReferences(headers).filter((name) => !allowed.has(name));
+}
+
+function mcpSourceInput(source: McpSourceDraft, index: number, local: Issues) {
+  const headers = headersFromRows(source.headers);
+  if ("error" in headers) {
+    local[`sources.${index}.transport.headers`] =
+      headers.error === "emptyKey"
+        ? "Every header needs a name."
+        : "Two headers have the same name.";
+  }
+  return {
+    type: "mcp" as const,
+    id: source.id,
+    name: source.name,
+    transport: {
+      type: "http" as const,
+      url: source.url,
+      headers: "headers" in headers ? headers.headers : {},
+    },
+    ...(source.tools === undefined ? {} : { tools: [...source.tools] }),
   };
 }
 

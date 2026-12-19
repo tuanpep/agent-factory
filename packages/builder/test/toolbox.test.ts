@@ -42,6 +42,9 @@ const admin: Auth.Actor = {
   role: "admin",
 }
 
+/** Legacy stored agents may still carry registry MCP refs, which new input refuses. */
+const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
+
 async function setup(
   options: {
     script?: ScriptedModel.Reply[]
@@ -1838,7 +1841,7 @@ test("MCP output, tool errors and connection errors redact every known secret va
   )
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
@@ -1912,7 +1915,7 @@ test("MCP tool names, resources and provenance redact known secrets while execut
   )
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: created.item.id }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
@@ -1970,7 +1973,7 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
   expect(ping.baseline.outputSchema).toEqual(outputSchema)
 
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const firstPin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!.pin!
@@ -2007,7 +2010,7 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
   // New selection is blocked until an operator accepts the changed definition.
   expect(
     await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+      legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] }),
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
@@ -2031,7 +2034,7 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
   })
   expect(ctx.builder.catalogTools().find((tool) => tool.name === "echo_ping")!.review.state).toBe("approved")
   const afterAccept = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "after", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    legacySpec({ name: "after", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
   if (!("spec" in afterAccept)) throw new Error(JSON.stringify(afterAccept))
   const acceptedTool = ctx.builder.engine.agents
@@ -2086,7 +2089,7 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const firstPin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!.pin!
@@ -2108,14 +2111,14 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   expect(remote.called.at(-1)).toBe("a.b")
   expect(
     await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+      legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   await ctx.builder.mcpReviews.accept(serverID, "echo_a_b", {})
   const after = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "after", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+    legacySpec({ name: "after", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
   )
   if (!("spec" in after)) throw new Error(JSON.stringify(after))
   const accepted = ctx.builder.engine.agents.get(after.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!
@@ -2134,7 +2137,7 @@ test("existing MCP tools keep the approved effect when the live readOnly hint fl
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const before = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
@@ -2186,7 +2189,7 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(false)
   expect(
     await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
+      legacySpec({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
@@ -2195,7 +2198,7 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(true)
   expect(
     await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
+      legacySpec({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
     ),
   ).toHaveProperty("spec")
 
@@ -2207,14 +2210,14 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_ping")).toBe(false)
   expect(
     await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "blocked-renamed", tools: [{ mcp: serverID, tools: ["renamed"] }] }),
+      legacySpec({ name: "blocked-renamed", tools: [{ mcp: serverID, tools: ["renamed"] }] }),
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   expect(
     await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+      legacySpec({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] }),
     ),
   ).toMatchObject({ errors: [{ path: ["tools", 0, "tools"], message: expect.stringContaining("has no tool") }] })
   await ctx.builder.mcpReviews.accept(serverID, "echo_renamed", {})
@@ -2240,7 +2243,7 @@ test("a secret that becomes known later is scrubbed from MCP review baselines, c
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
 
@@ -2313,7 +2316,7 @@ test("an allowEnv change scrubs newly known MCP secrets from stored baselines an
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   await ctx.builder.settings.update({
@@ -2344,7 +2347,7 @@ test("a pre-existing MCP server with no stored review rows keeps its tools appro
   if (!("item" in created)) throw new Error(JSON.stringify(created))
   const serverID = created.item.id
   const agent = await first.builder.agents.create(
-    AgentSpec.Input.parse({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
 

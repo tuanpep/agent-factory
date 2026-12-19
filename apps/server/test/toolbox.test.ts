@@ -17,7 +17,9 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
+import { Id } from "@xone/contracts/id"
 import type { Event } from "@xone/contracts/event"
+import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxManifest } from "@xone/contracts/toolbox-manifest"
 
@@ -30,6 +32,9 @@ const cleanup: (() => unknown)[] = []
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
+
+/** Legacy stored agents may still carry registry MCP refs, which API input refuses. */
+const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
 
 async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-toolbox-server-"))
@@ -480,6 +485,52 @@ test("concurrent toolbox edits, publishes and rollbacks return typed 409 conflic
   expect(rolled.publishedVersion).toBe(4)
 })
 
+test("MCP toolbox source routes test a live connection and sync the draft over HTTP", async () => {
+  let tools = [
+    { name: "ping", description: "Old." },
+    { name: "add", description: "Add numbers." },
+  ]
+  await using remote = httpMcp({ tools: () => tools })
+  const ctx = await setup()
+  const created = await ctx.client.toolbox.create({
+    name: "echo",
+    prefix: "echo",
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "Echo MCP",
+        transport: { type: "http", url: remote.url, headers: {} },
+      },
+    ],
+  })
+  const tested = await ctx.client.toolbox.testSource(created.id, { sourceID: "mcp" })
+  expect(tested.tools.map((tool) => tool.name)).toEqual(["echo_ping", "echo_add"])
+  expect((await ctx.client.toolbox.get(created.id)).draftVersion).toBe(1)
+  await expect(ctx.client.toolbox.testSource(created.id, { sourceID: "missing" })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("Unknown MCP source"),
+  })
+
+  await ctx.client.toolbox.publish(created.id)
+  tools = [
+    { name: "ping", description: "New." },
+    { name: "new", description: "New tool." },
+  ]
+  const synced = await ctx.client.toolbox.sync(created.id, { sourceID: "mcp", expectedDraftVersion: 1 })
+  expect(synced.detail.draftVersion).toBe(3)
+  expect(synced.diff.tools.map((entry) => entry.toolName)).toEqual(["echo_add", "echo_new", "echo_ping"])
+  expect(synced.diff.tools.find((entry) => entry.toolName === "echo_add")?.after).toBeNull()
+  expect(synced.diff.tools.find((entry) => entry.toolName === "echo_new")?.before).toBeNull()
+
+  await expect(ctx.client.toolbox.sync(created.id, { sourceID: "mcp", expectedDraftVersion: 1 })).rejects.toMatchObject(
+    {
+      status: 409,
+      fields: [{ path: ["expectedDraftVersion"] }],
+    },
+  )
+})
+
 test("MCP review routes gate new agent selection and expose provenance in the catalog", async () => {
   let annotations: Record<string, unknown> = { readOnlyHint: true }
   let outputSchema: Record<string, unknown> = { type: "object" }
@@ -520,7 +571,7 @@ test("MCP review routes gate new agent selection and expose provenance in the ca
     ctx.client.agent.create({ name: "blocked", tools: [{ mcp: created.id, tools: ["ping"] }] }),
   ).rejects.toMatchObject({
     status: 400,
-    message: expect.stringContaining("needs operator review"),
+    message: expect.stringContaining("MCP refs are read-only"),
   })
 
   const accepted = await ctx.client.registry.acceptReview(created.id, "echo_ping", { note: "Checked." })
@@ -530,11 +581,11 @@ test("MCP review routes gate new agent selection and expose provenance in the ca
     note: "Checked.",
   })
   expect((await ctx.client.catalog.tools()).find((tool) => tool.name === "echo_ping")?.review.state).toBe("approved")
-  const agent = await ctx.client.agent.create({
-    name: "allowed",
-    tools: [{ mcp: created.id, tools: ["ping"] }],
-  })
-  expect((await ctx.client.agent.get(agent.id)).effective?.tools).toEqual(["echo_ping"])
+  const saved = await ctx.app.agents.create(
+    legacySpec({ name: "allowed", tools: [{ mcp: created.id, tools: ["ping"] }] }),
+  )
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  expect((await ctx.client.agent.get(saved.spec.id)).effective?.tools).toEqual(["echo_ping"])
 })
 test("OpenAPI import preview and apply route adds selected operations without publishing and returns typed errors", async () => {
   const api = serve()

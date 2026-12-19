@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   remove: vi.fn(),
   validate: vi.fn(),
+  testSource: vi.fn(),
+  sync: vi.fn(),
   importDocument: vi.fn(),
   secretList: vi.fn(),
 }));
@@ -26,6 +28,8 @@ vi.mock("@/app/_lib/client", () => ({
       create: (...args: unknown[]) => mocks.create(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
       validate: (...args: unknown[]) => mocks.validate(...args),
+      testSource: (...args: unknown[]) => mocks.testSource(...args),
+      sync: (...args: unknown[]) => mocks.sync(...args),
       import: (...args: unknown[]) => mocks.importDocument(...args),
     },
     secret: {
@@ -182,6 +186,10 @@ beforeEach(() => {
   mocks.validate
     .mockReset()
     .mockResolvedValue({ ok: true, errors: [], tools: [] });
+  mocks.testSource.mockReset().mockResolvedValue({
+    tools: [{ name: "echo_ping", description: "Ping." }],
+  });
+  mocks.sync.mockReset();
   mocks.importDocument.mockReset();
   mocks.secretList.mockReset().mockResolvedValue([
     { name: "ORDERS_TOKEN", updatedAt: STAMP },
@@ -732,4 +740,103 @@ it("creates a draft for a contributor and navigates to its editor", async () => 
   await waitFor(() =>
     expect(nav.push).toHaveBeenCalledWith(`/toolboxes/${NEW_ID}`),
   );
+});
+
+function mcpSpec(name = "echo"): Toolbox.Spec {
+  return Toolbox.Spec.parse({
+    name,
+    description: "Echo MCP tools.",
+    prefix: "echo",
+    enabled: true,
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "Echo MCP",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: { Authorization: "Bearer ${env:ECHO_TOKEN}" },
+        },
+        tools: ["ping"],
+      },
+    ],
+  });
+}
+
+it("renders MCP source fields, tests the connection and syncs tool definitions", async () => {
+  const initial = detail({ spec: mcpSpec() });
+  const synced = detail({
+    spec: mcpSpec(),
+    draftVersion: 4,
+    lastTest: null,
+  });
+  mocks.sync.mockResolvedValueOnce({
+    detail: synced,
+    diff: {
+      tools: [{ toolName: "echo_ping", before: null, after: "b".repeat(64) }],
+    },
+  });
+  nav.search = "tab=sources";
+  renderEditor({ initial });
+
+  expect(screen.getByLabelText(/^URL/)).toHaveValue(
+    "https://mcp.example.test/rpc",
+  );
+  const headers = screen.getByRole("group", { name: "Headers" });
+  expect(within(headers).getByLabelText("Value 1")).toHaveValue(
+    "Bearer ${env:ECHO_TOKEN}",
+  );
+  expect(screen.getByText("ping")).toBeInTheDocument();
+  expect(screen.getByText("MCP")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  await waitFor(() =>
+    expect(mocks.testSource).toHaveBeenCalledWith(TOOLBOX_ID, {
+      sourceID: "mcp",
+    }),
+  );
+  expect(await screen.findByText("Connection succeeded")).toBeInTheDocument();
+  expect(await screen.findByText(/echo_ping/)).toBeInTheDocument();
+  expect(mocks.validate).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sync tools" }));
+  await waitFor(() =>
+    expect(mocks.sync).toHaveBeenCalledWith(TOOLBOX_ID, {
+      sourceID: "mcp",
+      expectedDraftVersion: 3,
+    }),
+  );
+  expect(await screen.findByText("Sync complete")).toBeInTheDocument();
+  expect(screen.getByText(/echo_ping/)).toBeInTheDocument();
+  expect(screen.getByText(/added/)).toBeInTheDocument();
+});
+
+it("saves edited MCP source URL, headers and tool allowlist", async () => {
+  mocks.update.mockResolvedValueOnce(detail({ spec: mcpSpec("echo2") }));
+  nav.search = "tab=sources";
+  renderEditor({ initial: detail({ spec: mcpSpec() }) });
+
+  fireEvent.change(screen.getByLabelText(/^URL/), {
+    target: { value: "https://new-mcp.example.test/rpc" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  const [, body] = mocks.update.mock.calls[0] as [
+    string,
+    Record<string, unknown>,
+  ];
+  const sources = body.sources as Toolbox.ToolboxSourceRef[];
+  expect(sources).toHaveLength(1);
+  expect(sources[0]).toEqual({
+    type: "mcp",
+    id: "mcp",
+    name: "Echo MCP",
+    transport: {
+      type: "http",
+      url: "https://new-mcp.example.test/rpc",
+      headers: { Authorization: "Bearer ${env:ECHO_TOKEN}" },
+    },
+    tools: ["ping"],
+  });
 });
