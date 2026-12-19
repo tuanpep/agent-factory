@@ -218,12 +218,15 @@ it("shows header meta and editable general fields for an admin", async () => {
 it("marks a contributor who is not the owner as read-only with no delete", async () => {
   renderEditor({ user: alice, initial: detail({ ownerID: BOB_ID }) });
   expect(
-    await screen.findByText(/Only the toolbox owner or an admin can edit/),
+    await screen.findByText(
+      /Only the toolbox maintainers or an admin can edit/,
+    ),
   ).toBeInTheDocument();
   expect(screen.getByLabelText(/^Name/)).toHaveAttribute("readonly");
   expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Validate" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Fork" })).toBeEnabled();
 });
 
 it("lets a contributor edit their own toolbox", async () => {
@@ -606,6 +609,48 @@ it("applies imported operations to the editor draft", async () => {
     screen.getByRole("button", { name: /^GET\s+list_orders\s+Read$/ }),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+});
+
+it("shows the Changes and Settings tabs and writes tab changes to the URL", async () => {
+  renderEditor();
+  expect(screen.getByRole("tab", { name: /Tests/ })).toBeInTheDocument();
+  const changes = screen.getByRole("tab", { name: /Changes/ });
+  const settings = screen.getByRole("tab", { name: /Settings/ });
+  expect(changes).toBeInTheDocument();
+  expect(settings).toBeInTheDocument();
+  fireEvent.click(changes);
+  expect(nav.replace).toHaveBeenCalledWith(`${nav.pathname}?tab=changes`, {
+    scroll: false,
+  });
+  fireEvent.click(settings);
+  expect(nav.replace).toHaveBeenLastCalledWith(`${nav.pathname}?tab=settings`, {
+    scroll: false,
+  });
+});
+
+it("preserves saved test cases when saving the draft", async () => {
+  const tests: Toolbox.TestCase[] = [
+    {
+      operation: "get_order",
+      arguments: { id: "42" },
+      assertions: [{ status: "2xx" }],
+    },
+  ];
+  renderEditor({
+    initial: detail({
+      spec: Toolbox.Spec.parse({ ...spec(), tests }),
+    }),
+  });
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "renamed" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  const [, body] = mocks.update.mock.calls[0] as [
+    string,
+    Record<string, unknown>,
+  ];
+  expect(body.tests).toEqual(tests);
 });
 
 it("creates a draft for a contributor and navigates to its editor", async () => {

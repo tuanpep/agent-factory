@@ -384,7 +384,7 @@ it("shows disabled states for new, dirty or read-only toolboxes", () => {
     />,
   );
   expect(
-    screen.getByText(/Only the toolbox owner or an admin can edit/),
+    screen.getByText(/Only the toolbox maintainers or an admin can edit/),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Test" })).toBeDisabled();
 });
