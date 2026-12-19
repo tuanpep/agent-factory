@@ -14,7 +14,7 @@ The binding wins over generic kit defaults. These deviations are intentional (se
 | Server state  | TanStack Query                          | Custom keyed cache in `app/_lib/use-request.ts` (`useResource`, `useAction`); feature loaders and mutations in `app/(workspace)/<feature>/_lib/queries.ts`; no TanStack Query |
 | Forms         | `@mantine/form` when Mantine            | Controlled React state validated by contracts schemas in `modules/*/lib.ts` / `*-form.ts`; no `@mantine/form`                                                                 |
 | URL state     | `nuqs` when installed                   | `useSearchParams` / `useRouter().replace` from `next/navigation`; parsers in feature libs; no `nuqs`                                                                          |
-| Tests         | Vitest + Playwright                     | Vitest with jsdom + Testing Library component tests mirroring `@xone/ui`; no Playwright                                                                                       |
+| Tests         | Vitest + Playwright                     | Vitest with jsdom + Testing Library component tests mirroring `@xone/ui`; Playwright smoke against the seeded server in `e2e/`                                                |
 | Writes        | feature `actions.ts`                    | Browser `client.*` only in `_lib/queries.ts` via `app/_lib/client.ts`; no feature `actions.ts` for now                                                                        |
 
 ## Layout (`fe-next`)
@@ -31,7 +31,7 @@ The binding wins over generic kit defaults. These deviations are intentional (se
 | Feature-agnostic code    | `modules/lib/` (API client, issues, request hooks); i18n request in `i18n/`                                                                                                                                               |
 | Copy                     | `messages/<locale>.json`                                                                                                                                                                                                  |
 | Unit tests               | colocated `*.test.ts(x)`                                                                                                                                                                                                  |
-| E2E                      | none                                                                                                                                                                                                                      |
+| E2E                      | `e2e/` (Playwright smoke against the seeded server)                                                                                                                                                                       |
 | Test setup               | `test/setup.ts` (jsdom stubs, jest-dom, cleanup)                                                                                                                                                                          |
 | Test wrapper             | `test/render.tsx` (`NextIntlClientProvider` with merged `@xone/ui` + Studio messages, `BaseProviders`)                                                                                                                    |
 | Env module               | `app/env.ts` (reads repo-root `.env`)                                                                                                                                                                                     |
@@ -50,7 +50,7 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 | typecheck   | `bun run typecheck`                                            |
 | lint        | `bun run lint`                                                 |
 | unit        | `bun run test`                                                 |
-| e2e         | none                                                           |
+| e2e         | `bun run test:e2e` (Playwright smoke, seeded server)           |
 | i18n verify | `bun run test` (covers `messages/messages.test.ts`)            |
 
 ## Git (repository Git policy / `AGENTS.md`)
@@ -114,14 +114,14 @@ Package manager: `bun`. Run from `apps/studio` unless noted.
 
 ## Testing (`fe-testing`)
 
-| Field          | Value                                                                                                                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Runner         | Vitest (`bun run test`) with `environment: "jsdom"` and `test/setup.ts`; pure tests may use `@vitest-environment node`              |
-| E2E            | none (no Playwright)                                                                                                                |
-| Component test | Testing Library via `test/render.tsx` wrapper; `node` must be on PATH (jsdom does not start under Bun; see `packages/ui/AGENTS.md`) |
-| Queries        | prefer `getByRole` when adding component tests                                                                                      |
-| Mock boundary  | `app/_lib/client.ts` / contracts `Client`, not UI hooks                                                                             |
-| Colocated spec | yes for lib and form modules                                                                                                        |
+| Field          | Value                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Runner         | Vitest (`bun run test`) with `environment: "jsdom"` and `test/setup.ts`; pure tests may use `@vitest-environment node`                |
+| E2E            | Playwright (`bun run test:e2e`) smoke against the seeded server fixture in `apps/server/test/fixtures/chat-server.ts`; not in `check` |
+| Component test | Testing Library via `test/render.tsx` wrapper; `node` must be on PATH (jsdom does not start under Bun; see `packages/ui/AGENTS.md`)   |
+| Queries        | prefer `getByRole` when adding component tests                                                                                        |
+| Mock boundary  | `app/_lib/client.ts` / contracts `Client`, not UI hooks                                                                               |
+| Colocated spec | yes for lib and form modules                                                                                                          |
 
 ## Security (`fe-security`)
 

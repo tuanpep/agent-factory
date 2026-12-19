@@ -9,9 +9,11 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit -p e2e/tsconfig.typecheck.json",
+    "typecheck:e2e": "tsc --noEmit -p e2e/tsconfig.json",
     "stylelint": "stylelint \"**/*.css\" --allow-empty-input",
     "test": "vitest run",
+    "test:e2e": "bun run typecheck:e2e && playwright test --config e2e/playwright.config.ts",
     "check": "bun run format:check && bun run lint && bun run stylelint && bun run typecheck && bun run test && bun run build"
   },
   "dependencies": {
@@ -28,6 +30,7 @@
     "@xone/ui": "workspace:*"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
