@@ -110,9 +110,11 @@ export interface Upload {
 /** The engine wired to agents that are managed here: stored, compiled, and served from a live registry. */
 export interface Info extends Host.Info {
   agents: {
-    get(id: string): (AgentSpecContract.Detail & { effective?: AgentContract.Effective }) | undefined
+    get(
+      id: string,
+    ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
-    list(): AgentSpecContract.Detail[]
+    list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
     create(input: AgentSpecContract.Input): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(id: string, input: AgentSpecContract.Input): Promise<Saved | undefined>
@@ -500,17 +502,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!spec) return undefined
         const result = compiled.get(id)
         if (!result) return { spec, errors: broken.get(id) ?? [] }
-        const { agent, sources, ceilingSource } = result
+        const { agent, sources, ceilingSource, warnings } = result
         const errors = spec.subagents.flatMap((id, index) =>
           compiled.has(id)
             ? []
             : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }],
         )
-        if (errors.length) return { spec, errors }
+        if (errors.length) return { spec, errors, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         return {
           spec,
           errors: [],
+          ...(warnings.length ? { warnings } : {}),
           effective: {
             ...sources,
             model: host.engine.modelFor(agent).id,
@@ -524,7 +527,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       list: () =>
         [...specs.values()]
-          .map((spec) => ({ spec, errors: broken.get(spec.id) ?? [] }))
+          .map((spec) => {
+            const warnings = compiled.get(spec.id)?.warnings ?? []
+            return { spec, errors: broken.get(spec.id) ?? [], ...(warnings.length ? { warnings } : {}) }
+          })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
       create: (input) => serialize(() => save({ ...input, id: Id.agent() })),
       update: (id, input) =>
@@ -1182,6 +1188,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         item: (id) => items.get(id),
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version),
+        toolboxVersions: (id) => toolboxVersionCatalog(id),
         readFile: async (skillID, fileID) => {
           const blob = await options.files.get(keys(skillID, fileID)[1]!)
           if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
@@ -1530,6 +1537,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function toolboxReferences(id: string): Toolbox.Reference[] {
+    const catalog = toolboxVersionCatalog(id)
     return [...specs.values()]
       .flatMap((spec) =>
         spec.tools.flatMap((ref) =>
@@ -1538,7 +1546,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
                 {
                   agentID: spec.id,
                   agentName: spec.name,
-                  version: ref.version,
+                  version: referenceVersion(catalog, ref.version),
                   tools: ref.tools ?? [],
                 },
               ]
@@ -1552,6 +1560,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
             ? a.version - b.version
             : String(a.version).localeCompare(String(b.version))),
       )
+  }
+
+  /** Range refs appear in references as the build they resolve to; broken refs keep their stored selector. */
+  function referenceVersion(
+    catalog: ReturnType<typeof toolboxVersionCatalog>,
+    selector: number | Toolbox.VersionRange,
+  ): number | Toolbox.VersionRange {
+    if (typeof selector === "number" || "error" in catalog) return selector
+    const resolved = AgentSpec.resolveToolboxVersion(catalog.name, selector, catalog.versions, catalog.channels)
+    return "error" in resolved ? selector : resolved.build
   }
 
   function expectedOf(head: ToolboxStore.HeadRecord): ToolboxStore.Expected {
@@ -2161,6 +2179,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       id,
       versionsOf(id).map((entry) => (entry.version === updated.version ? updated : entry)),
     )
+    refresh()
     const entry = AuditReport.lifecycleEntry({
       action,
       toolboxID: head.id,
@@ -2376,6 +2395,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const values = knownSecrets(draft.spec, head.ownerID, head.envFallback)
     const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
+  }
+
+  function toolboxVersionCatalog(id: string): AgentSpec.ToolboxVersions | { error: string } {
+    const head = toolboxHeads.get(id)
+    if (!head || head.deletedAt) return { error: `Unknown toolbox '${id}'` }
+    if (!head.enabled) return { error: `Toolbox '${head.name}' is disabled` }
+    return {
+      name: head.name,
+      versions: versionsOf(id)
+        .filter((entry) => entry.status === "published")
+        .map((entry) => ({
+          build: entry.version,
+          semver: semverOf(entry),
+          deprecatedAt: entry.deprecatedAt ?? null,
+          yankedAt: entry.yankedAt ?? null,
+        })),
+    }
   }
 
   function toolboxCatalog(
