@@ -1,7 +1,12 @@
 "use client";
 
 import { Button, Group, Modal, Text } from "@mantine/core";
-import { useTranslations } from "next-intl";
+import { BaseProviders } from "@xone/ui/components/providers";
+import {
+  NextIntlClientProvider,
+  useTranslations,
+  type AbstractIntlMessages,
+} from "next-intl";
 import { useState, type ReactNode } from "react";
 
 /** Accessible confirmation dialog: blocks closing while pending and reports failures by staying open. */
@@ -31,9 +36,27 @@ export function ConfirmModal({
   const tComponents = useTranslations("Components");
   const [busy, setBusy] = useState(false);
   const blocked = Boolean(pending) || busy;
+  const [trigger] = useState<HTMLElement | null>(() => {
+    if (typeof document === "undefined" || !opened) return null;
+    const active = document.activeElement;
+    return active instanceof HTMLElement &&
+      active !== document.body &&
+      !active.closest('[role="dialog"]')
+      ? active
+      : null;
+  });
+  function restoreFocus() {
+    const target = trigger;
+    if (target?.isConnected && !target.closest('[role="dialog"]')) {
+      target.focus({ preventScroll: true });
+    }
+  }
 
   function close() {
-    if (!blocked) onClose();
+    if (!blocked) {
+      onClose();
+      restoreFocus();
+    }
   }
 
   async function confirm() {
@@ -41,7 +64,7 @@ export function ConfirmModal({
     setBusy(true);
     const result = await Promise.resolve(onConfirm()).catch(() => false);
     setBusy(false);
-    if (result !== false) onClose();
+    if (result !== false) close();
   }
 
   return (
@@ -79,5 +102,28 @@ export function ConfirmModal({
         </Button>
       </Group>
     </Modal>
+  );
+}
+
+/** Standalone host used when a confirm dialog opens outside an existing tree. */
+export function ConfirmModalRoot({
+  locale,
+  messages,
+  ...props
+}: {
+  locale: string;
+  messages: AbstractIntlMessages;
+  opened: boolean;
+  onClose: () => void;
+  onConfirm: () => void | boolean | Promise<void | boolean>;
+  title: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
+      <BaseProviders>
+        <ConfirmModal {...props} />
+      </BaseProviders>
+    </NextIntlClientProvider>
   );
 }

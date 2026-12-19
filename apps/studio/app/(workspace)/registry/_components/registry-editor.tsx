@@ -14,13 +14,7 @@ import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
@@ -32,8 +26,8 @@ import {
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { client } from "@/app/_lib/client";
+import { useEditorSession } from "@/app/_lib/editor-session";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
-import type { Issues } from "@/app/_lib/issues";
 import { invalidate, useAction } from "@/app/_lib/use-request";
 import {
   emptyDraft,
@@ -53,6 +47,11 @@ import {
   UsageSection,
 } from "./registry-sections";
 import { SkillFilesSection } from "./skill-files-section";
+
+type RegistryConflict = {
+  message: string;
+  current?: Registry.Item;
+};
 
 export type RegistryEditorProps = {
   kind?: Registry.Kind;
@@ -80,26 +79,24 @@ export function RegistryEditor({
   const router = useRouter();
   const id = detail?.id;
   const legacy = isLegacyStdio(detail);
-  const [draft, setDraft] = useState<RegistryDraft>(() =>
-    detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
-  );
-  const [baseline, setBaseline] = useState<RegistryDraft>(() =>
+  const {
+    draft,
+    baseline,
+    issues,
+    conflict,
+    saved,
+    failure: saveError,
+    issueFocusTick,
+    dispatch,
+  } = useEditorSession<RegistryDraft, RegistryConflict>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
   const [files, setFiles] = useState<Registry.SkillFile[]>(() =>
     detail?.kind === "skill" ? detail.spec.files : [],
   );
-  const [issues, setIssues] = useState<Issues>({});
-  const [saveError, setSaveError] = useState<string>();
-  const [conflict, setConflict] = useState<{
-    message: string;
-    current?: Registry.Item;
-  }>();
   const [reloadOpen, setReloadOpen] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
-  const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
   const guard = useDirtyGuard(draft, baseline, {
@@ -107,21 +104,15 @@ export function RegistryEditor({
   });
 
   useEffect(() => {
-    if (!focusRequest.current) return;
-    focusRequest.current = false;
-    focusFirstInvalid(issues);
-  }, [issues]);
+    if (issueFocusTick > 0) focusFirstInvalid(issues);
+  }, [issueFocusTick, issues]);
 
   function updateDraft(next: RegistryDraft) {
-    setDraft(next);
-    setSaved(false);
-    setSaveError(undefined);
+    dispatch({ type: "edit", draft: next });
   }
 
   function updateCommon(patch: Partial<CommonFields>) {
-    setDraft((last) => patchCommonFields(last, patch));
-    setSaved(false);
-    setSaveError(undefined);
+    dispatch({ type: "edit", draft: patchCommonFields(draft, patch) });
   }
 
   const formMessages = {
@@ -141,13 +132,10 @@ export function RegistryEditor({
     if (readOnly || pending || conflict || legacy) return;
     const found = toInput(draft, formMessages);
     if ("issues" in found) {
-      focusRequest.current = true;
-      setIssues(found.issues);
-      setSaveError(undefined);
+      dispatch({ type: "failed", issues: found.issues });
       return;
     }
-    setIssues({});
-    setSaveError(undefined);
+    dispatch({ type: "saveStarted" });
     const result = await runDetailed(() =>
       id
         ? client.registry.update(id, found.input)
@@ -157,29 +145,29 @@ export function RegistryEditor({
       const foundConflict = conflictOf(result.failure);
       if (foundConflict) {
         const parsed = Registry.Item.safeParse(foundConflict.current);
-        setConflict({
-          message: errorMessage(result.failure),
-          ...(parsed.success ? { current: parsed.data } : {}),
+        const failure = errorMessage(result.failure);
+        dispatch({
+          type: "conflict",
+          conflict: {
+            message: failure,
+            ...(parsed.success ? { current: parsed.data } : {}),
+          },
+          issues: {},
+          failure,
         });
         return;
       }
       const mapped = mapError(result.failure);
-      setSaveError(mapped.message);
-      if (Object.keys(mapped.issues).length > 0) {
-        focusRequest.current = true;
-        setIssues(mapped.issues);
-      }
+      dispatch({
+        type: "failed",
+        failure: mapped.message,
+        issues: mapped.issues,
+      });
       return;
     }
     const savedItem = result.value;
-    const next = toDraft(savedItem);
-    setDraft(next);
-    setBaseline(next);
+    dispatch({ type: "saved", draft: toDraft(savedItem) });
     if (savedItem.kind === "skill") setFiles(savedItem.spec.files);
-    setSaved(true);
-    setConflict(undefined);
-    setSaveError(undefined);
-    setIssues({});
     invalidate("registry");
     if (!id) router.push(`/registry/${savedItem.id}`);
   }
@@ -217,20 +205,20 @@ export function RegistryEditor({
       try {
         current = await client.registry.get(id);
       } catch (cause) {
-        setSaveError(errorMessage(cause));
+        dispatch({
+          type: "failed",
+          failure: errorMessage(cause),
+          issues: {},
+        });
         return false;
       }
     }
     if (current) {
-      const next = toDraft(current);
-      setDraft(next);
-      setBaseline(next);
+      dispatch({ type: "reloaded", draft: toDraft(current), saved: false });
       if (current.kind === "skill") setFiles(current.spec.files);
+    } else {
+      dispatch({ type: "reloaded", saved: false });
     }
-    setConflict(undefined);
-    setIssues({});
-    setSaveError(undefined);
-    setSaved(false);
     onReload?.();
     return true;
   }

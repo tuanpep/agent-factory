@@ -15,7 +15,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import type { Toolbox } from "@xone/contracts/toolbox";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
@@ -24,6 +24,7 @@ import { JsonField } from "@/app/_components/json-field";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { issueRows, type Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
 import {
@@ -46,15 +47,6 @@ type PendingPreview = {
   fingerprint: string;
   result: Toolbox.TestResult;
 };
-
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
 
 function formatBody(value: unknown): string {
   if (typeof value === "string") return value;
@@ -507,7 +499,7 @@ export function TestPanel({
   dirty: boolean;
 }) {
   const t = useTranslations("Toolboxes");
-  const locale = useLocale();
+  const format = useFormatter();
   const [selectedName, setSelectedName] = useState<string>();
 
   const entries = useMemo(
@@ -614,7 +606,7 @@ export function TestPanel({
                   component="time"
                   dateTime={lastTest.createdAt}
                 >
-                  {formatDate(lastTest.createdAt, locale)}
+                  {formatDateTimeValue(lastTest.createdAt, format.dateTime)}
                 </Text>
               </Group>
               <Text size="sm" fw={500}>
