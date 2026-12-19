@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   approve: vi.fn(),
   reject: vi.fn(),
+  manifestExport: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -61,6 +62,12 @@ const nav = vi.hoisted(() => ({
   push: vi.fn(),
   pathname: "/toolboxes/tbx_01900000-0000-7000-8000-000000000005",
   search: "tab=versions",
+}));
+
+vi.mock("../../_lib/manifest-api", () => ({
+  manifestApi: {
+    export: (...args: unknown[]) => mocks.manifestExport(...args),
+  },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -318,6 +325,7 @@ beforeEach(() => {
   mocks.submit.mockReset();
   mocks.approve.mockReset();
   mocks.reject.mockReset();
+  mocks.manifestExport.mockReset();
 });
 
 afterEach(() => {
@@ -753,6 +761,64 @@ it("shows read-only hints for contributors who do not own the toolbox and for ad
     screen.queryByRole("button", { name: "Roll back to version 1" }),
   ).toBeNull();
   second.unmount();
+});
+
+it("exports a manifest for a specific version and downloads the attachment", async () => {
+  const blobs: Blob[] = [];
+  const createObjectURL = vi.fn((blob: Blob) => {
+    blobs.push(blob);
+    return "blob:manifest";
+  });
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+  mocks.manifestExport.mockResolvedValueOnce({
+    blob: new Blob(['{"apiVersion":"xone.dev/toolbox/v1"}'], {
+      type: "application/json",
+    }),
+    filename: "orders.json",
+  });
+
+  renderPanel({ user: alice, initial: detail({ ownerID: BOB_ID }) });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+
+  await waitFor(() =>
+    expect(mocks.manifestExport).toHaveBeenCalledWith(
+      TOOLBOX_ID,
+      2,
+      "orders.json",
+    ),
+  );
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+  expect(blobs[0]).toBeInstanceOf(Blob);
+  expect(clicked).toEqual({ href: "blob:manifest", download: "orders.json" });
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  click.mockRestore();
+});
+
+it("shows an export failure in the versions panel", async () => {
+  mocks.manifestExport.mockRejectedValueOnce(
+    new Error("No exported version with that number"),
+  );
+  renderPanel();
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  expect(
+    await screen.findByText("No exported version with that number"),
+  ).toBeInTheDocument();
 });
 
 it("shows a conflict on publish and reloads the latest detail after confirmation", async () => {

@@ -43,6 +43,7 @@ import {
   rollbackInput,
   submitReviewInput,
 } from "../../_lib/review";
+import { manifestApi } from "../../_lib/manifest-api";
 import {
   diffVersions,
   hashMatchState,
@@ -73,6 +74,21 @@ function formatDate(value: string, locale: string): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+/** Save an exported manifest through a temporary object URL and release it after the click. */
+function downloadManifest(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function ChangeList({ changes }: { changes: FieldChange[] }) {
@@ -498,6 +514,7 @@ function SavedVersionsPanel(
   const [rollbackTarget, setRollbackTarget] = useState<Toolbox.VersionDetail>();
   const [preparingRollback, setPreparingRollback] = useState<number>();
   const [rollbackError, setRollbackError] = useState<string>();
+  const [exportingVersion, setExportingVersion] = useState<number>();
 
   const directPublish = canDirectPublish(user, detail);
   const rollbackAllowed = canRollback(user, detail);
@@ -511,7 +528,8 @@ function SavedVersionsPanel(
     approveAction.pending ||
     rejectAction.pending ||
     rollbackAction.pending ||
-    preparingRollback !== undefined;
+    preparingRollback !== undefined ||
+    exportingVersion !== undefined;
 
   function handleActionFailure(cause: unknown) {
     const conflict = conflictFromFailure(cause);
@@ -601,6 +619,25 @@ function SavedVersionsPanel(
     }
     setDecisionNote("");
     onReviewChange(done.value);
+  }
+
+  async function handleExport(version: number) {
+    setVersionError(undefined);
+    setExportingVersion(version);
+    try {
+      const exported = await manifestApi.export(
+        id,
+        version,
+        `${detail.spec.name}.json`,
+      );
+      downloadManifest(exported.blob, exported.filename);
+    } catch (cause) {
+      const conflict = conflictFromFailure(cause);
+      if (conflict) onConflict(conflict);
+      else setVersionError(mapError(cause).message);
+    } finally {
+      setExportingVersion(undefined);
+    }
   }
 
   async function openRollback(version: number) {
@@ -732,6 +769,17 @@ function SavedVersionsPanel(
             onClick={() => setSelectedVersion(row.version)}
           >
             {t("history.view")}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="subtle"
+            aria-label={t("history.exportVersion", { version: row.version })}
+            loading={exportingVersion === row.version}
+            disabled={blocked}
+            onClick={() => void handleExport(row.version)}
+          >
+            {t("history.export")}
           </Button>
           {rollbackAllowed &&
             row.status === "published" &&
