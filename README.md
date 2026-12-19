@@ -373,6 +373,33 @@ and audit export uses each call's pinned version, without rewriting object keys.
 backups without the keyring, not a compromised server process. Environment references remain for MCP `${env:NAME}` values
 allowed by `registry.allowEnv`.
 
+## Supply chain security
+
+Auth-relevant dependencies are pinned to exact versions with no `^` or `~` ranges. This covers `oauth4webapi`,
+`@simplewebauthn/server`, and any mailer or TOTP dependency added later (for example `nodemailer`, `resend`,
+`otplib` or `speakeasy`). `bunfig.toml` sets `[install] exact = true` for new installs, and `bun run check:auth-deps`
+(run by `bun run check` and CI) fails if a workspace manifest or the root catalog carries a range for one of these
+packages. Dependencies are installed from the committed `bun.lock`; CI uses `bun install --frozen-lockfile`, so a
+manifest change without a matching lockfile update fails before checks run.
+
+CI scans `bun.lock` with OSV-Scanner on every push, pull request and merge group, plus a weekly schedule. Run the same
+scan locally with `bun run security:scan` after installing `osv-scanner` v2 (for example
+`go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.0`, or download a release binary from
+[google/osv-scanner](https://github.com/google/osv-scanner/releases)).
+
+Patch process:
+
+1. Subscribe to GitHub security advisories for every auth-relevant dependency in use (`oauth4webapi`,
+   `@simplewebauthn/server`, and each mailer/TOTP package): watch the upstream repository's Security advisories
+   through GitHub notifications, and keep Dependabot alerts or OSV-Scanner results enabled for the repository.
+2. Triage any advisory or failing scan against the versions in `bun.lock`. For critical fixes, deploy within 24
+   hours; high-severity fixes are scheduled in the next regular release.
+3. Update the affected dependency to an exact patched version in the owning workspace `package.json` (or the root
+   catalog), refresh `bun.lock` with `bun install`, and run `bun run check`, `bun run test` and
+   `bun run security:scan`.
+4. Ship the fix through review and CI, then confirm the advisory is cleared in the scan output and record the
+   patched version in the change description.
+
 ## MCP servers and secrets
 
 MCP servers join the tool pool through the registry (Studio, `POST /api/registry`). Only URL servers (`type: "http"`)
@@ -414,18 +441,20 @@ The default platform settings allow every tool except `write_file`, which asks. 
 
 ## Scripts
 
-| Command              | What it does                                              |
-| -------------------- | --------------------------------------------------------- |
-| `bun run dev`        | Server (watch) and both sites, through turbo              |
-| `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                |
-| `bun run dev:chat`   | Chat only                                                 |
-| `bun run dev:studio` | Studio only                                               |
-| `bun run build`      | Build every workspace that has a build                    |
-| `bun run typecheck`  | Typecheck every workspace                                 |
-| `bun run lint`       | Lint every workspace                                      |
-| `bun run test`       | Tests in every workspace. Never `bun test` from the root. |
-| `bun run check`      | Typecheck and lint                                        |
-| `bun run format`     | Prettier on packages, server and root files               |
+| Command                   | What it does                                              |
+| ------------------------- | --------------------------------------------------------- |
+| `bun run dev`             | Server (watch) and both sites, through turbo              |
+| `bun run dev:server`      | Server only, on `XONE_PORT` (default 3001)                |
+| `bun run dev:chat`        | Chat only                                                 |
+| `bun run dev:studio`      | Studio only                                               |
+| `bun run build`           | Build every workspace that has a build                    |
+| `bun run typecheck`       | Typecheck every workspace                                 |
+| `bun run lint`            | Lint every workspace                                      |
+| `bun run test`            | Tests in every workspace. Never `bun test` from the root. |
+| `bun run check`           | Typecheck, lint and check auth dependency pins            |
+| `bun run check:auth-deps` | Fail if an auth dependency is not pinned exactly          |
+| `bun run security:scan`   | Scan `bun.lock` with OSV-Scanner                          |
+| `bun run format`          | Prettier on packages, server and root files               |
 
 ## Testing
 

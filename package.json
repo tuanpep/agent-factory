@@ -14,7 +14,9 @@
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "format": "prettier --write \"packages/**/*.{ts,json,md}\" \"apps/server/**/*.{ts,json,md}\" \"*.{json,md}\"",
-    "check": "turbo run typecheck lint",
+    "check": "turbo run typecheck lint && bun run check:auth-deps",
+    "check:auth-deps": "bun -e 'const root=await Bun.file(\"package.json\").json(),catalog=root.workspaces?.catalog??{},files=[\"package.json\",...new Bun.Glob(\"apps/*/package.json\").scanSync(\".\"),...new Bun.Glob(\"packages/*/package.json\").scanSync(\".\")],auth=/oauth|webauthn|nodemailer|resend|postmark|sendgrid|mailgun|mailersend|mailer|smtp|otp|totp|speakeasy|otpauth/i,exact=/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$/,bad=[];for(const [name,raw] of Object.entries(catalog))if(auth.test(name)&&!exact.test(String(raw)))bad.push(\"package.json (catalog): \"+name+\" = \"+raw);for(const file of files){const pkg=await Bun.file(file).json(),deps={...pkg.dependencies,...pkg.devDependencies,...pkg.optionalDependencies,...pkg.peerDependencies};for(const [name,raw] of Object.entries(deps)){if(!auth.test(name))continue;const version=raw===\"catalog:\"?catalog[name]:raw;if(version===undefined||!exact.test(String(version)))bad.push(file+\": \"+name+\" = \"+raw+(raw===\"catalog:\"?\" (catalog: \"+version+\")\":\"\"))}}if(bad.length){console.error(\"Auth-relevant dependencies must be pinned to exact versions (no ^ or ~):\\n\"+bad.map(line=>\"  \"+line).join(\"\\n\"));process.exit(1)}console.log(\"Auth-relevant dependencies are pinned to exact versions.\")'",
+    "security:scan": "osv-scanner scan --lockfile=bun.lock",
     "test": "turbo run test"
   },
   "workspaces": {
