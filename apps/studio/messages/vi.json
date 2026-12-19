@@ -465,10 +465,10 @@
     "toolCoverage": "Đã chọn {count}",
     "removeTool": "Xóa {name}",
     "toolboxVersion": "Phiên bản ghim v{version} · bản xuất bản mới nhất v{published}",
-    "useLatestPublished": "Dùng bản mới nhất v{version}",
+    "useLatestPublished": "Dùng bản mới nhất {version}",
     "discoverOnDemand": "Khám phá khi cần",
     "discoverHint": "Hiển thị một công cụ tool_search và chỉ tải định nghĩa công cụ khớp khi mô hình tìm kiếm.",
-    "toolboxPinNote": "Các lượt chạy hiện có giữ phiên bản đã ghim; hoàn tác sẽ xuất bản một phiên bản mới và không đổi ghim này.",
+    "toolboxPinNote": "Dải phiên bản được phân giải theo các bản đã xuất bản khi biên dịch trợ lý. Các lượt chạy hiện có giữ phiên bản đã phân giải; hoàn tác sẽ xuất bản phiên bản mới và không đổi ghim này.",
     "referencesHint": "Kỹ năng, trợ lý phụ và chính sách mà trợ lý này có thể dùng.",
     "skills": "Kỹ năng",
     "skillsHint": "Các kỹ năng từ kho thành phần mà mô hình có thể tải khi cần.",
@@ -517,7 +517,20 @@
       "ceiling": "Giới hạn quyền: {name}",
       "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
       "none": "Không có"
-    }
+    },
+    "versionMode": "Dải phiên bản",
+    "versionModes": {
+      "exact": "Chính xác",
+      "patch": "Vá (~1.2)",
+      "compatible": "Tương thích (^1.2)"
+    },
+    "versionTargetExact": "Phiên bản",
+    "versionTargetRange": "Dải major.minor",
+    "versionOption": "{value} (v{version})",
+    "versionResolvesTo": "Phân giải thành {value}",
+    "versionUnresolved": "Không có phiên bản xuất bản nào khớp bộ chọn này.",
+    "versionLoading": "Đang tải các phiên bản đã xuất bản…",
+    "versionLoadFailed": "Không tải được các phiên bản đã xuất bản."
   },
   "Toolboxes": {
     "title": "Bộ công cụ",
@@ -888,10 +901,19 @@
         "status": {
           "draft": "Bản nháp",
           "published": "Đã xuất bản"
-        }
+        },
+        "buildLabel": "v{version}",
+        "deprecatedAt": "Ngừng dùng {value}",
+        "yankedAt": "Đã gỡ {value}",
+        "deprecate": "Ngừng dùng",
+        "deprecateVersion": "Ngừng dùng phiên bản {version}",
+        "undeprecate": "Bỏ ngừng dùng",
+        "undeprecateVersion": "Bỏ ngừng dùng phiên bản {version}",
+        "yank": "Gỡ",
+        "yankVersion": "Gỡ phiên bản {version}"
       },
       "detail": {
-        "title": "Phiên bản v{version}",
+        "title": "Phiên bản {value} · v{version}",
         "close": "Đóng chi tiết phiên bản",
         "hash": "Hash",
         "note": "Ghi chú: {value}",
@@ -911,7 +933,13 @@
         "referencesTitle": "Trợ lý tham chiếu",
         "referenceCurrent": "đang ghim vào phiên bản xuất bản hiện tại v{version} (tiếp tục chạy phiên bản đó)",
         "referenceTarget": "đã ở v{version}",
-        "referenceOther": "đang ghim vào phiên bản khác"
+        "referenceOther": "đang ghim vào phiên bản khác",
+        "deprecatedAt": "Ngừng dùng {value}",
+        "yankedAt": "Đã gỡ {value}",
+        "bumpTitle": "Tác động semver",
+        "noBumpReasons": "Không thay đổi công cụ; mức tăng được tính là bản vá.",
+        "resolvesTo": "phân giải thành {value}",
+        "unresolved": "chưa phân giải"
       },
       "rollback": {
         "title": "Khôi phục về v{version}?",
@@ -959,7 +987,30 @@
           "dirtyPublish": "Lưu bản nháp trước khi xuất bản.",
           "dirtySubmit": "Lưu bản nháp trước khi gửi duyệt.",
           "reviewPending": "Đã có một yêu cầu duyệt đang chờ."
-        }
+        },
+        "firstPublish": "Lần xuất bản đầu tiên sẽ là {value}.",
+        "computedBump": "Mức tăng được tính: {value}",
+        "computedBumpNext": "Mức tăng được tính: {name} → {value}",
+        "bump": "Mức tăng phát hành",
+        "bumpHint": "Bạn có thể nâng mức tăng cao hơn mức được tính.",
+        "bumpOption": "{name} ({value})",
+        "raisedBump": "Phiên bản phát hành đã nâng: {value}",
+        "bumpLoading": "Đang tính mức tăng phát hành…",
+        "bumpFailed": "Không tính được mức tăng phát hành."
+      },
+      "bump": {
+        "patch": "Vá",
+        "minor": "Nhỏ",
+        "major": "Lớn"
+      },
+      "badges": {
+        "deprecated": "Ngừng dùng",
+        "yanked": "Đã gỡ"
+      },
+      "diffChange": {
+        "added": "Thêm",
+        "removed": "Xóa",
+        "changed": "Thay đổi"
       }
     }
   },
