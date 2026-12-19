@@ -253,11 +253,7 @@ export function OperationsPanel({
   }
 
   return (
-    <FormSection
-      id="operations"
-      title={t("operations.title")}
-      description={t("operations.description")}
-    >
+    <FormSection id="operations" title={t("operations.title")}>
       {apiSources.length === 0 ? (
         <Stack gap={4} py="md">
           <Text fw={600}>{t("operations.noApiSourcesTitle")}</Text>

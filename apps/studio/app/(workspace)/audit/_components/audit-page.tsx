@@ -372,7 +372,7 @@ export function AuditPage() {
           </Alert>
         )}
         {exported && (
-          <Stack gap="md">
+          <Stack gap="lg">
             <Alert
               color={exported.truncated ? "yellow" : "green"}
               title={t("summary.title")}

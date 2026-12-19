@@ -110,7 +110,7 @@ function Navigation({
   const tGroup = useTranslations("Shell.groups");
 
   return (
-    <Stack gap="sm">
+    <Stack gap="lg">
       {groups.map((group, index) => {
         const label = group.labelKey ? tGroup(group.labelKey) : undefined;
         return (
@@ -122,7 +122,7 @@ function Navigation({
             ) : collapsed && index > 0 ? (
               <Divider my={6} />
             ) : null}
-            <Stack gap={2}>
+            <Stack gap="sm">
               {group.items.map(({ href, label: itemLabel, icon: ItemIcon }) => {
                 const active = isActive(pathname, href);
                 const link = (

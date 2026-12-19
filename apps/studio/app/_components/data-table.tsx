@@ -1,6 +1,13 @@
 "use client";
 
-import { Group, Pagination, Skeleton, Stack, Table } from "@mantine/core";
+import {
+  Group,
+  Pagination,
+  Paper,
+  Skeleton,
+  Stack,
+  Table,
+} from "@mantine/core";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
@@ -128,14 +135,11 @@ export function DataTable<T>({
           {rows.length > 0 && table}
         </>
       ) : rows.length === 0 && !loading ? (
-        (empty ?? (
-          <EmptyState
-            title={t("table.emptyTitle")}
-            description={t("table.emptyDescription")}
-          />
-        ))
+        (empty ?? <EmptyState title={t("table.emptyTitle")} />)
       ) : (
-        table
+        <Paper withBorder radius="sm" p={0}>
+          {table}
+        </Paper>
       )}
       {pagination && pagination.pages > 1 && (
         <Group

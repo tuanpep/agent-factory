@@ -5,6 +5,8 @@ import {
   activeCatalogFilterCount,
   catalogToolsKey,
   catalogToolsQuery,
+  catalogListHref,
+  catalogToolHref,
   EMPTY_CATALOG_SEARCH,
   findCatalogTool,
   formatDateTime,
@@ -243,4 +245,17 @@ it("formats nullable values, parameters, totals and tool lookup", () => {
   expect(findCatalogTool([tool()], "orders_list")?.name).toBe("orders_list");
   expect(findCatalogTool([tool()], "")).toBeUndefined();
   expect(findCatalogTool([tool()], "missing")).toBeUndefined();
+});
+
+it("builds detail and list hrefs that keep catalog filters", () => {
+  expect(
+    catalogToolHref("orders_list", { q: "orders", category: "sales" }),
+  ).toBe("/catalog/orders_list?q=orders&category=sales");
+  expect(catalogToolHref("gh search", { q: "", category: "" })).toBe(
+    "/catalog/gh%20search",
+  );
+  expect(catalogListHref({ q: "orders", category: "" })).toBe(
+    "/catalog?q=orders",
+  );
+  expect(catalogListHref({ q: "", category: "" })).toBe("/catalog");
 });

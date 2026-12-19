@@ -180,7 +180,6 @@ function NativeToolsField({
     <Checkbox.Group
       id={fieldAnchorId(path)}
       label={t("sources.nativeTools")}
-      description={t("sources.nativeToolsDescription")}
       value={source.tools}
       onChange={(values) => onUpdate({ tools: values as Toolbox.NativeTool[] })}
       error={issues[path]}
@@ -532,7 +531,6 @@ export function SourcesPanel({
     <FormSection
       id="sources"
       title={t("sources.title")}
-      description={t("sources.description")}
       actions={
         <Group gap="xs">
           <Button
@@ -571,9 +569,6 @@ export function SourcesPanel({
       {sources.length === 0 ? (
         <Stack gap={4} py="md">
           <Text fw={600}>{t("sources.emptyTitle")}</Text>
-          <Text size="sm" c="dimmed">
-            {t("sources.emptyDescription")}
-          </Text>
         </Stack>
       ) : (
         <Stack gap="sm">

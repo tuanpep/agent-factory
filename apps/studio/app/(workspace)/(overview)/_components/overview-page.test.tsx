@@ -225,7 +225,7 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   ).toHaveAttribute("href", `/agents/${AGENT_ID}`);
   expect(screen.getByRole("link", { name: "alice-pending" })).toHaveAttribute(
     "href",
-    `/toolboxes/${TOOLBOX_ID}`,
+    `/toolboxes/${TOOLBOX_ID}?tab=versions`,
   );
   expect(screen.getByRole("link", { name: "draft-toolbox" })).toHaveAttribute(
     "href",

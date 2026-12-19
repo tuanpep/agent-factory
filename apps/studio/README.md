@@ -7,27 +7,16 @@ catalog, ceiling, providers, platform settings, reviews, users, secrets, audit, 
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.
 
-| Path              | What it is                                                                  | Access                                   |
-| ----------------- | --------------------------------------------------------------------------- | ---------------------------------------- |
-| `/login`          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`   | Public                                   |
-| `/`               | Overview workbench: counts, broken agents, drafts, reviews, MCP attention   | Signed in                                |
-| `/agents`         | Agent catalog with URL-backed search, filters and sorting                   | Signed in; admins edit or delete         |
-| `/agents/new`     | New agent editor                                                            | Admin (`AdminOnly`)                      |
-| `/agents/[id]`    | Agent editor with prompts, tools, references, permissions, model and limits | Signed in; admins edit, others read-only |
-| `/toolboxes`      | Toolbox list with filters, publication/review state and delete              | Signed in; owners/admins manage          |
-| `/toolboxes/new`  | New toolbox draft                                                           | Signed in                                |
-| `/toolboxes/[id]` | Toolbox editor: general, sources, operations/import, test, versions/reviews | Owner or admin edits; others read-only   |
-| `/registry`       | Registry list with kind tabs, category filter and search                    | Signed in                                |
-| `/registry/new`   | New policy, skill, prompt block or MCP server                               | Admin (`AdminOnly`)                      |
-| `/registry/[id]`  | Registry editor, skill files, MCP test/reviews and usage                    | Signed in; admins edit                   |
-| `/catalog`        | Compiled tool catalog with filters and a detail drawer                      | Signed in                                |
-| `/ceiling`        | Permission ceiling policy selector                                          | Signed in views; admins save             |
-| `/providers`      | Model provider CRUD with write-only API keys                                | Admin (`AdminOnly`)                      |
-| `/settings`       | Persisted platform behavior settings and default permission rules           | Admin (`AdminOnly`)                      |
-| `/reviews`        | Admin toolbox review queue with approve/reject decisions                    | Admin (`AdminOnly`)                      |
-| `/users`          | Account creation, in-place edit and password reset                          | Admin (`AdminOnly`)                      |
-| `/audit`          | Toolbox call audit filters and redacted JSON export                         | Admin (`AdminOnly`)                      |
-| `/secrets`        | Write-only per-user secret metadata: create, list and delete                | Signed in (own secrets)                  |
+| Path                                             | What it is                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `/login`                                         | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`            |
+| `/`                                              | Overview workbench: catalog shortcuts, broken agents, drafts, reviews, MCP attention |
+| `/agents`, `/toolboxes`, `/registry`, `/catalog` | Browse lists. Catalog detail is `/catalog/[tool]`                                    |
+| `/users`, `/providers`, `/secrets`               | Lists. Create and edit live on `/new` and `/[id]` (secrets: `/secrets/new`)          |
+| `/reviews`                                       | Admin work queue. A pending row opens the toolbox Versions tab to decide             |
+| `/ceiling`, `/settings`, `/audit`                | Permission ceiling, platform behavior settings and toolbox-call audit                |
+
+Design language: `docs/proposals/studio-design-language.md`.
 
 Shell chrome (`app/(workspace)/_components/`) provides grouped role-aware navigation, the mobile drawer, the account
 popover with settings/password/logout, the skip link target (`#main-content`), route-change focus and live title
@@ -41,8 +30,10 @@ cookie Origin checks and the `Host` allowlist.
 
 ## Shared UI conventions (`app/_components/`)
 
-All shared primitives take plain props, use Mantine 9.8.x defaults and the shared `@xone/ui` light/dark theme, and keep
+All shared primitives take plain props, use the shared `@xone/ui` Ant-on-Mantine light/dark theme, and keep
 validation in feature libs. Use `@xone/ui` `PageHeader` for page titles and `BaseProviders`/`RootDocument` for chrome.
+Lists are full width and sit on the page (no wrapping Card). Primary entities open on routes, not drawers or list-side
+forms.
 
 ### Widths
 
@@ -64,15 +55,16 @@ in the main column.
 ### Spacing scale (T0/T1/T2)
 
 Mantine spacing tokens in the shared theme resolve to 4px (`xs`), 8px (`sm`), 12px (`md`), 16px (`lg`) and 24px
-(`xl`). Components map them to three tiers:
+(`xl`). Components map FE DevKit tiers onto that grid:
 
-- **T0 — 4px (`xs`)**: label/description/error stacks, inline icon/text gaps, ordered-list control gaps, row action
-  gaps.
-- **T1 — 8–12px (`sm`/`md`)**: between fields within a `FormSection`, between `CollectionCard`s, `DataTable` cell
-  padding (`verticalSpacing="xs"` = 4px vertical, `horizontalSpacing="sm"` = 8px horizontal), toolbar gaps,
-  `StickyActionBar` vertical padding (12px).
-- **T2 — 16px (`lg`)**: between `FormSection`s, between `EditorPage` header and content, between `EditorGrid`
-  columns/rows, page-level `ListPage` stack gaps (12px `md` for list header/toolbar/content, 16px inside editors).
+- **T0 — 8px (`sm`)**: same visual unit — label to control, icon to text, fields in one cluster, toolbar gaps, row
+  action gaps. `xs`/`md` stay intra-component micro steps.
+- **T1 — 16px (`lg`)**: related blocks — page header to toolbar, fields within a `FormSection`, `ListPage` stack,
+  `EditorPage` header to content, `EditorGrid` columns.
+- **T2 — 24px (`xl`)**: sections — between `FormSection`s and unrelated page regions.
+
+`DataTable` keeps compact cell padding (`verticalSpacing="xs"`, `horizontalSpacing="sm"`). `StickyActionBar` keeps
+12px vertical padding plus `env(safe-area-inset-bottom)`.
 
 ### Badges and colour
 

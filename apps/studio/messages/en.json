@@ -281,6 +281,13 @@
   },
   "Users": {
     "title": "Users",
+    "searchLabel": "Search users",
+    "searchPlaceholder": "Search by name or email",
+    "editTitle": "Edit user",
+    "notFound": {
+      "title": "User not found",
+      "back": "Back to users"
+    },
     "create": {
       "title": "Create user",
       "submit": "Create user",
@@ -345,6 +352,7 @@
     "title": "Secrets",
     "form": {
       "title": "Add or update a secret",
+      "replaceTitle": "Replace secret",
       "submit": "Save secret",
       "failed": "Could not save secret"
     },
@@ -362,6 +370,8 @@
       "updated": "Updated",
       "actions": "Actions",
       "delete": "Delete {name}",
+      "replace": "Replace {name}",
+      "replaceLabel": "Replace",
       "emptyTitle": "No secrets stored."
     },
     "delete": {
@@ -1125,14 +1135,19 @@
         "empty": "No permission patterns match this tool."
       },
       "parameters": "Parameters schema",
+      "back": "Back to catalog",
       "notFoundTitle": "Tool not found",
-      "notFoundDescription": "No tool named {name} is available with the current filters."
+      "notFoundDescription": "No compiled tool named {name} is available."
     }
   },
   "Providers": {
     "title": "Providers",
     "createTitle": "Add model provider",
     "editTitle": "Edit model provider",
+    "notFound": {
+      "title": "Provider not found",
+      "back": "Back to providers"
+    },
     "fields": {
       "name": "Name",
       "models": "Models",
@@ -1389,6 +1404,9 @@
     "decisionNoteValue": "Decision note: {value}",
     "publishedVersion": "Published v{version}",
     "openToolbox": "Open toolbox",
+    "openToolboxLabel": "Open {name}",
+    "review": "Review",
+    "reviewLabel": "Review {name}",
     "approve": "Approve",
     "reject": "Reject",
     "approveLabel": "Approve {name}",

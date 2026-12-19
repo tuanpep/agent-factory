@@ -2,12 +2,11 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
-import { clearClientCache, resourceCache } from "@/app/_lib/use-request";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { SecretsPage } from "./secrets-page";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
-  put: vi.fn(),
   remove: vi.fn(),
 }));
 
@@ -15,7 +14,6 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     secret: {
       list: (...args: unknown[]) => mocks.list(...args),
-      put: (...args: unknown[]) => mocks.put(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
     },
   },
@@ -26,7 +24,6 @@ const STAMP = "2026-01-01T00:00:00.000Z";
 beforeEach(() => {
   clearClientCache();
   mocks.list.mockReset();
-  mocks.put.mockReset();
   mocks.remove.mockReset();
 });
 
@@ -44,8 +41,15 @@ it("lists secret metadata only", async () => {
   ).toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "MAIL_KEY" })).toBeInTheDocument();
   expect(
+    screen.getByRole("link", { name: "Add or update a secret" }),
+  ).toHaveAttribute("href", "/secrets/new");
+  expect(
+    screen.getByRole("link", { name: "Replace ORDERS_TOKEN" }),
+  ).toHaveAttribute("href", "/secrets/new?name=ORDERS_TOKEN");
+  expect(
     screen.getByRole("button", { name: "Delete ORDERS_TOKEN" }),
   ).toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Value/)).toBeNull();
   const times = document.querySelectorAll("time");
   expect(times).toHaveLength(2);
   expect(times[0]).toHaveAttribute("datetime", STAMP);
@@ -74,124 +78,6 @@ it("shows a load failure and retries the metadata list", async () => {
     await screen.findByRole("cell", { name: "ORDERS_TOKEN" }),
   ).toBeInTheDocument();
   expect(mocks.list).toHaveBeenCalledTimes(2);
-});
-
-it("saves a secret, clears the value and reloads metadata", async () => {
-  const updated = "2026-02-02T00:00:00.000Z";
-  mocks.list
-    .mockResolvedValueOnce([{ name: "ORDERS_TOKEN", updatedAt: STAMP }])
-    .mockResolvedValueOnce([{ name: "ORDERS_TOKEN", updatedAt: updated }]);
-  mocks.put.mockResolvedValue({ name: "ORDERS_TOKEN", updatedAt: updated });
-  render(<SecretsPage />);
-  await screen.findByRole("cell", { name: "ORDERS_TOKEN" });
-
-  fireEvent.change(screen.getByLabelText(/^Name/), {
-    target: { value: "ORDERS_TOKEN" },
-  });
-  fireEvent.change(screen.getByLabelText(/^Value/), {
-    target: { value: "secret-value-123" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
-
-  await waitFor(() =>
-    expect(mocks.put).toHaveBeenCalledWith("ORDERS_TOKEN", {
-      value: "secret-value-123",
-    }),
-  );
-  await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Saved secret ORDERS_TOKEN.",
-    ),
-  );
-  expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe("");
-  expect((screen.getByLabelText(/^Value/) as HTMLInputElement).value).toBe("");
-  expect(screen.queryByDisplayValue("secret-value-123")).toBeNull();
-  expect(screen.queryByText("secret-value-123")).toBeNull();
-  expect(document.body.innerHTML).not.toContain("secret-value-123");
-  expect(JSON.stringify(resourceCache.snapshot("secret.list"))).not.toContain(
-    "secret-value-123",
-  );
-  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
-  await waitFor(() =>
-    expect(document.querySelector("time")).toHaveAttribute("datetime", updated),
-  );
-});
-
-it("reports a save failure and keeps the form usable for retry", async () => {
-  mocks.list.mockResolvedValue([]);
-  mocks.put
-    .mockRejectedValueOnce(new Error("Could not store secret"))
-    .mockResolvedValueOnce({ name: "ORDERS_TOKEN", updatedAt: STAMP });
-  render(<SecretsPage />);
-  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
-
-  fireEvent.change(screen.getByLabelText(/^Name/), {
-    target: { value: "ORDERS_TOKEN" },
-  });
-  fireEvent.change(screen.getByLabelText(/^Value/), {
-    target: { value: "secret-value-123" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
-
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Could not store secret");
-  expect(screen.getByLabelText(/^Value/)).toHaveValue("secret-value-123");
-
-  fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
-  await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
-  await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Saved secret ORDERS_TOKEN.",
-    ),
-  );
-  expect(screen.getByLabelText(/^Value/)).toHaveValue("");
-  expect(document.body.innerHTML).not.toContain("secret-value-123");
-});
-
-it("validates the secret form before calling the server", async () => {
-  mocks.list.mockResolvedValue([]);
-  render(<SecretsPage />);
-  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
-
-  fireEvent.change(screen.getByLabelText(/^Name/), {
-    target: { value: "bad-name" },
-  });
-  fireEvent.change(screen.getByLabelText(/^Value/), {
-    target: { value: "short" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
-
-  await waitFor(() =>
-    expect(screen.getByLabelText(/^Name/)).toHaveAttribute(
-      "aria-invalid",
-      "true",
-    ),
-  );
-  expect(screen.getByLabelText(/^Value/)).toHaveAttribute(
-    "data-invalid",
-    "true",
-  );
-  expect(screen.getByRole("alert")).toHaveTextContent("Fix these issues");
-  expect(mocks.put).not.toHaveBeenCalled();
-});
-
-it("clears the value on cancel without saving", async () => {
-  mocks.list.mockResolvedValue([]);
-  render(<SecretsPage />);
-  await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
-
-  fireEvent.change(screen.getByLabelText(/^Name/), {
-    target: { value: "ORDERS_TOKEN" },
-  });
-  fireEvent.change(screen.getByLabelText(/^Value/), {
-    target: { value: "secret-value-123" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-  expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe("");
-  expect((screen.getByLabelText(/^Value/) as HTMLInputElement).value).toBe("");
-  expect(screen.queryByDisplayValue("secret-value-123")).toBeNull();
-  expect(mocks.put).not.toHaveBeenCalled();
 });
 
 it("deletes a secret through the confirmation and reloads metadata", async () => {

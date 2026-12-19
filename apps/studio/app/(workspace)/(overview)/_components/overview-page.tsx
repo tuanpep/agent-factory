@@ -109,14 +109,12 @@ function AttentionList({ children }: { children: ReactNode }) {
 
 function ModuleCard({
   title,
-  description,
   count,
   href,
   shortcut,
   children,
 }: {
   title: string;
-  description: string;
   count?: number;
   href: string;
   shortcut: string;
@@ -132,15 +130,10 @@ function ModuleCard({
       radius="sm"
     >
       <Stack gap="sm">
-        <Group justify="space-between" align="flex-start" gap="sm" wrap="wrap">
-          <Stack gap={4} miw={0}>
-            <Title order={2} size="h4">
-              {title}
-            </Title>
-            <Text size="sm" c="dimmed">
-              {description}
-            </Text>
-          </Stack>
+        <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+          <Title order={2} size="h4">
+            {title}
+          </Title>
           <Group gap="sm" wrap="nowrap">
             {count !== undefined && (
               <Badge variant="light" color="gray">
@@ -169,17 +162,22 @@ function CountCard({
   count: number;
   resource: Loadable;
 }) {
-  const t = useTranslations("Overview");
   const tCommon = useTranslations("Common");
   const failed = resource.data === undefined && resource.error !== undefined;
   const loading = resource.data === undefined && !failed;
 
   return (
-    <Card withBorder padding="md" radius="sm">
-      <Stack gap="xs" h="100%" justify="space-between">
-        <Text size="sm" c="dimmed" fw={500}>
+    <Card
+      component="section"
+      aria-label={title}
+      withBorder
+      padding="md"
+      radius="sm"
+    >
+      <Stack gap="sm" h="100%" justify="space-between">
+        <Anchor component={Link} href={href} size="sm" fw={500}>
           {title}
-        </Text>
+        </Anchor>
         {failed ? (
           <LoadState
             error={errorMessage(resource.error)}
@@ -194,9 +192,6 @@ function CountCard({
             {count}
           </Title>
         )}
-        <Anchor component={Link} href={href} size="sm">
-          {t("cards.open", { name: title })}
-        </Anchor>
       </Stack>
     </Card>
   );
@@ -239,7 +234,6 @@ function BrokenAgentsCard({
   return (
     <ModuleCard
       title={t("agents.title")}
-      description={t("agents.description")}
       count={resource.data === undefined ? undefined : items.length}
       href="/agents?status=broken"
       shortcut={t("agents.shortcut")}
@@ -292,7 +286,6 @@ function DraftToolboxesCard({
   return (
     <ModuleCard
       title={t("drafts.title")}
-      description={t("drafts.description")}
       count={resource.data === undefined ? undefined : items.length}
       href="/toolboxes?published=unpublished"
       shortcut={t("drafts.shortcut")}
@@ -350,7 +343,6 @@ function PendingReviewsCard({
   return (
     <ModuleCard
       title={t("reviews.title")}
-      description={t("reviews.description")}
       count={resource.data === undefined ? undefined : items.length}
       href={href}
       shortcut={t(
@@ -369,7 +361,7 @@ function PendingReviewsCard({
                 <Group justify="space-between" gap="sm">
                   <Anchor
                     component={Link}
-                    href={`/toolboxes/${review.toolboxID}`}
+                    href={`/toolboxes/${review.toolboxID}?tab=versions`}
                     size="sm"
                     fw={500}
                   >
@@ -420,7 +412,6 @@ function McpReviewsCard({
   return (
     <ModuleCard
       title={t("mcp.title")}
-      description={t("mcp.description")}
       count={resource.data === undefined ? undefined : items.length}
       href="/catalog"
       shortcut={t("mcp.shortcut")}
@@ -495,7 +486,7 @@ function OverviewWorkbench({
           title={t("title")}
           actions={<QuickActions admin={admin} />}
         />
-        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
+        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="lg">
           <CountCard
             title={t("cards.agents")}
             href="/agents"

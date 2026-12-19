@@ -250,7 +250,6 @@ export function ToolboxList() {
     ? data.length === 0
       ? {
           title: t("list.emptyTitle"),
-          description: t("list.emptyDescription"),
           tone: "global" as const,
           action: {
             label: t("new"),
