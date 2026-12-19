@@ -2876,6 +2876,25 @@ adapters.forEach(([name, skip, open]) => {
           deprecatedAt: now,
           yankedAt: later,
         })
+
+        await store.updateVersion({
+          ...draft,
+          version: 3,
+          semver: "1.0.0",
+          status: "published",
+          publishedAt: now,
+          deprecatedAt: null,
+          yankedAt: later,
+        })
+        loaded = await store.load()
+        expect(loaded.versions.find((entry) => entry.id === id && entry.version === 3)).toMatchObject({
+          version: 3,
+          semver: "1.0.0",
+          status: "published",
+          hash: draft.hash,
+          deprecatedAt: null,
+          yankedAt: later,
+        })
       } finally {
         await dispose()
       }
