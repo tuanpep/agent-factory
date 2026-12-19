@@ -90,10 +90,14 @@ export function connect(sql: SQL): ArtifactStore.Store {
       const match = term ? sql`strpos(lower(filename), ${term}) > 0` : sql`TRUE`
       const since =
         query.since === undefined ? sql`TRUE` : sql`created_at >= ${new Date(query.since).toISOString()}::timestamptz`
+      const ownerRuns =
+        query.runIDs === undefined
+          ? sql`TRUE`
+          : sql`run_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(query.runIDs)}::text::jsonb))`
       const [count]: { total: number }[] = await sql`SELECT count(*)::int AS total FROM run_artifact
-        WHERE status = 'ready' AND ${match} AND ${since}`
+        WHERE status = 'ready' AND ${match} AND ${since} AND ${ownerRuns}`
       const rows: (InfoRow & { runID: string })[] = await sql`SELECT ${columns}, run_id AS "runID"
-        FROM run_artifact WHERE status = 'ready' AND ${match} AND ${since}
+        FROM run_artifact WHERE status = 'ready' AND ${match} AND ${since} AND ${ownerRuns}
         ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`
       return {
         items: rows.map((row) => ({ runID: row.runID, artifact: info(row) })),

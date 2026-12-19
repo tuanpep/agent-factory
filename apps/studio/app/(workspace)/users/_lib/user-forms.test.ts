@@ -3,26 +3,21 @@ import { expect, it } from "vitest";
 import {
   updateUserChanged,
   validateCreateUser,
-  validateResetPassword,
   validateUpdateUser,
 } from "./user-forms";
 
-const PASSWORD = "correct-horse-12";
-
-it("validates a new user with trimmed email and name", () => {
+it("validates a new user invite with trimmed email and name", () => {
   expect(
     validateCreateUser({
       email: "  alice@example.test ",
       name: " Alice ",
       role: "contributor",
-      password: PASSWORD,
     }),
   ).toEqual({
     input: {
       email: "alice@example.test",
       name: "Alice",
       role: "contributor",
-      password: PASSWORD,
     },
   });
 });
@@ -32,14 +27,12 @@ it("reports every invalid create field", () => {
     email: " ",
     name: "",
     role: "owner",
-    password: "short",
   });
   expect(invalid).toHaveProperty("issues");
   if ("issues" in invalid) {
     expect(Object.keys(invalid.issues).sort()).toEqual([
       "email",
       "name",
-      "password",
       "role",
     ]);
   }
@@ -83,17 +76,5 @@ it("validates edits and detects meaningful changes", () => {
     expect(Object.keys(invalid.issues).sort()).toEqual(["name", "role"]);
   } else {
     throw new Error("Expected update validation issues");
-  }
-});
-
-it("requires a reset password of at least 12 characters", () => {
-  expect(validateResetPassword({ password: PASSWORD })).toEqual({
-    input: { password: PASSWORD },
-  });
-  const invalid = validateResetPassword({ password: "too-short" });
-  if ("issues" in invalid) {
-    expect(invalid.issues).toHaveProperty("password");
-  } else {
-    throw new Error("Expected reset validation issues");
   }
 });

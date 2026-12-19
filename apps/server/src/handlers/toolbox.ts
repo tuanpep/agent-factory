@@ -1,5 +1,7 @@
 import type { Builder } from "@xone/builder/builder"
 import type { IdentityStore } from "@xone/builder/identity-store"
+import { ToolboxManifest } from "@xone/builder/toolbox-manifest"
+import { ToolboxSemver } from "@xone/builder/toolbox-semver"
 import { Api } from "@xone/contracts/api"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import { Hono } from "hono"
@@ -21,6 +23,10 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
     if ("errors" in saved) return invalid(saved.errors)
     if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
     return Http.json(saved.review)
+  }
+
+  function savedVersion(saved: Builder.SavedVersion) {
+    return "errors" in saved ? invalid(saved.errors) : Http.json(saved.version)
   }
 
   return new Hono()
@@ -73,11 +79,40 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       return versions ? Http.json(versions) : missing()
     })
     .get(Api.routes.toolbox.version.path, (c) => {
-      const version = Number(c.req.param("version"))
-      if (!Number.isInteger(version) || version < 1)
-        return Http.error("bad_request", "Version must be a positive integer")
+      const version = parseVersion(c.req.param("version"))
+      if (version === undefined) return invalidVersion()
       const found = toolboxes.version(c.req.param("toolboxID"), version)
       return found ? Http.json(found) : missing()
+    })
+    .get(Api.routes.toolbox.diff.path, (c) => {
+      const from = parseVersion(c.req.param("from"))
+      if (from === undefined) return invalidVersion()
+      const to = parseVersion(c.req.param("to"))
+      if (to === undefined) return invalidVersion()
+      const before = toolboxes.version(c.req.param("toolboxID"), from)
+      const after = toolboxes.version(c.req.param("toolboxID"), to)
+      if (!before || !after) return missing()
+      return Http.json(
+        ToolboxSemver.diff({ spec: before.spec, tools: before.tools }, { spec: after.spec, tools: after.tools }),
+      )
+    })
+    .post(Api.routes.toolbox.deprecate.path, async (c) => {
+      const version = parseVersion(c.req.param("version"))
+      if (version === undefined) return invalidVersion()
+      const saved = await toolboxes.deprecate(c.req.param("toolboxID"), version, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
+    })
+    .post(Api.routes.toolbox.yank.path, async (c) => {
+      const version = parseVersion(c.req.param("version"))
+      if (version === undefined) return invalidVersion()
+      const saved = await toolboxes.yank(c.req.param("toolboxID"), version, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
+    })
+    .post(Api.routes.toolbox.undeprecate.path, async (c) => {
+      const version = parseVersion(c.req.param("version"))
+      if (version === undefined) return invalidVersion()
+      const saved = await toolboxes.undeprecate(c.req.param("toolboxID"), version, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
     })
     .post(Api.routes.toolbox.rollback.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.rollback.body)
@@ -108,6 +143,29 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       if ("errors" in saved) return invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
       return Http.json({ ...saved.result, detail: named(saved.result.detail, await names()) })
+    })
+    .post(Api.routes.toolbox.importManifest.path, async (c) => {
+      const parsed = await manifestBody(c.req.raw)
+      if ("response" in parsed) return parsed.response
+      const saved = await ToolboxManifest.importDraft(toolboxes, parsed.value, Middleware.actorOf(c))
+      if (!saved) return missing()
+      if ("errors" in saved) return invalid(saved.errors)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
+      return Http.json(named(saved.detail, await names()), importTarget(parsed.value) === undefined ? 201 : 200)
+    })
+    .get(Api.routes.toolbox.export.path, (c) => {
+      const query = Http.query(c.req.raw, Api.routes.toolbox.export.query)
+      if ("response" in query) return query.response
+      const id = c.req.param("toolboxID")
+      if (!toolboxes.get(id)) return missing()
+      if (query.data.version !== undefined) {
+        const version = Number(query.data.version)
+        if (!Number.isInteger(version) || version < 1)
+          return Http.error("bad_request", "Version must be a positive integer")
+      }
+      const manifest = ToolboxManifest.exportManifest(toolboxes, id, query.data)
+      if (!manifest) return Http.error("not_found", "No exported version with that number")
+      return manifestResponse(c.req.raw, manifest)
     })
     .post(Api.routes.toolbox.submit.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.submit.body)
@@ -163,6 +221,94 @@ function missing() {
   return Http.error("not_found", "No toolbox with that ID")
 }
 
+function parseVersion(raw: string) {
+  const version = Number(raw)
+  return Number.isInteger(version) && version >= 1 ? version : undefined
+}
+
+function invalidVersion() {
+  return Http.error("bad_request", "Version must be a positive integer")
+}
+
 function invalid(errors: Toolbox.FieldError[]) {
   return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+}
+
+const YAML_TYPES = new Set(["application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"])
+
+async function manifestBody(req: Request): Promise<{ value: unknown } | { response: Response }> {
+  const media = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? ""
+  const json = media === "application/json" || media.endsWith("+json")
+  if (!json && !YAML_TYPES.has(media))
+    return { response: Http.error("bad_request", "Send the body as application/json or application/yaml") }
+  const text = await req.text()
+  const parsed = json ? parseJson(text) : parseYaml(text)
+  if (!parsed.ok) return { response: Http.error("bad_request", json ? "Send valid JSON" : "Send valid YAML") }
+  return { value: importShape(parsed.value) }
+}
+
+function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function parseYaml(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: Bun.YAML.parse(text) }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** Accept a bare manifest file as well as the import input wrapper with an optional target toolbox. */
+function importShape(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>
+    if (!("apiVersion" in record) && "manifest" in record) return record
+  }
+  return { manifest: value }
+}
+
+function importTarget(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  return "manifest" in record && typeof record.toolboxID === "string" ? record.toolboxID : undefined
+}
+
+function requestedFormat(req: Request): "json" | "yaml" {
+  const explicit = new URL(req.url).searchParams.get("format")?.toLowerCase()
+  if (explicit === "yaml" || explicit === "yml") return "yaml"
+  if (explicit === "json") return "json"
+  const accept = req.headers.get("accept")
+  if (!accept) return "json"
+  const ranked = accept
+    .split(",")
+    .map((part, index) => {
+      const [type = "", ...params] = part.split(";").map((piece) => piece.trim())
+      const quality = params.find((param) => param.toLowerCase().startsWith("q="))
+      const q = quality === undefined ? 1 : Number(quality.slice(2))
+      return { type: type.toLowerCase(), q: Number.isFinite(q) ? q : 0, index }
+    })
+    .filter((entry) => entry.q > 0)
+    .toSorted((a, b) => b.q - a.q || a.index - b.index)
+  for (const entry of ranked) {
+    if (YAML_TYPES.has(entry.type)) return "yaml"
+    if (entry.type === "application/json" || entry.type.endsWith("+json") || entry.type === "*/*") return "json"
+  }
+  return "json"
+}
+
+function manifestResponse(req: Request, manifest: NonNullable<ReturnType<typeof ToolboxManifest.exportManifest>>) {
+  const format = requestedFormat(req)
+  const body = format === "yaml" ? Bun.YAML.stringify(manifest, null, 2) : JSON.stringify(manifest)
+  return new Response(body, {
+    headers: {
+      "Content-Type": format === "yaml" ? "application/yaml" : "application/json",
+      "Content-Disposition": `attachment; filename="${manifest.name}.${format}"`,
+      "Cache-Control": "no-store",
+    },
+  })
 }

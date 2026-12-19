@@ -23,6 +23,7 @@ import { Secret } from "./secret"
 import { Session } from "./session"
 import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
+import { ToolboxManifest } from "./toolbox-manifest"
 import { ToolboxReview } from "./toolbox-review"
 
 /** Re-reads a new OpenAPI document into an openapi source, keeping its overlay. */
@@ -58,30 +59,52 @@ export const routes = {
   auth: {
     me: { method: "GET", path: "/api/auth/me", response: Auth.User },
     login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
-    token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenResult },
     logout: { method: "POST", path: "/api/auth/logout" },
+    sessions: { method: "GET", path: "/api/auth/sessions", response: z.array(Auth.Session) },
+    revokeSession: { method: "DELETE", path: "/api/auth/sessions/:sessionID" },
+    revokeOtherSessions: { method: "POST", path: "/api/auth/sessions/revoke-others" },
     password: {
       method: "POST",
       path: "/api/auth/password",
       body: Auth.PasswordInput,
       response: Auth.User,
     },
+    forgotPassword: {
+      method: "POST",
+      path: "/api/auth/forgot-password",
+      body: Auth.ForgotPasswordInput,
+      response: Auth.ForgotPasswordResult,
+    },
+    acceptInvite: {
+      method: "POST",
+      path: "/api/auth/invite/accept",
+      body: Auth.AcceptInviteInput,
+      response: Auth.User,
+    },
+    acceptReset: {
+      method: "POST",
+      path: "/api/auth/reset/accept",
+      body: Auth.AcceptResetInput,
+      response: Auth.User,
+    },
+  },
+  token: {
+    list: { method: "GET", path: "/api/tokens", response: z.array(Auth.Token) },
+    create: { method: "POST", path: "/api/tokens", body: Auth.CreateTokenInput, response: Auth.CreatedToken },
+    revoke: { method: "DELETE", path: "/api/tokens/:tokenID" },
   },
   user: {
     list: { method: "GET", path: "/api/users", response: z.array(Auth.User) },
-    create: { method: "POST", path: "/api/users", body: Auth.CreateUserInput, response: Auth.User },
+    /** Creates the account without a password and returns a one-time invite link. */
+    invite: { method: "POST", path: "/api/users/invite", body: Auth.InviteUserInput, response: Auth.IssuedLink },
     update: {
       method: "PATCH",
       path: "/api/users/:userID",
       body: Auth.UpdateUserInput,
       response: Auth.User,
     },
-    resetPassword: {
-      method: "POST",
-      path: "/api/users/:userID/password",
-      body: Auth.ResetPasswordInput,
-      response: Auth.User,
-    },
+    /** Issues a one-time password-reset link for an existing account. */
+    resetLink: { method: "POST", path: "/api/users/:userID/reset-link", response: Auth.IssuedLink },
   },
   secret: {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
@@ -160,6 +183,26 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/versions/:version",
       response: Toolbox.VersionDetail,
     },
+    diff: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions/:from/diff/:to",
+      response: Toolbox.Diff,
+    },
+    deprecate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/deprecate",
+      response: Toolbox.VersionDetail,
+    },
+    yank: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/yank",
+      response: Toolbox.VersionDetail,
+    },
+    undeprecate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/undeprecate",
+      response: Toolbox.VersionDetail,
+    },
     rollback: {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/rollback",
@@ -178,6 +221,20 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/sources/:sourceID/sync",
       body: SyncInput,
       response: SyncResult,
+    },
+    /** Create a toolbox or update the target toolbox's draft from a portable manifest. Never publishes. */
+    importManifest: {
+      method: "POST",
+      path: "/api/toolboxes/import",
+      body: ToolboxManifest.ImportInput,
+      response: Toolbox.Detail,
+    },
+    /** Export a toolbox manifest, optionally for one stored version instead of the latest draft. */
+    export: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/export",
+      query: ToolboxManifest.ExportQuery,
+      response: ToolboxManifest.Info,
     },
     submit: {
       method: "POST",
@@ -217,6 +274,12 @@ export const routes = {
       path: "/api/audit/toolbox-calls",
       query: Audit.Query,
       response: Audit.Export,
+    },
+    auth: {
+      method: "GET",
+      path: "/api/audit/auth",
+      query: Audit.AuthQuery,
+      response: Audit.AuthExport,
     },
   },
   registry: {
