@@ -326,6 +326,11 @@ export const routes = {
     },
     update: { method: "PATCH", path: "/api/sessions/:sessionID", body: Session.UpdateInput, response: Session.Info },
     remove: { method: "DELETE", path: "/api/sessions/:sessionID" },
+    /**
+     * Uploads a file into the session workspace (raw body, `X-File-Name` header, at most
+     * `Artifact.MAX_UPLOAD_BYTES`). Run attachments refer to the returned artifact ID.
+     */
+    upload: { method: "POST", path: "/api/sessions/:sessionID/files", response: Artifact.Info },
   },
   permission: {
     list: { method: "GET", path: "/api/permissions", response: z.array(Permission.Request) },

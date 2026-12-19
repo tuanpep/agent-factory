@@ -113,6 +113,7 @@ export const MATRIX: Record<string, Policy> = {
   "session.get": "authenticated",
   "session.update": "authenticated",
   "session.remove": "authenticated",
+  "session.upload": "authenticated",
 
   "permission.list": "authenticated",
   "permission.reply": "authenticated",

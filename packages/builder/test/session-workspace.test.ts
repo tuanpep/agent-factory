@@ -124,6 +124,28 @@ describe("session workspace", () => {
     }
   })
 
+  test("session uploads expose workspace metadata, raw bytes and extracted text", async () => {
+    const f = fixture()
+    const session = Id.create("session")
+    const runID = Id.create("run")
+    f.sessions.set(runID, session)
+    const imageBytes = new Uint8Array([137, 80, 78, 71])
+    const image = await f.service.upload(session, { filename: "pixel.png", bytes: imageBytes, mediaType: "image/png" })
+    const notes = await f.service.upload(session, { filename: "notes.txt", content: "hello" })
+    expect(image).toMatchObject({ filename: "pixel.png", mediaType: "image/png", sizeBytes: imageBytes.length })
+    expect(await f.service.sessionInfo(session, notes.id)).toMatchObject({ filename: "notes.txt" })
+    expect(await f.service.workspaceInfo(runID, image.id)).toMatchObject({ mediaType: "image/png" })
+    expect(await f.service.attachment(runID, notes.id)).toMatchObject({
+      filename: "notes.txt",
+      mediaType: "text/plain; charset=utf-8",
+      text: "hello",
+    })
+    const picture = await f.service.attachment(runID, image.id)
+    expect(picture?.mediaType).toBe("image/png")
+    expect(picture?.text).toBeUndefined()
+    expect([...(picture?.bytes ?? [])]).toEqual([...imageBytes])
+  })
+
   test("deleteSessions removes uploaded files from a session with no artifacts", async () => {
     const f = fixture()
     const session = Id.create("session")

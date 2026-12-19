@@ -55,6 +55,11 @@ tools resolve file names against that workspace:
 - `write_file` saves a new text file version to the session workspace so later runs in the same session can read it and
   a person can download it. An agent run without a session keeps the previous per-run scope.
 
+Chat can attach files to a message by drag-and-drop or the file picker. They upload into the session workspace, appear
+as removable chips, and go to the model as text, image or file content parts by artifact ID. Vision models receive the
+original image or file; other models receive extracted text. Uploaded files are also listed by `list_files` and readable
+by `read_file`.
+
 `settings.workspace` stays only as an optional admin-mounted read-only source (default `workspace`, relative to the
 server working directory). File tools never create or overwrite files there, and a missing or empty folder simply has
 no local inputs. A session file with the same name shadows the mounted input. Existing artifacts written before this
@@ -319,7 +324,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                 | Admin: review queue, optionally filtered by `state`.                                                                                                                |
 | `GET /api/audit/toolbox-calls`                             | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                  |
 | `GET /api/runs`                                            | Runs, newest first.                                                                                                                                                 |
-| `POST /api/runs`                                           | Start a run. Body `{ task, agentID?, sessionID? }`. Answers `201` with `Run.Info` at once.                                                                          |
+| `POST /api/runs`                                           | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.            |
 | `GET /api/runs/:runID`                                     | One run.                                                                                                                                                            |
 | `GET /api/runs/:runID/artifacts`                           | Ready artifact metadata for one run.                                                                                                                                |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`      | Private file download as an attachment.                                                                                                                             |
@@ -329,6 +334,7 @@ field is the agent's name at the time, for display.
 | `GET /api/search`                                          | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                |
 | `POST /api/sessions`                                       | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                        |
 | `GET /api/sessions/:sessionID`                             | `{ session, runs }`.                                                                                                                                                |
+| `POST /api/sessions/:sessionID/files`                      | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                             |
 | `GET /api/registry`                                        | Registry items (policies, skills, MCP servers, prompt blocks). Query `kind`, `category`.                                                                            |
 | `POST /api/registry`                                       | Create an item. Body `Registry.Input`. An MCP server must connect first, and only `http` ones are accepted.                                                         |
 | `GET /api/registry/:itemID`                                | One item.                                                                                                                                                           |

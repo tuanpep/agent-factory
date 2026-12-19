@@ -26,6 +26,10 @@ export interface Options {
   /** Effective long-term memory settings for the running agent. */
   memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
   task: string
+  /** Artifact IDs attached to the task, included in the first user message as content parts. */
+  attachmentIDs?: readonly string[]
+  /** Reads workspace attachments by artifact ID for content parts and adapters. */
+  attachments?: Model.AttachmentSource
   model: Model.Info
   tools: Tool.Registry
   permission: Permission.Gate
@@ -116,7 +120,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         messages: [
           { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
           ...history(options.history ?? []),
-          { role: "user", content: options.task },
+          { role: "user", content: await taskContent(options) },
         ],
         usage: TokenUsage.empty(),
         steps: 0,
@@ -169,6 +173,22 @@ async function appendQueued(options: Options, state: State): Promise<boolean> {
   for (const content of queued) state.messages.push({ role: "user", content })
   await options.checkpoint?.(snapshot(state))
   return true
+}
+
+/** The task as plain text, or text followed by image and file parts when the run carries attachments. */
+async function taskContent(options: Options): Promise<Model.UserMessage["content"]> {
+  if (!options.attachmentIDs?.length) return options.task
+  const parts: Model.Part[] = [{ type: "text", text: options.task }]
+  for (const artifactID of options.attachmentIDs) {
+    const info = await options.attachments?.info(options.runID, artifactID)
+    if (!info) throw new Error(`Attachment '${artifactID}' was not found in this session workspace.`)
+    parts.push(
+      info.mediaType.startsWith("image/")
+        ? { type: "image", artifactID, filename: info.filename, mediaType: info.mediaType }
+        : { type: "file", artifactID, filename: info.filename, mediaType: info.mediaType },
+    )
+  }
+  return parts
 }
 
 /**
@@ -408,6 +428,13 @@ async function generate(options: Options, state: State, memory: Memory) {
       : state.messages,
     tools: definitions,
     signal: options.signal,
+    ...(options.attachments
+      ? {
+          attachments: {
+            read: (artifactID: string) => options.attachments!.read(options.runID, artifactID),
+          },
+        }
+      : {}),
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
   }
   const model = options.model
@@ -728,5 +755,5 @@ function canonical(value: unknown): string {
 
 function lastText(messages: Model.Message[]) {
   const last = messages.at(-1)
-  return last?.content ?? ""
+  return last?.role === "assistant" ? (last.content ?? "") : ""
 }

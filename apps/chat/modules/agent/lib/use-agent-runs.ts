@@ -624,6 +624,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       task: string,
       agentID: string | null,
       onSessionCreated: (id: string) => void,
+      files: File[] = [],
     ) => {
       const session =
         sessionID ??
@@ -645,7 +646,20 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         void refreshSessions().catch(() => undefined);
       }
       try {
-        const info = await client.run.create({ task, sessionID: session });
+        const attachments: string[] = [];
+        for (const file of files) {
+          const uploaded = await client.session.upload(
+            session,
+            file,
+            file.name,
+          );
+          attachments.push(uploaded.id);
+        }
+        const info = await client.run.create({
+          task,
+          sessionID: session,
+          ...(attachments.length ? { attachments } : {}),
+        });
         show([info]);
         void refreshSessions().catch(() => undefined);
       } catch (cause) {
