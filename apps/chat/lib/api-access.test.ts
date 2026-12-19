@@ -18,6 +18,19 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("GET", "/api/auth/sso/callback")).toBe(true);
   expect(isAllowed("GET", "/api/auth/identities")).toBe(true);
   expect(isAllowed("DELETE", "/api/auth/identities")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/reauth")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/mfa/enroll")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/mfa/confirm")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/mfa/disable")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/mfa/verify")).toBe(true);
+  expect(isAllowed("GET", "/api/auth/passkeys")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/passkeys/register/options")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/passkeys/register")).toBe(true);
+  expect(isAllowed("DELETE", "/api/auth/passkeys")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/passkeys/signin/options")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/passkeys/signin")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/passkeys/mfa/options")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/passkeys/mfa/verify")).toBe(true);
 });
 
 it("keeps agent building out", () => {

@@ -35,6 +35,7 @@ it("shows shared and view-only links to contributors", () => {
     "/registry",
     "/catalog",
     "/ceiling",
+    "/security",
     "/secrets",
   ]);
   expect(groups.find((group) => group.key === "govern")?.items).toHaveLength(1);
@@ -53,6 +54,7 @@ it("shows admin-only govern links to admins", () => {
     "/users",
     "/audit",
     "/settings",
+    "/security",
     "/secrets",
   ]);
 });

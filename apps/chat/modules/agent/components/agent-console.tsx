@@ -26,6 +26,8 @@ import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 
 import { accountSettings } from "@/app/_components/account-source";
+import { ReauthDialog } from "@/modules/auth/reauth-dialog";
+import { SecurityDialog } from "@/modules/auth/security-dialog";
 
 import { errorMessage } from "../lib/format";
 import { pendingApprovals } from "../lib/run-state";
@@ -41,7 +43,8 @@ import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
 import classes from "./workspace.module.css";
 
-type Overlay = "history" | "search" | "settings" | "permissions" | null;
+type Overlay =
+  "history" | "search" | "settings" | "security" | "permissions" | null;
 type StopAttempt = { resumedAtSeq: number; error?: string };
 
 export function AgentConsole() {
@@ -204,6 +207,7 @@ export function AgentConsole() {
       onNavigate={navigate}
       onSearch={() => setOverlay("search")}
       onSettings={() => setOverlay("settings")}
+      onSecurity={() => setOverlay("security")}
       onPermissions={() => setOverlay("permissions")}
       onFilterChange={state.setSessionFilter}
       onShowArchivedChange={state.setShowArchived}
@@ -431,6 +435,11 @@ export function AgentConsole() {
         onClose={() => setOverlay(null)}
         account={accountSettings}
       />
+      <SecurityDialog
+        opened={overlay === "security"}
+        onClose={() => setOverlay(null)}
+      />
+      <ReauthDialog />
       <Modal
         opened={overlay === "permissions"}
         onClose={() => setOverlay(null)}

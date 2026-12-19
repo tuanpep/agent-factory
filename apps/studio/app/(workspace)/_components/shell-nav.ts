@@ -10,6 +10,7 @@ import {
   IconPlugConnected,
   IconRobot,
   IconSettings,
+  IconShieldLock,
   IconTools,
   IconUsers,
   type Icon,
@@ -79,7 +80,10 @@ const NAVIGATION: {
   {
     key: "account",
     labelKey: "account",
-    items: [{ href: "/secrets", label: "secrets", icon: IconKey }],
+    items: [
+      { href: "/security", label: "security", icon: IconShieldLock },
+      { href: "/secrets", label: "secrets", icon: IconKey },
+    ],
   },
 ];
 

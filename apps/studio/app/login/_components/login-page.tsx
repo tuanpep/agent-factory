@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Center,
+  Group,
   Loader,
   PasswordInput,
   Stack,
@@ -17,8 +18,17 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { client } from "@/app/_lib/client";
 import type { Issues } from "@/app/_lib/issues";
-import { safeNext, validateLogin } from "@/app/_lib/auth";
+import {
+  mfaChallengeOf,
+  safeNext,
+  validateLogin,
+  validateMfaVerify,
+} from "@/app/_lib/auth";
+import { errorMessage } from "@/app/_lib/errors";
+import * as WebAuthn from "@/app/_lib/webauthn";
 import { SsoProviders } from "./sso-providers";
+
+type Pending = "credentials" | "mfa" | "passkey" | null;
 
 export function LoginPage() {
   const t = useTranslations("Auth");
@@ -26,18 +36,25 @@ export function LoginPage() {
   const tCommon = useTranslations("Common");
   const router = useRouter();
   const searchParams = useSearchParams();
+  const next = safeNext(searchParams.get("next"));
+  const challengeParam = mfaChallengeOf(searchParams.get("mfaChallenge"));
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [issues, setIssues] = useState<Issues>({});
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState<Pending>(null);
+  const [failure, setFailure] = useState<string>();
+  const [challenge, setChallenge] = useState<string | null>(
+    () => challengeParam ?? null,
+  );
+  const [code, setCode] = useState("");
+  const [codeIssue, setCodeIssue] = useState(false);
 
   useEffect(() => {
     let live = true;
     client.auth.me().then(
       () => {
-        if (live) router.replace(safeNext(searchParams.get("next")));
+        if (live) router.replace(next);
       },
       () => {
         if (live) setChecking(false);
@@ -46,23 +63,101 @@ export function LoginPage() {
     return () => {
       live = false;
     };
-  }, [router, searchParams]);
+  }, [next, router]);
+
+  const passkeyFailure = (cause: unknown) =>
+    cause instanceof WebAuthn.Unsupported
+      ? t("passkey.unsupported")
+      : WebAuthn.isCancelled(cause)
+        ? t("passkey.cancelled")
+        : errorMessage(cause) || t("passkey.failed");
+
+  function finish() {
+    router.replace(next);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const found = validateLogin({ email, password });
     setIssues("issues" in found ? found.issues : {});
     if ("issues" in found) return;
-    setPending(true);
-    setFailed(false);
+    setPending("credentials");
+    setFailure(undefined);
     try {
-      await client.auth.login(found.input);
-      router.replace(safeNext(searchParams.get("next")));
+      const result = await client.auth.login(found.input);
+      if ("mfaRequired" in result) {
+        setChallenge(result.challenge);
+        setCode("");
+        setCodeIssue(false);
+        return;
+      }
+      finish();
     } catch {
-      setFailed(true);
+      setFailure(t("invalid"));
     } finally {
-      setPending(false);
+      setPending(null);
     }
+  }
+
+  async function verifyMfa(event: FormEvent) {
+    event.preventDefault();
+    if (!challenge) return;
+    const found = validateMfaVerify(challenge, code);
+    setCodeIssue("issues" in found);
+    if ("issues" in found) return;
+    setPending("mfa");
+    setFailure(undefined);
+    try {
+      await client.auth.mfaVerify(found.input);
+      finish();
+    } catch {
+      setFailure(t("mfa.invalid"));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function passkeyMfa() {
+    if (!challenge) return;
+    setPending("passkey");
+    setFailure(undefined);
+    try {
+      const options = await client.auth.passkeyMfaOptions({ challenge });
+      const response = await WebAuthn.getPasskey(options);
+      await client.auth.passkeyMfaVerify({ challenge, response });
+      finish();
+    } catch (cause) {
+      setFailure(passkeyFailure(cause));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function passkeySignIn() {
+    setPending("passkey");
+    setFailure(undefined);
+    try {
+      const options = await client.auth.passkeySignInOptions({
+        method: "cookie",
+      });
+      const response = await WebAuthn.getPasskey(options);
+      await client.auth.passkeySignIn({ response });
+      finish();
+    } catch (cause) {
+      setFailure(passkeyFailure(cause));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  function backToCredentials() {
+    setChallenge(null);
+    setCode("");
+    setCodeIssue(false);
+    setFailure(undefined);
+    router.replace(
+      next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`,
+    );
   }
 
   if (checking) {
@@ -76,43 +171,103 @@ export function LoginPage() {
   return (
     <Center mih="100vh" px="md">
       <Stack w="100%" maw={360} gap="md">
-        <form onSubmit={submit} noValidate>
-          <Stack gap="md">
-            <Stack gap={4}>
-              <Text size="sm" c="dimmed">
-                {tApp("name")}
-              </Text>
+        {challenge ? (
+          <form onSubmit={verifyMfa} noValidate>
+            <Stack gap="md">
               <Title order={1} size="h3">
-                {t("title")}
+                {t("mfa.title")}
               </Title>
-              <Text size="sm" c="dimmed">
-                {t("subtitle")}
-              </Text>
+              {failure && (
+                <Alert color="red" role="alert">
+                  {failure}
+                </Alert>
+              )}
+              <TextInput
+                label={t("mfa.code")}
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(event) => {
+                  setCode(event.currentTarget.value);
+                  setCodeIssue(false);
+                }}
+                error={codeIssue ? t("required") : undefined}
+                required
+              />
+              <Button type="submit" loading={pending === "mfa"}>
+                {t("mfa.verify")}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                loading={pending === "passkey"}
+                onClick={() => void passkeyMfa()}
+              >
+                {t("passkey.use")}
+              </Button>
+              <Group justify="center">
+                <Button
+                  type="button"
+                  variant="subtle"
+                  size="xs"
+                  disabled={pending !== null}
+                  onClick={backToCredentials}
+                >
+                  {t("mfa.back")}
+                </Button>
+              </Group>
             </Stack>
-            {failed && <Alert color="red">{t("invalid")}</Alert>}
-            <TextInput
-              label={t("email")}
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => setEmail(event.currentTarget.value)}
-              error={issues.email}
-              required
-            />
-            <PasswordInput
-              label={t("password")}
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.currentTarget.value)}
-              error={issues.password}
-              required
-            />
-            <Button type="submit" loading={pending}>
-              {t("submit")}
-            </Button>
-          </Stack>
-        </form>
-        <SsoProviders />
+          </form>
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <Stack gap="md">
+              <Stack gap={4}>
+                <Text size="sm" c="dimmed">
+                  {tApp("name")}
+                </Text>
+                <Title order={1} size="h3">
+                  {t("title")}
+                </Title>
+                <Text size="sm" c="dimmed">
+                  {t("subtitle")}
+                </Text>
+              </Stack>
+              {failure && (
+                <Alert color="red" role="alert">
+                  {failure}
+                </Alert>
+              )}
+              <TextInput
+                label={t("email")}
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(event) => setEmail(event.currentTarget.value)}
+                error={issues.email}
+                required
+              />
+              <PasswordInput
+                label={t("password")}
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.currentTarget.value)}
+                error={issues.password}
+                required
+              />
+              <Button type="submit" loading={pending === "credentials"}>
+                {t("submit")}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                loading={pending === "passkey"}
+                onClick={() => void passkeySignIn()}
+              >
+                {t("passkey.signIn")}
+              </Button>
+            </Stack>
+          </form>
+        )}
+        {!challenge && <SsoProviders />}
       </Stack>
     </Center>
   );

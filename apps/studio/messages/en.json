@@ -19,7 +19,33 @@
     "retry": "Try again",
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
-    "backHome": "Go home"
+    "backHome": "Go home",
+    "required": "Required",
+    "mfa": {
+      "title": "Two-step verification",
+      "code": "Authentication code",
+      "verify": "Verify",
+      "invalid": "Invalid verification code. Try again.",
+      "back": "Back to sign in"
+    },
+    "passkey": {
+      "signIn": "Sign in with a passkey",
+      "use": "Use a passkey",
+      "unsupported": "This browser doesn’t support passkeys.",
+      "cancelled": "Passkey request was cancelled.",
+      "failed": "Couldn’t verify your passkey. Try again."
+    },
+    "reauth": {
+      "title": "Confirm your identity",
+      "password": "Password",
+      "code": "Authentication code",
+      "codeHint": "Required when two-step verification is on.",
+      "submit": "Confirm",
+      "cancel": "Cancel",
+      "close": "Close",
+      "required": "Required",
+      "invalid": "Couldn’t confirm your identity. Check your password and code."
+    }
   },
   "Shell": {
     "nav": {
@@ -34,7 +60,8 @@
       "users": "Users",
       "audit": "Audit",
       "settings": "Settings",
-      "secrets": "Secrets"
+      "secrets": "Secrets",
+      "security": "Security"
     },
     "groups": {
       "overview": "Overview",
@@ -616,12 +643,11 @@
     },
     "general": {
       "title": "General",
-      "description": "Name, category and whether the toolbox is available to agents.",
+      "description": "Description",
       "name": "Name",
       "namePlaceholder": "orders",
       "prefix": "Prefix",
       "prefixPlaceholder": "orders",
-      "description": "Description",
       "category": "Category",
       "categoryPlaceholder": "common",
       "enabled": "Enabled",
@@ -1393,5 +1419,40 @@
     "toolboxLoadFailed": "Could not load toolbox summaries",
     "toolboxLoadHint": "Showing toolbox IDs instead of names.",
     "toolboxRetry": "Reload toolboxes"
+  },
+  "Security": {
+    "title": "Security",
+    "loading": "Loading security settings",
+    "retry": "Try again",
+    "mfa": {
+      "title": "Authenticator app",
+      "start": "Set up authenticator app",
+      "scan": "Scan this QR code with your authenticator app.",
+      "qrLabel": "Authenticator setup QR code",
+      "secret": "Setup key",
+      "code": "Authentication code",
+      "confirm": "Confirm",
+      "invalid": "Invalid verification code. Try again.",
+      "failed": "Couldn’t set up the authenticator app."
+    },
+    "recovery": {
+      "title": "Recovery codes",
+      "once": "Save these codes now. They won’t be shown again.",
+      "download": "Download codes",
+      "done": "Done"
+    },
+    "passkeys": {
+      "title": "Passkeys",
+      "empty": "No passkeys yet.",
+      "name": "Passkey name",
+      "nameInvalid": "Enter a name up to 100 characters.",
+      "add": "Add passkey",
+      "remove": "Remove",
+      "removeLabel": "Remove {name}",
+      "created": "Added {date}",
+      "lastUsed": "Last used {date}",
+      "added": "Passkey added.",
+      "failed": "Couldn’t update passkeys."
+    }
   }
 }

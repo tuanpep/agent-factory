@@ -10,6 +10,7 @@ const allowed = [
   auth.token,
   auth.logout,
   auth.password,
+  auth.reauth,
   auth.mfaEnroll,
   auth.mfaConfirm,
   auth.mfaDisable,
