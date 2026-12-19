@@ -354,6 +354,16 @@ describe("Toolbox contracts", () => {
       path: "/api/toolboxes/:toolboxID/validate",
     })
     expect(Api.routes.toolbox.test).toMatchObject({ method: "POST", path: "/api/toolboxes/:toolboxID/test" })
+    expect(Api.routes.toolbox.testSource).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sources/test",
+    })
+    expect(Api.routes.toolbox.sync).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sync",
+    })
+    expect(Toolbox.SyncInput.parse({ expectedPublishedVersion: null })).toEqual({ expectedPublishedVersion: null })
+    expect(Toolbox.SourceTestInput.parse({})).toEqual({})
     expect(Api.routes.toolbox.publish).toMatchObject({
       method: "POST",
       path: "/api/toolboxes/:toolboxID/publish",

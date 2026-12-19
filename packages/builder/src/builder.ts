@@ -219,6 +219,12 @@ export interface Info extends Host.Info {
       input: Toolbox.TestInput,
       actor: Auth.Actor,
     ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] } | undefined>
+    /** Connects to the saved MCP source without changing the draft and lists its discovered tools. */
+    testSource(
+      id: string,
+      input: Toolbox.SourceTestInput,
+      actor: Auth.Actor,
+    ): Promise<Toolbox.SourceTestResult | { errors: Toolbox.FieldError[] } | undefined>
     publish(id: string, input: Toolbox.PublishInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     versions(id: string): Toolbox.VersionSummary[] | undefined
     version(id: string, version: number): Toolbox.VersionDetail | undefined
@@ -939,6 +945,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!head) return undefined
         Access.requireOwnerOrAdmin(head.ownerID, actor)
         return testToolbox(head, input, actor)
+      },
+      testSource: async (id, input, actor) => {
+        const head = activeHead(id)
+        if (!head) return undefined
+        Access.requireOwnerOrAdmin(head.ownerID, actor)
+        return testMcpSource(head, input, actor)
       },
       publish: (id, input, actor) =>
         serialize(async () => {
@@ -2087,6 +2099,45 @@ export async function create(config: Config.Resolved, options: Options): Promise
             }))
     await recordTest(head, draft.version, input, result)
     return result
+  }
+
+  async function testMcpSource(
+    head: ToolboxStore.HeadRecord,
+    input: Toolbox.SourceTestInput,
+    _actor: Auth.Actor,
+  ): Promise<Toolbox.SourceTestResult | { errors: Toolbox.FieldError[] }> {
+    const draft = draftOf(head)
+    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    const sourceID = input.sourceID ?? draft.spec.sources.find((source) => source.type === "mcp")?.id
+    const index = draft.spec.sources.findIndex((source) => source.type === "mcp" && source.id === sourceID)
+    const source = draft.spec.sources[index]
+    if (source?.type !== "mcp")
+      return {
+        errors: [
+          {
+            path: index < 0 ? ["sourceID"] : ["sources", index, "type"],
+            message: index < 0 ? `Unknown MCP source '${sourceID ?? ""}'` : `Source '${sourceID}' is not an MCP source`,
+          },
+        ],
+      }
+    const staticErrors = validateMcpSource(draft.spec, source)
+    if (staticErrors.length) return { errors: staticErrors }
+    const discovered = await mcp.test(mcpTargetOf(draft.spec, source, head.id, draft.version)).then(
+      (tools) => ({ tools }),
+      (cause: unknown) => ({ error: message(cause) }),
+    )
+    if ("error" in discovered)
+      return {
+        errors: [
+          {
+            path: ["sources", index, "transport"],
+            message: `Cannot connect: ${discovered.error}`,
+          },
+        ],
+      }
+    return {
+      tools: discovered.tools.map((tool) => ({ name: tool.name, description: tool.description })),
+    }
   }
 
   function verifyConfirmation(token: string | undefined, binding: string): Toolbox.FieldError[] {

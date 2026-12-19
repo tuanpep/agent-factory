@@ -573,7 +573,12 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                     issues={issues}
                     readOnly={!canManage}
                     secretNames={secretNames}
+                    toolboxID={loaded?.id}
+                    expectedDraftVersion={expected.draftVersion}
+                    dirty={guard.dirty}
                     onChange={changeSources}
+                    onSynced={applyImportedDetail}
+                    onConflict={showConflict}
                   />
                 ),
               },

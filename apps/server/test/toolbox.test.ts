@@ -477,6 +477,52 @@ test("concurrent toolbox edits, publishes and rollbacks return typed 409 conflic
   expect(rolled.publishedVersion).toBe(4)
 })
 
+test("MCP toolbox source routes test a live connection and sync the draft over HTTP", async () => {
+  let tools = [
+    { name: "ping", description: "Old." },
+    { name: "add", description: "Add numbers." },
+  ]
+  await using remote = httpMcp({ tools: () => tools })
+  const ctx = await setup()
+  const created = await ctx.client.toolbox.create({
+    name: "echo",
+    prefix: "echo",
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "Echo MCP",
+        transport: { type: "http", url: remote.url, headers: {} },
+      },
+    ],
+  })
+  const tested = await ctx.client.toolbox.testSource(created.id, { sourceID: "mcp" })
+  expect(tested.tools.map((tool) => tool.name)).toEqual(["echo_ping", "echo_add"])
+  expect((await ctx.client.toolbox.get(created.id)).draftVersion).toBe(1)
+  await expect(ctx.client.toolbox.testSource(created.id, { sourceID: "missing" })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("Unknown MCP source"),
+  })
+
+  await ctx.client.toolbox.publish(created.id)
+  tools = [
+    { name: "ping", description: "New." },
+    { name: "new", description: "New tool." },
+  ]
+  const synced = await ctx.client.toolbox.sync(created.id, { sourceID: "mcp", expectedDraftVersion: 1 })
+  expect(synced.detail.draftVersion).toBe(3)
+  expect(synced.diff.tools.map((entry) => entry.toolName)).toEqual(["echo_add", "echo_new", "echo_ping"])
+  expect(synced.diff.tools.find((entry) => entry.toolName === "echo_add")?.after).toBeNull()
+  expect(synced.diff.tools.find((entry) => entry.toolName === "echo_new")?.before).toBeNull()
+
+  await expect(ctx.client.toolbox.sync(created.id, { sourceID: "mcp", expectedDraftVersion: 1 })).rejects.toMatchObject(
+    {
+      status: 409,
+      fields: [{ path: ["expectedDraftVersion"] }],
+    },
+  )
+})
+
 test("MCP review routes gate new agent selection and expose provenance in the catalog", async () => {
   let annotations: Record<string, unknown> = { readOnlyHint: true }
   let outputSchema: Record<string, unknown> = { type: "object" }

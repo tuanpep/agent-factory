@@ -241,6 +241,21 @@ it("shows an admin global empty state with a create action", async () => {
   ).toBe(true);
 });
 
+it("shows a migration notice and hides creation on the MCP servers tab", async () => {
+  mocks.search = "kind=mcp";
+  renderList(admin);
+  expect(
+    await screen.findByText("MCP servers moved to toolboxes"),
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByRole("link", { name: "GitHub" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "New item" })).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Create an MCP source in a toolbox" }),
+  ).toHaveAttribute("href", "/toolboxes/new");
+});
+
 it("maps a load error to a retryable state", async () => {
   mocks.list.mockRejectedValueOnce(new Client.Error(500, "Boom"));
   renderList(admin);

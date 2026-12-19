@@ -331,6 +331,39 @@ export const Validation = z.object({
 })
 export type Validation = z.infer<typeof Validation>
 
+/** Re-reads an MCP source from its server into a new draft, optionally compare-and-set. */
+export const SyncInput = z.object({
+  /** The MCP source to re-read; optional when the toolbox has one MCP source. */
+  sourceID: z.string().min(1).optional(),
+  expectedDraftVersion: z.number().int().positive().optional(),
+  expectedPublishedVersion: z.number().int().positive().nullable().optional(),
+})
+export type SyncInput = z.infer<typeof SyncInput>
+
+/** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
+export const SyncChange = z.object({
+  toolName: z.string(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+})
+export type SyncChange = z.infer<typeof SyncChange>
+
+export const SyncDiff = z.object({ tools: z.array(SyncChange) })
+export type SyncDiff = z.infer<typeof SyncDiff>
+
+export const SyncResult = z.object({ detail: Detail, diff: SyncDiff })
+export type SyncResult = z.infer<typeof SyncResult>
+
+/** Which saved MCP source to connect to; optional when the toolbox has one MCP source. */
+export const SourceTestInput = z.object({ sourceID: z.string().min(1).optional() })
+export type SourceTestInput = z.infer<typeof SourceTestInput>
+
+/** A live MCP connection's tools, without changing the stored draft. */
+export const SourceTestResult = z.object({
+  tools: z.array(z.object({ name: z.string(), description: z.string() })),
+})
+export type SourceTestResult = z.infer<typeof SourceTestResult>
+
 /** Create or replace a toolbox draft, optionally only while the stored draft is still at `expectedDraftVersion`. */
 export const UpdateInput = Input.extend({
   expectedDraftVersion: z.number().int().positive().optional(),

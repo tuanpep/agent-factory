@@ -610,12 +610,11 @@
     },
     "general": {
       "title": "Tổng quát",
-      "description": "Tên, danh mục và trạng thái bật của bộ công cụ cho trợ lý.",
+      "description": "Mô tả",
       "name": "Tên",
       "namePlaceholder": "orders",
       "prefix": "Tiền tố",
       "prefixPlaceholder": "orders",
-      "description": "Mô tả",
       "category": "Danh mục",
       "categoryPlaceholder": "common",
       "enabled": "Bật",
@@ -623,11 +622,11 @@
     },
     "sources": {
       "title": "Nguồn",
-      "description": "Mỗi nguồn thêm thao tác API hoặc công cụ lõi vào bộ công cụ này.",
+      "description": "Mỗi nguồn thêm thao tác API, công cụ lõi hoặc công cụ máy chủ MCP vào bộ công cụ này.",
       "addApi": "Thêm nguồn API",
       "addNative": "Thêm nguồn công cụ lõi",
       "emptyTitle": "Chưa có nguồn",
-      "emptyDescription": "Thêm một nguồn API hoặc nguồn công cụ lõi.",
+      "emptyDescription": "Thêm một nguồn API, nguồn công cụ lõi hoặc nguồn MCP.",
       "untitled": "Nguồn #{count}",
       "remove": "Xóa {name}",
       "name": "Tên nguồn",
@@ -641,7 +640,31 @@
       "apiAllowHostsHint": "Giới hạn của tác giả: khi đặt, máy chủ đích phải khớp. Máy chủ nội bộ vẫn cần quản trị viên chấp thuận.",
       "nativeAllowHostsHint": "Giới hạn cho http_fetch; đích nội bộ vẫn cần quản trị viên chấp thuận.",
       "nativeTools": "Công cụ lõi",
-      "nativeToolsDescription": "Các công cụ dựng sẵn mà nguồn này cung cấp cho trợ lý."
+      "nativeToolsDescription": "Các công cụ dựng sẵn mà nguồn này cung cấp cho trợ lý.",
+      "addMcp": "Thêm nguồn MCP",
+      "mcp": "MCP",
+      "mcpUrl": "URL",
+      "mcpUrlHint": "Điểm cuối HTTP MCP. URL không được dùng tham chiếu biến môi trường; hãy đặt bí mật trong tiêu đề.",
+      "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
+      "mcpHeaders": "Tiêu đề",
+      "mcpHeadersHint": "Giá trị tiêu đề có thể tham chiếu biến môi trường máy chủ được cho phép trong cài đặt nền tảng registry.allowEnv:",
+      "mcpTools": "Danh sách công cụ cho phép",
+      "mcpToolsHint": "Để trống để cung cấp mọi công cụ máy chủ liệt kê.",
+      "mcpToolsPlaceholder": "Tên công cụ, rồi Enter",
+      "mcpTest": "Kiểm tra kết nối",
+      "mcpTestSucceeded": "Kết nối thành công",
+      "mcpTestFailed": "Kết nối thất bại",
+      "mcpNoTools": "Máy chủ không trả về công cụ nào.",
+      "mcpToolCount": "{count} công cụ",
+      "mcpSync": "Đồng bộ công cụ",
+      "mcpSyncSucceeded": "Đồng bộ hoàn tất",
+      "mcpSyncFailed": "Không thể đồng bộ công cụ",
+      "mcpSyncNoChanges": "Không có định nghĩa công cụ nào thay đổi.",
+      "mcpSyncAdded": "đã thêm",
+      "mcpSyncRemoved": "đã xóa",
+      "mcpSyncChanged": "đã thay đổi",
+      "mcpSaveFirst": "Lưu bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP.",
+      "mcpDirtyHint": "Lưu thay đổi bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP."
     },
     "nativeTools": {
       "list_files": "Liệt kê tệp trong không gian làm việc",
@@ -971,7 +994,9 @@
       "category": "Danh mục",
       "allCategories": "Tất cả danh mục",
       "allCategoriesCount": "Tất cả danh mục ({count})",
-      "categoryOption": "{name} ({count})"
+      "categoryOption": "{name} ({count})",
+      "source": "Nguồn",
+      "allSources": "Tất cả nguồn"
     },
     "table": {
       "caption": "Công cụ đã biên dịch",
@@ -992,7 +1017,7 @@
       "title": "Chưa có công cụ nào được biên dịch",
       "description": "Các thao tác bộ công cụ đã xuất bản và công cụ MCP đã duyệt sẽ xuất hiện tại đây.",
       "filteredTitle": "Không có công cụ nào khớp bộ lọc này",
-      "filteredDescription": "Hãy thử tìm kiếm hoặc danh mục khác."
+      "filteredDescription": "Hãy thử tìm kiếm, danh mục hoặc nguồn khác."
     },
     "detail": {
       "sections": {
@@ -1270,7 +1295,10 @@
       "acceptFailed": "Không thể chấp nhận định nghĩa",
       "accepted": "Đã chấp nhận định nghĩa hiện tại của {tool}.",
       "legacyTitle": "Máy chủ stdio không được hỗ trợ",
-      "legacyHint": "Máy chủ đã lưu này dùng giao thức stdio cũ. Máy chủ không bao giờ được khởi chạy và không thể sửa giao thức; hãy thay bằng máy chủ MCP HTTP."
+      "legacyHint": "Máy chủ đã lưu này dùng giao thức stdio cũ. Máy chủ không bao giờ được khởi chạy và không thể sửa giao thức; hãy thay bằng máy chủ MCP HTTP.",
+      "migrationTitle": "Máy chủ MCP đã chuyển sang bộ công cụ",
+      "migrationHint": "Máy chủ MCP trong kho đăng ký chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
+      "migrationLink": "Tạo nguồn MCP trong bộ công cụ"
     }
   },
   "Reviews": {
