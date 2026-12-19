@@ -23,6 +23,8 @@ export function diff(before: Version, after: Version): Toolbox.Diff {
   const sourceFindings = diffSource(before.spec, after.spec)
   const beforeRisks = risksOf(before)
   const afterRisks = risksOf(after)
+  const beforeOperations = operationsOf(before)
+  const afterOperations = operationsOf(after)
   const beforeTools = new Map(before.tools.map((tool) => [tool.toolName, tool]))
   const afterTools = new Map(after.tools.map((tool) => [tool.toolName, tool]))
   const names = [...new Set([...beforeTools.keys(), ...afterTools.keys()])].toSorted()
@@ -43,8 +45,11 @@ export function diff(before: Version, after: Version): Toolbox.Diff {
     }
     if (!left || !right) continue
     const findings: Finding[] = []
-    compareDefinitions(left.definition, right.definition, findings)
+    const beforeOperation = beforeOperations.get(toolName)
+    const afterOperation = afterOperations.get(toolName)
+    compareOperation(beforeOperation, afterOperation, findings)
     compareRisk(risksOfTool(left, toolName, beforeRisks), risksOfTool(right, toolName, afterRisks), findings)
+    compareDefinitions(left.definition, right.definition, findings, !beforeOperation && !afterOperation)
     if (left.hash !== right.hash && findings.length === 0)
       findings.push({ bump: "patch", reason: "Definition changed" })
     const all = [...findings, ...sourceFindings]
@@ -67,11 +72,17 @@ function highest(findings: readonly Finding[]): Toolbox.Bump {
   )
 }
 
+type HttpSource = Toolbox.ApiSource | Toolbox.OpenApiSource
+
+function isHttpSource(source: Toolbox.ToolboxSourceRef | undefined): source is HttpSource {
+  return source?.type === "api" || source?.type === "openapi"
+}
+
 function diffSource(before: Toolbox.Spec, after: Toolbox.Spec): Finding[] {
   const left = before.sources[0]
   const right = after.sources[0]
   if ((left?.type ?? null) !== (right?.type ?? null)) return [{ bump: "major", reason: "Source type changed" }]
-  if (!left || !right || left.type !== "api" || right.type !== "api") return []
+  if (!isHttpSource(left) || !isHttpSource(right)) return []
   const findings: Finding[] = []
   const beforeHost = baseHost(left.baseUrl)
   const afterHost = baseHost(right.baseUrl)
@@ -101,9 +112,56 @@ function credentialsKey(credentials: readonly Toolbox.Credential[]): string {
 function risksOf(version: Version): Map<string, Toolbox.Risk> {
   const risks = new Map<string, Toolbox.Risk>()
   const source = version.spec.sources[0]
-  if (source?.type !== "api") return risks
+  if (!isHttpSource(source)) return risks
   for (const operation of source.operations) risks.set(`${version.spec.prefix}_${operation.name}`, operation.risk)
   return risks
+}
+
+function operationsOf(version: Version): Map<string, Toolbox.HttpOperation> {
+  const operations = new Map<string, Toolbox.HttpOperation>()
+  const source = version.spec.sources[0]
+  if (!isHttpSource(source)) return operations
+  for (const operation of source.operations) operations.set(`${version.spec.prefix}_${operation.name}`, operation)
+  return operations
+}
+
+function compareOperation(
+  before: Toolbox.HttpOperation | undefined,
+  after: Toolbox.HttpOperation | undefined,
+  out: Finding[],
+) {
+  if (!before || !after) return
+  if (canonical(before.bind ?? null) !== canonical(after.bind ?? null))
+    out.push({ bump: "major", reason: "Binding changed" })
+  if ((before.title ?? null) !== (after.title ?? null)) out.push({ bump: "patch", reason: "Title changed" })
+  if (canonical(before.examples ?? null) !== canonical(after.examples ?? null))
+    out.push({ bump: "patch", reason: "Examples changed" })
+  compareOutputSelection(before.output?.select, after.output?.select, out)
+  compareOutputSelection(before.response.select, after.response.select, out)
+}
+
+function compareOutputSelection(
+  before: readonly string[] | undefined,
+  after: readonly string[] | undefined,
+  out: Finding[],
+) {
+  if (canonical(before ?? null) === canonical(after ?? null)) return
+  if (before === undefined && after !== undefined) {
+    out.push({ bump: "major", reason: "Output selection narrowed" })
+    return
+  }
+  if (before !== undefined && after === undefined) {
+    out.push({ bump: "patch", reason: "Output selection widened" })
+    return
+  }
+  if (!before || !after) return
+  const beforeSet = new Set(before)
+  const afterSet = new Set(after)
+  const removed = before.filter((path) => !afterSet.has(path))
+  const added = after.filter((path) => !beforeSet.has(path))
+  for (const path of removed) out.push({ bump: "major", reason: `Output selection lost '${path}'` })
+  for (const path of added) out.push({ bump: "patch", reason: `Output selection gained '${path}'` })
+  if (!removed.length && !added.length) out.push({ bump: "patch", reason: "Output selection changed" })
 }
 
 function risksOfTool(
@@ -129,7 +187,12 @@ function compareRisk(before: Toolbox.Risk | undefined, after: Toolbox.Risk | und
   else out.push({ bump: "minor", reason: `Risk lowered from ${before} to ${after}` })
 }
 
-function compareDefinitions(before: Toolbox.Definition, after: Toolbox.Definition, out: Finding[]) {
+function compareDefinitions(
+  before: Toolbox.Definition,
+  after: Toolbox.Definition,
+  out: Finding[],
+  compareAnnotations = true,
+) {
   const start = out.length
   if (before.name !== after.name)
     out.push({ bump: "major", reason: `Tool name changed from ${before.name} to ${after.name}` })
@@ -142,10 +205,12 @@ function compareDefinitions(before: Toolbox.Definition, after: Toolbox.Definitio
     out.push({ bump: "major", reason: "Output schema removed" })
   else if (before.outputSchema !== undefined && after.outputSchema !== undefined)
     compareSchema(before.outputSchema, after.outputSchema, "", "output", out)
-  if (canonical(before.annotations) !== canonical(after.annotations))
+  if (compareAnnotations && canonical(before.annotations) !== canonical(after.annotations))
     out.push({ bump: "patch", reason: "Annotations changed" })
   if (before.remoteName !== after.remoteName) out.push({ bump: "patch", reason: "Remote name changed" })
-  if (out.length === start && canonical(before) !== canonical(after))
+  const left = compareAnnotations ? before : { ...before, annotations: undefined }
+  const right = compareAnnotations ? after : { ...after, annotations: undefined }
+  if (out.length === start && canonical(left) !== canonical(right))
     out.push({ bump: "patch", reason: "Definition changed" })
 }
 

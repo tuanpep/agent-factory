@@ -159,6 +159,104 @@ describe("Toolbox contracts", () => {
     ).toBe(false)
   })
 
+  test("operations accept optional v2 fields and keep existing operations backward compatible", () => {
+    const operation = Toolbox.HttpOperation.parse({
+      name: "get_order",
+      title: "Get order",
+      description: "Look up one order by its ID.",
+      method: "GET",
+      path: "/orders/{order_id}",
+      parameters: {
+        type: "object",
+        properties: {
+          order_id: { type: "string" },
+          expand: { type: "array", items: { type: "string", enum: ["items", "customer"] } },
+          x_request_id: { type: "string" },
+          customer_name: { type: "string" },
+        },
+        required: ["order_id"],
+      },
+      bind: {
+        order_id: "path",
+        expand: { in: "query", style: "form", explode: false },
+        x_request_id: { in: "header" },
+        customer_name: { in: "body", pointer: "/customer/name" },
+      },
+      output: {
+        schema: { type: "object", properties: { id: { type: "string" } } },
+        select: ["id", "status", "items[*].sku"],
+      },
+      risk: "read",
+      idempotent: true,
+      examples: [{ arguments: { order_id: "ord_123" } }],
+      deprecated: false,
+    })
+    expect(operation).toMatchObject({
+      title: "Get order",
+      bind: {
+        order_id: "path",
+        expand: { in: "query", style: "form", explode: false },
+        x_request_id: { in: "header" },
+        customer_name: { in: "body", pointer: "/customer/name" },
+      },
+      output: {
+        schema: { type: "object", properties: { id: { type: "string" } } },
+        select: ["id", "status", "items[*].sku"],
+      },
+      idempotent: true,
+      examples: [{ arguments: { order_id: "ord_123" } }],
+      deprecated: false,
+    })
+
+    const form = Toolbox.HttpOperation.parse({
+      name: "create_order",
+      description: "Create one order.",
+      method: "POST",
+      path: "/orders",
+      risk: "write",
+      bind: {
+        note: { in: "form", style: "form", explode: true },
+        payload: { in: "body" },
+      },
+    })
+    expect(form.bind?.note).toEqual({ in: "form", style: "form", explode: true })
+    expect(form.bind?.payload).toEqual({ in: "body" })
+
+    const legacy = Toolbox.HttpOperation.parse({
+      name: "get_order",
+      description: "Look up one order.",
+      method: "GET",
+      path: "/orders/{order_id}",
+      risk: "read",
+    })
+    expect(legacy.title).toBeUndefined()
+    expect(legacy.bind).toBeUndefined()
+    expect(legacy.output).toBeUndefined()
+    expect(legacy.examples).toBeUndefined()
+    expect(legacy.idempotent).toBeUndefined()
+    expect(legacy.deprecated).toBeUndefined()
+
+    const base = {
+      name: "get_order",
+      description: "Look up one order.",
+      method: "GET",
+      path: "/orders",
+      risk: "read",
+    }
+    expect(Toolbox.HttpOperation.safeParse({ ...base, bind: { order_id: "url" } }).success).toBe(false)
+    expect(
+      Toolbox.HttpOperation.safeParse({ ...base, bind: { order_id: { in: "query", style: "bogus" } } }).success,
+    ).toBe(false)
+    expect(
+      Toolbox.HttpOperation.safeParse({ ...base, bind: { order_id: { in: "body", pointer: "a/b" } } }).success,
+    ).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, output: { select: [""] } }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, title: "" }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, idempotent: "yes" }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, deprecated: "no" }).success).toBe(false)
+    expect(Toolbox.HttpOperation.safeParse({ ...base, examples: [{ arguments: "nope" }] }).success).toBe(false)
+  })
+
   test("operations accept an optional valid category and reject invalid categories", () => {
     expect(
       Toolbox.HttpOperation.parse({

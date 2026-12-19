@@ -3,6 +3,7 @@ export * as Toolbox from "./toolbox"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { JsonSchema } from "./json-schema"
 import { ToolboxReview } from "./toolbox-review"
 
 /** What an operation can do. Write and destructive operations default to `ask`; destructive ones are never remembered. */
@@ -102,6 +103,43 @@ export const ResponseSpec = z
   .prefault({})
 export type ResponseSpec = z.infer<typeof ResponseSpec>
 
+/** Where one argument is sent in the request. */
+export const BindLocation = z.enum(["path", "query", "header", "body", "form"])
+export type BindLocation = z.infer<typeof BindLocation>
+
+/** How a bound value is serialized. Values follow the OpenAPI style names. */
+export const BindStyle = z.enum(["matrix", "label", "form", "simple", "spaceDelimited", "pipeDelimited", "deepObject"])
+export type BindStyle = z.infer<typeof BindStyle>
+
+/** A full binding target. A body binding without `pointer` sends the value as the whole body. */
+export const BindTarget = z.strictObject({
+  in: BindLocation,
+  /** Wire name when it differs from the parameter key, such as a header name. */
+  name: z.string().min(1).optional(),
+  /** JSON pointer inside the body, such as `/customer/name`. */
+  pointer: z.string().regex(/^\//, "Use a JSON pointer such as /customer/name").optional(),
+  style: BindStyle.optional(),
+  explode: z.boolean().optional(),
+})
+export type BindTarget = z.infer<typeof BindTarget>
+
+/** One parameter binding: a location shorthand or an explicit target. */
+export const Bind = z.union([BindLocation, BindTarget])
+export type Bind = z.infer<typeof Bind>
+
+/** Optional output schema and selected response paths such as `items[*].sku`. */
+export const OutputSpec = z.strictObject({
+  schema: JsonSchema.Info.optional(),
+  select: z.array(z.string().min(1)).optional(),
+})
+export type OutputSpec = z.infer<typeof OutputSpec>
+
+/** One example call, shown to the model on demand and used as a test seed. */
+export const Example = z.strictObject({
+  arguments: z.record(z.string(), z.unknown()),
+})
+export type Example = z.infer<typeof Example>
+
 const emptyObjectSchema = () => ({ type: "object", additionalProperties: false, properties: {}, required: [] })
 
 /**
@@ -110,14 +148,22 @@ const emptyObjectSchema = () => ({ type: "object", additionalProperties: false, 
  */
 export const HttpOperation = z.strictObject({
   name: OperationName,
+  title: z.string().min(1).optional(),
   description: z.string().min(1),
   method: HttpMethod,
   path: z.string().min(1),
   parameters: z.record(z.string(), z.unknown()).default(emptyObjectSchema),
+  /** Explicit argument mapping; omitted keeps the implicit path, query and body rule. */
+  bind: z.record(z.string().min(1), Bind).optional(),
   fixed: Fixed,
   response: ResponseSpec,
+  /** Optional output schema and selected response paths. */
+  output: OutputSpec.optional(),
   risk: Risk,
   category: Category.optional(),
+  idempotent: z.boolean().optional(),
+  examples: z.array(Example).optional(),
+  deprecated: z.boolean().optional(),
 })
 export type HttpOperation = z.infer<typeof HttpOperation>
 
@@ -137,6 +183,60 @@ export const ApiSource = z.strictObject({
   operations: z.array(HttpOperation).default([]),
 })
 export type ApiSource = z.infer<typeof ApiSource>
+
+/** A stored OpenAPI document: the file-store ID plus the SHA-256 of its UTF-8 bytes. */
+export const OpenApiDocument = z.strictObject({
+  fileID: Id.File,
+  hash: z.string().regex(/^[0-9a-f]{64}$/, "Use the lowercase hex SHA-256 of the document bytes"),
+})
+export type OpenApiDocument = z.infer<typeof OpenApiDocument>
+
+/** Curation keys an OpenAPI Overlay 1.0 action can set on an operation. */
+export const OpenApiOverlayUpdate = z.looseObject({
+  "x-xone-include": z.boolean().optional(),
+  "x-xone-name": OperationName.optional(),
+  "x-xone-risk": Risk.optional(),
+  "x-xone-select": z.array(z.string().min(1)).optional(),
+})
+export type OpenApiOverlayUpdate = z.infer<typeof OpenApiOverlayUpdate>
+
+/** One OpenAPI Overlay 1.0 action. `update` merges into every node matched by `target`. */
+export const OpenApiOverlayAction = z.strictObject({
+  target: z.string().min(1),
+  update: OpenApiOverlayUpdate.default({}),
+})
+export type OpenApiOverlayAction = z.infer<typeof OpenApiOverlayAction>
+
+/** An OpenAPI Overlay 1.0 document carrying `x-xone-*` curation for an openapi source. */
+export const OpenApiOverlay = z.strictObject({
+  overlay: z
+    .string()
+    .regex(/^1\.0\.\d+$/, "Only OpenAPI Overlay 1.0 is supported")
+    .default("1.0.0"),
+  info: z.object({ title: z.string().optional(), version: z.string().optional() }).optional(),
+  actions: z.array(OpenApiOverlayAction).default([]),
+})
+export type OpenApiOverlay = z.infer<typeof OpenApiOverlay>
+
+/** A linked OpenAPI document plus the overlay curation that compiles into HTTP operations. */
+export const OpenApiSource = z.strictObject({
+  type: z.literal("openapi"),
+  id: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, "Use lowercase letters, digits and -")
+    .default("openapi"),
+  name: z.string().min(1).max(80).default("OpenAPI"),
+  baseUrl: z.string().min(1),
+  credentials: z.array(Credential).default([]),
+  /** Author restriction: when set, even an allowed public host must match this list. It never approves internal hosts. */
+  allowHosts: z.array(z.string().min(1)).default([]),
+  limits: Limits,
+  document: OpenApiDocument,
+  overlay: OpenApiOverlay.prefault({}),
+  /** Compiled from the document and overlay; refreshed when the source is saved or re-synced. */
+  operations: z.array(HttpOperation).default([]),
+})
+export type OpenApiSource = z.infer<typeof OpenApiSource>
 
 /** Core built-in tools a native toolbox source can offer. Names are fixed because permission rules key on them. */
 export const NATIVE_TOOLS = [
@@ -166,7 +266,7 @@ export const NativeSource = z.strictObject({
 export type NativeSource = z.infer<typeof NativeSource>
 
 /** Every toolbox source kind the builder can compile. */
-export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource])
+export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource, OpenApiSource])
 export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 
 export const Spec = z.object({

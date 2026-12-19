@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -27,15 +27,30 @@ const admin: Auth.Actor = {
 }
 
 let builder: Builder.Info
+let files: FileStore.Store
+let openApiDocumentRef: Toolbox.OpenApiDocument
 let directory: string
+
+const openApiDocument = {
+  openapi: "3.0.3",
+  info: { title: "Orders API", version: "1.0" },
+  servers: [{ url: "https://orders.example" }],
+  paths: {
+    "/orders": {
+      get: { operationId: "listOrders", summary: "List orders." },
+    },
+  },
+}
 
 beforeAll(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "xone-semver-"))
   const config = await Config.load({ directory })
+  files = FileStore.memory()
+  openApiDocumentRef = await FileStore.putOpenApiDocument(files, openApiDocument)
   builder = await Builder.create(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
-    files: FileStore.memory(),
+    files,
     toolboxes: ToolboxStore.memory(),
     env: {},
     native: { workspaceDir: path.join(directory, "workspace") },
@@ -110,6 +125,31 @@ function apiSpec(
         credentials: options.credentials ?? [credential({ host: url.hostname, scheme: url.protocol.slice(0, -1) })],
         allowHosts: [url.hostname],
         operations,
+      },
+    ],
+  })
+}
+
+function openApiSpec(
+  prefix: string,
+  options: { baseUrl?: string; credentials?: object[]; overlayActions?: object[] } = {},
+): Toolbox.Spec {
+  const baseUrl = options.baseUrl ?? "https://orders.example"
+  const host = new URL(baseUrl).hostname
+  return Toolbox.Spec.parse({
+    name: prefix,
+    description: "Read orders.",
+    prefix,
+    sources: [
+      {
+        type: "openapi",
+        id: "orders",
+        name: "Orders API",
+        baseUrl,
+        credentials: options.credentials ?? [],
+        allowHosts: [host],
+        document: openApiDocumentRef,
+        overlay: { overlay: "1.0.0", actions: options.overlayActions ?? [] },
       },
     ],
   })
@@ -590,5 +630,125 @@ test("semver: added output field over real compiled MCP tool definitions is a mi
         bump: "minor",
       },
     ],
+  })
+})
+
+describe("v2 operation semver bump rules", () => {
+  test("a binding change is a major bump", async () => {
+    const prefix = "bind"
+    const pair = await compiledPair(
+      apiSpec(prefix, [getOrder()]),
+      apiSpec(prefix, [getOrder({ bind: { id: "path" } })]),
+    )
+    const diff = ToolboxSemver.diff(pair.before, pair.after)
+    expect(diff.bump).toBe("major")
+    expect(diff.tools[0]).toMatchObject({ toolName: "bind_get_order", change: "changed", bump: "major" })
+    expect(diff.tools[0]!.reasons.some((reason) => /binding/i.test(reason))).toBe(true)
+  })
+
+  test("output schema narrowing is a major bump", async () => {
+    const prefix = "narrow"
+    const outputBefore = {
+      type: "object",
+      additionalProperties: false,
+      properties: { id: { type: "string" }, status: { type: "string" } },
+    }
+    const outputAfter = {
+      type: "object",
+      additionalProperties: false,
+      properties: { id: { type: "string" } },
+    }
+    const pair = await compiledPair(
+      apiSpec(prefix, [getOrder({ output: { schema: outputBefore } })]),
+      apiSpec(prefix, [getOrder({ output: { schema: outputAfter } })]),
+    )
+    const diff = ToolboxSemver.diff(pair.before, pair.after)
+    expect(diff.bump).toBe("major")
+    expect(diff.tools[0]).toMatchObject({ toolName: "narrow_get_order", change: "changed", bump: "major" })
+    expect(diff.tools[0]!.reasons).toContain("Output field 'status' removed")
+  })
+
+  test("narrowing selected output paths is a major bump while widening is a patch", async () => {
+    const prefix = "select"
+    const narrowed = await compiledPair(
+      apiSpec(prefix, [getOrder({ output: { select: ["id", "status"] } })]),
+      apiSpec(prefix, [getOrder({ output: { select: ["id"] } })]),
+    )
+    const narrowDiff = ToolboxSemver.diff(narrowed.before, narrowed.after)
+    expect(narrowDiff.bump).toBe("major")
+    expect(narrowDiff.tools[0]!.reasons.some((reason) => /output selection/i.test(reason))).toBe(true)
+
+    const widened = await compiledPair(
+      apiSpec(`${prefix}2`, [getOrder({ output: { select: ["id"] } })]),
+      apiSpec(`${prefix}2`, [getOrder({ output: { select: ["id", "status"] } })]),
+    )
+    const wideDiff = ToolboxSemver.diff(widened.before, widened.after)
+    expect(wideDiff.bump).toBe("patch")
+  })
+
+  test("examples and title changes are patch bumps", async () => {
+    const examples = await compiledPair(
+      apiSpec("examples", [getOrder()]),
+      apiSpec("examples", [getOrder({ examples: [{ arguments: { id: "ord_1" } }] })]),
+    )
+    const examplesDiff = ToolboxSemver.diff(examples.before, examples.after)
+    expect(examplesDiff.bump).toBe("patch")
+    expect(examplesDiff.tools[0]!.reasons).toContain("Examples changed")
+
+    const title = await compiledPair(
+      apiSpec("title", [getOrder({ title: "Get order" })]),
+      apiSpec("title", [getOrder({ title: "Fetch order" })]),
+    )
+    const titleDiff = ToolboxSemver.diff(title.before, title.after)
+    expect(titleDiff.bump).toBe("patch")
+    expect(titleDiff.tools[0]!.reasons).toContain("Title changed")
+  })
+})
+
+describe("openapi source semver bump rules", () => {
+  const selectAction = (select: string[]) => [{ target: "$.paths['/orders'].get", update: { "x-xone-select": select } }]
+
+  test("base host change is a major bump", async () => {
+    const pair = await compiledPair(
+      openApiSpec("oa-host", { baseUrl: "https://orders.example" }),
+      openApiSpec("oa-host", { baseUrl: "https://payments.example" }),
+    )
+    const diff = ToolboxSemver.diff(pair.before, pair.after)
+    expect(diff.bump).toBe("major")
+    expect(diff.tools[0]).toMatchObject({ toolName: "oa-host_list_orders", change: "changed", bump: "major" })
+    expect(diff.tools[0]!.reasons).toContain(
+      "Base host changed from https://orders.example to https://payments.example",
+    )
+  })
+
+  test("authentication change is a major bump", async () => {
+    const pair = await compiledPair(
+      openApiSpec("oa-auth", { credentials: [] }),
+      openApiSpec("oa-auth", { credentials: [credential({ host: "orders.example", scheme: "https" })] }),
+    )
+    const diff = ToolboxSemver.diff(pair.before, pair.after)
+    expect(diff.bump).toBe("major")
+    expect(diff.tools[0]).toMatchObject({ toolName: "oa-auth_list_orders", change: "changed", bump: "major" })
+    expect(diff.tools[0]!.reasons).toContain("Authentication changed")
+  })
+
+  test("overlay output selection narrowing is a major bump while widening is a patch", async () => {
+    const narrowed = await compiledPair(
+      openApiSpec("oa-select", { overlayActions: selectAction(["id", "status"]) }),
+      openApiSpec("oa-select", { overlayActions: selectAction(["id"]) }),
+    )
+    const narrowDiff = ToolboxSemver.diff(narrowed.before, narrowed.after)
+    expect(narrowDiff.bump).toBe("major")
+    expect(narrowDiff.tools[0]).toMatchObject({ toolName: "oa-select_list_orders", change: "changed", bump: "major" })
+    expect(narrowDiff.tools[0]!.reasons).toContain("Output selection lost 'status'")
+
+    const widened = await compiledPair(
+      openApiSpec("oa-select2", { overlayActions: selectAction(["id"]) }),
+      openApiSpec("oa-select2", { overlayActions: selectAction(["id", "status"]) }),
+    )
+    const wideDiff = ToolboxSemver.diff(widened.before, widened.after)
+    expect(wideDiff.bump).toBe("patch")
+    expect(wideDiff.tools[0]).toMatchObject({ toolName: "oa-select2_list_orders", change: "changed", bump: "patch" })
+    expect(wideDiff.tools[0]!.reasons).toContain("Output selection gained 'status'")
   })
 })

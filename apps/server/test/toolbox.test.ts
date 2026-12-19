@@ -15,6 +15,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -65,6 +66,7 @@ async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
     app,
     config,
     identity,
+    files,
     token: admin.token,
     url: server.url.origin,
     client: admin.client,
@@ -622,6 +624,186 @@ test("OpenAPI import preview and apply route adds selected operations without pu
       { name: "travel", count: 1 },
     ]),
   )
+})
+
+test("OpenAPI source sync re-reads a document, reapplies its overlay and returns the new draft and diff", async () => {
+  const ctx = await setup()
+  const baseUrl = "https://catalog.example"
+  const overlay = Toolbox.OpenApiOverlay.parse({
+    actions: [
+      {
+        target: "$.paths['/items'].get",
+        update: { "x-xone-name": "browse_items", "x-xone-select": ["id"] },
+      },
+      { target: "$.paths['/items'].post", update: { "x-xone-include": false } },
+    ],
+  })
+  const first = {
+    openapi: "3.0.0",
+    info: { title: "Catalog API", version: "1.0" },
+    paths: {
+      "/items": {
+        get: {
+          operationId: "listItems",
+          description: "List catalog items.",
+          tags: ["items"],
+          parameters: [{ name: "status", in: "query", schema: { type: "string" } }],
+        },
+        post: {
+          operationId: "createItem",
+          description: "Create a catalog item.",
+          tags: ["items"],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: { title: { type: "string" } },
+                  required: ["title"],
+                },
+              },
+            },
+          },
+        },
+      },
+      "/items/{id}": {
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        get: { operationId: "getItem", description: "Get one catalog item." },
+      },
+    },
+  }
+  const firstRef = await FileStore.putOpenApiDocument(ctx.files, first)
+  const created = await ctx.client.toolbox.create(
+    Toolbox.Input.parse({
+      name: "catalog",
+      description: "Catalog operations.",
+      category: "travel",
+      prefix: "catalog",
+      enabled: true,
+      sources: [
+        {
+          type: "openapi",
+          id: "catalog-openapi",
+          name: "Catalog API",
+          baseUrl,
+          credentials: [],
+          allowHosts: ["catalog.example"],
+          limits: {},
+          document: firstRef,
+          overlay,
+        },
+      ],
+    }),
+  )
+  const initialSource = created.spec.sources[0]
+  if (initialSource?.type !== "openapi") throw new Error("Expected an OpenAPI source")
+  expect(created.draftVersion).toBe(1)
+  expect(initialSource.document).toEqual(firstRef)
+  expect(initialSource.operations.map((operation) => operation.name)).toEqual(["browse_items", "get_item"])
+
+  const second = {
+    ...first,
+    info: { title: "Catalog API", version: "2.0" },
+    paths: {
+      "/items": {
+        get: {
+          ...first.paths["/items"].get,
+          description: "Browse catalog items.",
+        },
+        post: first.paths["/items"].post,
+      },
+      "/items/{id}/history": {
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        get: { operationId: "getItemHistory", description: "List item history." },
+      },
+    },
+  }
+  const syncURL = `${ctx.url}/api/toolboxes/${created.id}/sources/catalog-openapi/sync`
+  const request = (document: unknown, token = ctx.token, extra: object = {}) =>
+    fetch(syncURL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ document, ...extra }),
+    })
+
+  const response = await request(second)
+  expect(response.status).toBe(200)
+  const synced = Api.routes.toolbox.sync.response.parse(await response.json())
+  expect(synced.detail).toMatchObject({ id: created.id, draftVersion: 2, publishedVersion: null })
+  const source = synced.detail.spec.sources[0]
+  if (source?.type !== "openapi") throw new Error("Expected an OpenAPI source")
+  expect(source.document).not.toEqual(firstRef)
+  expect(source.overlay).toEqual(overlay)
+  expect(source.operations.map((operation) => operation.name)).toEqual(["browse_items", "get_item_history"])
+  expect(source.operations[0]?.response).toEqual({ select: ["id"] })
+  expect(synced.diff.map((change) => change.name)).toEqual(["browse_items", "get_item", "get_item_history"])
+  const changed = synced.diff[0]!
+  expect(changed.before?.description).toContain("List catalog items.")
+  expect(changed.after?.description).toContain("Browse catalog items.")
+  expect(synced.diff[1]?.after).toBeNull()
+  expect(synced.diff[2]?.before).toBeNull()
+  expect(await FileStore.getOpenApiDocument(ctx.files, firstRef)).toMatchObject({ document: first })
+
+  const stored = await ctx.client.toolbox.get(created.id)
+  expect(stored).toMatchObject({ draftVersion: 2 })
+  expect(stored.spec.sources[0]).toMatchObject({ type: "openapi", overlay })
+
+  const unchanged = await request(second)
+  expect(unchanged.status).toBe(200)
+  const same = Api.routes.toolbox.sync.response.parse(await unchanged.json())
+  expect(same.detail.draftVersion).toBe(2)
+  expect(same.diff).toEqual([])
+
+  const invalid = await request({ openapi: "2.0" })
+  expect(invalid.status).toBe(400)
+  expect(await invalid.json()).toMatchObject({ error: { message: expect.stringContaining("document") } })
+  expect((await ctx.client.toolbox.get(created.id)).draftVersion).toBe(2)
+
+  const unknownSource = await fetch(`${ctx.url}/api/toolboxes/${created.id}/sources/missing/sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${ctx.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ document: second }),
+  })
+  expect(unknownSource.status).toBe(400)
+  expect(await unknownSource.json()).toMatchObject({ error: { message: expect.stringContaining("sourceID") } })
+
+  const conflict = await request(second, ctx.token, { expectedDraftVersion: 1 })
+  expect(conflict.status).toBe(409)
+  expect(await conflict.json()).toMatchObject({
+    error: {
+      code: "conflict",
+      fields: [{ path: ["expectedDraftVersion"] }],
+      current: { draftVersion: 2 },
+    },
+  })
+
+  const anonymous = await fetch(syncURL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ document: second }),
+  })
+  expect(anonymous.status).toBe(401)
+
+  const api = serve()
+  const plain = await ctx.client.toolbox.create(input(api.url))
+  const notOpenApi = await fetch(`${ctx.url}/api/toolboxes/${plain.id}/sources/orders-api/sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${ctx.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ document: second }),
+  })
+  expect(notOpenApi.status).toBe(400)
+  expect(await notOpenApi.json()).toMatchObject({ error: { message: expect.stringContaining("openapi") } })
+
+  const missingToolbox = await fetch(
+    `${ctx.url}/api/toolboxes/tbx_00000000-0000-7000-8000-000000000099/sources/catalog-openapi/sync`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${ctx.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ document: second }),
+    },
+  )
+  expect(missingToolbox.status).toBe(404)
 })
 
 test("an agent with a discover toolbox exposes tool_search over HTTP and records deferred pins", async () => {

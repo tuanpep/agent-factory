@@ -225,6 +225,7 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.match("HEAD", "/api/not-a-route")).toBeUndefined()
   expect(Policy.MATRIX["audit.toolboxCalls"]).toBe("admin")
   expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
+  expect(Policy.MATRIX["toolbox.sync"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.importManifest"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.export"]).toBe("authenticated")

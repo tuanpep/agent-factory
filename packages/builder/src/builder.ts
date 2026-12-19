@@ -10,6 +10,7 @@ import type { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import type { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog } from "@xone/contracts/catalog"
@@ -33,7 +34,7 @@ import type { AgentStore } from "./agent-store"
 import { AuditReport } from "./audit"
 import { AuditStore } from "./audit-store"
 import { Extract } from "./extract"
-import type { FileStore } from "./file-store"
+import { FileStore } from "./file-store"
 import { Hash } from "./hash"
 import { McpServers } from "./mcp-servers"
 import type { RegistryStore } from "./registry-store"
@@ -97,6 +98,7 @@ export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedSync = { result: Api.SyncResult } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
   { review: ToolboxReview.Record } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
@@ -220,6 +222,8 @@ export interface Info extends Host.Info {
     yank(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
     undeprecate(id: string, version: number, actor: Auth.Actor): Promise<SavedVersion | undefined>
     import(id: string, input: OpenApiContract.Input, actor: Auth.Actor): Promise<SavedImport | undefined>
+    /** Re-reads a new document into one openapi source and returns the saved draft plus the operation diff. */
+    sync(id: string, sourceID: string, input: Api.SyncInput, actor: Auth.Actor): Promise<SavedSync | undefined>
     submit(id: string, input: ToolboxReview.SubmitInput, actor: Auth.Actor): Promise<SavedReview | undefined>
     approve(
       id: string,
@@ -324,7 +328,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
       .flat()
       .filter((version) => effectiveEnvFallback(version.ownerID, version.envFallback))
       .flatMap((version) => version.spec.sources)
-      .flatMap((source) => (source.type === "api" ? source.credentials.map((credential) => credential.secret) : [])),
+      .flatMap((source) =>
+        source.type === "api" || source.type === "openapi"
+          ? source.credentials.map((credential) => credential.secret)
+          : [],
+      ),
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
@@ -985,6 +993,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           Access.requireOwnerOrAdmin(head.ownerID, actor)
           return importToolbox(head, input, actor)
         }),
+      sync: (id, sourceID, input, actor) =>
+        serialize(async () => {
+          const head = activeHead(id)
+          if (!head) return undefined
+          Access.requireOwnerOrAdmin(head.ownerID, actor)
+          return syncToolbox(head, sourceID, input, actor)
+        }),
       submit: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
@@ -1591,7 +1606,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const fallback = effectiveEnvFallback(ownerID, envFallback)
     const values = new Set(redactionValues())
     for (const source of spec?.sources ?? []) {
-      if (source.type !== "api") continue
+      if (source.type === "native") continue
       for (const credential of source.credentials) {
         if (!secrets.has(ownerID, credential.secret, fallback)) continue
         try {
@@ -1727,15 +1742,29 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source,
         category: safe.category,
       })
-    return HttpOperation.tools({
+    const apiSource: Toolbox.ApiSource = source.type === "openapi" ? { ...source, type: "api" } : source
+    const tools = HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
       prefix: safe.prefix,
-      source,
+      source: apiSource,
       category: safe.category,
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
       approvedInternalHosts: approvedInternalHosts(),
       knownSecrets: knownSecrets(spec, ownerID, envFallback),
+    })
+    const operations = new Map<string, Toolbox.HttpOperation>(
+      source.operations.map((operation) => [`${safe.prefix}_${operation.name}`, operation]),
+    )
+    return tools.map((tool) => {
+      const operation = operations.get(tool.name)
+      if (!operation) return tool
+      const annotated: Tool.Info = {
+        ...tool,
+        annotations: annotationsFor(operation),
+        ...(operation.output?.schema === undefined ? {} : { outputSchema: operation.output.schema }),
+      }
+      return tool.pin ? { ...annotated, pin: { ...tool.pin, definitionHash: Tool.hash(annotated) } } : annotated
     })
   }
 
@@ -1757,7 +1786,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   function validateSpec(spec: Toolbox.Spec, ownerID: string | null = null, envFallback = true): Toolbox.FieldError[] {
     const source = spec.sources[0]
-    const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
+    const apiSpec = source?.type === "openapi" ? { ...spec, sources: [apiSourceOf(source)] } : spec
+    const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(apiSpec)
     if (errors.length) return errors
     try {
       compileTools(spec, { ownerID, envFallback })
@@ -1765,6 +1795,44 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return [{ path: ["sources"], message: message(cause) }]
     }
     return []
+  }
+
+  function apiSourceOf(source: Toolbox.OpenApiSource): Toolbox.ApiSource {
+    return {
+      type: "api",
+      id: source.id,
+      name: source.name,
+      baseUrl: source.baseUrl,
+      credentials: source.credentials,
+      allowHosts: source.allowHosts,
+      limits: source.limits,
+      operations: source.operations,
+    }
+  }
+
+  async function compileOpenApiSources(
+    spec: Toolbox.Spec,
+  ): Promise<{ spec: Toolbox.Spec } | { errors: Toolbox.FieldError[] }> {
+    const errors: Toolbox.FieldError[] = []
+    const sources: Toolbox.ToolboxSourceRef[] = []
+    for (const [index, source] of spec.sources.entries()) {
+      if (source.type !== "openapi") {
+        sources.push(source)
+        continue
+      }
+      const compiled = await ToolboxOpenApi.compileSource(options.files, source)
+      if ("errors" in compiled) {
+        errors.push(
+          ...compiled.errors.map((error) => ({
+            path: ["sources", index, ...error.path],
+            message: error.message,
+          })),
+        )
+        continue
+      }
+      sources.push({ ...source, operations: compiled.operations })
+    }
+    return errors.length ? { errors } : { spec: { ...spec, sources } }
   }
 
   async function saveToolbox(
@@ -1793,7 +1861,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const ownerID = previous ? previous.ownerID : actor.id
     const envFallback = previous ? previous.envFallback : actor.role === "admin"
-    const spec = redactSpec(parsed.data, ownerID, envFallback)
+    const compiled = await compileOpenApiSources(parsed.data)
+    if ("errors" in compiled) return { errors: compiled.errors }
+    const spec = redactSpec(compiled.spec, ownerID, envFallback)
     if (previous && draftOf(previous)?.hash === Hash.sha256(spec)) {
       const stored = await toolboxStore.head(previous.id)
       if (
@@ -2274,6 +2344,67 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return preview(saved.detail, input.operations)
   }
 
+  async function syncToolbox(
+    head: ToolboxStore.HeadRecord,
+    sourceID: string,
+    input: Api.SyncInput,
+    actor: Auth.Actor,
+  ): Promise<SavedSync> {
+    const draft = draftOf(head)
+    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+    const index = draft.spec.sources.findIndex((entry) => entry.id === sourceID)
+    if (index < 0) return { errors: [{ path: ["sourceID"], message: `No source '${sourceID}' in this toolbox` }] }
+    const source = draft.spec.sources[index]
+    if (!source || source.type !== "openapi")
+      return { errors: [{ path: ["sourceID"], message: `Source '${sourceID}' is not an openapi source` }] }
+    const expected = input.expectedDraftVersion ?? head.draftVersion
+    if (expected !== head.draftVersion)
+      return {
+        conflict: {
+          fields: [
+            {
+              path: ["expectedDraftVersion"],
+              message: `Draft is at version ${head.draftVersion}; expected ${expected}`,
+            },
+          ],
+          current: detailOf(head),
+        },
+      }
+    const compiled = ToolboxOpenApi.compileDocument(source, input.document)
+    if ("errors" in compiled) return { errors: compiled.errors }
+    const stored = await FileStore.putOpenApiDocument(options.files, input.document)
+    const same = stored.hash === source.document.hash
+    if (same) await options.files.remove([FileStore.openApiDocumentKey(stored.fileID)])
+    const nextSource: Toolbox.OpenApiSource = {
+      ...source,
+      document: same ? source.document : stored,
+      operations: compiled.operations,
+    }
+    const sources = draft.spec.sources.map((entry, at) => (at === index ? nextSource : entry))
+    const saved = await saveToolbox({ ...draft.spec, sources, expectedDraftVersion: expected }, head, actor)
+    if ("errors" in saved || "conflict" in saved) {
+      if (!same) await options.files.remove([FileStore.openApiDocumentKey(stored.fileID)])
+      return "errors" in saved ? { errors: saved.errors } : { conflict: saved.conflict }
+    }
+    const beforeSpec = redactSpec(draft.spec, head.ownerID, head.envFallback)
+    const beforeSource = beforeSpec.sources[index]
+    const afterSource = saved.detail.spec.sources[index]
+    const before = beforeSource?.type === "openapi" ? beforeSource.operations : []
+    const after = afterSource?.type === "openapi" ? afterSource.operations : []
+    return { result: { detail: saved.detail, diff: operationDiff(before, after) } }
+  }
+
+  function operationDiff(before: Toolbox.HttpOperation[], after: Toolbox.HttpOperation[]): Api.SyncChange[] {
+    const left = new Map(before.map((operation) => [operation.name, operation]))
+    const right = new Map(after.map((operation) => [operation.name, operation]))
+    return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((name) => {
+      const first = left.get(name) ?? null
+      const second = right.get(name) ?? null
+      if (first && second && Hash.sha256(first) === Hash.sha256(second)) return []
+      return [{ name, before: first, after: second }]
+    })
+  }
+
   async function submitToolbox(
     head: ToolboxStore.HeadRecord,
     rawInput: ToolboxReview.SubmitInput,
@@ -2389,7 +2520,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
     const missingSecrets: Toolbox.FieldError[] = []
     draft.spec.sources.forEach((source, sourceIndex) => {
-      if (source.type !== "api") return
+      if (source.type === "native") return
       source.credentials.forEach((credential, credentialIndex) => {
         if (secrets.has(head.ownerID, credential.secret, envFallback)) return
         missingSecrets.push({
@@ -2648,14 +2779,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         envFallback: published.envFallback,
       })) {
         const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
-        const resource = source.type === "api" ? new URL(source.baseUrl).hostname : tool.name
+        const resource = source.type === "native" ? tool.name : new URL(source.baseUrl).hostname
         const pin = tool.pin
         if (!pin) continue
-        tools.push({
+        const entry: Catalog.Tool & Pick<Tool.Info, "annotations" | "outputSchema"> = {
           name: tool.name,
           description: tool.description,
           parameters: tool.parameters,
           strict: tool.strict ?? true,
+          ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
+          ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
           source: {
             type: "toolbox",
             toolboxID: head.id,
@@ -2677,7 +2810,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
             default: risk === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
           },
-        })
+        }
+        tools.push(entry)
       }
     }
     for (const item of mcpItems()) {
@@ -3010,6 +3144,16 @@ function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
     const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   })
+}
+
+function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknown> {
+  return {
+    ...(operation.title === undefined ? {} : { title: operation.title }),
+    readOnlyHint: operation.risk === "read",
+    destructiveHint: operation.risk === "destructive",
+    idempotentHint: operation.idempotent === true,
+    openWorldHint: true,
+  }
 }
 
 function redactText(text: string, secrets: readonly string[]) {

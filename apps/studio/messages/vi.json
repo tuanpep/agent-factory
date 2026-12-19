@@ -835,7 +835,8 @@
       "apiAllowHostsHint": "Giới hạn của tác giả: khi đặt, máy chủ đích phải khớp. Máy chủ nội bộ vẫn cần quản trị viên chấp thuận.",
       "nativeAllowHostsHint": "Giới hạn cho http_fetch; đích nội bộ vẫn cần quản trị viên chấp thuận.",
       "nativeTools": "Công cụ lõi",
-      "nativeToolsDescription": "Các công cụ dựng sẵn mà nguồn này cung cấp cho trợ lý."
+      "nativeToolsDescription": "Các công cụ dựng sẵn mà nguồn này cung cấp cho trợ lý.",
+      "openapi": "OpenAPI"
     },
     "nativeTools": {
       "list_files": "Liệt kê tệp trong không gian làm việc",
@@ -910,10 +911,14 @@
       "removeButton": "Xóa thao tác",
       "sections": {
         "basics": "Cơ bản",
+        "flags": "Hành vi",
         "risk": "Rủi ro & phân quyền",
         "parameters": "Tham số",
+        "bindings": "Ràng buộc",
         "fixedQuery": "Query cố định",
-        "response": "Phản hồi"
+        "response": "Phản hồi",
+        "output": "Đầu ra",
+        "examples": "Ví dụ"
       },
       "fields": {
         "name": "Tên",
@@ -924,7 +929,9 @@
         "pathHint": "Dùng placeholder trên đường dẫn cho tham số như id mục; khai báo từng tham số trong Tham số.",
         "category": "Danh mục",
         "categoryPlaceholder": "orders",
-        "categoryHint": "Chữ thường, chữ số và -."
+        "categoryHint": "Chữ thường, chữ số và -.",
+        "title": "Tiêu đề",
+        "titleHint": "Nhãn ngắn tùy chọn hiển thị cho mô hình thay cho tên thao tác."
       },
       "risk": {
         "description": "Cách thao tác này được xử lý khi kiểm tra phân quyền.",
@@ -992,7 +999,49 @@
         "failed": "Không nhập được tài liệu OpenAPI",
         "conflictTitle": "Bộ công cụ đã thay đổi trên máy chủ",
         "conflict": "Bộ công cụ đã thay đổi trên máy chủ. Tải lại phiên bản mới nhất trước khi nhập lại."
-      }
+      },
+      "flags": {
+        "idempotent": "Idempotent",
+        "idempotentHint": "Gọi lại với cùng đối số không gây thêm tác dụng. Cho phép thử lại với phương thức không phải GET.",
+        "deprecated": "Không dùng nữa",
+        "deprecatedHint": "Vẫn gọi được nhưng bị ẩn khỏi bộ chọn agent mới."
+      },
+      "bindings": {
+        "hint": "Ánh xạ từng đối số tới nơi gửi. Không có ràng buộc thì áp dụng quy tắc ngầm định path, query và body.",
+        "empty": "Không có ràng buộc tường minh.",
+        "add": "Thêm ràng buộc",
+        "argument": "Đối số",
+        "location": "Vị trí",
+        "name": "Tên gửi đi",
+        "pointer": "JSON pointer",
+        "style": "Kiểu",
+        "explode": "Explode",
+        "argumentLabel": "Đối số ràng buộc {count}",
+        "locationLabel": "Vị trí ràng buộc {count}",
+        "nameLabel": "Tên gửi đi ràng buộc {count}",
+        "pointerLabel": "JSON pointer ràng buộc {count}",
+        "styleLabel": "Kiểu ràng buộc {count}",
+        "explodeLabel": "Explode ràng buộc {count}",
+        "argumentPlaceholder": "order_id",
+        "namePlaceholder": "X-Header-Name",
+        "pointerPlaceholder": "/customer/name",
+        "default": "Mặc định",
+        "true": "Bật",
+        "false": "Tắt",
+        "actions": "Hành động ràng buộc",
+        "remove": "Xóa ràng buộc {count}"
+      },
+      "output": {
+        "schema": "Lược đồ đầu ra (JSON)",
+        "schemaHint": "JSON Schema tùy chọn mô tả đầu ra công cụ.",
+        "select": "Đường dẫn đầu ra được chọn",
+        "selectHint": "Đường dẫn tùy chọn như id, items[*].sku. Phân tách bằng dấu phẩy."
+      },
+      "examples": {
+        "label": "Ví dụ (JSON)",
+        "hint": "Mảng JSON tùy chọn các ví dụ, mỗi ví dụ có một đối tượng arguments."
+      },
+      "openapiCurated": "Các thao tác từ nguồn OpenAPI được biên dịch từ tài liệu và lớp phủ. Sửa lớp phủ trong Nguồn & thông tin xác thực."
     },
     "test": {
       "title": "Kiểm thử",
@@ -1194,6 +1243,62 @@
         "added": "Thêm",
         "removed": "Xóa",
         "changed": "Thay đổi"
+      }
+    },
+    "openapi": {
+      "ownerHint": "Chỉ chủ sở hữu bộ công cụ hoặc quản trị viên mới đồng bộ được nguồn này.",
+      "untitled": "Nguồn OpenAPI #{count}",
+      "saveFirst": "Lưu bản nháp trước khi đồng bộ tài liệu OpenAPI.",
+      "document": "Tài liệu đã lưu",
+      "hash": "SHA-256",
+      "upload": "Tải lên / thay thế tài liệu",
+      "overlay": {
+        "title": "Lớp phủ tuyển chọn",
+        "description": "Các hành động OpenAPI Overlay 1.0 để thêm, ẩn, đổi tên hoặc tuyển chọn thao tác đã biên dịch.",
+        "empty": "Chưa có hành động lớp phủ. Mọi thao tác tương thích trong tài liệu đều được bao gồm.",
+        "add": "Thêm hành động lớp phủ",
+        "action": "Hành động lớp phủ {count}",
+        "target": "Mục tiêu",
+        "targetPlaceholder": "$.paths['/items'].get",
+        "remove": "Xóa hành động lớp phủ {count}",
+        "removeButton": "Xóa hành động",
+        "include": "Bao gồm",
+        "includeDefault": "Mặc định",
+        "includeTrue": "Bao gồm",
+        "includeFalse": "Loại trừ",
+        "risk": "Rủi ro",
+        "riskDefault": "Mặc định",
+        "name": "Tên thao tác",
+        "namePlaceholder": "browse_items",
+        "select": "Đường dẫn phản hồi được chọn",
+        "selectHint": "Đường dẫn phản hồi phân tách bằng dấu phẩy như id, items[*].sku."
+      },
+      "operations": {
+        "title": "Thao tác đã biên dịch",
+        "empty": "Chưa biên dịch được thao tác nào từ tài liệu này."
+      },
+      "sync": {
+        "title": "Tải lên / thay thế tài liệu OpenAPI",
+        "hint": "Tải lên tệp JSON hoặc dán tài liệu mới cho {name}. Tài liệu được lưu và biên dịch với lớp phủ hiện tại.",
+        "fileLabel": "Tệp OpenAPI",
+        "pasteLabel": "JSON OpenAPI",
+        "pasteDescription": "Dán tài liệu JSON OpenAPI 3.x.",
+        "empty": "Hãy chọn tệp hoặc dán tài liệu JSON OpenAPI trước.",
+        "invalidJson": "Nhập tài liệu JSON OpenAPI hợp lệ.",
+        "cancel": "Hủy",
+        "sync": "Đồng bộ tài liệu",
+        "done": "Xong",
+        "failedTitle": "Không đồng bộ được tài liệu OpenAPI",
+        "conflictTitle": "Bộ công cụ đã thay đổi trên máy chủ",
+        "conflict": "Bộ công cụ đã thay đổi trên máy chủ. Tải lại phiên bản mới nhất trước khi đồng bộ lại.",
+        "resultTitle": "Đồng bộ hoàn tất",
+        "summary": "{count, plural, other {# thao tác đã thay đổi.}}",
+        "noChanges": "Không có thay đổi thao tác.",
+        "added": "Thêm mới",
+        "removed": "Đã xóa",
+        "changed": "Đã thay đổi",
+        "before": "Trước",
+        "after": "Sau"
       }
     }
   },

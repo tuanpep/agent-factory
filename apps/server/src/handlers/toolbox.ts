@@ -130,6 +130,20 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
       return Http.json({ ...saved.result, detail: named(saved.result.detail, await names()) })
     })
+    .post(Api.routes.toolbox.sync.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.toolbox.sync.body)
+      if ("response" in input) return input.response
+      const saved = await toolboxes.sync(
+        c.req.param("toolboxID"),
+        c.req.param("sourceID"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      if (!saved) return missing()
+      if ("errors" in saved) return invalid(saved.errors)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
+      return Http.json({ ...saved.result, detail: named(saved.result.detail, await names()) })
+    })
     .post(Api.routes.toolbox.importManifest.path, async (c) => {
       const parsed = await manifestBody(c.req.raw)
       if ("response" in parsed) return parsed.response
