@@ -1,0 +1,83 @@
+import type { Builder } from "@xone/builder/builder"
+import type { IdentityStore } from "@xone/builder/identity-store"
+import { Api } from "@xone/contracts/api"
+import type { Connection } from "@xone/contracts/connection"
+import type { Toolbox } from "@xone/contracts/toolbox"
+import { Hono } from "hono"
+
+import { Middleware } from "../auth/middleware"
+import { Http } from "../http"
+
+/** Fixed same-origin callback result page: no scripts, no provider text and no redirect. */
+function resultPage(ok: boolean) {
+  const heading = ok ? "Connection complete" : "Connection could not be completed"
+  const detail = ok ? "You can close this window and return to the app." : "Return to the app and try connecting again."
+  const body = `<!doctype html><html><head><meta charset="utf-8"><title>${heading}</title></head><body><h1>${heading}</h1><p>${detail}</p></body></html>`
+  return new Response(body, {
+    status: ok ? 200 : 400,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": "default-src 'none'",
+      "x-content-type-options": "nosniff",
+    },
+  })
+}
+
+export function connectionHandlers(app: Builder.Info, identity: IdentityStore.Store) {
+  const connections = app.connections
+  const names = async () => new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
+  const named = (metadata: Connection.Metadata, lookup: Map<string, string>): Connection.Metadata =>
+    metadata.ownerID === null ? metadata : { ...metadata, ownerName: lookup.get(metadata.ownerID) ?? null }
+  return new Hono()
+    .get(Api.routes.connection.list.path, async (c) => {
+      const lookup = await names()
+      return Http.json((await connections.list(Middleware.actorOf(c))).map((entry) => named(entry, lookup)))
+    })
+    .post(Api.routes.connection.create.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.connection.create.body)
+      if ("response" in input) return input.response
+      const saved = await connections.create(input.data, Middleware.actorOf(c))
+      if ("errors" in saved) return invalid(saved.errors)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+      return Http.json(named(saved.connection, await names()), 201)
+    })
+    .get(Api.routes.connection.get.path, async (c) => {
+      const found = await connections.get(c.req.param("connectionID"), Middleware.actorOf(c))
+      return found ? Http.json(named(found, await names())) : missing()
+    })
+    .patch(Api.routes.connection.update.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.connection.update.body)
+      if ("response" in input) return input.response
+      const saved = await connections.update(c.req.param("connectionID"), input.data, Middleware.actorOf(c))
+      if (!saved) return missing()
+      if ("errors" in saved) return invalid(saved.errors)
+      if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+      return Http.json(named(saved.connection, await names()))
+    })
+    .delete(Api.routes.connection.remove.path, async (c) => {
+      const removed = await connections.remove(c.req.param("connectionID"), Middleware.actorOf(c))
+      return removed ? Http.empty() : missing()
+    })
+    .post(Api.routes.connection.oauthStart.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.connection.oauthStart.body)
+      if ("response" in input) return input.response
+      const started = await connections.oauthStart(input.data, Middleware.actorOf(c))
+      return "errors" in started ? invalid(started.errors) : Http.json(started)
+    })
+    .get(Api.routes.connection.oauthCallback.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.connection.oauthCallback.query)
+      if ("response" in query) return resultPage(false)
+      const completed = await connections.oauthCallback(query.data)
+      return resultPage(completed.ok)
+    })
+}
+
+function missing() {
+  return Http.error("not_found", "No connection with that ID")
+}
+
+function invalid(errors: Toolbox.FieldError[]) {
+  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+}

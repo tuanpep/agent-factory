@@ -1,0 +1,328 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { PermissionPolicy } from "@xone/agent/permission/policy"
+import { Store } from "@xone/agent/store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
+import { Registry } from "@xone/contracts/registry"
+
+import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { AgentStore } from "../src/agent-store"
+import { Builder } from "../src/builder"
+import { FileStore } from "../src/file-store"
+import { MemoryStore } from "../src/memory-store"
+import { PostgresMemoryStore } from "../src/memory-store/postgres"
+import { RegistryStore } from "../src/registry-store"
+import { ToolboxStore } from "../src/toolbox-store"
+import { publishNative } from "./lib/native"
+
+describe("memory store contract", () => {
+  const databaseURL = process.env.XONE_TEST_DATABASE_URL
+  if (!databaseURL) {
+    console.log("Skipping the PostgreSQL memory store test: XONE_TEST_DATABASE_URL is not set")
+  }
+
+  const adapters: [string, boolean, () => Promise<{ store: MemoryStore.Store; dispose: () => Promise<void> }>][] = [
+    [
+      "memory",
+      false,
+      async () => {
+        const store = MemoryStore.memory()
+        return { store, dispose: () => store.close() }
+      },
+    ],
+    [
+      "postgres",
+      !databaseURL,
+      async () => {
+        const database = await tmpDatabase()
+        const store = await PostgresMemoryStore.open(database.url)
+        return {
+          store,
+          dispose: async () => {
+            await store.close()
+            await database[Symbol.asyncDispose]()
+          },
+        }
+      },
+    ],
+  ]
+
+  for (const [name, skip, open] of adapters) {
+    describe.skipIf(skip)(`memory store: ${name}`, () => {
+      test("isolates namespaces, searches, lists and removes owned memories", async () => {
+        const { store, dispose } = await open()
+        try {
+          const saved = await store.save("user:usr_a/agent:agt_1", "Budget is 1,000 USD")
+          expect(Id.Memory.safeParse(saved.id).success).toBe(true)
+          expect(saved).toMatchObject({
+            namespace: "user:usr_a/agent:agt_1",
+            text: "Budget is 1,000 USD",
+            createdAt: saved.createdAt,
+            updatedAt: saved.createdAt,
+          })
+          await store.save("user:usr_a/agent:agt_1", "Prefers window seats")
+          await store.save("user:usr_a", "Shared across agents")
+          await store.save("user:usr_b/agent:agt_1", "Bob's budget")
+          await store.save("agent:agt_1", "Agent-only fact")
+
+          const first = await store.list("user:usr_a/agent:agt_1")
+          expect(first.map((record) => record.text)).toEqual(["Prefers window seats", "Budget is 1,000 USD"])
+          expect(
+            (await store.list("user:usr_a/agent:agt_1", { query: "window" })).map((record) => record.text),
+          ).toEqual(["Prefers window seats"])
+          expect((await store.list("user:usr_a/agent:agt_1", { limit: 1 }))[0]?.text).toBe("Prefers window seats")
+          expect(await store.list("user:usr_b/agent:agt_1")).toMatchObject([{ text: "Bob's budget" }])
+
+          expect(await store.remove("user:usr_b/agent:agt_1", saved.id)).toBe(false)
+          expect(await store.remove("user:usr_a/agent:agt_1", saved.id)).toBe(true)
+          expect(await store.remove("user:usr_a/agent:agt_1", saved.id)).toBe(false)
+          expect((await store.list("user:usr_a/agent:agt_1")).map((record) => record.text)).toEqual([
+            "Prefers window seats",
+          ])
+
+          expect((await store.listOwned("usr_a")).map((record) => record.text)).toEqual([
+            "Shared across agents",
+            "Prefers window seats",
+          ])
+          expect(await store.listOwned("usr_b")).toMatchObject([{ text: "Bob's budget" }])
+          const shared = (await store.listOwned("usr_a")).find((record) => record.text === "Shared across agents")!
+          expect(await store.removeOwned("usr_b", shared.id)).toBe(false)
+          expect(await store.removeOwned("usr_a", shared.id)).toBe(true)
+          expect((await store.all()).map((record) => record.text)).toContain("Agent-only fact")
+          expect((await store.all()).map((record) => record.text)).not.toContain("Shared across agents")
+        } finally {
+          await dispose()
+        }
+      })
+    })
+  }
+})
+
+async function setup(script: ScriptedModel.Reply[]) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-memory-"))
+  const config = await Config.load({ directory })
+  const scripted = ScriptedModel.create(script)
+  const memoryStore = MemoryStore.memory()
+  const builder = await Builder.create(config, {
+    agents: AgentStore.memory(),
+    registry: RegistryStore.memory(),
+    files: FileStore.memory(),
+    runs: Store.memory(),
+    memoryStore,
+    native: { workspaceDir: path.join(directory, "workspace") },
+    model: scripted.model,
+  })
+  const toolbox = await publishNative(builder, {
+    name: "memory",
+    tools: ["memory_save", "memory_search", "memory_forget"],
+  })
+  return {
+    builder,
+    scripted,
+    memoryStore,
+    toolbox,
+    async [Symbol.asyncDispose]() {
+      await builder.close()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
+
+async function agent(builder: Builder.Info, input: object) {
+  const saved = await builder.agents.create(AgentSpec.Input.parse(input))
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  return saved.spec
+}
+
+describe("agent memory", () => {
+  test("scopes saved memories per user and agent, injects the newest into the prompt and isolates users", async () => {
+    await using ctx = await setup([
+      { calls: [{ name: "memory_save", arguments: { text: "Budget is 1,000 USD" } }] },
+      { text: "Saved." },
+      { text: "Your budget is 1,000 USD." },
+      { text: "I do not know." },
+    ])
+    const spec = await agent(ctx.builder, {
+      name: "assistant",
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    const remembered = await ctx.builder.engine.run({ task: "Remember my budget", userID: "usr_alice" })
+    expect(remembered.status).toBe("completed")
+    const savedEvents = (await ctx.builder.engine.store.events(remembered.runID)).filter(
+      (event) => event.type === "memory.saved",
+    )
+    expect(savedEvents).toMatchObject([
+      {
+        type: "memory.saved",
+        namespace: `user:usr_alice/agent:${spec.id}`,
+        text: "Budget is 1,000 USD",
+      },
+    ])
+
+    await ctx.builder.engine.run({ task: "What is my budget?", userID: "usr_alice" })
+    const alicePrompt = ctx.scripted.requests[2]!.messages[0]
+    expect(alicePrompt).toMatchObject({ role: "system" })
+    expect(alicePrompt?.content).toContain("Budget is 1,000 USD")
+
+    await ctx.builder.engine.run({ task: "What is my budget?", userID: "usr_bob" })
+    expect(ctx.scripted.requests[3]!.messages[0]?.content).not.toContain("Budget is 1,000 USD")
+
+    expect(await ctx.builder.memory.listOwned("usr_alice")).toMatchObject([
+      { namespace: `user:usr_alice/agent:${spec.id}`, text: "Budget is 1,000 USD" },
+    ])
+    expect(await ctx.builder.memory.listOwned("usr_bob")).toEqual([])
+    const [own] = await ctx.builder.memory.listOwned("usr_alice")
+    expect(await ctx.builder.memory.removeOwned("usr_bob", own!.id)).toBe(false)
+    expect(await ctx.builder.memory.removeOwned("usr_alice", own!.id)).toBe(true)
+  })
+
+  test("scope user shares memories across agents, while none and readOnly limit the tools", async () => {
+    await using ctx = await setup([
+      { calls: [{ name: "memory_save", arguments: { text: "Likes aisle seats" } }] },
+      { text: "Saved." },
+      { text: "Done." },
+    ])
+    const sharedA = await agent(ctx.builder, {
+      name: "shared-a",
+      memory: { scope: "user" },
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    await agent(ctx.builder, {
+      name: "shared-b",
+      memory: { scope: "user" },
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    const off = await agent(ctx.builder, {
+      name: "off",
+      memory: { scope: "none" },
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    const readOnly = await agent(ctx.builder, {
+      name: "read-only",
+      memory: { scope: "user_agent", readOnly: true },
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+
+    await ctx.builder.engine.run({ task: "Remember my seat", userID: "usr_alice" })
+    expect(await ctx.memoryStore.list(`user:usr_alice`)).toMatchObject([
+      { namespace: "user:usr_alice", text: "Likes aisle seats" },
+    ])
+    await ctx.builder.engine.run({ task: "Which seat?", userID: "usr_alice" })
+    expect(ctx.scripted.requests[2]!.messages[0]?.content).toContain("Likes aisle seats")
+
+    expect(ctx.builder.engine.agents.get(sharedA.id)?.memory).toEqual({ scope: "user" })
+    expect(ctx.builder.engine.agents.get(off.id)?.tools.map((tool) => tool.name)).toEqual([])
+    expect(ctx.builder.engine.agents.get(readOnly.id)?.tools.map((tool) => tool.name)).toEqual(["memory_search"])
+  })
+
+  test("a stored agent selecting legacy notes tools compiles to the scoped memory tools", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "xone-memory-"))
+    const agents = AgentStore.memory()
+    const toolboxes = ToolboxStore.memory()
+    const boot = async () =>
+      Builder.create(await Config.load({ directory }), {
+        agents,
+        registry: RegistryStore.memory(),
+        files: FileStore.memory(),
+        runs: Store.memory(),
+        toolboxes,
+        memoryStore: MemoryStore.memory(),
+        native: { workspaceDir: path.join(directory, "workspace") },
+        model: ScriptedModel.create([]).model,
+      })
+    const legacyID = Id.create("agent")
+    try {
+      const first = await boot()
+      try {
+        const toolbox = await publishNative(first, {
+          name: "memory",
+          tools: ["memory_save", "memory_search"],
+        })
+        await agents.create(
+          AgentSpec.Info.parse({
+            id: legacyID,
+            name: "legacy",
+            tools: [{ toolbox: toolbox.id, version: toolbox.version, tools: ["save_note", "read_notes"] }],
+          }),
+        )
+      } finally {
+        await first.close()
+      }
+      const second = await boot()
+      try {
+        expect(second.agents.get(legacyID)?.errors).toEqual([])
+        expect(second.engine.agents.get(legacyID)?.tools.map((tool) => tool.name)).toEqual([
+          "memory_save",
+          "memory_search",
+        ])
+      } finally {
+        await second.close()
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("maps legacy notes tool rules and noRemember from agents, policies, settings and the ceiling", async () => {
+    await using ctx = await setup([])
+    const created = await ctx.builder.registry.create(
+      Registry.Input.parse({
+        kind: "policy",
+        name: "legacy-policy",
+        spec: {
+          rules: { save_note: "ask", read_notes: "deny" },
+          noRemember: ["save_note"],
+        },
+      }),
+    )
+    if (!("item" in created)) throw new Error(JSON.stringify(created))
+    const assistant = await agent(ctx.builder, {
+      name: "legacy-rules",
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+      policies: [created.item.id],
+      permission: { save_note: "deny" },
+    })
+    const compiled = ctx.builder.engine.agents.get(assistant.id)!
+    expect(PermissionPolicy.evaluate(compiled.permission ?? {}, "memory_save")).toBe("deny")
+    expect(PermissionPolicy.evaluate(compiled.permission ?? {}, "memory_search")).toBe("deny")
+    expect(compiled.noRemember).toContain("memory_save")
+    expect(compiled.noRemember).not.toContain("save_note")
+
+    const plain = await agent(ctx.builder, {
+      name: "plain",
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    const updated = await ctx.builder.settings.update({
+      ...ctx.builder.settings.get(),
+      permission: { "*": "allow", save_note: "ask", read_notes: "deny" },
+    })
+    if ("conflict" in updated) throw new Error(JSON.stringify(updated))
+    const fromSettings = ctx.builder.engine.agents.get(plain.id)!
+    expect(PermissionPolicy.evaluate(fromSettings.permission ?? {}, "memory_save")).toBe("ask")
+    expect(PermissionPolicy.evaluate(fromSettings.permission ?? {}, "memory_search")).toBe("deny")
+
+    const ceilingPolicy = await ctx.builder.registry.create(
+      Registry.Input.parse({
+        kind: "policy",
+        name: "legacy-ceiling",
+        spec: {
+          rules: { "*": "allow", save_note: "deny", read_notes: "ask" },
+          noRemember: ["save_note"],
+        },
+      }),
+    )
+    if (!("item" in ceilingPolicy)) throw new Error(JSON.stringify(ceilingPolicy))
+    await ctx.builder.ceiling.set({ policyID: ceilingPolicy.item.id })
+    const capped = ctx.builder.engine.agents.get(plain.id)!
+    expect(PermissionPolicy.evaluate(capped.permission ?? {}, "memory_save")).toBe("deny")
+    expect(PermissionPolicy.evaluate(capped.permission ?? {}, "memory_search")).toBe("ask")
+    expect(capped.noRemember).toContain("memory_save")
+    expect(capped.noRemember).not.toContain("save_note")
+  })
+})

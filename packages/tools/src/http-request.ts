@@ -28,11 +28,23 @@ export class Failure extends Tool.Error {
   }
 }
 
+/** One resolved credential bound to exact hosts and a transport scheme, injected only when a hop matches. */
+export interface AuthInjection {
+  /** Exact bound hosts; an explicit port must match, otherwise the URL must use the default port. */
+  hosts: readonly string[]
+  scheme: "http" | "https"
+  in: "header" | "query"
+  name: string
+  value: string
+}
+
 export interface RequestInput {
   url: URL
   method: string
   headers?: Record<string, string>
   body?: string
+  /** Bound auth values injected per hop only when the request URL matches the bound host and scheme. */
+  auth?: readonly AuthInjection[]
   /** Egress policy: author allowlist narrows; operator approvals allow internal destinations. */
   policy?: Egress.Policy
   signal?: AbortSignal
@@ -58,6 +70,7 @@ export interface Response {
 }
 
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504])
+const RESERVED_AUTH_HEADERS = new Set(["host", "content-length", "connection", "transfer-encoding", "upgrade"])
 
 /**
  * The single outbound HTTP transport: inspects and pins every hop, follows redirects with a limit, enforces a
@@ -83,11 +96,12 @@ export async function send(input: RequestInput): Promise<Response> {
         cause instanceof Failure
           ? cause
           : new Failure(cause instanceof Error ? cause.message : String(cause), "transport")
-      last = failure
-      if (attempt >= attempts - 1 || !retryable(failure)) throw failure
+      const redacted = redactFailure(failure, input.auth)
+      last = redacted
+      if (attempt >= attempts - 1 || !retryable(redacted)) throw redacted
     }
   }
-  throw last ?? new Failure("Request failed.", "transport")
+  throw last ?? redactFailure(new Failure("Request failed.", "transport"), input.auth)
 }
 
 function retryable(failure: Failure) {
@@ -140,10 +154,11 @@ async function follow(
       throw new Failure(cause instanceof Error ? cause.message : String(cause), hop === 0 ? "validation" : "redirect")
     }
     if (signal.aborted) throw abortFailure()
+    const scoped = applyAuth(url, headers, input.auth)
     const response = await requestOnce({
-      url,
+      url: scoped.url,
       method,
-      headers,
+      headers: scoped.headers,
       body,
       pinned,
       signal,
@@ -168,6 +183,97 @@ async function follow(
     }
     url = next
   }
+}
+
+/** Applies only auth injections whose exact host and transport scheme match this hop. */
+function applyAuth(
+  url: URL,
+  headers: Record<string, string>,
+  injections: readonly AuthInjection[] = [],
+): { url: URL; headers: Record<string, string> } {
+  const matched = injections.filter((injection) => isBound(injection, url))
+  if (!matched.length) return { url, headers }
+  let nextUrl: URL | undefined
+  const nextHeaders: Record<string, string> = { ...headers }
+  for (const injection of matched) {
+    if (/[\r\n]/.test(injection.value)) throw new Failure("Auth value cannot contain a line break.", "validation")
+    if (injection.in === "header") {
+      if (RESERVED_AUTH_HEADERS.has(injection.name.toLowerCase()))
+        throw new Failure(`Auth header '${injection.name}' is controlled by the client.`, "validation")
+      nextHeaders[injection.name] = injection.value
+      continue
+    }
+    nextUrl ??= new URL(url.toString())
+    nextUrl.searchParams.set(injection.name, injection.value)
+  }
+  return { url: nextUrl ?? url, headers: nextHeaders }
+}
+
+/** True when `url` matches one of the bound exact hosts and the transport scheme. */
+export function isBound(binding: { hosts: readonly string[]; scheme: "http" | "https" }, url: URL): boolean {
+  return url.protocol === `${binding.scheme}:` && binding.hosts.some((host) => matchesHost(host, url))
+}
+
+/** Exact host match; an explicit port in `binding` must match, otherwise the default port is required. */
+export function matchesHost(binding: string, url: URL): boolean {
+  const expected = parseHost(binding)
+  if (expected.host !== normalizedHostname(url.hostname)) return false
+  return expected.port === undefined ? url.port === "" : expected.port === effectivePort(url)
+}
+
+function parseHost(binding: string) {
+  const value = binding.trim().toLowerCase()
+  if (value.startsWith("[")) {
+    const end = value.indexOf("]")
+    if (end !== -1) {
+      const rest = value.slice(end + 1)
+      return {
+        host: normalizedHostname(value.slice(1, end)),
+        port: rest.startsWith(":") ? rest.slice(1) : undefined,
+      }
+    }
+  }
+  const colon = value.lastIndexOf(":")
+  if (colon === -1) return { host: normalizedHostname(value), port: undefined }
+  return { host: normalizedHostname(value.slice(0, colon)), port: value.slice(colon + 1) }
+}
+
+function normalizedHostname(host: string) {
+  return host
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "")
+    .toLowerCase()
+}
+
+function effectivePort(url: URL) {
+  if (url.port) return url.port
+  if (url.protocol === "https:") return "443"
+  if (url.protocol === "http:") return "80"
+  return ""
+}
+
+/** Replaces raw and URL-encoded occurrences of every secret value with `***`. */
+export function redactSecrets(text: string, secrets: readonly string[]): string {
+  const variants = new Set<string>()
+  for (const secret of secrets) {
+    if (!secret) continue
+    variants.add(secret)
+    variants.add(encodeURIComponent(secret))
+    variants.add(new URLSearchParams([["v", secret]]).toString().slice(2))
+  }
+  return [...variants]
+    .filter((value) => value.length > 0)
+    .sort((a, b) => b.length - a.length)
+    .reduce((result, value) => result.replaceAll(value, "***"), text)
+}
+
+function redactFailure(failure: Failure, injections: readonly AuthInjection[] = []) {
+  if (!injections.length) return failure
+  const message = redactSecrets(
+    failure.message,
+    injections.map((injection) => injection.value),
+  )
+  return message === failure.message ? failure : new Failure(message, failure.kind, failure.status)
 }
 
 function redirectLocation(status: number, headers: http.IncomingHttpHeaders) {

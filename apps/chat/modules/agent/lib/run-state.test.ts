@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { Connection } from "@xone/contracts/connection";
 import type { Event } from "@xone/contracts/event";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +9,7 @@ import {
   currentPlan,
   fromInfo,
   pendingApprovals,
+  pendingConnections,
   toolState,
   type ToolItem,
 } from "./run-state";
@@ -38,7 +40,7 @@ const start = fromInfo({
   steps: 0,
   toolCalls: 0,
   toolErrors: 0,
-  usage: { input: 0, output: 0, total: 0 },
+  usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
 });
 
 const asking: Event.Info[] = [
@@ -102,7 +104,7 @@ const finishing: Event.Info[] = [
     steps: 2,
     toolCalls: 1,
     toolErrors: 0,
-    usage: { input: 1, output: 1, total: 2 },
+    usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
   },
 ];
 
@@ -159,7 +161,7 @@ describe("applyEvent", () => {
         steps: 3,
         toolCalls: 3,
         toolErrors: 0,
-        usage: { input: 1, output: 1, total: 2 },
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
       },
     ] as Event.Info[];
     const run = folded.reduce(applyEvent, start);
@@ -223,18 +225,18 @@ describe("new events", () => {
       callID: "c1",
       childRunID: "run_2",
       status: "completed",
-      usage: { input: 1, output: 1, total: 2 },
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
     });
     expect(toolOf(finished)?.subagent).toEqual({
       childRunID: "run_2",
       agent: "researcher",
       status: "completed",
-      usage: { input: 1, output: 1, total: 2 },
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
     });
   });
 
   it("keeps child links, results and permission replies separate when steps reuse a call ID", () => {
-    const usage = { input: 1, output: 1, total: 2 };
+    const usage = { input: 1, output: 1, total: 2, cached: 0, cost: 0 };
     const events: Event.Info[] = [1, 2].flatMap((step): Event.Info[] => {
       const childRunID = `run_child_${step}`;
       const requestID = `per_${step}`;
@@ -322,6 +324,89 @@ describe("new events", () => {
     ]);
   });
 
+  it("waits on a connect ask until it resolves and expires it when the run resumes or ends", () => {
+    const connectionRequest: Connection.Request = {
+      id: "con_req_1",
+      runID,
+      callID: "c1",
+      tool: "write_file",
+      toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
+      toolbox: "Orders",
+      authSchemeID: "orders_oauth",
+      arguments: "{}",
+    };
+    const called = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "tool.called",
+      step: 1,
+      callID: "c1",
+      tool: "write_file",
+      arguments: "{}",
+    });
+    const asked = applyEvent(called, {
+      ...base,
+      seq: 2,
+      type: "connection.required",
+      request: connectionRequest,
+    });
+    const pending = toolOf(asked);
+    if (!pending) throw new Error("The run has no tool call.");
+    expect(pending.connection).toEqual({
+      state: "pending",
+      request: connectionRequest,
+    });
+    expect(toolState(pending)).toBe("waiting");
+    expect(pendingConnections(asked)).toBe(1);
+    expect(currentActivity(asked)).toEqual({ kind: "waiting" });
+
+    const resolved = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "connection.resolved",
+      requestID: connectionRequest.id,
+      callID: "c1",
+      outcome: "connected",
+      connectionID: "con_00000000-0000-7000-8000-000000000001",
+    });
+    expect(pendingConnections(resolved)).toBe(0);
+    expect(toolOf(resolved)?.connection).toEqual({
+      state: "connected",
+      request: connectionRequest,
+      connectionID: "con_00000000-0000-7000-8000-000000000001",
+    });
+
+    const resumed = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "run.resumed",
+      fromStep: 1,
+      interruptedCalls: ["c1"],
+    });
+    expect(pendingConnections(resumed)).toBe(0);
+    expect(toolOf(resumed)?.connection).toEqual({
+      state: "unanswered",
+      request: connectionRequest,
+    });
+
+    const interrupted = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "run.finished",
+      status: "interrupted",
+      answer: "The run was interrupted.",
+      steps: 1,
+      toolCalls: 1,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    });
+    expect(pendingConnections(interrupted)).toBe(0);
+    expect(toolOf(interrupted)?.connection).toEqual({
+      state: "unanswered",
+      request: connectionRequest,
+    });
+  });
+
   it("keeps a failed run's message in error instead of repeating it as the answer", () => {
     const events: Event.Info[] = [
       {
@@ -339,7 +424,7 @@ describe("new events", () => {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       },
     ];
     const run = events.reduce(applyEvent, start);
@@ -358,7 +443,7 @@ describe("new events", () => {
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     });
     expect(run.error).toBeNull();
     expect(run.answer).toBe("The run failed: connection lost");
@@ -384,7 +469,7 @@ describe("new events", () => {
         steps: 2,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 1, output: 1, total: 2 },
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
       },
     ] as Event.Info[];
     const run = events.reduce(applyEvent, start);
@@ -430,7 +515,7 @@ describe("new events", () => {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       }),
     ).toMatchObject({ typing: null, answer: "Hello" });
     expect(
@@ -492,7 +577,7 @@ describe("toolState", () => {
       steps: 1,
       toolCalls: 1,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     });
 
     expect(pendingApprovals(asked)).toBe(1);
@@ -530,7 +615,7 @@ describe("toolState", () => {
         steps: 1,
         toolCalls: 1,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       });
       expect(toolState(tool(finished))).toBe("interrupted");
       expect(tool(finished).permission).toEqual(tool(running).permission);
@@ -640,6 +725,163 @@ describe("currentActivity", () => {
     const none = applyEvent(one, result(4, "b"));
     expect(none.since).toBe(at(4));
     expect(currentActivity(none)).toEqual({ kind: "thinking" });
+  });
+});
+
+describe("memory events", () => {
+  it("folds saved and forgotten memories into the trace", () => {
+    const remembered = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "memory.saved",
+      id: "mem_00000000-0000-7000-8000-000000000001",
+      namespace: "user:usr_alice/agent:agt_assistant",
+      text: "Prefers window seats",
+    });
+    const forgotten = applyEvent(remembered, {
+      ...base,
+      seq: 2,
+      type: "memory.forgotten",
+      id: "mem_00000000-0000-7000-8000-000000000001",
+      namespace: "user:usr_alice/agent:agt_assistant",
+    });
+    expect(forgotten.trace).toEqual([
+      {
+        kind: "memory",
+        action: "saved",
+        id: "mem_00000000-0000-7000-8000-000000000001",
+        namespace: "user:usr_alice/agent:agt_assistant",
+        text: "Prefers window seats",
+      },
+      {
+        kind: "memory",
+        action: "forgotten",
+        id: "mem_00000000-0000-7000-8000-000000000001",
+        namespace: "user:usr_alice/agent:agt_assistant",
+      },
+    ]);
+  });
+});
+
+describe("human input events", () => {
+  const question = {
+    id: "inp_00000000-0000-7000-8000-000000000001",
+    runID,
+    callID: "c1",
+    question: "Which file?",
+    choices: ["a.md", "b.md"],
+  };
+
+  it("folds an ask_user question and its answer into the tool call", () => {
+    const called: Event.Info = {
+      ...base,
+      seq: 1,
+      type: "tool.called",
+      step: 1,
+      callID: "c1",
+      tool: "ask_user",
+      arguments: JSON.stringify({ question: "Which file?" }),
+    };
+    const requested: Event.Info = {
+      ...base,
+      seq: 2,
+      type: "input.requested",
+      request: question,
+    };
+    const asked = [called, requested].reduce(applyEvent, start);
+    const tool = asked.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.input).toEqual({ state: "pending", request: question });
+    expect(toolState(tool)).toBe("waiting");
+    expect(pendingApprovals(asked)).toBe(1);
+
+    const answered = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "input.replied",
+      requestID: question.id,
+      callID: "c1",
+      answer: "a.md",
+      timedOut: false,
+    });
+    const done = answered.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(done.input).toEqual({
+      state: "answered",
+      requestID: question.id,
+      answer: "a.md",
+      timedOut: false,
+    });
+    expect(pendingApprovals(answered)).toBe(0);
+  });
+
+  it("marks a pending question unanswered when the run resumes or ends", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "tool.called",
+        step: 1,
+        callID: "c1",
+        tool: "ask_user",
+        arguments: "{}",
+      },
+      { ...base, seq: 2, type: "input.requested", request: question },
+    ];
+    const asked = events.reduce(applyEvent, start);
+    const resumed = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "run.resumed",
+      fromStep: 1,
+      interruptedCalls: ["c1"],
+    });
+    const tool = resumed.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.input).toEqual({ state: "unanswered", request: question });
+  });
+
+  it("keeps an edited permission reply's original and edited arguments", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "tool.called",
+        step: 1,
+        callID: "c1",
+        tool: "write_file",
+        arguments: JSON.stringify({ content: "old" }),
+      },
+      { ...base, seq: 2, type: "permission.asked", request },
+    ];
+    const asked = events.reduce(applyEvent, start);
+    const replied = applyEvent(asked, {
+      ...base,
+      seq: 3,
+      type: "permission.replied",
+      requestID: "per_1",
+      callID: "c1",
+      reply: "once",
+      timedOut: false,
+      edit: {
+        original: JSON.stringify({ content: "old" }),
+        edited: JSON.stringify({ content: "new" }),
+      },
+    });
+    const tool = replied.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.permission).toEqual({
+      state: "once",
+      timedOut: false,
+      edit: {
+        original: JSON.stringify({ content: "old" }),
+        edited: JSON.stringify({ content: "new" }),
+      },
+    });
   });
 });
 

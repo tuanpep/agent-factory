@@ -405,6 +405,26 @@ describe("ReviewQueue", () => {
     expect(mocks.toolboxes).not.toHaveBeenCalled();
   });
 
+  it("lists change request reviews with revision and a Changes tab link", async () => {
+    const changeID = "crq_01900000-0000-7000-8000-000000000001";
+    mocks.queue.mockResolvedValue([pendingReview({ changeID, revision: 2 })]);
+    renderQueue();
+
+    const table = await screen.findByRole("table", {
+      name: "Toolbox review queue",
+    });
+    expect(within(table).getByText("Change request")).toBeInTheDocument();
+    expect(within(table).getByText("Revision 2")).toBeInTheDocument();
+    const href = `/toolboxes/${TOOLBOX_ID}?tab=changes&change=${changeID}`;
+    expect(within(table).getByRole("link", { name: "orders" })).toHaveAttribute(
+      "href",
+      href,
+    );
+    expect(
+      within(table).getByRole("link", { name: "Review orders v3" }),
+    ).toHaveAttribute("href", href);
+  });
+
   it("renders Vietnamese copy in the vi locale", async () => {
     mocks.queue.mockResolvedValue([pendingReview()]);
     render(<ReviewQueue />, { locale: "vi" });

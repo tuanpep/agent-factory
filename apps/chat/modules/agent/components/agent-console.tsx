@@ -25,13 +25,18 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 
+import { accountSettings } from "@/app/_components/account-source";
+import { ReauthDialog } from "@/modules/auth/reauth-dialog";
+import { SecurityDialog } from "@/modules/auth/security-dialog";
+
 import { errorMessage } from "../lib/format";
-import { pendingApprovals } from "../lib/run-state";
+import { pendingApprovals, pendingConnections } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { ChatFooter } from "./chat-footer";
 import { ConversationHistory } from "./conversation-history";
 import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
+import { MemoryPanel } from "./memory-panel";
 import { ChatThread, delegatedRuns } from "./chat-thread";
 import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
@@ -39,7 +44,14 @@ import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
 import classes from "./workspace.module.css";
 
-type Overlay = "history" | "search" | "settings" | "permissions" | null;
+type Overlay =
+  | "history"
+  | "search"
+  | "settings"
+  | "security"
+  | "permissions"
+  | "memory"
+  | null;
 type StopAttempt = { resumedAtSeq: number; error?: string };
 
 export function AgentConsole() {
@@ -94,7 +106,11 @@ export function AgentConsole() {
   for (const run of state.runs) {
     if (
       run.sessionID &&
-      (pendingApprovals(run) || delegatedRuns(run, byID).some(pendingApprovals))
+      (pendingApprovals(run) ||
+        pendingConnections(run) ||
+        delegatedRuns(run, byID).some(
+          (child) => pendingApprovals(child) || pendingConnections(child),
+        ))
     ) {
       approvalSessions.add(run.sessionID);
     }
@@ -202,7 +218,9 @@ export function AgentConsole() {
       onNavigate={navigate}
       onSearch={() => setOverlay("search")}
       onSettings={() => setOverlay("settings")}
+      onSecurity={() => setOverlay("security")}
       onPermissions={() => setOverlay("permissions")}
+      onMemory={() => setOverlay("memory")}
       onFilterChange={state.setSessionFilter}
       onShowArchivedChange={state.setShowArchived}
       onLoadMore={state.loadMoreSessions}
@@ -427,7 +445,13 @@ export function AgentConsole() {
       <SettingsDialog
         opened={overlay === "settings"}
         onClose={() => setOverlay(null)}
+        account={accountSettings}
       />
+      <SecurityDialog
+        opened={overlay === "security"}
+        onClose={() => setOverlay(null)}
+      />
+      <ReauthDialog />
       <Modal
         opened={overlay === "permissions"}
         onClose={() => setOverlay(null)}
@@ -442,6 +466,14 @@ export function AgentConsole() {
             onForget={state.forget}
           />
         )}
+      </Modal>
+      <Modal
+        opened={overlay === "memory"}
+        onClose={() => setOverlay(null)}
+        title={t("memory")}
+        centered
+      >
+        {overlay === "memory" && <MemoryPanel agents={state.agents} />}
       </Modal>
     </Box>
   );

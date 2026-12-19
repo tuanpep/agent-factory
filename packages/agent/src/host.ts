@@ -2,6 +2,7 @@ export * as Host from "./host"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { Model } from "./model"
 import type { Agent } from "./agent"
 import type { Config } from "./config"
@@ -21,7 +22,15 @@ export interface Settings {
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
   /** The Studio-managed provider selected by the agent, with its endpoint and write-only key. */
-  provider?: { model: string; apiKey: string; baseURL?: string }
+  provider?: {
+    model: string
+    apiKey: string
+    baseURL?: string
+    /** Optional price for this model, in US dollars per million tokens. */
+    price?: { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
+  }
+  /** Optional per-user and per-agent cost quotas, in US dollars. */
+  quotas?: SettingsContract.Info["quotas"]
 }
 
 export interface Options {
@@ -31,6 +40,10 @@ export interface Options {
   settings: (agent?: Agent.Info) => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
+  /** Long-term memory entries to inject into a run's system prompt. */
+  memory?: Engine.MemorySource
+  /** Reads workspace attachments referenced by run input and later messages. */
+  attachments?: Model.AttachmentSource
   /** Redacts live-only events before they reach listeners. */
   redactEphemeral?: (
     runID: string,
@@ -63,18 +76,24 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     if (options.model) return options.model
     const provider = settings.provider
     if (!provider) return unconfigured
-    const key = JSON.stringify([provider.model, provider.apiKey, provider.baseURL, settings.maxTokens, settings.retry])
+    const key = JSON.stringify([
+      provider.model,
+      provider.apiKey,
+      provider.baseURL,
+      provider.price,
+      settings.maxTokens,
+      settings.retry,
+    ])
     const cached = models.get(key)
     if (cached) return cached
-    const built = RetryModel.wrap(
-      OpenAIModel.create({
-        apiKey: provider.apiKey,
-        baseURL: provider.baseURL,
-        model: provider.model,
-        maxTokens: settings.maxTokens,
-      }),
-      settings.retry,
-    )
+    const base = OpenAIModel.create({
+      apiKey: provider.apiKey,
+      baseURL: provider.baseURL,
+      model: provider.model,
+      maxTokens: settings.maxTokens,
+    })
+    const priced = provider.price ? withPrice(base, provider.price) : base
+    const built = RetryModel.wrap(priced, settings.retry)
     models.set(key, built)
     return built
   }
@@ -88,6 +107,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         compaction: settings.compaction,
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,
+        quotas: settings.quotas,
         leaseMs: settings.recovery.leaseSeconds * 1000,
         maxResumes: settings.recovery.maxResumes,
         // A model passed in is a test's script, and a title call would take a reply meant for a run.
@@ -96,8 +116,32 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     },
     agents,
     store: options.store,
+    ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.attachments ? { attachments: options.attachments } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })
   return { config, engine }
+}
+
+type Price = { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
+
+/** Adds the model's configured price as `usage.cost` when the adapter did not report one. */
+function withPrice(model: Model.Info, price: Price): Model.Info {
+  const apply = (response: Model.Response): Model.Response =>
+    response.usage && response.usage.cost === undefined
+      ? { ...response, usage: { ...response.usage, cost: costOf(response.usage, price) } }
+      : response
+  return {
+    id: model.id,
+    generate: (request) => model.generate(request).then(apply),
+    ...(model.stream ? { stream: (request, onDelta) => model.stream!(request, onDelta).then(apply) } : {}),
+  }
+}
+
+export function costOf(usage: { input: number; output: number; cached?: number }, price: Price): number {
+  const cached = Math.min(Math.max(usage.cached ?? 0, 0), usage.input)
+  const uncached = usage.input - cached
+  const inputCost = uncached * price.inputPerMTok + cached * (price.cachedPerMTok ?? price.inputPerMTok)
+  return (inputCost + usage.output * price.outputPerMTok) / 1_000_000
 }

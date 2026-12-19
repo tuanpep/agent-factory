@@ -1,6 +1,7 @@
 export * as Access from "./access"
 
 import type { Auth } from "@xone/contracts/auth"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 /** Thrown when the authenticated actor may not perform a toolbox operation. The server maps it to HTTP 403. */
 export class ForbiddenError extends Error {
@@ -19,16 +20,72 @@ export function isOwner(ownerID: string | null, actor: Auth.Actor): boolean {
   return ownerID !== null && ownerID === actor.id
 }
 
+/** Runs and saved approvals belong to the user who started or saved them. Admins manage every one. */
 export function canManage(ownerID: string | null, actor: Auth.Actor): boolean {
   return isAdmin(actor) || isOwner(ownerID, actor)
+}
+
+export function isMaintainer(maintainers: readonly string[], actor: Auth.Actor): boolean {
+  return maintainers.includes(actor.id)
+}
+
+/** Admins maintain every toolbox; other users maintain the toolboxes that list them. */
+export function canMaintain(maintainers: readonly string[], actor: Auth.Actor): boolean {
+  return isAdmin(actor) || isMaintainer(maintainers, actor)
+}
+
+/** Private toolboxes are readable only by their maintainers; org toolboxes by every signed-in user. */
+export function canRead(
+  maintainers: readonly string[],
+  visibility: Toolbox.Visibility | undefined,
+  actor: Auth.Actor,
+): boolean {
+  return canMaintain(maintainers, actor) || visibility === "org"
+}
+
+/** Anyone who can read a toolbox may propose a change request against it. */
+export function canPropose(
+  maintainers: readonly string[],
+  visibility: Toolbox.Visibility | undefined,
+  actor: Auth.Actor,
+): boolean {
+  return canRead(maintainers, visibility, actor)
 }
 
 export function requireAdmin(actor: Auth.Actor): void {
   if (!isAdmin(actor)) throw new ForbiddenError("Admin role required")
 }
 
+export function requireMaintain(maintainers: readonly string[], actor: Auth.Actor): void {
+  if (!canMaintain(maintainers, actor))
+    throw new ForbiddenError("Only the toolbox maintainers or an admin may change this toolbox")
+}
+
+export function requireRead(
+  maintainers: readonly string[],
+  visibility: Toolbox.Visibility | undefined,
+  actor: Auth.Actor,
+): void {
+  if (!canRead(maintainers, visibility, actor)) throw new ForbiddenError("Only the toolbox maintainers may read it")
+}
+
+export function requirePropose(
+  maintainers: readonly string[],
+  visibility: Toolbox.Visibility | undefined,
+  actor: Auth.Actor,
+): void {
+  if (!canPropose(maintainers, visibility, actor))
+    throw new ForbiddenError("Only the toolbox maintainers may propose changes")
+}
+
 export function requireOwnerOrAdmin(ownerID: string | null, actor: Auth.Actor): void {
   if (!canManage(ownerID, actor)) throw new ForbiddenError("Only the toolbox owner or an admin may change this toolbox")
+}
+
+/** Lifecycle changes (deprecate, yank, undeprecate) belong to the toolbox owner or an admin. */
+export function requireLifecycleManager(ownerID: string | null, actor: Auth.Actor): void {
+  if (!canManage(ownerID, actor))
+    throw new ForbiddenError("Only the toolbox owner or an admin may deprecate or yank its versions")
 }
 
 /** Direct publishing is limited to admins acting on legacy toolboxes or their own; other toolboxes need review. */

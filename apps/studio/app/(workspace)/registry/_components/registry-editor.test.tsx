@@ -28,7 +28,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/registry",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -191,7 +193,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => clearClientCache());
+afterEach(() => {
+  clearClientCache();
+  vi.unstubAllGlobals();
+});
 
 it("edits and saves a policy with ordered rules, noRemember tags and the last-match hint", async () => {
   const detail = policy();
@@ -225,6 +230,40 @@ it("edits and saves a policy with ordered rules, noRemember tags and the last-ma
     },
   });
   expect(await screen.findByText("Saved")).toBeInTheDocument();
+});
+
+it("shows version tabs for versioned items and sends a trimmed changelog on save", async () => {
+  mocks.update.mockResolvedValue(policy({ name: "safety2" }));
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+
+  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Versions" })).toBeInTheDocument();
+  const changelog = screen.getByLabelText("Changelog (optional)");
+  fireEvent.change(changelog, { target: { value: "  Tighter rules  " } });
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "safety2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      POLICY_ID,
+      expect.objectContaining({ changelog: "Tighter rules" }),
+    ),
+  );
+  await waitFor(() => expect(changelog).toHaveValue(""));
+});
+
+it("keeps MCP items unversioned without version tabs or a changelog field", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  render(<RegistryEditor detail={mcp()} usage={unused} />);
+
+  expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
+  expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("shows a saved-after hint for a new item instead of checking usage", () => {

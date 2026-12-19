@@ -142,6 +142,7 @@ export function ChatThread({
           delegated={delegatedRuns(run, byID)}
           latest={run === turns.at(-1)}
           onReply={state.reply}
+          onAnswer={state.answer}
           stop={stopFor(run.runID)}
           reconnecting={state.reconnecting.has(run.runID)}
           onRetryArtifacts={() => state.refreshArtifacts(run.runID)}

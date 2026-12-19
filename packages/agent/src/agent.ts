@@ -1,7 +1,9 @@
 export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
+import type { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
+import type { Run } from "@xone/contracts/run"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { Tool } from "./tool"
@@ -9,6 +11,8 @@ import type { Tool } from "./tool"
 /** Limits for one run of the agent. A run that passes one ends as `budget_exceeded`. */
 export interface Budget {
   maxTokens?: number
+  /** US-dollar cost limit for the run. */
+  maxCost?: number
 }
 
 /** An agent is data: a prompt, the tools it may use, and limits. The engine runs any of them. */
@@ -28,6 +32,8 @@ export interface Info {
   permission?: Permission.Ruleset
   /** Tools whose `always` reply counts as `once`: never saved, never granted for the rest of the run. */
   noRemember?: string[]
+  /** Long-term memory scope and read-only switch for the agent. */
+  memory?: Memory.Settings
   maxSteps: number
   mode: AgentContract.Mode
   /** The Studio-managed model provider this agent selects; unset uses the platform default model. */
@@ -37,6 +43,8 @@ export interface Info {
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
+  /** The agent, prompt, skill and policy versions compiled into this agent, recorded on its runs. */
+  parts?: Run.PartPin[]
 }
 
 export type Input = Omit<Info, "id" | "maxSteps" | "mode"> & Partial<Pick<Info, "id" | "maxSteps" | "mode">>
@@ -62,7 +70,12 @@ export interface Registry {
   /** The first agent that takes tasks from people. Undefined while there is none. */
   default(): Info | undefined
   /** Recompiles a stored run's pinned dependencies when the registry supports pins. */
-  recover?(input: { id: string; agentID: string; pins?: Toolbox.ToolPin[] }): Recovery | undefined
+  recover?(input: {
+    id: string
+    agentID: string
+    pins?: Toolbox.ToolPin[]
+    parts?: Run.PartPin[]
+  }): Recovery | Promise<Recovery> | undefined
 }
 
 /** Throws on duplicate IDs or names, and when no agent can take a task from a person. */

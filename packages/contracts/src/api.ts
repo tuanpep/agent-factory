@@ -9,9 +9,11 @@ import { AgentSpec } from "./agent-spec"
 import { Audit } from "./audit"
 import { Auth } from "./auth"
 import { Catalog } from "./catalog"
+import { Connection } from "./connection"
 import { Event } from "./event"
 import { Health } from "./health"
 import { McpReview } from "./mcp-review"
+import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
 import { Preferences } from "./preferences"
@@ -23,7 +25,31 @@ import { Secret } from "./secret"
 import { Session } from "./session"
 import { Settings } from "./settings"
 import { Toolbox } from "./toolbox"
+import { ToolboxManifest } from "./toolbox-manifest"
 import { ToolboxReview } from "./toolbox-review"
+import { Trigger } from "./trigger"
+import { Usage } from "./usage"
+
+/** Re-reads a new OpenAPI document into an openapi source, keeping its overlay. */
+export const SyncInput = z.object({
+  document: z.unknown(),
+  expectedDraftVersion: z.number().int().positive().optional(),
+})
+export type SyncInput = z.infer<typeof SyncInput>
+
+/** One operation added, removed or changed by the sync. Unchanged operations are omitted. */
+export const SyncChange = z.object({
+  name: z.string(),
+  before: Toolbox.HttpOperation.nullable(),
+  after: Toolbox.HttpOperation.nullable(),
+})
+export type SyncChange = z.infer<typeof SyncChange>
+
+export const SyncResult = z.object({
+  detail: Toolbox.Detail,
+  diff: z.array(SyncChange),
+})
+export type SyncResult = z.infer<typeof SyncResult>
 
 /**
  * Every route the server answers, grouped by domain. Server handlers and the client both read these,
@@ -36,36 +62,180 @@ export const routes = {
   },
   auth: {
     me: { method: "GET", path: "/api/auth/me", response: Auth.User },
-    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.User },
-    token: { method: "POST", path: "/api/auth/token", body: Auth.LoginInput, response: Auth.TokenResult },
+    login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.LoginResult },
     logout: { method: "POST", path: "/api/auth/logout" },
+    sessions: { method: "GET", path: "/api/auth/sessions", response: z.array(Auth.Session) },
+    revokeSession: { method: "DELETE", path: "/api/auth/sessions/:sessionID" },
+    revokeOtherSessions: { method: "POST", path: "/api/auth/sessions/revoke-others" },
     password: {
       method: "POST",
       path: "/api/auth/password",
       body: Auth.PasswordInput,
       response: Auth.User,
     },
+    /** Re-confirms the signed-in account so recent-only routes accept the session for another 10 minutes. */
+    reauth: {
+      method: "POST",
+      path: "/api/auth/reauth",
+      body: Auth.ReauthInput,
+      response: Auth.ReauthResult,
+    },
+    /** Starts MFA enrollment; returns the secret and otpauth URI once. */
+    mfaEnroll: { method: "POST", path: "/api/auth/mfa/enroll", response: Auth.MfaEnrollResult },
+    /** Confirms the pending TOTP secret and returns ten single-use recovery codes once. */
+    mfaConfirm: {
+      method: "POST",
+      path: "/api/auth/mfa/confirm",
+      body: Auth.MfaCodeInput,
+      response: Auth.MfaConfirmResult,
+    },
+    /** Disables MFA after a fresh TOTP code or an unused recovery code. */
+    mfaDisable: { method: "POST", path: "/api/auth/mfa/disable", body: Auth.MfaCodeInput },
+    /** Public; exchanges a pending MFA challenge and TOTP or recovery code for a session. */
+    mfaVerify: {
+      method: "POST",
+      path: "/api/auth/mfa/verify",
+      body: Auth.MfaVerifyInput,
+      response: Auth.MfaVerifyResult,
+    },
+    /** Passkey metadata for the signed-in account. */
+    passkeys: { method: "GET", path: "/api/auth/passkeys", response: z.array(Auth.Passkey) },
+    /** Starts passkey registration; the challenge is stored server-side and single-use. */
+    passkeyRegisterOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/register/options",
+      response: Auth.PasskeyRegistrationOptions,
+    },
+    /** Verifies the registration response and stores one named passkey. */
+    passkeyRegister: {
+      method: "POST",
+      path: "/api/auth/passkeys/register",
+      body: Auth.PasskeyRegistrationInput,
+      response: Auth.Passkey,
+    },
+    passkeyRemove: { method: "DELETE", path: "/api/auth/passkeys", body: Auth.PasskeyRemoveInput },
+    /** Public; starts passwordless passkey sign-in with a single-use server-side challenge. */
+    passkeySignInOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/signin/options",
+      body: Auth.PasskeySignInOptionsInput,
+      response: Auth.PasskeyAuthenticationOptions,
+    },
+    /** Public; verifies a passwordless passkey assertion and creates a session. */
+    passkeySignIn: {
+      method: "POST",
+      path: "/api/auth/passkeys/signin",
+      body: Auth.PasskeySignInInput,
+      response: Auth.PasskeySignInResult,
+    },
+    /** Public; starts a passkey assertion for a pending MFA challenge. */
+    passkeyMfaOptions: {
+      method: "POST",
+      path: "/api/auth/passkeys/mfa/options",
+      body: Auth.PasskeyMfaOptionsInput,
+      response: Auth.PasskeyAuthenticationOptions,
+    },
+    /** Public; satisfies a pending MFA challenge with a passkey assertion. */
+    passkeyMfaVerify: {
+      method: "POST",
+      path: "/api/auth/passkeys/mfa/verify",
+      body: Auth.PasskeyMfaVerifyInput,
+      response: Auth.MfaVerifyResult,
+    },
+    /** Public provider names only. */
+    ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
+    /** Public; requires an allowed Origin like login and builds the redirect URI from it. */
+    ssoStart: {
+      method: "POST",
+      path: "/api/auth/sso/start",
+      body: Auth.SsoStartInput,
+      response: Auth.SsoStartResult,
+    },
+    /** Public; a top-level GET redirect from the identity provider, protected by single-use server-side state. */
+    ssoCallback: { method: "GET", path: "/api/auth/sso/callback" },
+    identities: { method: "GET", path: "/api/auth/identities", response: z.array(Auth.LinkedIdentity) },
+    /** Refused when it would remove the account's last sign-in method. */
+    unlinkIdentity: {
+      method: "DELETE",
+      path: "/api/auth/identities",
+      body: Auth.UnlinkIdentityInput,
+    },
+    forgotPassword: {
+      method: "POST",
+      path: "/api/auth/forgot-password",
+      body: Auth.ForgotPasswordInput,
+      response: Auth.ForgotPasswordResult,
+    },
+    acceptInvite: {
+      method: "POST",
+      path: "/api/auth/invite/accept",
+      body: Auth.AcceptInviteInput,
+      response: Auth.User,
+    },
+    acceptReset: {
+      method: "POST",
+      path: "/api/auth/reset/accept",
+      body: Auth.AcceptResetInput,
+      response: Auth.User,
+    },
+  },
+  token: {
+    list: { method: "GET", path: "/api/tokens", response: z.array(Auth.Token) },
+    create: { method: "POST", path: "/api/tokens", body: Auth.CreateTokenInput, response: Auth.CreatedToken },
+    revoke: { method: "DELETE", path: "/api/tokens/:tokenID" },
   },
   user: {
     list: { method: "GET", path: "/api/users", response: z.array(Auth.User) },
-    create: { method: "POST", path: "/api/users", body: Auth.CreateUserInput, response: Auth.User },
+    /** Creates the account without a password and returns a one-time invite link. */
+    invite: { method: "POST", path: "/api/users/invite", body: Auth.InviteUserInput, response: Auth.IssuedLink },
     update: {
       method: "PATCH",
       path: "/api/users/:userID",
       body: Auth.UpdateUserInput,
       response: Auth.User,
     },
-    resetPassword: {
-      method: "POST",
-      path: "/api/users/:userID/password",
-      body: Auth.ResetPasswordInput,
-      response: Auth.User,
-    },
+    /** Issues a one-time password-reset link for an existing account. */
+    resetLink: { method: "POST", path: "/api/users/:userID/reset-link", response: Auth.IssuedLink },
   },
   secret: {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
     put: { method: "PUT", path: "/api/secrets/:name", body: Secret.PutInput, response: Secret.Metadata },
     remove: { method: "DELETE", path: "/api/secrets/:name" },
+  },
+  connection: {
+    list: { method: "GET", path: "/api/connections", response: z.array(Connection.Metadata) },
+    create: {
+      method: "POST",
+      path: "/api/connections",
+      body: Connection.CreateInput,
+      response: Connection.Metadata,
+    },
+    get: { method: "GET", path: "/api/connections/:connectionID", response: Connection.Metadata },
+    update: {
+      method: "PATCH",
+      path: "/api/connections/:connectionID",
+      body: Connection.UpdateInput,
+      response: Connection.Metadata,
+    },
+    remove: { method: "DELETE", path: "/api/connections/:connectionID" },
+    /** Start an authorization-code OAuth attempt; the server owns the fixed redirect URI and state. */
+    oauthStart: {
+      method: "POST",
+      path: "/api/connections/oauth/start",
+      body: Connection.OAuthStartInput,
+      response: Connection.OAuthStart,
+    },
+    /** Public provider callback protected by single-use state and PKCE; answers a fixed same-origin result page. */
+    oauthCallback: {
+      method: "GET",
+      path: "/api/connections/oauth/callback",
+      query: Connection.OAuthCallbackQuery,
+    },
+  },
+  memory: {
+    /** Memories owned by the signed-in user, across their user and user-agent namespaces. */
+    list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
+    remove: { method: "DELETE", path: "/api/memory/:memoryID" },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
@@ -76,9 +246,61 @@ export const routes = {
       response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
     },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
+    versions: {
+      method: "GET",
+      path: "/api/agents/:agentID/versions",
+      response: z.array(AgentSpec.VersionSummary),
+    },
+    version: {
+      method: "GET",
+      path: "/api/agents/:agentID/versions/:version",
+      response: AgentSpec.Version,
+    },
+    diff: {
+      method: "GET",
+      path: "/api/agents/:agentID/versions/:from/diff/:to",
+      response: Registry.Diff,
+    },
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+  },
+  trigger: {
+    list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/triggers",
+      body: Trigger.CreateInput,
+      response: Trigger.Result,
+    },
+    update: {
+      method: "PUT",
+      path: "/api/agents/:agentID/triggers/:triggerID",
+      body: Trigger.UpdateInput,
+      response: Trigger.Result,
+    },
+    remove: { method: "DELETE", path: "/api/agents/:agentID/triggers/:triggerID" },
+    rotate: { method: "POST", path: "/api/agents/:agentID/triggers/:triggerID/rotate", response: Trigger.Result },
+    /**
+     * Public route: the trigger's secret in `Trigger.WEBHOOK_SECRET_HEADER` authenticates the call, and the JSON
+     * object body is rendered into the trigger's task template.
+     */
+    webhook: {
+      method: "POST",
+      path: "/api/triggers/webhook/:triggerID",
+      body: Trigger.WebhookBody,
+      response: Run.Info,
+    },
+  },
+  agentKey: {
+    list: { method: "GET", path: "/api/agents/:agentID/keys", response: z.array(Trigger.Key) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/keys",
+      body: Trigger.KeyCreateInput,
+      response: Trigger.KeyResult,
+    },
+    revoke: { method: "POST", path: "/api/agents/:agentID/keys/:keyID/revoke", response: Trigger.Key },
   },
   provider: {
     list: { method: "GET", path: "/api/providers", response: z.array(Provider.Info) },
@@ -131,7 +353,7 @@ export const routes = {
       response: Toolbox.SourceTestResult,
     },
     /** Re-reads an MCP source into a new draft and returns the tool-definition diff against the published version. */
-    sync: {
+    syncMcp: {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/sync",
       body: Toolbox.SyncInput,
@@ -153,6 +375,26 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/versions/:version",
       response: Toolbox.VersionDetail,
     },
+    diff: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/versions/:from/diff/:to",
+      response: Toolbox.Diff,
+    },
+    deprecate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/deprecate",
+      response: Toolbox.VersionDetail,
+    },
+    yank: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/yank",
+      response: Toolbox.VersionDetail,
+    },
+    undeprecate: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/versions/:version/undeprecate",
+      response: Toolbox.VersionDetail,
+    },
     rollback: {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/rollback",
@@ -164,6 +406,27 @@ export const routes = {
       path: "/api/toolboxes/:toolboxID/import",
       body: OpenApi.Input,
       response: OpenApi.Result,
+    },
+    /** Re-reads an OpenAPI document into the named source, re-applies its overlay and returns the new draft and diff. */
+    sync: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/sources/:sourceID/sync",
+      body: SyncInput,
+      response: SyncResult,
+    },
+    /** Create a toolbox or update the target toolbox's draft from a portable manifest. Never publishes. */
+    importManifest: {
+      method: "POST",
+      path: "/api/toolboxes/import",
+      body: ToolboxManifest.ImportInput,
+      response: Toolbox.Detail,
+    },
+    /** Export a toolbox manifest, optionally for one stored version instead of the latest draft. */
+    export: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/export",
+      query: ToolboxManifest.ExportQuery,
+      response: ToolboxManifest.Info,
     },
     submit: {
       method: "POST",
@@ -188,6 +451,71 @@ export const routes = {
       body: ToolboxReview.DecideInput,
       response: ToolboxReview.Record,
     },
+    changes: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/changes",
+      query: ToolboxReview.ChangeListQuery,
+      response: z.array(Toolbox.ChangeRequest),
+    },
+    openChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes",
+      body: Toolbox.OpenChangeInput,
+      response: Toolbox.ChangeRequest,
+    },
+    change: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID",
+      response: Toolbox.ChangeRequest,
+    },
+    updateChange: {
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID",
+      body: Toolbox.UpdateChangeInput,
+      response: Toolbox.ChangeRequest,
+    },
+    runChecks: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/checks",
+      body: Toolbox.CheckInput,
+      response: z.array(Toolbox.Check),
+    },
+    submitChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/submit",
+      body: ToolboxReview.ChangeSubmitInput,
+      response: Toolbox.ChangeRequest,
+    },
+    approveChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/approve",
+      body: ToolboxReview.ChangeDecideInput,
+      response: Toolbox.ChangeRequest,
+    },
+    rejectChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/reject",
+      body: ToolboxReview.ChangeDecideInput,
+      response: Toolbox.ChangeRequest,
+    },
+    rebaseChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/rebase",
+      body: ToolboxReview.ChangeRebaseInput,
+      response: Toolbox.ChangeRequest,
+    },
+    maintainers: {
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID/maintainers",
+      body: Toolbox.MaintainersInput,
+      response: Toolbox.Detail,
+    },
+    fork: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/fork",
+      body: Toolbox.ForkInput,
+      response: Toolbox.Detail,
+    },
   },
   review: {
     queue: {
@@ -204,6 +532,12 @@ export const routes = {
       query: Audit.Query,
       response: Audit.Export,
     },
+    auth: {
+      method: "GET",
+      path: "/api/audit/auth",
+      query: Audit.AuthQuery,
+      response: Audit.AuthExport,
+    },
   },
   registry: {
     list: {
@@ -216,6 +550,21 @@ export const routes = {
     get: { method: "GET", path: "/api/registry/:itemID", response: Registry.Item },
     /** Refused when `kind` or an MCP server's `prefix` changes. */
     update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.Input, response: Registry.Item },
+    versions: {
+      method: "GET",
+      path: "/api/registry/:itemID/versions",
+      response: z.array(Registry.VersionSummary),
+    },
+    version: {
+      method: "GET",
+      path: "/api/registry/:itemID/versions/:version",
+      response: Registry.Version,
+    },
+    diff: {
+      method: "GET",
+      path: "/api/registry/:itemID/versions/:from/diff/:to",
+      response: Registry.Diff,
+    },
     /** Refused while an agent uses the item or it is the ceiling. */
     remove: { method: "DELETE", path: "/api/registry/:itemID" },
     usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },
@@ -245,6 +594,9 @@ export const routes = {
     download: { method: "GET", path: "/api/registry/:itemID/files/:fileID" },
     fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
+  },
+  usage: {
+    get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
   },
   settings: {
     get: { method: "GET", path: "/api/settings", response: Settings.Info },
@@ -280,6 +632,8 @@ export const routes = {
      */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
+    /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
+    input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },
@@ -294,6 +648,11 @@ export const routes = {
     },
     update: { method: "PATCH", path: "/api/sessions/:sessionID", body: Session.UpdateInput, response: Session.Info },
     remove: { method: "DELETE", path: "/api/sessions/:sessionID" },
+    /**
+     * Uploads a file into the session workspace (raw body, `X-File-Name` header, at most
+     * `Artifact.MAX_UPLOAD_BYTES`). Run attachments refer to the returned artifact ID.
+     */
+    upload: { method: "POST", path: "/api/sessions/:sessionID/files", response: Artifact.Info },
   },
   permission: {
     list: { method: "GET", path: "/api/permissions", response: z.array(Permission.Request) },

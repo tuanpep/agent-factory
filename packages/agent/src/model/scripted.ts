@@ -3,7 +3,13 @@ export * as ScriptedModel from "./scripted"
 import { Model } from "../model"
 
 export type Reply =
-  | { text?: string; calls?: { name: string; arguments: object }[]; usage?: Model.Usage; error?: undefined }
+  | {
+      text?: string
+      calls?: { name: string; arguments: object }[]
+      usage?: Model.Usage
+      extraContent?: Record<string, unknown>
+      error?: undefined
+    }
   | { error: Model.Error }
 
 /**
@@ -40,6 +46,7 @@ export function create(script: Reply[]) {
         role: "assistant" as const,
         content: reply.text ?? null,
         ...(toolCalls ? { toolCalls } : {}),
+        ...(reply.extraContent ? { extraContent: reply.extraContent } : {}),
       },
       finishReason: toolCalls ? "tool_calls" : "stop",
       usage: reply.usage ?? { input: 10, output: 5, total: 15 },

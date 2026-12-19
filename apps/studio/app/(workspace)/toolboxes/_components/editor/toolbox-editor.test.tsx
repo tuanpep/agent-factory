@@ -226,12 +226,15 @@ it("shows header meta and editable general fields for an admin", async () => {
 it("marks a contributor who is not the owner as read-only with no delete", async () => {
   renderEditor({ user: alice, initial: detail({ ownerID: BOB_ID }) });
   expect(
-    await screen.findByText(/Only the toolbox owner or an admin can edit/),
+    await screen.findByText(
+      /Only the toolbox maintainers or an admin can edit/,
+    ),
   ).toBeInTheDocument();
   expect(screen.getByLabelText(/^Name/)).toHaveAttribute("readonly");
   expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Validate" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Fork" })).toBeEnabled();
 });
 
 it("lets a contributor edit their own toolbox", async () => {
@@ -264,6 +267,65 @@ it("uses ?tab= and writes tab changes to the URL", async () => {
   expect(nav.replace).toHaveBeenCalledWith(`${nav.pathname}?tab=general`, {
     scroll: false,
   });
+});
+
+it("edits auth schemes on the Auth schemes tab and saves them with the draft", async () => {
+  const authed = Toolbox.Spec.parse({
+    ...spec(),
+    auth: [
+      {
+        id: "orders_key",
+        type: "apiKey",
+        in: "header",
+        name: "X-Api-Key",
+        hosts: ["api.orders.example"],
+        scheme: "https",
+      },
+      {
+        id: "orders_oauth",
+        type: "oauth2",
+        flow: "authorizationCode",
+        authorizationUrl: "https://auth.orders.example/authorize",
+        tokenUrl: "https://auth.orders.example/token",
+        scopes: ["orders.read"],
+        hosts: ["api.orders.example"],
+        scheme: "https",
+      },
+    ],
+  });
+  nav.search = "tab=auth";
+  renderEditor({ initial: detail({ spec: authed }) });
+
+  expect(screen.getByRole("tab", { name: /Auth schemes/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const ids = screen.getAllByLabelText(/^Scheme ID/);
+  expect(ids.map((input) => (input as HTMLInputElement).value)).toEqual([
+    "orders_key",
+    "orders_oauth",
+  ]);
+  expect(screen.getByLabelText(/^Parameter name/)).toHaveValue("X-Api-Key");
+  expect(screen.getByLabelText(/^Authorization URL/)).toHaveValue(
+    "https://auth.orders.example/authorize",
+  );
+  expect(screen.getByLabelText(/^Token URL/)).toHaveValue(
+    "https://auth.orders.example/token",
+  );
+
+  fireEvent.change(screen.getByLabelText(/^Parameter name/), {
+    target: { value: "X-Orders-Key" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  const [, body] = mocks.update.mock.calls[0] as [
+    string,
+    { auth: Toolbox.AuthScheme[] },
+  ];
+  expect(body.auth).toEqual([
+    { ...authed.auth![0]!, name: "X-Orders-Key" },
+    authed.auth![1],
+  ]);
 });
 
 it("falls back to General for an unknown tab", async () => {
@@ -614,6 +676,48 @@ it("applies imported operations to the editor draft", async () => {
     screen.getByRole("button", { name: /^GET\s+list_orders\s+Read$/ }),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+});
+
+it("shows the Changes and Settings tabs and writes tab changes to the URL", async () => {
+  renderEditor();
+  expect(screen.getByRole("tab", { name: /Tests/ })).toBeInTheDocument();
+  const changes = screen.getByRole("tab", { name: /Changes/ });
+  const settings = screen.getByRole("tab", { name: /Settings/ });
+  expect(changes).toBeInTheDocument();
+  expect(settings).toBeInTheDocument();
+  fireEvent.click(changes);
+  expect(nav.replace).toHaveBeenCalledWith(`${nav.pathname}?tab=changes`, {
+    scroll: false,
+  });
+  fireEvent.click(settings);
+  expect(nav.replace).toHaveBeenLastCalledWith(`${nav.pathname}?tab=settings`, {
+    scroll: false,
+  });
+});
+
+it("preserves saved test cases when saving the draft", async () => {
+  const tests: Toolbox.TestCase[] = [
+    {
+      operation: "get_order",
+      arguments: { id: "42" },
+      assertions: [{ status: "2xx" }],
+    },
+  ];
+  renderEditor({
+    initial: detail({
+      spec: Toolbox.Spec.parse({ ...spec(), tests }),
+    }),
+  });
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "renamed" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  const [, body] = mocks.update.mock.calls[0] as [
+    string,
+    Record<string, unknown>,
+  ];
+  expect(body.tests).toEqual(tests);
 });
 
 it("creates a draft for a contributor and navigates to its editor", async () => {

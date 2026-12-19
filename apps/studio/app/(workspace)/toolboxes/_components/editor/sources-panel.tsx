@@ -29,6 +29,7 @@ import { FormSection } from "@/app/_components/form-section";
 import { PairsEditor } from "@/app/_components/pairs-editor";
 import type { Issues } from "@/app/_lib/issues";
 import { McpSourceActions } from "./mcp-source-actions";
+import { OpenApiSourceDetails } from "./openapi-source";
 import {
   emptyCredential,
   newApiSource,
@@ -36,8 +37,10 @@ import {
   newNativeSource,
   type ApiSourceDraft,
   type CredentialDraft,
+  type LimitsDraft,
   type McpSourceDraft,
   type NativeSourceDraft,
+  type OpenApiSourceDraft,
   type SourceDraft,
 } from "../../_lib/toolbox-form";
 
@@ -58,11 +61,11 @@ function LimitsGroup({
   readOnly,
   onUpdate,
 }: {
-  source: ApiSourceDraft;
+  source: LimitsDraft;
   index: number;
   issues: Issues;
   readOnly: boolean;
-  onUpdate: (patch: Partial<ApiSourceDraft>) => void;
+  onUpdate: (patch: Partial<LimitsDraft>) => void;
 }) {
   const t = useTranslations("Toolboxes.limits");
   const [open, setOpen] = useState(false);
@@ -212,12 +215,12 @@ function CredentialsEditor({
   secretNames,
   onUpdate,
 }: {
-  source: ApiSourceDraft;
+  source: { credentials: CredentialDraft[] };
   index: number;
   issues: Issues;
   readOnly: boolean;
   secretNames: string[];
-  onUpdate: (patch: Partial<ApiSourceDraft>) => void;
+  onUpdate: (patch: { credentials: CredentialDraft[] }) => void;
 }) {
   const t = useTranslations("Toolboxes");
 
@@ -443,6 +446,7 @@ function SourceCard({
   expectedDraftVersion,
   dirty,
   onUpdateApi,
+  onUpdateOpenApi,
   onUpdateNative,
   onUpdateMcp,
   onSynced,
@@ -458,6 +462,7 @@ function SourceCard({
   expectedDraftVersion?: number;
   dirty: boolean;
   onUpdateApi: (patch: Partial<ApiSourceDraft>) => void;
+  onUpdateOpenApi: (patch: Partial<OpenApiSourceDraft>) => void;
   onUpdateNative: (patch: Partial<NativeSourceDraft>) => void;
   onUpdateMcp: (patch: Partial<McpSourceDraft>) => void;
   onSynced: (detail: Toolbox.Detail) => void;
@@ -469,26 +474,30 @@ function SourceCard({
   const title =
     source.name.trim() || t("sources.untitled", { count: index + 1 });
   const typeError = issues[`${at}.type`];
-  const kindLabel =
-    source.type === "api"
-      ? "sources.api"
-      : source.type === "native"
-        ? "sources.native"
-        : "sources.mcp";
-  const kindColor =
+  const badgeColor =
     source.type === "api"
       ? "blue"
-      : source.type === "native"
-        ? "gray"
-        : "violet";
+      : source.type === "openapi"
+        ? "teal"
+        : source.type === "mcp"
+          ? "violet"
+          : "gray";
+  const badgeLabel =
+    source.type === "api"
+      ? "sources.api"
+      : source.type === "openapi"
+        ? "sources.openapi"
+        : source.type === "mcp"
+          ? "sources.mcp"
+          : "sources.native";
 
   return (
     <Box id={fieldAnchorId(at)} w="100%">
       <CollectionCard
         title={title}
         meta={
-          <Badge variant="light" color={kindColor} size="sm">
-            {t(kindLabel)}
+          <Badge variant="light" color={badgeColor} size="sm">
+            {t(badgeLabel)}
           </Badge>
         }
         removeLabel={t("sources.remove", { name: title })}
@@ -510,8 +519,9 @@ function SourceCard({
               onChange={(event) => {
                 const name = event.currentTarget.value;
                 if (source.type === "api") onUpdateApi({ name });
-                else if (source.type === "native") onUpdateNative({ name });
-                else onUpdateMcp({ name });
+                else if (source.type === "openapi") onUpdateOpenApi({ name });
+                else if (source.type === "mcp") onUpdateMcp({ name });
+                else onUpdateNative({ name });
               }}
               error={issues[`${at}.name`]}
               required
@@ -525,8 +535,9 @@ function SourceCard({
               onChange={(event) => {
                 const id = event.currentTarget.value;
                 if (source.type === "api") onUpdateApi({ id });
-                else if (source.type === "native") onUpdateNative({ id });
-                else onUpdateMcp({ id });
+                else if (source.type === "openapi") onUpdateOpenApi({ id });
+                else if (source.type === "mcp") onUpdateMcp({ id });
+                else onUpdateNative({ id });
               }}
               error={issues[`${at}.id`]}
               required
@@ -534,48 +545,7 @@ function SourceCard({
               autoComplete="off"
             />
           </SimpleGrid>
-          {source.type === "api" ? (
-            <>
-              <TextInput
-                id={fieldAnchorId(`${at}.baseUrl`)}
-                label={t("sources.baseUrl")}
-                placeholder={t("sources.baseUrlPlaceholder")}
-                value={source.baseUrl}
-                onChange={(event) =>
-                  onUpdateApi({ baseUrl: event.currentTarget.value })
-                }
-                error={issues[`${at}.baseUrl`]}
-                required
-                readOnly={readOnly}
-                autoComplete="off"
-              />
-              <TagsInput
-                id={fieldAnchorId(`${at}.allowHosts`)}
-                label={t("sources.allowHosts")}
-                description={t("sources.apiAllowHostsHint")}
-                value={source.allowHosts}
-                onChange={(allowHosts) => onUpdateApi({ allowHosts })}
-                error={issues[`${at}.allowHosts`]}
-                disabled={readOnly}
-                clearable
-              />
-              <LimitsGroup
-                source={source}
-                index={index}
-                issues={issues}
-                readOnly={readOnly}
-                onUpdate={onUpdateApi}
-              />
-              <CredentialsEditor
-                source={source}
-                index={index}
-                issues={issues}
-                readOnly={readOnly}
-                secretNames={secretNames}
-                onUpdate={onUpdateApi}
-              />
-            </>
-          ) : source.type === "native" ? (
+          {source.type === "native" ? (
             <>
               <NativeToolsField
                 source={source}
@@ -595,7 +565,7 @@ function SourceCard({
                 clearable
               />
             </>
-          ) : (
+          ) : source.type === "mcp" ? (
             <McpSourceFields
               source={source}
               index={index}
@@ -608,6 +578,73 @@ function SourceCard({
               onSynced={onSynced}
               onConflict={onConflict}
             />
+          ) : (
+            <>
+              <TextInput
+                id={fieldAnchorId(`${at}.baseUrl`)}
+                label={t("sources.baseUrl")}
+                placeholder={t("sources.baseUrlPlaceholder")}
+                value={source.baseUrl}
+                onChange={(event) => {
+                  const baseUrl = event.currentTarget.value;
+                  if (source.type === "openapi") onUpdateOpenApi({ baseUrl });
+                  else onUpdateApi({ baseUrl });
+                }}
+                error={issues[`${at}.baseUrl`]}
+                required
+                readOnly={readOnly}
+                autoComplete="off"
+              />
+              <TagsInput
+                id={fieldAnchorId(`${at}.allowHosts`)}
+                label={t("sources.allowHosts")}
+                description={t("sources.apiAllowHostsHint")}
+                value={source.allowHosts}
+                onChange={(allowHosts) => {
+                  if (source.type === "openapi")
+                    onUpdateOpenApi({ allowHosts });
+                  else onUpdateApi({ allowHosts });
+                }}
+                error={issues[`${at}.allowHosts`]}
+                disabled={readOnly}
+                clearable
+              />
+              <LimitsGroup
+                source={source}
+                index={index}
+                issues={issues}
+                readOnly={readOnly}
+                onUpdate={(patch) => {
+                  if (source.type === "openapi") onUpdateOpenApi(patch);
+                  else onUpdateApi(patch);
+                }}
+              />
+              <CredentialsEditor
+                source={source}
+                index={index}
+                issues={issues}
+                readOnly={readOnly}
+                secretNames={secretNames}
+                onUpdate={(patch) => {
+                  if (source.type === "openapi") onUpdateOpenApi(patch);
+                  else onUpdateApi(patch);
+                }}
+              />
+              {source.type === "openapi" && (
+                <OpenApiSourceDetails
+                  source={source}
+                  index={index}
+                  issues={issues}
+                  readOnly={readOnly}
+                  toolboxID={toolboxID}
+                  expectedDraftVersion={expectedDraftVersion}
+                  dirty={dirty}
+                  onUpdate={onUpdateOpenApi}
+                  onSynced={onSynced}
+                  onConflict={onConflict}
+                />
+              )}
+            </>
           )}
         </Stack>
       </CollectionCard>
@@ -622,10 +659,10 @@ export function SourcesPanel({
   secretNames,
   toolboxID,
   expectedDraftVersion,
-  dirty,
+  dirty = false,
+  onSynced = () => undefined,
+  onConflict = () => undefined,
   onChange,
-  onSynced,
-  onConflict,
 }: {
   sources: SourceDraft[];
   issues: Issues;
@@ -633,10 +670,10 @@ export function SourcesPanel({
   secretNames: string[];
   toolboxID?: string;
   expectedDraftVersion?: number;
-  dirty: boolean;
+  dirty?: boolean;
+  onSynced?: (detail: Toolbox.Detail) => void;
+  onConflict?: (conflict: Toolbox.Conflict) => void;
   onChange: (sources: SourceDraft[]) => void;
-  onSynced: (detail: Toolbox.Detail) => void;
-  onConflict: (conflict: Toolbox.Conflict) => void;
 }) {
   const t = useTranslations("Toolboxes");
 
@@ -644,6 +681,16 @@ export function SourcesPanel({
     onChange(
       sources.map((source, at) =>
         at === index && source.type === "api"
+          ? { ...source, ...patch }
+          : source,
+      ),
+    );
+  }
+
+  function updateOpenApi(index: number, patch: Partial<OpenApiSourceDraft>) {
+    onChange(
+      sources.map((source, at) =>
+        at === index && source.type === "openapi"
           ? { ...source, ...patch }
           : source,
       ),
@@ -742,6 +789,7 @@ export function SourcesPanel({
               expectedDraftVersion={expectedDraftVersion}
               dirty={dirty}
               onUpdateApi={(patch) => updateApi(index, patch)}
+              onUpdateOpenApi={(patch) => updateOpenApi(index, patch)}
               onUpdateNative={(patch) => updateNative(index, patch)}
               onUpdateMcp={(patch) => updateMcp(index, patch)}
               onSynced={onSynced}

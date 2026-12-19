@@ -26,6 +26,7 @@ import {
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
+import { JsonField } from "@/app/_components/json-field";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
@@ -69,6 +70,9 @@ function ProviderForm({
   const [name, setName] = useState(editing?.name ?? "");
   const [models, setModels] = useState<string[]>(editing?.models ?? []);
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
+  const [pricing, setPricing] = useState(
+    editing?.pricing ? JSON.stringify(editing.pricing, null, 2) : "",
+  );
   const [apiKey, setApiKey] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
@@ -95,7 +99,7 @@ function ProviderForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const form = { name, models, baseUrl, apiKey };
+    const form = { name, models, baseUrl, apiKey, pricing };
     if (editing) {
       const found = updateProviderInput(form);
       if ("issues" in found) {
@@ -191,6 +195,17 @@ function ProviderForm({
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.currentTarget.value)}
               error={issues.baseUrl}
+              disabled={pending}
+            />
+            <JsonField
+              id={fieldAnchorId("pricing")}
+              label={t("fields.pricing")}
+              description={t("pricingHint")}
+              placeholder={t("pricingPlaceholder")}
+              value={pricing}
+              onChange={setPricing}
+              error={issueAt(issues, "pricing")}
+              minRows={4}
               disabled={pending}
             />
             <PasswordInput

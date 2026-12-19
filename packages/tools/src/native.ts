@@ -11,6 +11,8 @@ import { Time } from "./time"
 export interface Options extends Files.Options {
   /** Operator-managed internal destination approvals for `http_fetch`; agent options cannot widen them. */
   approvedInternalHosts?: () => readonly string[]
+  /** Long-term memory store behind the core memory tools. */
+  memory?: Notes.Store
 }
 
 export interface ToolOptions extends Options {
@@ -24,7 +26,7 @@ export interface ToolOptions extends Options {
 export function tools(options: ToolOptions): Tool.Info[] {
   const available = [
     ...Files.tools({ workspaceDir: options.workspaceDir, artifacts: options.artifacts }),
-    ...Notes.tools({ workspaceDir: options.workspaceDir }),
+    ...Notes.tools({ store: options.memory }),
     ...Time.tools(),
     ...Http.tools({
       allowHosts: options.source.allowHosts,
