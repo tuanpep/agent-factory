@@ -8,6 +8,8 @@ import {
   apiOperationEntries,
   apiSourceEntries,
   argumentsFromForm,
+  bindRecord,
+  bindRows,
   conflictFromFailure,
   emptyDraft,
   fixedQueryPairs,
@@ -35,13 +37,20 @@ import {
 
 const invalidOperation: OperationDraft = {
   name: "get_item",
+  title: "",
   description: "Look up one item.",
   method: "GET",
   path: "/items/{id}",
   parameters: "[1]",
+  bind: [],
   fixedQuery: "nope",
   select: "",
   maxBytes: "",
+  outputSchema: "",
+  outputSelect: "",
+  examples: "",
+  idempotent: undefined,
+  deprecated: undefined,
   risk: "read",
   category: "",
 };
@@ -195,6 +204,25 @@ it("round-trips auth schemes and reports auth validation issues", () => {
   expect(result.issues).toHaveProperty("auth.0.hosts.0");
   expect(result.issues).toHaveProperty("auth.0.name");
   expect(result.issues).toHaveProperty("auth.2.tokenUrl");
+});
+
+it("keeps saved test cases through a draft round trip and can clear them", () => {
+  const withTests = Toolbox.Spec.parse({
+    ...multiSpec,
+    tests: [
+      {
+        operation: "get_order",
+        arguments: { id: "42" },
+        assertions: [{ status: "2xx" }, { path: "$.status", equals: "paid" }],
+      },
+    ],
+  });
+  const draft = toDraft(withTests);
+  expect(draft.tests).toEqual(withTests.tests);
+  expect(toInput(draft)).toEqual({ input: withTests });
+  expect(toInput({ ...draft, tests: [] })).toMatchObject({
+    input: { tests: [] },
+  });
 });
 
 it("keeps all sources and operations when editing general fields", () => {
@@ -558,4 +586,192 @@ it("tracks the fresh draft while keeping the published version the editor loaded
     draftVersion: 1,
     publishedVersion: 4,
   });
+});
+
+it("round-trips operation v2 fields including bindings, output, examples and flags", () => {
+  const spec = Toolbox.Spec.parse({
+    name: "orders",
+    description: "Read orders.",
+    category: "sales",
+    prefix: "orders",
+    enabled: true,
+    sources: [
+      {
+        type: "api",
+        id: "orders-api",
+        name: "Orders API",
+        baseUrl: "https://orders.example/api",
+        operations: [
+          {
+            name: "get_order",
+            title: "Get order",
+            description: "Look up one order.",
+            method: "GET",
+            path: "/orders/{id}",
+            parameters: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id"],
+              properties: {
+                id: { type: "string" },
+                expand: { type: "string" },
+              },
+            },
+            bind: {
+              id: "path",
+              expand: { in: "query", style: "form", explode: false },
+            },
+            fixed: { query: {} },
+            response: {},
+            output: {
+              schema: {
+                type: "object",
+                properties: { id: { type: "string" } },
+              },
+              select: ["id", "items[*].sku"],
+            },
+            examples: [{ arguments: { id: "ord_1" } }],
+            risk: "read",
+            idempotent: true,
+            deprecated: false,
+          },
+        ],
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  const api = draft.sources[0];
+  if (!api || api.type !== "api") throw new Error("Expected API source");
+  const row = api.operations[0]!;
+  expect(row.title).toBe("Get order");
+  expect(row.bind).toEqual([
+    {
+      argument: "id",
+      location: "path",
+      name: "",
+      pointer: "",
+      style: "default",
+      explode: "default",
+    },
+    {
+      argument: "expand",
+      location: "query",
+      name: "",
+      pointer: "",
+      style: "form",
+      explode: "false",
+    },
+  ]);
+  expect(row.outputSelect).toBe("id, items[*].sku");
+  expect(row.idempotent).toBe(true);
+  expect(row.deprecated).toBe(false);
+  expect(toInput(draft)).toEqual({ input: spec });
+});
+
+it("reports local output schema and examples JSON issues and ignores blank bindings", () => {
+  const draft = toDraft(
+    Toolbox.Spec.parse({
+      name: "orders",
+      prefix: "orders",
+      sources: [
+        {
+          type: "api",
+          id: "api",
+          name: "API",
+          baseUrl: "https://orders.example",
+          operations: [
+            {
+              name: "get_order",
+              description: "Read one order.",
+              method: "GET",
+              path: "/orders",
+              risk: "read",
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const source = draft.sources[0];
+  if (!source || source.type !== "api") throw new Error("Expected API source");
+  const operation = source.operations[0]!;
+  operation.bind = [
+    {
+      argument: "",
+      location: "query",
+      name: "",
+      pointer: "",
+      style: "default",
+      explode: "default",
+    },
+  ];
+  operation.outputSchema = "{bad";
+  operation.examples = "not json";
+  const result = toInput(draft);
+  expect(result).toHaveProperty("issues");
+  if (!("issues" in result)) return;
+  expect(result.issues["sources.0.operations.0.output.schema"]).toBe(
+    "Enter a JSON object.",
+  );
+  expect(result.issues["sources.0.operations.0.examples"]).toBe(
+    "Enter valid JSON.",
+  );
+});
+
+it("encodes shorthand and explicit bindings from rows", () => {
+  const rows = bindRows({
+    id: "path",
+    expand: { in: "query", name: "expand", style: "form", explode: false },
+  });
+  expect(bindRecord(rows)).toEqual({
+    id: "path",
+    expand: { in: "query", name: "expand", style: "form", explode: false },
+  });
+  expect(bindRecord([])).toEqual({});
+});
+
+it("round-trips an openapi source with document and overlay curation", () => {
+  const spec = Toolbox.Spec.parse({
+    name: "catalog",
+    prefix: "catalog",
+    sources: [
+      {
+        type: "openapi",
+        id: "catalog-openapi",
+        name: "Catalog API",
+        baseUrl: "https://catalog.example",
+        allowHosts: ["catalog.example"],
+        document: {
+          fileID: "fil_01900000-0000-7000-8000-000000000010",
+          hash: "a".repeat(64),
+        },
+        overlay: {
+          overlay: "1.0.0",
+          actions: [
+            {
+              target: "$.paths['/items'].get",
+              update: {
+                "x-xone-name": "browse_items",
+                "x-xone-include": true,
+                "x-xone-select": ["id"],
+              },
+            },
+          ],
+        },
+        operations: [
+          {
+            name: "browse_items",
+            description: "List items.",
+            method: "GET",
+            path: "/items",
+            response: { select: ["id"] },
+            risk: "read",
+          },
+        ],
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  expect(draft.sources[0]?.type).toBe("openapi");
+  expect(toInput(draft)).toEqual({ input: spec });
 });

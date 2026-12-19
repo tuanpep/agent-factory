@@ -7,7 +7,7 @@ import { Files } from "../src/files"
 import { Notes } from "../src/notes"
 import { Time } from "../src/time"
 import { Workspace } from "../src/workspace"
-import { call, tmpWorkspace } from "./lib/project"
+import { call, memoryStore, tmpWorkspace } from "./lib/project"
 
 describe("workspace sandbox", () => {
   test("resolve refuses parent paths, absolute paths and the folder itself", async () => {
@@ -148,17 +148,64 @@ describe("file tools", () => {
   })
 })
 
-describe("notes", () => {
-  test("notes append and read back", async () => {
-    await using project = await tmpWorkspace()
-    const tools = Notes.tools(project)
-    expect((await call(tools, "read_notes", {})).output).toBe("No notes saved yet.")
-    await call(tools, "save_note", { text: "Budget is 1,000 USD" })
-    await call(tools, "save_note", { text: "Prefers  window\nseats" })
-    const text = (await call(tools, "read_notes", {})).output
+describe("memory tools", () => {
+  const context = {
+    userID: "usr_alice",
+    agentID: "agt_assistant",
+    memory: { scope: "user_agent" as const },
+  }
+
+  test("saves, searches and forgets inside one user and agent namespace", async () => {
+    const memory = memoryStore()
+    const events: unknown[] = []
+    const tools = Notes.tools({ store: memory.store })
+    const run = { ...context, publish: (event: unknown) => void events.push(event) }
+    expect((await call(tools, "memory_search", {}, run)).output).toBe("No matching memories.")
+    await call(tools, "memory_save", { text: "Budget is 1,000 USD" }, run)
+    await call(tools, "memory_save", { text: "Prefers  window\nseats" }, run)
+    const text = (await call(tools, "memory_search", {}, run)).output
     expect(text).toContain("Budget is 1,000 USD")
     expect(text).toContain("Prefers window seats")
     expect(text.trim().split("\n")).toHaveLength(2)
+    expect(memory.entries()).toMatchObject([
+      { namespace: "user:usr_alice/agent:agt_assistant", text: "Budget is 1,000 USD" },
+      { namespace: "user:usr_alice/agent:agt_assistant", text: "Prefers window seats" },
+    ])
+    expect(events).toMatchObject([
+      { type: "memory.saved", namespace: "user:usr_alice/agent:agt_assistant", text: "Budget is 1,000 USD" },
+      { type: "memory.saved", namespace: "user:usr_alice/agent:agt_assistant", text: "Prefers window seats" },
+    ])
+
+    expect((await call(tools, "memory_search", {}, { ...run, userID: "usr_bob" })).output).toBe("No matching memories.")
+    const id = memory.entries().find((entry) => entry.text === "Prefers window seats")!.id
+    expect((await call(tools, "memory_forget", { id }, { ...run, userID: "usr_bob" })).isError).toBe(true)
+    expect((await call(tools, "memory_forget", { id }, run)).output).toBe("ok")
+    expect((await call(tools, "memory_search", {}, run)).output).not.toContain("Prefers window seats")
+    expect(events.at(-1)).toEqual({
+      type: "memory.forgotten",
+      id,
+      namespace: "user:usr_alice/agent:agt_assistant",
+    })
+  })
+
+  test("reads only, shares across agents and turns off as configured", async () => {
+    const memory = memoryStore()
+    const tools = Notes.tools({ store: memory.store })
+    await call(tools, "memory_save", { text: "Window seats" }, context)
+    const shared = { ...context, agentID: "agt_other", memory: { scope: "user" as const } }
+    await call(tools, "memory_save", { text: "Shared fact" }, shared)
+    expect((await call(tools, "memory_search", { query: "shared" }, shared)).output).toContain("Shared fact")
+    expect((await call(tools, "memory_search", { query: "window" }, shared)).output).toBe("No matching memories.")
+    expect((await call(tools, "memory_search", { query: "shared" }, context)).output).toBe("No matching memories.")
+    expect(memory.entries().map((entry) => entry.namespace)).toContain("user:usr_alice")
+
+    const readOnly = { ...context, memory: { scope: "user" as const, readOnly: true } }
+    expect((await call(tools, "memory_save", { text: "No" }, readOnly)).output).toContain("read-only")
+    expect((await call(tools, "memory_forget", { id: memory.entries()[0]!.id }, readOnly)).output).toContain(
+      "read-only",
+    )
+    const off = { ...context, memory: { scope: "none" as const } }
+    expect((await call(tools, "memory_search", {}, off)).output).toContain("turned off")
   })
 })
 

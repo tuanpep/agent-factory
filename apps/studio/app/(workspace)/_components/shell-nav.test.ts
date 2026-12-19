@@ -35,10 +35,14 @@ it("shows shared and view-only links to contributors", () => {
     "/registry",
     "/catalog",
     "/ceiling",
+    "/usage",
+    "/security",
     "/secrets",
     "/connections",
+    "/sessions",
+    "/tokens",
   ]);
-  expect(groups.find((group) => group.key === "govern")?.items).toHaveLength(1);
+  expect(groups.find((group) => group.key === "govern")?.items).toHaveLength(2);
 });
 
 it("shows admin-only govern links to admins", () => {
@@ -53,8 +57,13 @@ it("shows admin-only govern links to admins", () => {
     "/reviews",
     "/users",
     "/audit",
+    "/settings",
+    "/usage",
+    "/security",
     "/secrets",
     "/connections",
+    "/sessions",
+    "/tokens",
   ]);
 });
 

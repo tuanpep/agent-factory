@@ -32,7 +32,7 @@ const run = {
   steps: 0,
   toolCalls: 0,
   toolErrors: 0,
-  usage: { input: 0, output: 0, total: 0 },
+  usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
 };
 const child = {
   ...run,

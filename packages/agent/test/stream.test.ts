@@ -111,7 +111,7 @@ describe("OpenAIModel.stream", () => {
         ],
       },
       finishReason: "tool_calls",
-      usage: { input: 7, output: 3, total: 10 },
+      usage: { input: 7, output: 3, total: 10, cached: 0 },
     })
     expect(seen.body).toMatchObject({ stream: true, stream_options: { include_usage: true } })
   })
@@ -129,11 +129,7 @@ describe("OpenAIModel.stream", () => {
     ])
     await model("m").stream!(
       {
-        messages: [
-          user("go"),
-          response.message,
-          { role: "tool", callID: "call_1", content: "2" },
-        ],
+        messages: [user("go"), response.message, { role: "tool", callID: "call_1", content: "2" }],
       },
       () => {},
     )
@@ -316,14 +312,19 @@ describe("Loop", () => {
     ])
   })
 
-  test("checkpoint is called after the reply, after each result and after each step", async () => {
+  test("checkpoint is called after the reply, before an unsafe call, after each result and after each step", async () => {
     const scripted = ScriptedModel.create([
-      { text: "a", calls: [{ name: "add", arguments: {} }], usage: { input: 1, output: 1, total: 2 } },
-      { text: "b", usage: { input: 2, output: 2, total: 4 } },
+      {
+        text: "a",
+        calls: [{ name: "add", arguments: {} }],
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+      },
+      { text: "b", usage: { input: 2, output: 2, total: 4, cached: 0, cost: 0 } },
     ])
     const snapshots: Loop.Checkpoint[] = []
     await run(scripted.model, { checkpoint: (snapshot) => snapshots.push(snapshot) }).outcome
     expect(snapshots.map((s) => [s.steps, s.toolCalls, s.toolErrors, s.usage.total])).toEqual([
+      [1, 0, 0, 2],
       [1, 0, 0, 2],
       [1, 1, 0, 2],
       [1, 1, 0, 2],
@@ -331,8 +332,10 @@ describe("Loop", () => {
     ])
     // Each snapshot is a copy: later steps did not change it.
     expect(snapshots[0]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"])
-    expect(snapshots[1]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"])
-    expect(snapshots[3]?.messages.at(-1)).toMatchObject({ role: "assistant", content: "b" })
+    expect(snapshots[1]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant"])
+    expect(snapshots[1]?.started).toEqual([{ step: 1, callID: "call_1_0" }])
+    expect(snapshots[2]?.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"])
+    expect(snapshots[4]?.messages.at(-1)).toMatchObject({ role: "assistant", content: "b" })
   })
 
   test("resume continues from a checkpoint, answers interrupted calls and counts the step budget", async () => {
@@ -356,7 +359,7 @@ describe("Loop", () => {
         steps: 2,
         toolCalls: 4,
         toolErrors: 1,
-        usage: { input: 10, output: 5, total: 15 },
+        usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0 },
       },
     })
     const outcome = await result.outcome
@@ -375,7 +378,7 @@ describe("Loop", () => {
       steps: 3,
       toolCalls: 5,
       toolErrors: 2,
-      usage: { input: 20, output: 10, total: 30 },
+      usage: { input: 20, output: 10, total: 30, cached: 0, cost: 0 },
     })
   })
 
@@ -391,7 +394,7 @@ describe("Loop", () => {
         steps: 2,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       },
     }).outcome
     expect(outcome.status).toBe("max_steps")

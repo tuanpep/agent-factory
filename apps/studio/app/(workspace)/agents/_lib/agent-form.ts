@@ -35,8 +35,8 @@ export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
 export type ToolDraft = {
   source: "mcp" | "toolbox";
   ref: string;
-  /** Set for a toolbox ref: the immutable published version. */
-  version?: number;
+  /** Set for a toolbox ref: the stored build number, exact semver, version range or channel. */
+  version?: AgentSpec.ToolboxRef["version"];
   /** Set for a toolbox ref: activate tools through `tool_search` instead of loading every definition. */
   discover?: boolean;
   /** Set for a toolbox ref: per auth scheme, how runs resolve the connection. */
@@ -52,6 +52,7 @@ export type AgentDraft = Omit<
   rules: RuleRow[];
   maxSteps: number | string;
   maxTokens: number | string;
+  maxCost: number | string;
 };
 
 export type RuleMessages = Record<RuleError, string>;
@@ -74,9 +75,11 @@ export const emptyDraft = (): AgentDraft => ({
   skills: [],
   subagents: [],
   policies: [],
+  memory: { scope: "user_agent" },
   rules: [],
   maxSteps: "",
   maxTokens: "",
+  maxCost: "",
 });
 
 const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
@@ -113,6 +116,7 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
     rules: toRows(permission),
     maxSteps: limits.maxSteps ?? "",
     maxTokens: limits.budget?.maxTokens ?? "",
+    maxCost: limits.budget?.maxCost ?? "",
   };
 }
 
@@ -125,12 +129,14 @@ const optionalNumber = (
 export function toInput(
   draft: AgentDraft,
   ruleMessages: RuleMessages = DEFAULT_RULE_MESSAGES,
+  changelog = "",
 ): { input: AgentSpec.Input } | { issues: Issues } {
   const {
     tools,
     rules,
     maxSteps,
     maxTokens,
+    maxCost,
     category,
     provider,
     model,
@@ -142,11 +148,17 @@ export function toInput(
 
   const maxStepsValue = optionalNumber(maxSteps);
   const maxTokensValue = optionalNumber(maxTokens);
+  const maxCostValue = optionalNumber(maxCost);
+  const budget = {
+    ...(maxTokensValue === undefined ? {} : { maxTokens: maxTokensValue }),
+    ...(maxCostValue === undefined ? {} : { maxCost: maxCostValue }),
+  };
 
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {}),
+    ...(changelog.trim() ? { changelog: changelog.trim() } : {}),
     category: category || Registry.DEFAULT_CATEGORY,
     tools: tools.map((tool) => {
       const picked = tool.tools.length > 0 ? { tools: tool.tools } : {};
@@ -171,9 +183,7 @@ export function toInput(
     permission: "rules" in ruleset ? ruleset.rules : {},
     limits: {
       ...(maxStepsValue === undefined ? {} : { maxSteps: maxStepsValue }),
-      ...(maxTokensValue === undefined
-        ? {}
-        : { budget: { maxTokens: maxTokensValue } }),
+      ...(Object.keys(budget).length === 0 ? {} : { budget }),
     },
   });
   if (parsed.success && Object.keys(local).length === 0) {

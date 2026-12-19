@@ -8,7 +8,10 @@ const STATUS: Record<ErrorBody.Code, number> = {
   conflict: 409,
   forbidden: 403,
   not_found: 404,
+  rate_limited: 429,
   unauthorized: 401,
+  reauth_required: 401,
+  mfa_enrollment_required: 403,
   upstream: 502,
   internal: 500,
 }
@@ -17,8 +20,8 @@ export function json(body: unknown, status = 200, headers?: HeadersInit) {
   return Response.json(body, { status, headers })
 }
 
-export function error(code: ErrorBody.Code, message: string, status = STATUS[code]) {
-  return json({ error: { code, message } } satisfies ErrorBody.Info, status)
+export function error(code: ErrorBody.Code, message: string, status = STATUS[code], headers?: HeadersInit) {
+  return json({ error: { code, message } } satisfies ErrorBody.Info, status, headers)
 }
 
 /** A typed 409 with field errors and the latest stored state for the client to reconcile. */

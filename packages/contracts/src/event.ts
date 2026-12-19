@@ -66,7 +66,11 @@ export const Info = z.discriminatedUnion("type", [
     message: z.string().optional(),
     /** True when an `always` was saved as a rule that outlives the run. */
     remembered: z.boolean().optional(),
+    /** The original and replaced arguments when the person edited the call before allowing it. */
+    edit: z.object({ original: z.string(), edited: z.string() }).optional(),
   }),
+  z.object({ ...base, type: z.literal("input.requested"), request: Permission.Question }),
+  z.object({ ...base, type: z.literal("input.replied"), ...Permission.Answer.shape }),
   z.object({
     ...base,
     type: z.literal("tool.finished"),
@@ -83,6 +87,8 @@ export const Info = z.discriminatedUnion("type", [
     /** Outcome of the permission gate for this call. */
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
   }),
+  z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
+  z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
   z.object({
     ...base,
@@ -114,7 +120,7 @@ export const Info = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("budget.exceeded"),
     step: z.number().int(),
-    limit: z.literal("tokens"),
+    limit: z.enum(["tokens", "cost", "quota"]),
     used: z.number(),
     max: z.number(),
   }),

@@ -212,8 +212,8 @@ Replace "only the owner edits" with a pull-request flow on top of the existing d
   The maintainers' own draft is just a change request they own.
 - A change request shows the semver bump, the tool-definition diff (Studio already has `toolbox-diff.ts`), and the
   result of its **checks**: validation, lint, and saved test cases.
-- Maintainers approve to publish (admins can approve anything). A change request based on an old version must be
-  rebased (a three-way merge of specs, conflicts shown per field) before it can publish.
+- A change request is approved by a maintainer other than its author, or by an admin, to publish. A change request
+  based on an old version must be rebased (a three-way merge of specs, conflicts shown per field) before it can publish.
 - Saving no longer supersedes the review silently: the review is bound to a revision of the change request and shows
   "changed since review".
 - **Fork** creates a new toolbox (new prefix) from any visible version, for when a team needs a variant.
@@ -327,6 +327,9 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 | **6. MCP as a source** | `mcp` source, snapshots and drift as drafts, migrate registry MCP items and `McpRef` | Unifies the model; depends on 1 and 3 |
 | **7. Later** | Composite tools, toolboxes served over MCP with Server Cards | Only with a named use case |
 
+**Phase 1 decisions** (so later children follow them): new agents default to the caret range `^x.y`; raising an
+operation's `risk` is always a major bump, so no version range ever crosses a risk increase.
+
 ## 9. Alternatives considered
 
 - **Keep integer versions and add "update all agents" in Studio.** Cheaper, but still edits every agent spec and still
@@ -345,14 +348,17 @@ Every change is a new step at the end of each store's `STEPS`; no shipped step i
 
 ## 10. Open questions
 
-1. Default range for new agents: `^` (more automatic) or `~` (safer)? Proposal: `^`, since a major bump is computed,
-   not guessed.
-2. Should a range ever cross a `risk` increase, which counts as major? Proposal: no; that is why it is major.
-3. **Decided:** a per-user scheme in a run without an interactive user fails with a clear error unless the agent
-   explicitly allows the shared connection. See `toolbox-v2-auth-security.md`.
-4. Who may approve a change request: any maintainer, or a maintainer other than the author? Proposal: another
-   maintainer or an admin.
-5. Retention for saved fixtures and test records (README already notes `toolbox_test` grows without bound).
+1. **Decided:** the default range for new agents is `^x.y` (more automatic), since a major bump is computed, not
+   guessed.
+2. **Decided:** no range ever crosses a `risk` increase. Raising `risk` is always a major bump, so a compatible range
+   never includes it.
+3. Per-user OAuth for background or scheduled runs with no interactive user: fail, or fall back to shared? Proposal:
+   fail with a clear error unless the agent allows the shared connection explicitly.
+4. **Decided.** Who may approve a change request: a change request is approved by a maintainer other than its
+   author, or by an admin.
+5. **Decided.** Retention for saved fixtures and test records (README already notes `toolbox_test` grows without
+   bound): test records and recorded fixtures of unpublished revisions are kept 90 days; those bound to a published
+   version are kept with the version. Pruning itself is a later issue.
 
 ## Sources
 

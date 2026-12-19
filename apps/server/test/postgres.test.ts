@@ -15,12 +15,14 @@ import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { PostgresConnectionStore } from "@xone/builder/connection-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { SecretBox } from "@xone/builder/secret-box"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -41,6 +43,7 @@ function makeStores(databaseUrl: string) {
     identity: PostgresIdentityStore.connect(sql),
     secretStore: PostgresSecretStore.connect(sql),
     providers: PostgresProviderStore.connect(sql),
+    memoryStore: PostgresMemoryStore.connect(sql),
   }
 }
 
@@ -59,6 +62,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     PostgresIdentityStore.migration,
     PostgresSecretStore.migration,
     PostgresProviderStore.migration,
+    PostgresMemoryStore.migration,
   ])
   await setupSql.close()
   const one = makeStores(database.url)
@@ -81,6 +85,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
       identity: stores.identity,
       secretStore: stores.secretStore,
       providers: stores.providers,
+      memoryStore: stores.memoryStore,
       files,
       artifacts,
       env: {},
@@ -111,6 +116,66 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     },
   }
 }
+
+test.skipIf(!url)(
+  "PostgreSQL: personal access tokens persist, touch, revoke and cascade on user revocation",
+  async () => {
+    await using database = await tmpDatabase()
+    const store = await PostgresIdentityStore.open(database.url)
+    const createdAt = "2026-01-01T00:00:00.000Z"
+    try {
+      const account = {
+        id: Id.create("user"),
+        email: "pat@example.test",
+        name: "Pat",
+        role: "contributor" as const,
+        passwordHash: "hash",
+        disabled: false,
+        createdAt,
+        updatedAt: createdAt,
+      }
+      await store.createUser(account)
+      const first = {
+        id: Id.create("pat"),
+        userID: account.id,
+        name: "first",
+        tokenHash: "hash-pat-1",
+        scopes: ["read"] as Auth.Scope[],
+        expiresAt: "2026-04-01T00:00:00.000Z",
+        createdAt,
+        lastUsedAt: null,
+      }
+      const second = {
+        ...first,
+        id: Id.create("pat"),
+        name: "second",
+        tokenHash: "hash-pat-2",
+        scopes: ["write"] as Auth.Scope[],
+        createdAt: "2026-01-01T00:00:01.000Z",
+      }
+      await store.createPersonalAccessToken(first)
+      await store.createPersonalAccessToken(second)
+      expect(await store.personalAccessToken("hash-pat-1")).toEqual(first)
+      expect(await store.listPersonalAccessTokensForUser(account.id)).toEqual([first, second])
+
+      const touchedAt = "2026-01-02T00:00:00.000Z"
+      expect(await store.touchPersonalAccessToken("hash-pat-1", touchedAt)).toBe(true)
+      expect(await store.touchPersonalAccessToken("missing", touchedAt)).toBe(false)
+      expect(await store.personalAccessToken("hash-pat-1")).toEqual({ ...first, lastUsedAt: touchedAt })
+      expect(await store.deletePersonalAccessTokenForUser("usr_00000000-0000-7000-8000-000000000000", first.id)).toBe(
+        false,
+      )
+      expect(await store.deletePersonalAccessTokenForUser(account.id, first.id)).toBe(true)
+      expect(await store.deletePersonalAccessTokenForUser(account.id, first.id)).toBe(false)
+
+      await store.updateUserAndRevokeSessions({ ...account, updatedAt: touchedAt })
+      expect(await store.listPersonalAccessTokensForUser(account.id)).toEqual([])
+      expect(await store.personalAccessToken("hash-pat-2")).toBeUndefined()
+    } finally {
+      await store.close()
+    }
+  },
+)
 
 test.skipIf(!url)("PostgreSQL: a stale config write through another server returns typed 409 and reloads", async () => {
   let agentID = ""
@@ -196,17 +261,15 @@ test.skipIf(!url)(
     try {
       expectRace(
         await raceUnderTableLock(probe, "account", () => [
-          ctx.client.user.create({
+          ctx.client.user.invite({
             email: "race-user@example.test",
             name: "Race",
             role: "contributor",
-            password: "race-password-123",
           }),
-          ctx.secondClient.user.create({
+          ctx.secondClient.user.invite({
             email: "race-user@example.test",
             name: "Race",
             role: "contributor",
-            password: "race-password-123",
           }),
         ]),
         "email",
@@ -339,4 +402,131 @@ test.skipIf(!url)(
     }
   },
   15000,
+)
+
+test.skipIf(!url)(
+  "PostgreSQL: toolbox maintainer migration backfills owners and gives ownerless toolboxes the admins",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      await Migrations.applyAll(sql, [
+        PostgresIdentityStore.migration,
+        { scope: "toolbox", steps: PostgresToolboxStore.migration.steps.slice(0, 4) },
+      ])
+      const adminOne = Id.create("user")
+      const adminTwo = Id.create("user")
+      const contributor = Id.create("user")
+      await sql`INSERT INTO account (id, email, name, role, password_hash) VALUES
+        (${adminOne}, 'admin-one@example.test', 'Admin One', 'admin', 'hash'),
+        (${adminTwo}, 'admin-two@example.test', 'Admin Two', 'admin', 'hash'),
+        (${contributor}, 'contributor@example.test', 'Contributor', 'contributor', 'hash')`
+      const ownedID = Id.create("toolbox")
+      const legacyID = Id.create("toolbox")
+      const now = new Date().toISOString()
+      await sql`INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
+        VALUES
+        (${ownedID}, 'owned', true, 1, null, ${adminOne}, false, ${now}::timestamptz, ${now}::timestamptz),
+        (${legacyID}, 'legacy', true, 1, null, null, true, ${now}::timestamptz, ${now}::timestamptz)`
+
+      await Migrations.applyAll(sql, [PostgresIdentityStore.migration, PostgresToolboxStore.migration])
+      const store = PostgresToolboxStore.connect(sql)
+      const loaded = await store.load()
+      expect(loaded.heads.find((entry) => entry.id === ownedID)?.visibility).toBe("org")
+      expect(loaded.heads.find((entry) => entry.id === legacyID)?.visibility).toBe("org")
+      expect(loaded.maintainers.filter((entry) => entry.toolboxID === ownedID).map((entry) => entry.userID)).toEqual([
+        adminOne,
+      ])
+      expect(
+        loaded.maintainers
+          .filter((entry) => entry.toolboxID === legacyID)
+          .map((entry) => entry.userID)
+          .sort(),
+      ).toEqual([adminOne, adminTwo].sort())
+      expect(loaded.maintainers.some((entry) => entry.userID === contributor)).toBe(false)
+    } finally {
+      await sql.close()
+    }
+  },
+  15000,
+)
+
+test.skipIf(!url)(
+  "PostgreSQL: invite/reset tokens are single-use and accepting revokes sessions, personal access tokens and tokens",
+  async () => {
+    await using database = await tmpDatabase()
+    const store = await PostgresIdentityStore.open(database.url)
+    try {
+      const createdAt = "2026-01-01T00:00:00.000Z"
+      const account = {
+        id: Id.create("user"),
+        email: "links@example.test",
+        name: "Links",
+        role: "contributor" as const,
+        passwordHash: null,
+        disabled: false,
+        createdAt,
+        updatedAt: createdAt,
+      }
+      await store.createUser(account)
+      expect((await store.user(account.id))?.passwordHash).toBeNull()
+      const invite = {
+        id: Id.create("authToken"),
+        userID: account.id,
+        kind: "invite" as const,
+        tokenHash: "hash-link-invite",
+        expiresAt: "2026-03-01T00:00:00.000Z",
+        createdAt,
+      }
+      const reset = {
+        ...invite,
+        id: Id.create("authToken"),
+        kind: "reset" as const,
+        tokenHash: "hash-link-reset",
+      }
+      await store.createAuthToken(invite)
+      await store.createAuthToken(reset)
+      expect(await store.authToken("hash-link-invite")).toEqual(invite)
+      await store.createSession({
+        tokenHash: "session-links",
+        userID: account.id,
+        expiresAt: "2026-03-01T00:00:00.000Z",
+        createdAt,
+      })
+      await store.createPersonalAccessToken({
+        id: Id.create("pat"),
+        userID: account.id,
+        name: "links",
+        tokenHash: "pat-links",
+        scopes: ["read"],
+        expiresAt: "2026-03-01T00:00:00.000Z",
+        createdAt,
+        lastUsedAt: null,
+      })
+      const now = "2026-01-02T00:00:00.000Z"
+      const updated = { ...account, passwordHash: "new-password-hash", updatedAt: now }
+      const results = await Promise.all([
+        store.consumeAuthToken({ tokenHash: "hash-link-invite", kind: "invite", account: updated, now }),
+        store.consumeAuthToken({ tokenHash: "hash-link-invite", kind: "invite", account: updated, now }),
+      ])
+      expect(results.toSorted()).toEqual([false, true])
+      expect(await store.authToken("hash-link-invite")).toBeUndefined()
+      expect(await store.authToken("hash-link-reset")).toBeUndefined()
+      expect(await store.session("session-links")).toBeUndefined()
+      expect(await store.listPersonalAccessTokensForUser(account.id)).toEqual([])
+      expect(await store.user(account.id)).toMatchObject({ passwordHash: "new-password-hash", updatedAt: now })
+
+      await store.createAuthToken({ ...invite, id: Id.create("authToken"), tokenHash: "hash-link-temp" })
+      await store.deleteAuthTokensForUser(account.id, "reset")
+      expect(await store.authToken("hash-link-temp")).toBeDefined()
+      await store.deleteAuthToken("hash-link-temp")
+      expect(await store.authToken("hash-link-temp")).toBeUndefined()
+      await store.createAuthToken({ ...invite, id: Id.create("authToken"), tokenHash: "hash-link-revoke" })
+      await store.updateUserAndRevokeSessions(updated)
+      expect(await store.authToken("hash-link-revoke")).toBeUndefined()
+    } finally {
+      await store.close()
+    }
+  },
 )

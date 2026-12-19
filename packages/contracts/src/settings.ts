@@ -2,7 +2,41 @@ export * as Settings from "./settings"
 
 import { z } from "zod"
 
+import { Auth } from "./auth"
 import { Permission } from "./permission"
+import { Secret } from "./secret"
+
+/** One OIDC provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
+export const SsoProvider = z.object({
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
+  name: z.string().trim().min(1),
+  issuer: z
+    .string()
+    .url()
+    .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
+  clientID: z.string().min(1),
+  clientSecretRef: Secret.Name,
+  allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
+  defaultRole: Auth.Role.default("contributor"),
+  autoProvision: z.boolean().default(false),
+})
+export type SsoProvider = z.infer<typeof SsoProvider>
+
+/** Optional US-dollar cost ceilings for one day and/or calendar month. */
+export const Quota = z.object({
+  daily: z.number().nonnegative().optional(),
+  monthly: z.number().nonnegative().optional(),
+})
+export type Quota = z.infer<typeof Quota>
+
+/** Cost quotas per signed-in user and per agent, checked at run start and between steps. */
+export const Quotas = z
+  .object({
+    user: Quota.prefault({}),
+    agent: Quota.prefault({}),
+  })
+  .prefault({})
+export type Quotas = z.infer<typeof Quotas>
 
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
@@ -30,7 +64,10 @@ export const Info = z.object({
       maxMs: z.number().int().positive().default(30000),
     })
     .prefault({}),
-  /** The only folder file tools may touch, relative to the server working directory. */
+  /**
+   * Optional operator-mounted read-only source folder, relative to the server working directory. File tools read
+   * local inputs from it; generated files stay per session in the artifact store and never write here.
+   */
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
@@ -39,7 +76,13 @@ export const Info = z.object({
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.
    */
-  registry: z.object({ allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]) }).prefault({}),
+  registry: z
+    .object({
+      allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
+      /** Publishing a version also moves `production` to it, matching the pre-versioning behavior. */
+      autoPromote: z.boolean().default(true).optional(),
+    })
+    .prefault({}),
   /** Operator-managed outbound destination approvals, separate from any author or agent allowlist. */
   egress: z
     .object({
@@ -59,5 +102,74 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
+  quotas: Quotas,
+  /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
+  sso: z
+    .object({
+      providers: z.array(SsoProvider).default([]),
+    })
+    .prefault({}),
+  /**
+   * MFA enrollment requirement. Accounts without MFA may sign in during `graceDays` after creation; once the grace
+   * period ends, their next sign-in can only enroll an MFA factor (or sign out) until enrollment is confirmed.
+   */
+  mfa: z
+    .object({
+      requireForAdmins: z.boolean().default(false),
+      requireForEveryone: z.boolean().default(false),
+      graceDays: z.number().int().nonnegative().default(7),
+    })
+    .prefault({}),
+  /** Failed sign-in, password-reset and invite-acceptance attempts, counted per normalized email and per IP. */
+  rateLimit: z
+    .object({
+      email: z
+        .object({
+          maxFailures: z.number().int().positive().default(5),
+          windowSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+          blockSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+        })
+        .prefault({}),
+      ip: z
+        .object({
+          maxFailures: z.number().int().positive().default(20),
+          windowSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+          blockSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+  /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */
+  session: z
+    .object({
+      idleTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(24 * 60 * 60),
+      absoluteTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(7 * 24 * 60 * 60),
+    })
+    .prefault({}),
 })
 export type Info = z.infer<typeof Info>

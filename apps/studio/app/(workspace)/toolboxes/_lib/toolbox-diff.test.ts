@@ -2,6 +2,8 @@ import { Toolbox } from "@xone/contracts/toolbox";
 import { expect, it } from "vitest";
 
 import {
+  bumpsAtOrAbove,
+  bumpSemver,
   dedupeReferences,
   diffSpecs,
   diffTools,
@@ -212,4 +214,13 @@ it("compares draft and published hashes only when a version is published", () =>
       publishedVersion: 2,
     }),
   ).toBeUndefined();
+});
+
+it("lists bumps at or above the computed one and applies them to a version", () => {
+  expect(bumpsAtOrAbove("patch")).toEqual(["patch", "minor", "major"]);
+  expect(bumpsAtOrAbove("minor")).toEqual(["minor", "major"]);
+  expect(bumpsAtOrAbove("major")).toEqual(["major"]);
+  expect(bumpSemver("1.2.3", "patch")).toBe("1.2.4");
+  expect(bumpSemver("1.2.3", "minor")).toBe("1.3.0");
+  expect(bumpSemver("1.2.3", "major")).toBe("2.0.0");
 });

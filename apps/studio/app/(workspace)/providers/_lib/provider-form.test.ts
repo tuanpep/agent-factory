@@ -151,6 +151,34 @@ it("builds an update input and omits a blank API key to keep the stored key", ()
   });
 });
 
+it("parses optional per-model prices and rejects invalid JSON", () => {
+  expect(
+    createProviderInput({
+      name: "OpenAI",
+      models: ["gpt-4.1-mini"],
+      baseUrl: "",
+      apiKey: "sk-valid-secret",
+      pricing: '{"gpt-4.1-mini":{"inputPerMTok":0.4,"outputPerMTok":1.6}}',
+    }),
+  ).toEqual({
+    input: {
+      name: "OpenAI",
+      models: ["gpt-4.1-mini"],
+      apiKey: "sk-valid-secret",
+      pricing: { "gpt-4.1-mini": { inputPerMTok: 0.4, outputPerMTok: 1.6 } },
+    },
+  });
+  expect(
+    updateProviderInput({
+      name: "OpenAI",
+      models: ["gpt-4.1-mini"],
+      baseUrl: "",
+      apiKey: "",
+      pricing: "{bad",
+    }),
+  ).toEqual({ issues: { pricing: "Enter valid JSON." } });
+});
+
 it("validates an update's provided API key", () => {
   const shortKey = updateProviderInput({
     name: "Renamed",
