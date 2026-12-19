@@ -234,6 +234,8 @@ export function create(options: Options = {}) {
           await send(Api.routes.audit.toolboxCalls, { query: definedNumbers(query) }),
           Api.routes.audit.toolboxCalls.response,
         ),
+      auth: async (query: Audit.AuthQuery = {}) =>
+        read(await send(Api.routes.audit.auth, { query: definedNumbers(query) }), Api.routes.audit.auth.response),
     },
 
     registry: {

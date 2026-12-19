@@ -31,6 +31,7 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
 import { AuditReport } from "./audit"
+import { AuditStore } from "./audit-store"
 import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
 import { Hash } from "./hash"
@@ -74,6 +75,8 @@ export interface Options {
   isAdminOwner?: (userID: string) => boolean
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
+  /** Append-only auth audit store. Defaults to memory. */
+  audit?: AuditStore.Store
   /** In place of the model the config names, for tests. */
   model?: Model.Info
 }
@@ -225,6 +228,8 @@ export interface Info extends Host.Info {
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
+  /** Admin auth audit export from the append-only auth audit store. */
+  auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
   /** Operator review of discovered MCP tool definition changes. */
   mcpReviews: {
     /** Undefined when there is no such MCP server. */
@@ -243,6 +248,7 @@ export interface Info extends Host.Info {
 }
 
 export async function create(config: Config.Resolved, options: Options): Promise<Info> {
+  const auditStore = options.audit ?? AuditStore.memory()
   const agentEntries = await options.agents.entries()
   const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
   const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
@@ -1043,6 +1049,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         )
         return version ? knownSecrets(version.spec, version.ownerID, version.envFallback) : redactionValues()
       }),
+    auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
     close: () => mcp.closeAll(),
   }
 
