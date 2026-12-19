@@ -406,6 +406,71 @@ export const routes = {
       body: ToolboxReview.DecideInput,
       response: ToolboxReview.Record,
     },
+    changes: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/changes",
+      query: ToolboxReview.ChangeListQuery,
+      response: z.array(Toolbox.ChangeRequest),
+    },
+    openChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes",
+      body: Toolbox.OpenChangeInput,
+      response: Toolbox.ChangeRequest,
+    },
+    change: {
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID",
+      response: Toolbox.ChangeRequest,
+    },
+    updateChange: {
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID",
+      body: Toolbox.UpdateChangeInput,
+      response: Toolbox.ChangeRequest,
+    },
+    runChecks: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/checks",
+      body: Toolbox.CheckInput,
+      response: z.array(Toolbox.Check),
+    },
+    submitChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/submit",
+      body: ToolboxReview.ChangeSubmitInput,
+      response: Toolbox.ChangeRequest,
+    },
+    approveChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/approve",
+      body: ToolboxReview.ChangeDecideInput,
+      response: Toolbox.ChangeRequest,
+    },
+    rejectChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/reject",
+      body: ToolboxReview.ChangeDecideInput,
+      response: Toolbox.ChangeRequest,
+    },
+    rebaseChange: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/rebase",
+      body: ToolboxReview.ChangeRebaseInput,
+      response: Toolbox.ChangeRequest,
+    },
+    maintainers: {
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID/maintainers",
+      body: Toolbox.MaintainersInput,
+      response: Toolbox.Detail,
+    },
+    fork: {
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/fork",
+      body: Toolbox.ForkInput,
+      response: Toolbox.Detail,
+    },
   },
   review: {
     queue: {

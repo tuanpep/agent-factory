@@ -316,6 +316,52 @@ test("the operator publishes an API toolbox and a real run uses the pinned publi
   }
 })
 
+test("toolboxes keep their creator as first maintainer and stay private across restarts", async () => {
+  const api = serve()
+  const toolboxes = ToolboxStore.memory()
+  const creator: Auth.Actor = {
+    id: "usr_00000000-0000-7000-8000-000000000011",
+    email: "creator@test.local",
+    name: "Creator",
+    role: "contributor",
+  }
+  const other: Auth.Actor = {
+    id: "usr_00000000-0000-7000-8000-000000000012",
+    email: "other@test.local",
+    name: "Other",
+    role: "contributor",
+  }
+  await using first = await setup({ toolboxes })
+  try {
+    const created = await first.raw.toolboxes.create(toolboxInput(api.url), creator)
+    if (!("detail" in created)) throw new Error(JSON.stringify(created))
+    expect(created.detail).toMatchObject({
+      ownerID: creator.id,
+      visibility: "private",
+      maintainers: [{ id: creator.id, name: creator.id }],
+    })
+
+    const stored = await toolboxes.load()
+    expect(stored.heads.find((head) => head.id === created.detail.id)?.visibility).toBe("private")
+    expect(
+      stored.maintainers.filter((entry) => entry.toolboxID === created.detail.id).map((entry) => entry.userID),
+    ).toEqual([creator.id])
+
+    await using second = await setup({ toolboxes })
+    expect(second.builder.toolboxes.get(created.detail.id, creator)).toMatchObject({
+      visibility: "private",
+      maintainers: [{ id: creator.id, name: creator.id }],
+    })
+    expect(second.builder.toolboxes.get(created.detail.id, other)).toBeUndefined()
+    expect(second.builder.toolboxes.list(other)).toEqual([])
+    await expect(second.raw.toolboxes.update(created.detail.id, toolboxInput(api.url), other)).rejects.toThrow(
+      "Only the toolbox maintainers",
+    )
+  } finally {
+    api.server.stop(true)
+  }
+})
+
 test("toolbox writes validate field errors, enforce unique names and prefixes, and never store the prefix change", async () => {
   const api = serve()
   await using ctx = await setup()
@@ -2842,6 +2888,216 @@ adapters.forEach(([name, skip, open]) => {
       }
     })
 
+    test("replaces maintainers with visibility without adding a version", async () => {
+      const { store, dispose } = await open()
+      try {
+        const id = Id.create("toolbox")
+        const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+        const now = new Date().toISOString()
+        const head = {
+          id,
+          name: input.name,
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: null,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        }
+        const draft = {
+          id,
+          version: 1,
+          spec: input,
+          hash: "a".repeat(64),
+          status: "draft" as const,
+          note: null,
+          revertedFrom: null,
+          ownerID: null,
+          envFallback: true,
+          createdAt: now,
+          publishedAt: null,
+        }
+        await store.create(head, draft)
+        expect((await store.load()).heads.find((entry) => entry.id === id)?.visibility).toBe("private")
+
+        const first = Id.create("user")
+        const second = Id.create("user")
+        const updatedAt = new Date(Date.now() + 1).toISOString()
+        await store.saveMaintainers({ ...head, visibility: "org", updatedAt }, [first, second])
+        let loaded = await store.load()
+        expect(loaded.heads.find((entry) => entry.id === id)).toMatchObject({ visibility: "org", updatedAt })
+        expect(loaded.maintainers.filter((entry) => entry.toolboxID === id).map((entry) => entry.userID)).toEqual([
+          first,
+          second,
+        ])
+        expect(loaded.versions.filter((entry) => entry.id === id).map((entry) => entry.version)).toEqual([1])
+
+        const later = new Date(Date.now() + 2).toISOString()
+        await store.saveMaintainers({ ...head, visibility: "private", updatedAt: later }, [second])
+        loaded = await store.load()
+        expect(loaded.heads.find((entry) => entry.id === id)?.visibility).toBe("private")
+        expect(loaded.maintainers.filter((entry) => entry.toolboxID === id).map((entry) => entry.userID)).toEqual([
+          second,
+        ])
+        expect(await store.head(id)).toMatchObject({ id, visibility: "private", updatedAt: later })
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("keeps change requests with revision compare-and-set and change-bound reviews", async () => {
+      const { store, dispose } = await open()
+      try {
+        const id = Id.create("toolbox")
+        const authorID = Id.create("user")
+        const changeID = Id.create("changeRequest")
+        const input = toolboxInput("https://api.example.com", [getOrderOperation()])
+        const now = new Date().toISOString()
+        const head = {
+          id,
+          name: input.name,
+          enabled: true,
+          draftVersion: 1,
+          publishedVersion: null,
+          ownerID: authorID,
+          envFallback: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        }
+        const draft = {
+          id,
+          version: 1,
+          spec: input,
+          hash: "a".repeat(64),
+          status: "draft" as const,
+          note: null,
+          revertedFrom: null,
+          ownerID: authorID,
+          envFallback: true,
+          createdAt: now,
+          publishedAt: null,
+        }
+        await store.create(head, draft)
+
+        const change: ToolboxStore.ChangeRequestRecord = {
+          id: changeID,
+          toolboxID: id,
+          baseVersion: 1,
+          revision: 1,
+          state: "open",
+          title: "Add orders",
+          description: "First revision.",
+          spec: input,
+          hash: "c".repeat(64),
+          authorID,
+          authorName: "Ada",
+          conflicts: [{ path: ["sources", 0], message: "Conflict" }],
+          createdAt: now,
+          updatedAt: now,
+        }
+        await store.saveChangeRequest(change)
+        let loaded = await store.load()
+        expect(loaded.changeRequests.find((entry) => entry.id === changeID)).toEqual(change)
+
+        const later = new Date(Date.now() + 1).toISOString()
+        const next: ToolboxStore.ChangeRequestRecord = {
+          ...change,
+          revision: 2,
+          state: "submitted",
+          spec: { ...input, description: "Updated." },
+          hash: "d".repeat(64),
+          conflicts: [],
+          updatedAt: later,
+        }
+        await store.saveChangeRequest(next, 1)
+        await expect(store.saveChangeRequest({ ...next, title: "Stale", updatedAt: later }, 1)).rejects.toBeInstanceOf(
+          ToolboxStore.ConflictError,
+        )
+        loaded = await store.load()
+        expect(loaded.changeRequests.find((entry) => entry.id === changeID)).toMatchObject({
+          revision: 2,
+          state: "submitted",
+          title: "Add orders",
+          spec: { description: "Updated." },
+          hash: "d".repeat(64),
+          conflicts: [],
+          createdAt: now,
+          updatedAt: later,
+        })
+
+        const review = ToolboxReview.Record.parse({
+          id: Id.create("toolboxReview"),
+          toolboxID: id,
+          version: 1,
+          hash: next.hash,
+          submitterID: authorID,
+          submitterName: "Ada",
+          state: "pending",
+          note: "please review",
+          decisionNote: null,
+          reviewerID: null,
+          reviewerName: null,
+          publishedVersion: null,
+          changeID,
+          revision: next.revision,
+          createdAt: later,
+          decidedAt: null,
+        })
+        await store.saveReview(review)
+        expect((await store.load()).reviews.find((entry) => entry.id === review.id)).toMatchObject({
+          changeID,
+          revision: 2,
+        })
+
+        const draftReview = ToolboxReview.Record.parse({
+          id: Id.create("toolboxReview"),
+          toolboxID: id,
+          version: 1,
+          hash: draft.hash,
+          submitterID: authorID,
+          submitterName: "Ada",
+          state: "pending",
+          note: "draft review",
+          decisionNote: null,
+          reviewerID: null,
+          reviewerName: null,
+          publishedVersion: null,
+          createdAt: later,
+          decidedAt: null,
+        })
+        const secondChangeID = Id.create("changeRequest")
+        const secondChange: ToolboxStore.ChangeRequestRecord = {
+          ...change,
+          id: secondChangeID,
+          title: "Rename orders",
+          state: "submitted",
+          hash: "e".repeat(64),
+        }
+        const secondReview = ToolboxReview.Record.parse({
+          ...review,
+          id: Id.create("toolboxReview"),
+          changeID: secondChangeID,
+          revision: secondChange.revision,
+          hash: secondChange.hash,
+        })
+        await store.saveChangeRequest(secondChange)
+        await store.saveReview(draftReview)
+        await store.saveReview(secondReview)
+        loaded = await store.load()
+        expect(
+          loaded.reviews
+            .filter((entry) => entry.toolboxID === id && entry.state === "pending")
+            .map((entry) => entry.id)
+            .sort(),
+        ).toEqual([review.id, draftReview.id, secondReview.id].sort())
+      } finally {
+        await dispose()
+      }
+    })
+
     test("persists semver and lifecycle timestamps while drafts carry no semver", async () => {
       const { store, dispose } = await open()
       try {
@@ -2940,6 +3196,12 @@ adapters.forEach(([name, skip, open]) => {
   })
 })
 
+test("toolbox migrations keep the shipped semver step at version 4 and append maintainers at version 5", () => {
+  const steps = PostgresToolboxStore.migration.steps
+  expect(steps[3]).toContain("ADD COLUMN semver")
+  expect(steps[4]).toContain("CREATE TABLE toolbox_maintainer")
+})
+
 test.skipIf(!databaseURL)(
   "PostgreSQL: a stored native toolbox version naming legacy notes tools loads and boots Builder",
   async () => {
@@ -3012,7 +3274,7 @@ test.skipIf(!databaseURL)(
     const sql = Database.open(database.url)
     try {
       const plan = PostgresToolboxStore.migration
-      await Migrations.applyAll(sql, [{ scope: plan.scope, steps: plan.steps.slice(0, -1) }])
+      await Migrations.applyAll(sql, [{ scope: plan.scope, steps: plan.steps.slice(0, 3) }])
       const input = toolboxInput("https://api.example.com", [getOrderOperation()])
       const now = new Date().toISOString()
       const id = Id.create("toolbox")

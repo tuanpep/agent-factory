@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
-import { IconAlertTriangle, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconGitFork, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -28,6 +28,7 @@ import { useAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { EditorPage } from "@/app/_components/editor-page";
 import { FieldIssueSummary } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import { SectionTabs } from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
@@ -42,11 +43,14 @@ import {
   type PathLabelOptions,
 } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { canManageToolbox } from "@/app/_lib/roles";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { ChangesPanel } from "../changes/changes-panel";
+import { ForkModal } from "../fork-modal";
+import { SettingsPanel } from "../settings/settings-panel";
 import { GeneralPanel } from "./general-panel";
 import { OperationsPanel } from "./operations-panel";
 import { SourcesPanel } from "./sources-panel";
+import { canMaintainToolbox } from "../../_lib/settings";
 import { parseToolboxTab, validationTabCounts } from "../../_lib/tabs";
 import { TestPanel } from "../test/test-panel";
 import { hashMatchState } from "../../_lib/toolbox-diff";
@@ -116,6 +120,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const tTabs = useTranslations("Toolboxes.tabs");
   const tActions = useTranslations("Toolboxes.actions");
   const tDelete = useTranslations("Toolboxes.delete");
+  const tFork = useTranslations("Toolboxes.fork");
   const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -145,6 +150,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const [reloadOpen, setReloadOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
+  const [forkOpen, setForkOpen] = useState(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
   const secrets = useResource("secret.list", loadSecrets);
@@ -154,7 +160,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     [secrets.data],
   );
   const canManage =
-    loaded === undefined ? true : canManageToolbox(user, loaded.ownerID);
+    loaded === undefined ? true : canMaintainToolbox(user, loaded);
   const isNew = loaded === undefined;
   const guard = useDirtyGuard(draft, baseline, { disabled: !canManage });
   const labels = useMemo<PathLabelOptions>(() => {
@@ -176,8 +182,11 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
           t("operations.untitled", { count: operationIndex + 1 });
       });
     });
+    (draft.tests ?? []).forEach((test, index) => {
+      items[`tests.${index}`] = test.operation || `#${index + 1}`;
+    });
     return { items };
-  }, [draft.sources, t]);
+  }, [draft.sources, draft.tests, t]);
 
   useEffect(() => {
     if (issueFocusTick === 0 || Object.keys(issues).length === 0) return;
@@ -495,19 +504,31 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       }
       meta={meta}
       actions={
-        loaded && canManage ? (
-          <Button
-            variant="subtle"
-            color="red"
-            leftSection={<IconTrash size={16} aria-hidden />}
-            onClick={() => {
-              setDeleteError(undefined);
-              setDeleteOpen(true);
-            }}
-            disabled={pending || deleteAction.pending}
-          >
-            {tActions("delete")}
-          </Button>
+        loaded ? (
+          <Group gap="sm" wrap="wrap">
+            <Button
+              variant="default"
+              leftSection={<IconGitFork size={16} aria-hidden />}
+              onClick={() => setForkOpen(true)}
+              disabled={pending || deleteAction.pending}
+            >
+              {tFork("action")}
+            </Button>
+            {canManage && (
+              <Button
+                variant="subtle"
+                color="red"
+                leftSection={<IconTrash size={16} aria-hidden />}
+                onClick={() => {
+                  setDeleteError(undefined);
+                  setDeleteOpen(true);
+                }}
+                disabled={pending || deleteAction.pending}
+              >
+                {tActions("delete")}
+              </Button>
+            )}
+          </Group>
         ) : undefined
       }
     >
@@ -626,6 +647,8 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                     lastTest={loaded?.lastTest ?? null}
                     canManage={canManage}
                     dirty={guard.dirty}
+                    issues={issues}
+                    onTestsChange={(tests) => applyDraft({ ...draft, tests })}
                   />
                 ),
               },
@@ -645,6 +668,40 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                     onConflict={showConflict}
                     onNavigate={guard.onNavigate}
                   />
+                ),
+              },
+              {
+                value: "changes",
+                label: tTabs("changes"),
+                content: loaded ? (
+                  <ChangesPanel
+                    detail={loaded}
+                    user={user}
+                    onDetailChange={applyReviewDetail}
+                  />
+                ) : (
+                  <FormSection id="changes" title={tTabs("changes")}>
+                    <Text size="sm" c="dimmed">
+                      {t("changes.saveFirst")}
+                    </Text>
+                  </FormSection>
+                ),
+              },
+              {
+                value: "settings",
+                label: tTabs("settings"),
+                content: loaded ? (
+                  <SettingsPanel
+                    detail={loaded}
+                    user={user}
+                    onDetailChange={applyReviewDetail}
+                  />
+                ) : (
+                  <FormSection id="settings" title={tTabs("settings")}>
+                    <Text size="sm" c="dimmed">
+                      {t("settings.saveFirst")}
+                    </Text>
+                  </FormSection>
                 ),
               },
             ]}
@@ -698,6 +755,18 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       >
         <Text size="sm">{tEditor("conflict.reloadBody")}</Text>
       </ConfirmModal>
+      {loaded && (
+        <ForkModal
+          opened={forkOpen}
+          detail={loaded}
+          onClose={() => setForkOpen(false)}
+          onForked={(forked) => {
+            setForkOpen(false);
+            invalidate("toolbox.list");
+            router.push(`/toolboxes/${forked.id}`);
+          }}
+        />
+      )}
       <ConfirmModal
         opened={deleteOpen}
         onClose={() => setDeleteOpen(false)}

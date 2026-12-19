@@ -109,6 +109,17 @@ export const MATRIX: Record<string, Policy> = {
   "toolbox.reviews": "authenticated",
   "toolbox.approve": "admin",
   "toolbox.reject": "admin",
+  "toolbox.changes": "authenticated",
+  "toolbox.openChange": "authenticated",
+  "toolbox.change": "authenticated",
+  "toolbox.updateChange": "authenticated",
+  "toolbox.runChecks": "authenticated",
+  "toolbox.submitChange": "authenticated",
+  "toolbox.approveChange": "authenticated",
+  "toolbox.rejectChange": "authenticated",
+  "toolbox.rebaseChange": "authenticated",
+  "toolbox.maintainers": "authenticated",
+  "toolbox.fork": "authenticated",
 
   "review.queue": "admin",
 

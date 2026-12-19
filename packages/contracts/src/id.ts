@@ -23,6 +23,7 @@ export const prefixes = {
   toolboxTest: "tbt",
   user: "usr",
   toolboxReview: "tbr",
+  changeRequest: "crq",
   provider: "prv",
   memory: "mem",
   trigger: "trg",
@@ -49,6 +50,7 @@ export const Toolbox = schema(prefixes.toolbox)
 export const ToolboxTest = schema(prefixes.toolboxTest)
 export const User = schema(prefixes.user)
 export const ToolboxReview = schema(prefixes.toolboxReview)
+export const ChangeRequest = schema(prefixes.changeRequest)
 export const Provider = schema(prefixes.provider)
 export const Memory = schema(prefixes.memory)
 export const Trigger = schema(prefixes.trigger)

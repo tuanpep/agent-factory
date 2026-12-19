@@ -278,6 +278,85 @@ export function create(options: Options = {}) {
           await send(Api.routes.toolbox.reject, { params: { toolboxID, reviewID }, body: input }),
           Api.routes.toolbox.reject.response,
         ),
+      changes: async (toolboxID: string, query: ToolboxReview.ChangeListQuery = {}) =>
+        read(
+          await send(Api.routes.toolbox.changes, { params: { toolboxID }, query: defined(query) }),
+          Api.routes.toolbox.changes.response,
+        ),
+      openChange: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.openChange.body>) =>
+        read(
+          await send(Api.routes.toolbox.openChange, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.openChange.response,
+        ),
+      change: async (toolboxID: string, changeID: string) =>
+        read(
+          await send(Api.routes.toolbox.change, { params: { toolboxID, changeID } }),
+          Api.routes.toolbox.change.response,
+        ),
+      updateChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.updateChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.updateChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.updateChange.response,
+        ),
+      runChecks: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.runChecks.body> = {},
+      ) =>
+        read(
+          await send(Api.routes.toolbox.runChecks, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.runChecks.response,
+        ),
+      submitChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.submitChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.submitChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.submitChange.response,
+        ),
+      approveChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.approveChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.approveChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.approveChange.response,
+        ),
+      rejectChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.rejectChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.rejectChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.rejectChange.response,
+        ),
+      rebaseChange: async (
+        toolboxID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.toolbox.rebaseChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.toolbox.rebaseChange, { params: { toolboxID, changeID }, body: input }),
+          Api.routes.toolbox.rebaseChange.response,
+        ),
+      maintainers: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.maintainers.body>) =>
+        read(
+          await send(Api.routes.toolbox.maintainers, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.maintainers.response,
+        ),
+      fork: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.fork.body>) =>
+        read(
+          await send(Api.routes.toolbox.fork, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.fork.response,
+        ),
     },
 
     review: {

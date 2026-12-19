@@ -98,6 +98,8 @@ export type ToolboxDraft = {
   prefix: string;
   enabled: boolean;
   sources: SourceDraft[];
+  /** Undefined keeps the field absent so untouched drafts round-trip unchanged. */
+  tests?: Toolbox.TestCase[];
 };
 
 const defaultParameters = JSON.stringify(
@@ -335,6 +337,9 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
     category: spec.category,
     prefix: spec.prefix,
     enabled: spec.enabled,
+    ...(spec.tests === undefined
+      ? {}
+      : { tests: spec.tests.map((test) => structuredClone(test)) }),
     sources: spec.sources.map((source): SourceDraft => {
       if (source.type === "native") {
         return {
@@ -426,6 +431,7 @@ export function toInput(
     category: draft.category || "common",
     prefix: draft.prefix,
     enabled: draft.enabled,
+    ...(draft.tests === undefined ? {} : { tests: draft.tests }),
     sources,
   });
   if (parsed.success && !Object.keys(local).length)

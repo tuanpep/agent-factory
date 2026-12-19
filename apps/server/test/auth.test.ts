@@ -826,6 +826,7 @@ test("toolbox diff and lifecycle routes serve admins, owners and other contribut
   expect(second.publishedVersion).toBe(4)
   expect((await alice.client.toolbox.version(draft.id, 4)).semver).toBe("0.2.0")
 
+  await alice.client.toolbox.maintainers(draft.id, { maintainers: [alice.account.id], visibility: "org" })
   const diffPath = `/api/toolboxes/${draft.id}/versions/2/diff/4`
   const adminDiff = await httpJson(`${ctx.url}${diffPath}`, ctx.admin.token)
   const ownerDiff = await httpJson(`${ctx.url}${diffPath}`, alice.token)

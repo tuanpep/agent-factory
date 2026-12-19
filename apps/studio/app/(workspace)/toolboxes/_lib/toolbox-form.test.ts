@@ -146,6 +146,25 @@ it("round-trips every source, credential, limit and operation unchanged", () => 
   expect(result).toEqual({ input: multiSpec });
 });
 
+it("keeps saved test cases through a draft round trip and can clear them", () => {
+  const withTests = Toolbox.Spec.parse({
+    ...multiSpec,
+    tests: [
+      {
+        operation: "get_order",
+        arguments: { id: "42" },
+        assertions: [{ status: "2xx" }, { path: "$.status", equals: "paid" }],
+      },
+    ],
+  });
+  const draft = toDraft(withTests);
+  expect(draft.tests).toEqual(withTests.tests);
+  expect(toInput(draft)).toEqual({ input: withTests });
+  expect(toInput({ ...draft, tests: [] })).toMatchObject({
+    input: { tests: [] },
+  });
+});
+
 it("keeps all sources and operations when editing general fields", () => {
   const draft = toDraft(multiSpec);
   const first = draft.sources[0];

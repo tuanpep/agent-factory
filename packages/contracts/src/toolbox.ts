@@ -287,6 +287,45 @@ export type NativeSource = z.infer<typeof NativeSource>
 export const ToolboxSourceRef = z.discriminatedUnion("type", [ApiSource, NativeSource, OpenApiSource])
 export type ToolboxSourceRef = z.infer<typeof ToolboxSourceRef>
 
+/** Who can see and use a toolbox: `private` for maintainers only, `org` for everyone who can propose changes. */
+export const Visibility = z.enum(["private", "org"])
+export type Visibility = z.infer<typeof Visibility>
+
+export const Maintainer = z.object({
+  id: Id.User,
+  name: z.string(),
+})
+export type Maintainer = z.infer<typeof Maintainer>
+
+/** Replace a toolbox's maintainers and visibility. */
+export const MaintainersInput = z.object({
+  maintainers: z.array(Id.User).min(1),
+  visibility: Visibility,
+})
+export type MaintainersInput = z.infer<typeof MaintainersInput>
+
+export const StatusClass = z.enum(["2xx", "3xx", "4xx", "5xx"])
+export type StatusClass = z.infer<typeof StatusClass>
+
+/** One assertion a saved test case makes about a live or recorded response. */
+export const Assertion = z.strictObject({
+  status: StatusClass.optional(),
+  matchesOutputSchema: z.boolean().optional(),
+  /** JSON path within the response output; combine with `equals` or `exists`. */
+  path: z.string().min(1).optional(),
+  equals: z.unknown().optional(),
+  exists: z.boolean().optional(),
+})
+export type Assertion = z.infer<typeof Assertion>
+
+/** A saved test case: operation arguments plus response assertions. */
+export const TestCase = z.strictObject({
+  operation: OperationName,
+  arguments: z.record(z.string(), z.unknown()).default({}),
+  assertions: z.array(Assertion).default([]),
+})
+export type TestCase = z.infer<typeof TestCase>
+
 export const Spec = z.object({
   name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _"),
   description: z.string().default(""),
@@ -295,6 +334,8 @@ export const Spec = z.object({
   prefix: Prefix,
   enabled: z.boolean().default(true),
   sources: z.array(ToolboxSourceRef).default([]),
+  /** Saved test cases carried with the version. */
+  tests: z.array(TestCase).optional(),
 })
 export type Spec = z.infer<typeof Spec>
 
@@ -321,6 +362,8 @@ export const Summary = z.object({
   publishedOperations: z.array(z.string()).default([]),
   ownerID: Id.User.nullable(),
   ownerName: z.string().nullable(),
+  visibility: Visibility.optional(),
+  maintainers: z.array(Maintainer).optional(),
   reviewState: ToolboxReview.State.nullable(),
   updatedAt: z.string(),
 })
@@ -381,6 +424,43 @@ export const TestInput = z.object({
 })
 export type TestInput = z.infer<typeof TestInput>
 
+export const CheckKind = z.enum(["validation", "lint", "test"])
+export type CheckKind = z.infer<typeof CheckKind>
+
+export const CheckState = z.enum(["passed", "failed"])
+export type CheckState = z.infer<typeof CheckState>
+
+export const LintFinding = z.object({
+  severity: z.enum(["error", "warning"]),
+  path: z.array(z.union([z.string(), z.number()])),
+  message: z.string(),
+})
+export type LintFinding = z.infer<typeof LintFinding>
+
+/** Result of one saved test case run as part of a change request check. */
+export const TestCaseResult = z.object({
+  index: z.number().int().nonnegative(),
+  operation: OperationName,
+  passed: z.boolean(),
+  confirmationRequired: z.boolean().default(false),
+  result: TestResult.optional(),
+  error: z.string().optional(),
+})
+export type TestCaseResult = z.infer<typeof TestCaseResult>
+
+/** One check result for a change request revision: validation, lint or saved test cases. */
+export const Check = z.object({
+  kind: CheckKind,
+  state: CheckState,
+  revision: z.number().int().positive(),
+  hash: z.string(),
+  errors: z.array(FieldError).default([]),
+  warnings: z.array(LintFinding).default([]),
+  tests: z.array(TestCaseResult).default([]),
+  createdAt: z.string(),
+})
+export type Check = z.infer<typeof Check>
+
 export const Detail = z.object({
   id: Id.Toolbox,
   spec: Spec,
@@ -392,12 +472,70 @@ export const Detail = z.object({
   lastTest: TestRecord.nullable(),
   ownerID: Id.User.nullable(),
   ownerName: z.string().nullable(),
+  visibility: Visibility.optional(),
+  maintainers: z.array(Maintainer).optional(),
   reviewState: ToolboxReview.State.nullable(),
   review: ToolboxReview.Record.nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type Detail = z.infer<typeof Detail>
+
+/** A private draft proposed against a published version; approval publishes it. */
+export const ChangeRequest = z.object({
+  id: Id.ChangeRequest,
+  toolboxID: Id.Toolbox,
+  baseVersion: z.number().int().positive(),
+  revision: z.number().int().positive(),
+  state: ToolboxReview.ChangeState,
+  title: z.string().default(""),
+  description: z.string().default(""),
+  spec: Spec,
+  hash: z.string(),
+  authorID: Id.User,
+  authorName: z.string(),
+  /** Latest review, bound to `revision`; a newer change request revision means changed since review. */
+  review: ToolboxReview.Record.nullable().optional(),
+  /** Conflicting fields found when rebasing onto the current published version. */
+  conflicts: z.array(FieldError).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type ChangeRequest = z.infer<typeof ChangeRequest>
+
+/** Open a change request from a published base version. */
+export const OpenChangeInput = z.object({
+  baseVersion: z.number().int().positive(),
+  title: z.string().trim().max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+})
+export type OpenChangeInput = z.infer<typeof OpenChangeInput>
+
+/** Edit a change request draft with optimistic compare-and-set on the change request revision. */
+export const UpdateChangeInput = Input.extend({
+  expectedRevision: z.number().int().positive(),
+  title: z.string().trim().max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+})
+export type UpdateChangeInput = z.infer<typeof UpdateChangeInput>
+
+/** Run validation, lint and saved tests for a change request revision. */
+export const CheckInput = z.object({
+  /** Required to run write or destructive saved test cases; read-only cases always run. */
+  confirm: z.boolean().default(false),
+  /** The token returned by the preview; it must match the current change request revision and cases. */
+  confirmationToken: z.string().min(1).optional(),
+})
+export type CheckInput = z.infer<typeof CheckInput>
+
+/** Fork a visible version into a new toolbox with a new prefix. */
+export const ForkInput = z.object({
+  version: z.number().int().positive().optional(),
+  name: Spec.shape.name,
+  prefix: Prefix,
+  description: z.string().default(""),
+})
+export type ForkInput = z.infer<typeof ForkInput>
 
 export const VersionStatus = z.enum(["draft", "published"])
 export type VersionStatus = z.infer<typeof VersionStatus>

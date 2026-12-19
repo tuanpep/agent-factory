@@ -306,6 +306,54 @@ test.skipIf(!url)(
 )
 
 test.skipIf(!url)(
+  "PostgreSQL: toolbox maintainer migration backfills owners and gives ownerless toolboxes the admins",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      await Migrations.applyAll(sql, [
+        PostgresIdentityStore.migration,
+        { scope: "toolbox", steps: PostgresToolboxStore.migration.steps.slice(0, 4) },
+      ])
+      const adminOne = Id.create("user")
+      const adminTwo = Id.create("user")
+      const contributor = Id.create("user")
+      await sql`INSERT INTO account (id, email, name, role, password_hash) VALUES
+        (${adminOne}, 'admin-one@example.test', 'Admin One', 'admin', 'hash'),
+        (${adminTwo}, 'admin-two@example.test', 'Admin Two', 'admin', 'hash'),
+        (${contributor}, 'contributor@example.test', 'Contributor', 'contributor', 'hash')`
+      const ownedID = Id.create("toolbox")
+      const legacyID = Id.create("toolbox")
+      const now = new Date().toISOString()
+      await sql`INSERT INTO toolbox
+        (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
+        VALUES
+        (${ownedID}, 'owned', true, 1, null, ${adminOne}, false, ${now}::timestamptz, ${now}::timestamptz),
+        (${legacyID}, 'legacy', true, 1, null, null, true, ${now}::timestamptz, ${now}::timestamptz)`
+
+      await Migrations.applyAll(sql, [PostgresIdentityStore.migration, PostgresToolboxStore.migration])
+      const store = PostgresToolboxStore.connect(sql)
+      const loaded = await store.load()
+      expect(loaded.heads.find((entry) => entry.id === ownedID)?.visibility).toBe("org")
+      expect(loaded.heads.find((entry) => entry.id === legacyID)?.visibility).toBe("org")
+      expect(loaded.maintainers.filter((entry) => entry.toolboxID === ownedID).map((entry) => entry.userID)).toEqual([
+        adminOne,
+      ])
+      expect(
+        loaded.maintainers
+          .filter((entry) => entry.toolboxID === legacyID)
+          .map((entry) => entry.userID)
+          .sort(),
+      ).toEqual([adminOne, adminTwo].sort())
+      expect(loaded.maintainers.some((entry) => entry.userID === contributor)).toBe(false)
+    } finally {
+      await sql.close()
+    }
+  },
+  15000,
+)
+
+test.skipIf(!url)(
   "PostgreSQL: invite/reset tokens are single-use and accepting revokes sessions, personal access tokens and tokens",
   async () => {
     await using database = await tmpDatabase()

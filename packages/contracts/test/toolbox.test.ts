@@ -5,12 +5,16 @@ import { Api } from "../src/api"
 import { Catalog } from "../src/catalog"
 import { Id } from "../src/id"
 import { Toolbox } from "../src/toolbox"
+import { ToolboxReview } from "../src/toolbox-review"
 
 describe("Toolbox contracts", () => {
   test("new ID kinds are prefixed UUIDv7 and accepted by their schemas", () => {
     expect(Id.Toolbox.safeParse(Id.create("toolbox")).success).toBe(true)
     expect(Id.ToolboxTest.safeParse(Id.create("toolboxTest")).success).toBe(true)
     expect(Id.Toolbox.safeParse(Id.create("policy")).success).toBe(false)
+    expect(Id.prefixes.changeRequest).toBe("crq")
+    expect(Id.ChangeRequest.safeParse(Id.create("changeRequest")).success).toBe(true)
+    expect(Id.ChangeRequest.safeParse(Id.create("toolbox")).success).toBe(false)
   })
 
   test("fills API source, operation, credential and limit defaults", () => {
@@ -586,6 +590,209 @@ describe("Toolbox contracts", () => {
     expect(Api.routes.registry.acceptReview).toMatchObject({
       method: "POST",
       path: "/api/registry/:itemID/reviews/:toolName/accept",
+    })
+  })
+
+  test("toolbox visibility, maintainers and saved test cases live in the contract", () => {
+    const userID = Id.create("user")
+    expect(Toolbox.Visibility.safeParse("private").success).toBe(true)
+    expect(Toolbox.Visibility.safeParse("org").success).toBe(true)
+    expect(Toolbox.Visibility.safeParse("public").success).toBe(false)
+    expect(Toolbox.MaintainersInput.parse({ maintainers: [userID], visibility: "org" })).toEqual({
+      maintainers: [userID],
+      visibility: "org",
+    })
+    expect(Toolbox.MaintainersInput.safeParse({ maintainers: [], visibility: "private" }).success).toBe(false)
+
+    const spec = Toolbox.Spec.parse({
+      name: "orders",
+      prefix: "orders",
+      tests: [
+        {
+          operation: "get_order",
+          arguments: { order_id: "ord_1" },
+          assertions: [
+            { status: "2xx", matchesOutputSchema: true },
+            { path: "$.items", exists: true },
+            { path: "$.status", equals: "open" },
+          ],
+        },
+      ],
+    })
+    expect(spec.tests).toEqual([
+      {
+        operation: "get_order",
+        arguments: { order_id: "ord_1" },
+        assertions: [
+          { status: "2xx", matchesOutputSchema: true },
+          { path: "$.items", exists: true },
+          { path: "$.status", equals: "open" },
+        ],
+      },
+    ])
+    expect(Toolbox.TestCase.parse({ operation: "get_order" })).toEqual({
+      operation: "get_order",
+      arguments: {},
+      assertions: [],
+    })
+    expect(Toolbox.TestCase.safeParse({ operation: "get_order", assertions: [{ status: "200" }] }).success).toBe(false)
+    expect(Toolbox.TestCase.safeParse({ operation: "Bad Name" }).success).toBe(false)
+
+    const detail = Toolbox.Detail.parse({
+      id: Id.create("toolbox"),
+      spec: { name: "orders", prefix: "orders" },
+      draftVersion: 1,
+      draftHash: "a".repeat(64),
+      publishedVersion: null,
+      publishedHash: null,
+      publishedAt: null,
+      lastTest: null,
+      ownerID: userID,
+      ownerName: "Ada",
+      visibility: "org",
+      maintainers: [{ id: userID, name: "Ada" }],
+      reviewState: null,
+      review: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    expect(detail.visibility).toBe("org")
+    expect(detail.maintainers).toEqual([{ id: userID, name: "Ada" }])
+  })
+
+  test("change requests bind reviews to revisions and carry check results", () => {
+    const now = "2026-01-01T00:00:00.000Z"
+    const userID = Id.create("user")
+    const toolboxID = Id.create("toolbox")
+    const changeID = Id.create("changeRequest")
+    const reviewID = Id.create("toolboxReview")
+    expect(ToolboxReview.ChangeState.safeParse("submitted").success).toBe(true)
+    expect(ToolboxReview.ChangeState.safeParse("pending").success).toBe(false)
+
+    const review = ToolboxReview.Record.parse({
+      id: reviewID,
+      toolboxID,
+      version: 2,
+      hash: "a".repeat(64),
+      submitterID: userID,
+      submitterName: "Ada",
+      state: "pending",
+      note: null,
+      decisionNote: null,
+      reviewerID: null,
+      reviewerName: null,
+      publishedVersion: null,
+      changeID,
+      revision: 3,
+      createdAt: now,
+      decidedAt: null,
+    })
+    expect(review.revision).toBe(3)
+    expect(review.changeID).toBe(changeID)
+
+    const change = Toolbox.ChangeRequest.parse({
+      id: changeID,
+      toolboxID,
+      baseVersion: 2,
+      revision: 3,
+      state: "submitted",
+      spec: { name: "orders", prefix: "orders" },
+      hash: "b".repeat(64),
+      authorID: userID,
+      authorName: "Ada",
+      review,
+      createdAt: now,
+      updatedAt: now,
+    })
+    expect(change.review?.revision).toBe(3)
+    expect(change.state).toBe("submitted")
+    expect(Toolbox.OpenChangeInput.safeParse({ baseVersion: 0 }).success).toBe(false)
+    expect(Toolbox.OpenChangeInput.parse({ baseVersion: 2, title: " Add orders " })).toMatchObject({
+      baseVersion: 2,
+      title: "Add orders",
+    })
+    expect(
+      Toolbox.UpdateChangeInput.parse({ name: "orders", prefix: "orders", expectedRevision: 3 }).expectedRevision,
+    ).toBe(3)
+    expect(Toolbox.ForkInput.safeParse({ name: "orders2", prefix: "Bad Prefix" }).success).toBe(false)
+    expect(Toolbox.ForkInput.parse({ name: "orders2", prefix: "orders2", version: 2 })).toMatchObject({
+      name: "orders2",
+      prefix: "orders2",
+      version: 2,
+    })
+    expect(ToolboxReview.ChangeSubmitInput.safeParse({ expectedRevision: 0 }).success).toBe(false)
+    expect(ToolboxReview.ChangeSubmitInput.parse({ expectedRevision: 3, note: " ready " })).toEqual({
+      expectedRevision: 3,
+      note: "ready",
+    })
+    expect(ToolboxReview.ChangeDecideInput.parse({ expectedRevision: 3 }).expectedRevision).toBe(3)
+    expect(ToolboxReview.ChangeRebaseInput.safeParse({ expectedRevision: 1 }).success).toBe(true)
+    expect(ToolboxReview.ChangeListQuery.parse({ state: "submitted" })).toEqual({ state: "submitted" })
+
+    const check = Toolbox.Check.parse({
+      kind: "test",
+      state: "failed",
+      revision: 3,
+      hash: "b".repeat(64),
+      errors: [{ path: ["sources", 0], message: "Broken source" }],
+      warnings: [{ severity: "warning", path: ["sources", 0, "name"], message: "Name is the same as the operation" }],
+      tests: [
+        {
+          index: 0,
+          operation: "get_order",
+          passed: false,
+          confirmationRequired: false,
+          error: "Unexpected status 500",
+        },
+      ],
+      createdAt: now,
+    })
+    expect(check.kind).toBe("test")
+    expect(check.tests[0]?.passed).toBe(false)
+    expect(Toolbox.Check.safeParse({ ...check, kind: "compile" }).success).toBe(false)
+
+    expect(Toolbox.CheckInput.parse({})).toEqual({ confirm: false })
+    expect(Toolbox.CheckInput.parse({ confirm: true, confirmationToken: "preview-token" })).toEqual({
+      confirm: true,
+      confirmationToken: "preview-token",
+    })
+    expect(Toolbox.CheckInput.safeParse({ confirmationToken: "" }).success).toBe(false)
+  })
+
+  test("routes cover change requests, checks, maintainers and fork", () => {
+    expect(Api.routes.toolbox.changes).toMatchObject({
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/changes",
+    })
+    expect(Api.routes.toolbox.openChange).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes",
+    })
+    expect(Api.routes.toolbox.change).toMatchObject({
+      method: "GET",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID",
+    })
+    expect(Api.routes.toolbox.updateChange).toMatchObject({
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID",
+    })
+    expect(Api.routes.toolbox.runChecks).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/changes/:changeID/checks",
+    })
+    for (const action of ["submit", "approve", "reject", "rebase"]) {
+      expect(Api.routes.toolbox[`${action}Change` as "submitChange"]).toMatchObject({
+        method: "POST",
+        path: `/api/toolboxes/:toolboxID/changes/:changeID/${action}`,
+      })
+    }
+    expect(Api.routes.toolbox.maintainers).toMatchObject({
+      method: "PUT",
+      path: "/api/toolboxes/:toolboxID/maintainers",
+    })
+    expect(Api.routes.toolbox.fork).toMatchObject({
+      method: "POST",
+      path: "/api/toolboxes/:toolboxID/fork",
     })
   })
 })

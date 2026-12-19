@@ -1005,12 +1005,14 @@ test("manifest import and export enforce typed errors, content types and access 
   )
   expect(stolen.status).toBe(403)
 
-  for (const token of [alice.token, bob.token]) {
-    const response = await fetch(`${ctx.url}/api/toolboxes/${aliceDetail.id}/export`, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/yaml" },
-    })
-    expect(response.status).toBe(200)
-  }
+  const aliceExport = await fetch(`${ctx.url}/api/toolboxes/${aliceDetail.id}/export`, {
+    headers: { authorization: `Bearer ${alice.token}`, accept: "application/yaml" },
+  })
+  expect(aliceExport.status).toBe(200)
+  const bobExport = await fetch(`${ctx.url}/api/toolboxes/${aliceDetail.id}/export`, {
+    headers: { authorization: `Bearer ${bob.token}`, accept: "application/yaml" },
+  })
+  expect(bobExport.status).toBe(404)
   const anonymousImport = await fetch(`${ctx.url}/api/toolboxes/import`, {
     method: "POST",
     headers: { "content-type": "application/json" },
