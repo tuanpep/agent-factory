@@ -2,15 +2,15 @@
 
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { StatusBadge } from "@/app/_components/status-badge";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import {
   DEFAULT_REVIEW_FILTER,
-  formatDate,
   type ReviewFilter,
   type ReviewQueueRow,
 } from "../_lib/queue";
@@ -36,7 +36,7 @@ export function ReviewQueueTable({
   onFilterChange: (filter: ReviewFilter) => void;
 }) {
   const t = useTranslations("Reviews");
-  const locale = useLocale();
+  const format = useFormatter();
 
   const columns: DataTableColumn<ReviewQueueRow>[] = [
     {
@@ -86,7 +86,7 @@ export function ReviewQueueTable({
       header: t("table.columns.submitted"),
       render: ({ review }) => (
         <Text size="sm" component="time" dateTime={review.createdAt}>
-          {formatDate(review.createdAt, locale)}
+          {formatDateTimeValue(review.createdAt, format.dateTime)}
         </Text>
       ),
     },
@@ -128,7 +128,10 @@ export function ReviewQueueTable({
               <Text size="xs" c="dimmed">
                 <time dateTime={review.decidedAt}>
                   {t("decidedAt", {
-                    value: formatDate(review.decidedAt, locale),
+                    value: formatDateTimeValue(
+                      review.decidedAt,
+                      format.dateTime,
+                    ),
                   })}
                 </time>
               </Text>

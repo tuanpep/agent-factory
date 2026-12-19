@@ -4,16 +4,6 @@ import { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { toIssues, type Issues } from "@/app/_lib/issues";
 import { readParam } from "@/app/_lib/list-search";
 
-/** Formats an ISO timestamp for display, falling back to the raw value when invalid. */
-export function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 export const REVIEW_STATES = [
   "pending",
   "approved",

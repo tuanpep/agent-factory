@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
+import { PageSkeleton } from "@/app/_components/page-skeleton";
+
 import { AgentEditPage } from "../_components/agent-editor-page";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -16,7 +18,7 @@ export default async function Page({
 }) {
   const { id } = await params;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<PageSkeleton variant="agent" />}>
       <AgentEditPage key={id} id={id} />
     </Suspense>
   );

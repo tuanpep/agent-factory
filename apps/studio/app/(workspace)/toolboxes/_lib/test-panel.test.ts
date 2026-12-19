@@ -1,11 +1,6 @@
 import { expect, it } from "vitest";
 
-import { formatBody, formatDate } from "./test-panel";
-
-it("formats timestamps and keeps invalid values as-is", () => {
-  expect(formatDate("not-a-date", "en-US")).toBe("not-a-date");
-  expect(formatDate("2026-06-15T12:00:00.000Z", "en-US")).toContain("2026");
-});
+import { formatBody } from "./test-panel";
 
 it("formats bodies as raw strings or indented JSON", () => {
   expect(formatBody("plain text")).toBe("plain text");

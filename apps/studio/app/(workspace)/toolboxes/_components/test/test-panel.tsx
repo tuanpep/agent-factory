@@ -2,12 +2,12 @@
 
 import { Alert, Badge, Card, Group, Select, Stack, Text } from "@mantine/core";
 import type { Toolbox } from "@xone/contracts/toolbox";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
 import { FormSection } from "@/app/_components/form-section";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { formatDate } from "../../_lib/test-panel";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import {
   apiOperationEntries,
   testDisabledReasonKey,
@@ -29,7 +29,7 @@ export function TestPanel({
   dirty: boolean;
 }) {
   const t = useTranslations("Toolboxes");
-  const locale = useLocale();
+  const format = useFormatter();
   const [selectedName, setSelectedName] = useState<string>();
 
   const entries = useMemo(
@@ -134,7 +134,7 @@ export function TestPanel({
                   component="time"
                   dateTime={lastTest.createdAt}
                 >
-                  {formatDate(lastTest.createdAt, locale)}
+                  {formatDateTimeValue(lastTest.createdAt, format.dateTime)}
                 </Text>
               </Group>
               <Text size="sm" fw={500}>
