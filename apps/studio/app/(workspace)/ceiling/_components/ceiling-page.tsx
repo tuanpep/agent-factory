@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, Group, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, Select, Stack, Text } from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -118,68 +118,66 @@ export function CeilingPage() {
     <PageContainer variant="ceiling">
       <Stack gap="lg">
         <PageHeader title={t("title")} />
-        <Card withBorder padding="md" radius="sm">
-          {data === undefined ? (
-            <LoadState
-              error={
-                resource.error === undefined
-                  ? undefined
-                  : errorMessage(resource.error)
-              }
-              onRetry={reload}
-            />
-          ) : (
-            <form onSubmit={submit} noValidate>
-              <FormSection id="ceiling-form" title={t("cardTitle")}>
-                <FieldIssueSummary issues={issues} id="ceiling-issues" />
-                {error && (
-                  <Alert color="red" title={t("failed")} role="alert">
-                    <Stack gap="sm">
-                      <Text size="sm">{error.message}</Text>
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="xs"
-                        w="fit-content"
-                        onClick={reload}
-                      >
-                        {t("reload")}
-                      </Button>
-                    </Stack>
-                  </Alert>
-                )}
-                <Select
-                  id={fieldAnchorId("policyID")}
-                  label={t("policy")}
-                  description={t("hint")}
-                  data={policyOptions(data.policies, value, t("fromSettings"))}
-                  value={value}
-                  onChange={(next) => {
-                    setJustSaved(false);
-                    setError(undefined);
-                    setIssues({});
-                    setPicked(next ?? "");
-                  }}
-                  allowDeselect={false}
-                  disabled={!admin || pending}
-                  error={issueAt(issues, "policyID")}
-                />
-                {admin ? (
-                  <Group gap="sm">
-                    <Button type="submit" loading={pending} disabled={!canSave}>
-                      {t("save")}
+        {data === undefined ? (
+          <LoadState
+            error={
+              resource.error === undefined
+                ? undefined
+                : errorMessage(resource.error)
+            }
+            onRetry={reload}
+          />
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <FormSection id="ceiling-form" title={t("cardTitle")}>
+              <FieldIssueSummary issues={issues} id="ceiling-issues" />
+              {error && (
+                <Alert color="red" title={t("failed")} role="alert">
+                  <Stack gap="sm">
+                    <Text size="sm">{error.message}</Text>
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      w="fit-content"
+                      onClick={reload}
+                    >
+                      {t("reload")}
                     </Button>
-                    <SaveStatus state={status} />
-                  </Group>
-                ) : (
-                  <Text size="sm" c="dimmed">
-                    {t("viewOnly")}
-                  </Text>
-                )}
-              </FormSection>
-            </form>
-          )}
-        </Card>
+                  </Stack>
+                </Alert>
+              )}
+              <Select
+                id={fieldAnchorId("policyID")}
+                label={t("policy")}
+                description={t("hint")}
+                data={policyOptions(data.policies, value, t("fromSettings"))}
+                value={value}
+                onChange={(next) => {
+                  setJustSaved(false);
+                  setError(undefined);
+                  setIssues({});
+                  setPicked(next ?? "");
+                }}
+                allowDeselect={false}
+                disabled={!admin || pending}
+                error={issueAt(issues, "policyID")}
+              />
+              {admin ? (
+                <Group gap="sm">
+                  <Button type="submit" loading={pending} disabled={!canSave}>
+                    {t("save")}
+                  </Button>
+                  <SaveStatus state={status} />
+                </Group>
+              ) : (
+                <Text size="sm" c="dimmed">
+                  {t("viewOnly")}
+                </Text>
+              )}
+            </FormSection>
+          </form>
+        )}
       </Stack>
     </PageContainer>
   );

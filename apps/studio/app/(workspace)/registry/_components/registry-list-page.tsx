@@ -4,7 +4,6 @@ import {
   Anchor,
   Badge,
   Button,
-  Card,
   Select,
   Stack,
   Tabs,
@@ -180,9 +179,7 @@ export function RegistryListPage() {
     <EmptyState
       tone={filtersActive ? "filtered" : "global"}
       title={t(filtersActive ? "filteredEmptyTitle" : "emptyTitle")}
-      description={t(
-        filtersActive ? "filteredEmptyDescription" : "emptyDescription",
-      )}
+      description={filtersActive ? t("filteredEmptyDescription") : undefined}
       onClearFilters={filtersActive ? clearFilters : undefined}
       action={
         !filtersActive && admin
@@ -206,7 +203,7 @@ export function RegistryListPage() {
 
   return (
     <PageContainer variant="full">
-      <Stack gap="md">
+      <Stack gap="lg">
         <PageHeader
           title={t("title")}
           actions={
@@ -221,9 +218,6 @@ export function RegistryListPage() {
             ) : undefined
           }
         />
-        <Text size="sm" c="dimmed">
-          {t("listHint")}
-        </Text>
         <Tabs value={activeKind} onChange={handleTabChange}>
           <Tabs.List aria-label={t("kindTabsLabel")}>
             <Tabs.Tab
@@ -255,7 +249,7 @@ export function RegistryListPage() {
             ))}
           </Tabs.List>
           <Tabs.Panel value={activeKind} pt="md">
-            <Stack gap="md">
+            <Stack gap="lg">
               <ListToolbar
                 searchLabel={t("searchLabel")}
                 searchPlaceholder={t("searchPlaceholder")}
@@ -285,19 +279,17 @@ export function RegistryListPage() {
                   />
                 }
               />
-              <Card withBorder padding="sm" radius="sm">
-                <DataTable
-                  ariaLabel={t("title")}
-                  columns={columns}
-                  rows={rows}
-                  getRowKey={(row) => row.id}
-                  loading={loading}
-                  error={error}
-                  onRetry={list.reload}
-                  empty={empty}
-                  minWidth={760}
-                />
-              </Card>
+              <DataTable
+                ariaLabel={t("title")}
+                columns={columns}
+                rows={rows}
+                getRowKey={(row) => row.id}
+                loading={loading}
+                error={error}
+                onRetry={list.reload}
+                empty={empty}
+                minWidth={760}
+              />
             </Stack>
           </Tabs.Panel>
         </Tabs>

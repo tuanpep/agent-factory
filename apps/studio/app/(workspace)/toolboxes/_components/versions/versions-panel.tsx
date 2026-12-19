@@ -433,11 +433,7 @@ export function VersionsPanel(props: VersionsPanelProps) {
   const t = useTranslations("Toolboxes.versions");
   if (!props.detail) {
     return (
-      <FormSection
-        id="versions"
-        title={t("title")}
-        description={t("description")}
-      >
+      <FormSection id="versions" title={t("title")}>
         <Text size="sm" c="dimmed">
           {t("saveFirst")}
         </Text>
@@ -771,11 +767,7 @@ function SavedVersionsPanel(
 
   return (
     <Stack gap="lg">
-      <FormSection
-        id="versions-status"
-        title={t("status.title")}
-        description={t("status.description")}
-      >
+      <FormSection id="versions-status" title={t("status.title")}>
         <Card withBorder padding="sm" radius="sm">
           <Stack gap="xs">
             <Group gap="xs" wrap="wrap">
@@ -843,11 +835,7 @@ function SavedVersionsPanel(
         </Card>
       </FormSection>
 
-      <FormSection
-        id="versions-history"
-        title={t("history.title")}
-        description={t("history.description")}
-      >
+      <FormSection id="versions-history" title={t("history.title")}>
         <DataTable
           caption={t("history.caption")}
           columns={versionColumns}
@@ -887,11 +875,7 @@ function SavedVersionsPanel(
           ))}
       </FormSection>
 
-      <FormSection
-        id="versions-review"
-        title={t("review.title")}
-        description={t("review.description")}
-      >
+      <FormSection id="versions-review" title={t("review.title")}>
         <Card withBorder padding="sm" radius="sm">
           <Stack gap="sm">
             <Group gap="xs" wrap="wrap">

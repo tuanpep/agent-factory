@@ -1,5 +1,5 @@
 import { Catalog } from "@xone/contracts/catalog";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -120,11 +120,7 @@ function deferred<T>() {
 beforeEach(() => {
   clearClientCache();
   navigation.search = "";
-  navigation.replace.mockReset().mockImplementation((url: string) => {
-    navigation.search = url.includes("?")
-      ? url.slice(url.indexOf("?") + 1)
-      : "";
-  });
+  navigation.replace.mockReset();
   mocks.categories.mockReset().mockResolvedValue([
     { name: "common", count: 3 },
     { name: "sales", count: 2 },
@@ -137,16 +133,15 @@ afterEach(() => {
 });
 
 describe("CatalogPage", () => {
-  it("restores URL search, category and tool state and calls the server with parsed params", async () => {
-    navigation.search =
-      "q=orders&category=sales&tool=orders_list&unknown=ignored";
+  it("restores URL search and category and calls the server with parsed params", async () => {
+    navigation.search = "q=orders&category=sales&unknown=ignored";
     render(<CatalogPage />);
 
     expect(
-      await screen.findByRole("button", {
+      await screen.findByRole("link", {
         name: "View details for orders_list",
       }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("href", "/catalog/orders_list?q=orders&category=sales");
     await waitFor(() =>
       expect(mocks.tools).toHaveBeenCalledWith({
         q: "orders",
@@ -157,9 +152,19 @@ describe("CatalogPage", () => {
     expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue(
       "sales (2)",
     );
-    expect(
-      await screen.findByRole("dialog", { name: "orders_list" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("redirects a legacy ?tool= selection to the detail route", async () => {
+    navigation.search = "q=orders&tool=orders_list";
+    render(<CatalogPage />);
+
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(
+        "/catalog/orders_list?q=orders",
+        { scroll: false },
+      ),
+    );
   });
 
   it("shows category counts and a loading skeleton while tools load", async () => {
@@ -178,80 +183,10 @@ describe("CatalogPage", () => {
 
     pending.resolve([toolboxTool]);
     expect(
-      await screen.findByRole("button", {
+      await screen.findByRole("link", {
         name: "View details for orders_list",
       }),
     ).toBeInTheDocument();
-  });
-
-  it("shows the toolbox tool detail, provenance, pins, review, patterns and parameters", async () => {
-    navigation.search = "tool=orders_list";
-    render(<CatalogPage />);
-
-    const dialog = await screen.findByRole("dialog", {
-      name: "orders_list",
-    });
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-    expect(
-      within(dialog).getByText(
-        "List every order with filters and pagination details.",
-      ),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText("Write")).toBeInTheDocument();
-    expect(within(dialog).getByText("Strict")).toBeInTheDocument();
-    expect(within(dialog).getByText("Yes")).toBeInTheDocument();
-    expect(
-      within(dialog).getByRole("link", { name: "Orders" }),
-    ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}`);
-    expect(within(dialog).getAllByText("v2").length).toBeGreaterThan(0);
-    expect(within(dialog).getAllByText(HASH).length).toBeGreaterThan(0);
-    expect(within(dialog).getByText(CURRENT_HASH)).toBeInTheDocument();
-    expect(within(dialog).getByText("Approved")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("Ask").length).toBeGreaterThan(0);
-    expect(
-      within(dialog).getByRole("region", { name: "Parameters schema" }),
-    ).toHaveTextContent('"status"');
-    const patterns = within(dialog).getByRole("table", {
-      name: "Matching permission patterns",
-    });
-    expect(within(patterns).getByText("orders_*")).toBeInTheDocument();
-    expect(within(patterns).getByText("orders/*")).toBeInTheDocument();
-    expect(within(patterns).getByText("Deny")).toBeInTheDocument();
-    expect(
-      within(dialog).queryByRole("button", { name: /save|delete|edit/i }),
-    ).toBeNull();
-  });
-
-  it("shows MCP source provenance and links to the registry item", async () => {
-    navigation.search = "tool=gh_search";
-    render(<CatalogPage />);
-
-    const dialog = await screen.findByRole("dialog", { name: "gh_search" });
-    expect(
-      await within(dialog).findByRole("link", { name: "GitHub" }),
-    ).toHaveAttribute("href", `/registry/${MCP_ID}`);
-    expect(within(dialog).getByText("Changed")).toBeInTheDocument();
-    expect(within(dialog).getByText("gh")).toBeInTheDocument();
-    expect(within(dialog).getByText("search")).toBeInTheDocument();
-    expect(within(dialog).getByText("No")).toBeInTheDocument();
-    expect(within(dialog).getAllByText("—").length).toBeGreaterThan(0);
-    expect(
-      within(dialog).getByText("No permission patterns match this tool."),
-    ).toBeInTheDocument();
-  });
-
-  it("shows a not-found message for a missing deep-linked tool", async () => {
-    navigation.search = "tool=missing_tool";
-    render(<CatalogPage />);
-
-    const dialog = await screen.findByRole("dialog", {
-      name: "Tool not found",
-    });
-    expect(dialog).toHaveTextContent(
-      "No tool named missing_tool is available with the current filters.",
-    );
   });
 
   it("shows the global empty state when there are no compiled tools", async () => {
@@ -297,7 +232,7 @@ describe("CatalogPage", () => {
 
     await waitFor(() => expect(mocks.tools).toHaveBeenCalledTimes(2));
     expect(
-      await screen.findByRole("button", {
+      await screen.findByRole("link", {
         name: "View details for orders_list",
       }),
     ).toBeInTheDocument();
@@ -336,35 +271,15 @@ describe("CatalogPage", () => {
     );
   });
 
-  it("selects a row through an accessible button and keeps only known URL keys", async () => {
+  it("opens a tool on its detail route and keeps known filters", async () => {
     navigation.search = "q=orders&unknown=1";
     render(<CatalogPage />);
 
-    const button = await screen.findByRole("button", {
-      name: "View details for orders_list",
-    });
-    expect(button).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(button);
-    expect(navigation.replace).toHaveBeenCalledWith(
-      "/catalog?q=orders&tool=orders_list",
-      { scroll: false },
-    );
-  });
-
-  it("closes the detail drawer by clearing the tool parameter", async () => {
-    navigation.search = "category=sales&tool=orders_list";
-    render(<CatalogPage />);
-
-    const dialog = await screen.findByRole("dialog", {
-      name: "orders_list",
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    await waitFor(() =>
-      expect(navigation.replace).toHaveBeenCalledWith(
-        "/catalog?category=sales",
-        { scroll: false },
-      ),
-    );
+    expect(
+      await screen.findByRole("link", {
+        name: "View details for orders_list",
+      }),
+    ).toHaveAttribute("href", "/catalog/orders_list?q=orders");
   });
 
   it("renders Vietnamese copy in the vi locale", async () => {
@@ -374,7 +289,7 @@ describe("CatalogPage", () => {
       await screen.findByRole("heading", { name: "Danh mục" }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: "Xem chi tiết orders_list" }),
+      await screen.findByRole("link", { name: "Xem chi tiết orders_list" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Danh mục" })).toHaveAttribute(
       "placeholder",

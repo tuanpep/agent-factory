@@ -506,7 +506,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       }
     >
       <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
-        <Stack gap="lg">
+        <Stack gap="xl">
           {conflict && (
             <Alert
               color="red"

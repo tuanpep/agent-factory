@@ -45,11 +45,7 @@ export function BasicsSection({
   const t = useTranslations("Agents");
 
   return (
-    <FormSection
-      id="basics"
-      title={t("sections.basics")}
-      description={t("basicsHint")}
-    >
+    <FormSection id="basics" title={t("sections.basics")}>
       <TextInput
         id={fieldAnchorId("name")}
         label={t("name")}
@@ -225,11 +221,7 @@ export function ToolsSection({
 }) {
   const t = useTranslations("Agents");
   return (
-    <FormSection
-      id="tools"
-      title={t("sections.tools")}
-      description={t("toolsHint")}
-    >
+    <FormSection id="tools" title={t("sections.tools")}>
       <ToolFields
         value={draft.tools}
         onChange={(tools) => onChange({ tools })}
@@ -275,15 +267,10 @@ export function ReferencesSection({
   const policiesIssue = issueAt(issues, "policies");
 
   return (
-    <FormSection
-      id="references"
-      title={t("sections.references")}
-      description={t("referencesHint")}
-    >
+    <FormSection id="references" title={t("sections.references")}>
       <MultiSelect
         id={fieldAnchorId("skills")}
         label={t("skills")}
-        description={t("skillsHint")}
         data={choices(skills, draft.skills)}
         value={draft.skills}
         onChange={(skills) => onChange({ skills })}
@@ -294,7 +281,6 @@ export function ReferencesSection({
       <MultiSelect
         id={fieldAnchorId("subagents")}
         label={t("subagents")}
-        description={t("subagentsHint")}
         data={choices(subagentItems, draft.subagents)}
         value={draft.subagents}
         onChange={(subagents) => onChange({ subagents })}
@@ -458,11 +444,7 @@ export function ModelSection({
     : [];
 
   return (
-    <FormSection
-      id="model"
-      title={t("sections.model")}
-      description={t("modelDescription")}
-    >
+    <FormSection id="model" title={t("sections.model")}>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <Select
           id={fieldAnchorId("provider")}

@@ -197,6 +197,13 @@
   },
   "Users": {
     "title": "Người dùng",
+    "searchLabel": "Tìm người dùng",
+    "searchPlaceholder": "Tìm theo tên hoặc email",
+    "editTitle": "Sửa người dùng",
+    "notFound": {
+      "title": "Không tìm thấy người dùng",
+      "back": "Quay lại danh sách người dùng"
+    },
     "create": {
       "title": "Tạo người dùng",
       "submit": "Tạo người dùng",
@@ -261,6 +268,7 @@
     "title": "Bí mật",
     "form": {
       "title": "Thêm hoặc cập nhật bí mật",
+      "replaceTitle": "Thay thế bí mật",
       "submit": "Lưu bí mật",
       "failed": "Không lưu được bí mật"
     },
@@ -278,6 +286,8 @@
       "updated": "Cập nhật",
       "actions": "Thao tác",
       "delete": "Xóa {name}",
+      "replace": "Thay thế {name}",
+      "replaceLabel": "Thay thế",
       "emptyTitle": "Chưa lưu bí mật nào."
     },
     "delete": {
@@ -1030,14 +1040,19 @@
         "empty": "Không có mẫu quyền nào khớp công cụ này."
       },
       "parameters": "Lược đồ tham số",
+      "back": "Quay lại danh mục",
       "notFoundTitle": "Không tìm thấy công cụ",
-      "notFoundDescription": "Không có công cụ nào tên {name} với bộ lọc hiện tại."
+      "notFoundDescription": "Không có công cụ đã biên dịch nào tên {name}."
     }
   },
   "Providers": {
     "title": "Nhà cung cấp",
     "createTitle": "Thêm nhà cung cấp mô hình",
     "editTitle": "Sửa nhà cung cấp mô hình",
+    "notFound": {
+      "title": "Không tìm thấy nhà cung cấp",
+      "back": "Quay lại danh sách nhà cung cấp"
+    },
     "fields": {
       "name": "Tên",
       "models": "Mô hình",
@@ -1292,6 +1307,9 @@
     "decisionNoteValue": "Ghi chú quyết định: {value}",
     "publishedVersion": "Đã xuất bản v{version}",
     "openToolbox": "Mở bộ công cụ",
+    "openToolboxLabel": "Mở {name}",
+    "review": "Duyệt",
+    "reviewLabel": "Duyệt {name}",
     "approve": "Duyệt",
     "reject": "Từ chối",
     "approveLabel": "Duyệt {name}",

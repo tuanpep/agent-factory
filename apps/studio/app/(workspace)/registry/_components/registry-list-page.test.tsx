@@ -132,7 +132,7 @@ it("lists registry items with kind tabs/counts, columns and admin create action"
   expect(
     await screen.findByRole("heading", { name: "Registry" }),
   ).toBeInTheDocument();
-  expect(screen.getByText(/Items used by agents/)).toBeInTheDocument();
+  expect(screen.queryByText(/Items used by agents/)).toBeNull();
   expect(screen.getByRole("link", { name: "New item" })).toHaveAttribute(
     "href",
     "/registry/new",

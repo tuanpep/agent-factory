@@ -1,12 +1,12 @@
 "use client";
 
-import { Anchor, Button, Card, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -17,12 +17,11 @@ import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { useResource } from "@/app/_lib/use-request";
-import { CatalogDetailDrawer } from "./catalog-detail";
 import {
   activeCatalogFilterCount,
+  catalogToolHref,
   catalogToolsKey,
   catalogToolsQuery,
-  findCatalogTool,
   formatSourceDetail,
   parseCatalogSearch,
   sourceHref,
@@ -35,7 +34,7 @@ import {
 
 const loadCategories = () => client.catalog.categories();
 
-/** Compiled tool catalog: server-filtered list plus a read-only detail drawer. */
+/** Compiled tool catalog: server-filtered list. Detail lives on `/catalog/[tool]`. */
 export function CatalogPage() {
   const t = useTranslations("Catalog");
   const router = useRouter();
@@ -51,6 +50,11 @@ export function CatalogPage() {
     client.catalog.tools(serverQuery),
   );
   const categories = useResource("catalog.categories", loadCategories);
+
+  useEffect(() => {
+    if (search.tool === "") return;
+    router.replace(catalogToolHref(search.tool, search), { scroll: false });
+  }, [router, search]);
 
   const update = useCallback(
     (patch: Partial<CatalogSearch>) => {
@@ -93,28 +97,21 @@ export function CatalogPage() {
     tools.error === undefined ? undefined : errorMessage(tools.error);
   const loading = tools.data === undefined && tools.error === undefined;
   const filtersActive = activeCatalogFilterCount(search) > 0;
-  const selectedTool = findCatalogTool(rows, search.tool);
-  const detailOpened = search.tool !== "" && tools.data !== undefined;
-
   const columns: DataTableColumn<Catalog.Tool>[] = [
     {
       key: "name",
       header: t("table.columns.name"),
       render: (tool) => (
-        <Button
-          type="button"
-          variant="subtle"
-          size="compact-sm"
-          px={4}
-          justify="flex-start"
-          aria-haspopup="dialog"
+        <Anchor
+          component={Link}
+          href={catalogToolHref(tool.name, search)}
+          size="sm"
+          fw={600}
+          ff="monospace"
           aria-label={t("table.openTool", { name: tool.name })}
-          onClick={() => update({ tool: tool.name })}
         >
-          <Text component="span" size="sm" fw={600} ff="monospace">
-            {tool.name}
-          </Text>
-        </Button>
+          {tool.name}
+        </Anchor>
       ),
     },
     {
@@ -198,7 +195,7 @@ export function CatalogPage() {
 
   return (
     <PageContainer variant="full">
-      <Stack gap="md">
+      <Stack gap="lg">
         <PageHeader title={t("title")} />
         <ListToolbar
           searchLabel={t("filters.searchLabel")}
@@ -220,24 +217,16 @@ export function CatalogPage() {
             />
           }
         />
-        <Card withBorder padding="sm" radius="sm">
-          <DataTable
-            ariaLabel={t("table.caption")}
-            columns={columns}
-            rows={rows}
-            getRowKey={toolRowKey}
-            loading={loading}
-            error={error}
-            onRetry={tools.reload}
-            empty={empty}
-            minWidth={1040}
-          />
-        </Card>
-        <CatalogDetailDrawer
-          tool={selectedTool}
-          requestedName={search.tool === "" ? undefined : search.tool}
-          opened={detailOpened}
-          onClose={() => update({ tool: "" })}
+        <DataTable
+          ariaLabel={t("table.caption")}
+          columns={columns}
+          rows={rows}
+          getRowKey={toolRowKey}
+          loading={loading}
+          error={error}
+          onRetry={tools.reload}
+          empty={empty}
+          minWidth={1040}
         />
       </Stack>
     </PageContainer>

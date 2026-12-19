@@ -276,7 +276,7 @@ export function AgentEditor({
       >
         <EditorGrid
           main={
-            <Stack gap="lg">
+            <Stack gap="xl">
               {readOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
@@ -345,7 +345,7 @@ export function AgentEditor({
             </Stack>
           }
           aside={
-            <Stack gap="lg">
+            <Stack gap="xl">
               {detail && detail.errors.length > 0 && (
                 <Alert color="red" title={t("cannotRun")} role="alert">
                   <List size="sm">

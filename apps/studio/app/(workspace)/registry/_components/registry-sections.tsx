@@ -45,11 +45,7 @@ export function BasicsSection({
   const t = useTranslations("Registry");
 
   return (
-    <FormSection
-      id="basics"
-      title={t("sections.basics")}
-      description={t("basicsHint")}
-    >
+    <FormSection id="basics" title={t("sections.basics")}>
       <TextInput
         id={fieldAnchorId("name")}
         label={t("name")}
@@ -63,9 +59,7 @@ export function BasicsSection({
       <Textarea
         id={fieldAnchorId("description")}
         label={t("description")}
-        description={
-          kind === "skill" ? t("skillDescriptionHint") : t("descriptionHint")
-        }
+        description={kind === "skill" ? t("skillDescriptionHint") : undefined}
         value={draft.description}
         onChange={(event) =>
           onChange({ description: event.currentTarget.value })
@@ -140,11 +134,7 @@ export function SkillFields({
   const t = useTranslations("Registry");
 
   return (
-    <FormSection
-      id="instructions"
-      title={t("sections.instructions")}
-      description={t("skill.instructionsHint")}
-    >
+    <FormSection id="instructions" title={t("sections.instructions")}>
       <Textarea
         id={fieldAnchorId("spec.body")}
         label={t("skill.instructions")}
@@ -174,11 +164,7 @@ export function PromptFields({
   const t = useTranslations("Registry");
 
   return (
-    <FormSection
-      id="prompt"
-      title={t("sections.prompt")}
-      description={t("prompt.bodyHint")}
-    >
+    <FormSection id="prompt" title={t("sections.prompt")}>
       <Textarea
         id={fieldAnchorId("spec.body")}
         label={t("prompt.body")}
@@ -210,11 +196,7 @@ export function UsageSection({
   const tCommon = useTranslations("Common");
 
   return (
-    <FormSection
-      id="usage"
-      title={t("usage.title")}
-      description={t("usage.description")}
-    >
+    <FormSection id="usage" title={t("usage.title")}>
       {notSaved ? (
         <Text size="sm" c="dimmed">
           {t("usage.notSaved")}

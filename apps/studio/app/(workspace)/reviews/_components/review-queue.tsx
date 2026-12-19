@@ -1,38 +1,26 @@
 "use client";
 
-import {
-  Alert,
-  Anchor,
-  Button,
-  Group,
-  Select,
-  Stack,
-  Text,
-  Textarea,
-} from "@mantine/core";
-import type { ToolboxReview } from "@xone/contracts/toolbox-review";
+import { Alert, Anchor, Button, Select, Stack, Text } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
 
-import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
-import { errorMessage, mapError, type MappedError } from "@/app/_lib/errors";
+import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useResource } from "@/app/_lib/use-request";
 import {
   DEFAULT_REVIEW_FILTER,
   indexToolboxes,
   isReviewFilter,
   joinReviewQueue,
   parseReviewFilter,
-  queueDecisionInput,
   REVIEW_STATES,
   reviewQueueQuery,
   toReviewSearch,
@@ -41,13 +29,6 @@ import {
 } from "../_lib/queue";
 
 const loadToolboxes = () => client.toolbox.list();
-
-type DecisionKind = "approve" | "reject";
-
-type Decision = {
-  kind: DecisionKind;
-  review: ToolboxReview.Record;
-};
 
 function formatDate(value: string, locale: string): string {
   const date = new Date(value);
@@ -58,7 +39,11 @@ function formatDate(value: string, locale: string): string {
   }).format(date);
 }
 
-/** Admin P1 queue: filter reviews by state, join toolbox summaries and decide pending ones. */
+function toolboxVersionsHref(toolboxID: string): string {
+  return `/toolboxes/${toolboxID}?tab=versions`;
+}
+
+/** Admin P1 work queue. Pending rows open the toolbox Versions tab to decide. */
 export function ReviewQueue() {
   const t = useTranslations("Reviews");
   const locale = useLocale();
@@ -78,14 +63,6 @@ export function ReviewQueue() {
   const queue = useResource(`review.queue:${filter}`, loadQueue);
   const toolboxes = useResource("toolbox.list", loadToolboxes);
 
-  const [notice, setNotice] = useState<string>();
-  const [decision, setDecision] = useState<Decision>();
-  const [decisionNote, setDecisionNote] = useState("");
-  const [noteError, setNoteError] = useState<string>();
-  const [decisionError, setDecisionError] = useState<MappedError>();
-  const { pending, runDetailed } = useAction();
-  const inFlight = useRef(false);
-
   const index = useMemo(
     () => indexToolboxes(toolboxes.data ?? []),
     [toolboxes.data],
@@ -97,7 +74,6 @@ export function ReviewQueue() {
 
   function updateFilter(next: ReviewFilter) {
     if (next === filter) return;
-    setNotice(undefined);
     router.replace(withQuery(pathname, toReviewSearch(next)), {
       scroll: false,
     });
@@ -108,80 +84,6 @@ export function ReviewQueue() {
     if (toolboxes.data === undefined || toolboxes.error !== undefined) {
       toolboxes.reload();
     }
-  }
-
-  function reloadData() {
-    invalidate("review.queue");
-    invalidate("toolbox.list");
-    queue.reload();
-    toolboxes.reload();
-  }
-
-  function openDecision(kind: DecisionKind, review: ToolboxReview.Record) {
-    setNotice(undefined);
-    setDecision({ kind, review });
-    setDecisionNote("");
-    setNoteError(undefined);
-    setDecisionError(undefined);
-  }
-
-  function closeDecision() {
-    setDecision(undefined);
-    setDecisionNote("");
-    setNoteError(undefined);
-    setDecisionError(undefined);
-  }
-
-  async function confirmDecision(): Promise<boolean> {
-    if (!decision || inFlight.current) return false;
-    const found = queueDecisionInput(decision.review, decisionNote);
-    if ("issues" in found) {
-      setNoteError(found.issues.note ?? Object.values(found.issues)[0] ?? "");
-      return false;
-    }
-    setNoteError(undefined);
-    setDecisionError(undefined);
-    inFlight.current = true;
-    try {
-      const { kind, review } = decision;
-      const done = await runDetailed(async () => {
-        if (kind === "approve") {
-          await client.toolbox.approve(
-            review.toolboxID,
-            review.id,
-            found.input,
-          );
-          return;
-        }
-        await client.toolbox.reject(review.toolboxID, review.id, found.input);
-      });
-      if ("failure" in done) {
-        setDecisionError(mapError(done.failure));
-        return false;
-      }
-      setDecisionNote("");
-      invalidate("review.queue");
-      invalidate("toolbox.list");
-      const toolboxName = index.get(review.toolboxID)?.name ?? review.toolboxID;
-      setNotice(
-        t(kind === "approve" ? "notices.approved" : "notices.rejected", {
-          name: toolboxName,
-          version: review.version,
-        }),
-      );
-      return true;
-    } finally {
-      inFlight.current = false;
-    }
-  }
-
-  function reloadAfterConflict() {
-    setDecision(undefined);
-    setDecisionNote("");
-    setNoteError(undefined);
-    setDecisionError(undefined);
-    setNotice(undefined);
-    reloadData();
   }
 
   const queueFailed = queue.data === undefined && queue.error !== undefined;
@@ -196,10 +98,6 @@ export function ReviewQueue() {
     ? errorMessage(toolboxes.error)
     : undefined;
 
-  const decisionToolboxName = decision
-    ? (index.get(decision.review.toolboxID)?.name ?? decision.review.toolboxID)
-    : "";
-
   const columns: DataTableColumn<ReviewQueueRow>[] = [
     {
       key: "toolbox",
@@ -208,7 +106,7 @@ export function ReviewQueue() {
         <Stack gap={2}>
           <Anchor
             component={Link}
-            href={`/toolboxes/${review.toolboxID}`}
+            href={toolboxVersionsHref(review.toolboxID)}
             size="sm"
             fw={500}
           >
@@ -312,47 +210,29 @@ export function ReviewQueue() {
       key: "actions",
       header: t("table.columns.actions"),
       align: "right",
-      render: ({ review, toolbox }) => (
-        <Group gap="xs" justify="flex-end" wrap="wrap">
+      render: ({ review, toolbox }) =>
+        review.state === "pending" ? (
           <Button
             component={Link}
-            href={`/toolboxes/${review.toolboxID}`}
+            href={toolboxVersionsHref(review.toolboxID)}
+            size="xs"
+            aria-label={t("reviewLabel", {
+              name: `${toolbox.name} v${review.version}`,
+            })}
+          >
+            {t("review")}
+          </Button>
+        ) : (
+          <Button
+            component={Link}
+            href={toolboxVersionsHref(review.toolboxID)}
             size="xs"
             variant="subtle"
+            aria-label={t("openToolboxLabel", { name: toolbox.name })}
           >
             {t("openToolbox")}
           </Button>
-          {review.state === "pending" && (
-            <>
-              <Button
-                type="button"
-                size="xs"
-                color="green"
-                aria-label={t("approveLabel", {
-                  name: `${toolbox.name} v${review.version}`,
-                })}
-                disabled={pending}
-                onClick={() => openDecision("approve", review)}
-              >
-                {t("approve")}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                color="red"
-                variant="default"
-                aria-label={t("rejectLabel", {
-                  name: `${toolbox.name} v${review.version}`,
-                })}
-                disabled={pending}
-                onClick={() => openDecision("reject", review)}
-              >
-                {t("reject")}
-              </Button>
-            </>
-          )}
-        </Group>
-      ),
+        ),
     },
   ];
 
@@ -382,7 +262,7 @@ export function ReviewQueue() {
 
   return (
     <PageContainer variant="full">
-      <Stack gap="md">
+      <Stack gap="lg">
         <PageHeader
           title={t("title")}
           actions={
@@ -405,11 +285,6 @@ export function ReviewQueue() {
             />
           }
         />
-        {notice && (
-          <Alert color="green" role="status">
-            {notice}
-          </Alert>
-        )}
         {toolboxLoadError && (
           <Alert color="yellow" title={t("toolboxLoadFailed")} role="alert">
             <Stack gap="sm">
@@ -441,88 +316,6 @@ export function ReviewQueue() {
           empty={empty}
         />
       </Stack>
-      <ConfirmModal
-        opened={decision !== undefined}
-        onClose={closeDecision}
-        onConfirm={confirmDecision}
-        title={
-          decision
-            ? t(
-                decision.kind === "approve"
-                  ? "decision.approveTitle"
-                  : "decision.rejectTitle",
-                {
-                  name: decisionToolboxName,
-                  version: decision.review.version,
-                },
-              )
-            : ""
-        }
-        confirmLabel={
-          decision
-            ? t(
-                decision.kind === "approve"
-                  ? "decision.confirmApprove"
-                  : "decision.confirmReject",
-              )
-            : undefined
-        }
-        color={decision?.kind === "reject" ? "red" : "green"}
-        pending={pending}
-      >
-        {decision && (
-          <Stack gap="sm">
-            <Text size="sm">
-              {t(
-                decision.kind === "approve"
-                  ? "decision.approveBody"
-                  : "decision.rejectBody",
-                {
-                  name: decisionToolboxName,
-                  version: decision.review.version,
-                },
-              )}
-            </Text>
-            <Textarea
-              label={t("decision.note")}
-              description={t("decision.noteHint")}
-              value={decisionNote}
-              onChange={(event) => setDecisionNote(event.currentTarget.value)}
-              error={noteError}
-              disabled={pending}
-              maxLength={500}
-              autosize
-              minRows={2}
-            />
-            {decisionError && (
-              <Alert
-                color={decisionError.status === 409 ? "yellow" : "red"}
-                title={t(
-                  decisionError.status === 409
-                    ? "decision.conflictTitle"
-                    : "decision.failed",
-                )}
-                role="alert"
-              >
-                <Stack gap="sm">
-                  <Text size="sm">{decisionError.message}</Text>
-                  {decisionError.status === 409 && (
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="xs"
-                      w="fit-content"
-                      onClick={reloadAfterConflict}
-                    >
-                      {t("reload")}
-                    </Button>
-                  )}
-                </Stack>
-              </Alert>
-            )}
-          </Stack>
-        )}
-      </ConfirmModal>
     </PageContainer>
   );
 }

@@ -24,13 +24,13 @@ export function FormSection({
   return (
     <Stack
       id={sectionId}
-      gap="md"
+      gap="lg"
       component="section"
       aria-labelledby={titleId}
     >
-      <Stack gap={4}>
+      <Stack gap="sm">
         <Group justify="space-between" align="flex-start" gap="sm" wrap="wrap">
-          <Stack gap={4}>
+          <Stack gap="sm">
             <Title id={titleId} order={2} size="h4">
               {title}
             </Title>

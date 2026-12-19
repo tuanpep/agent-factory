@@ -303,7 +303,7 @@ export function RegistryEditor({
       >
         <EditorGrid
           main={
-            <Stack gap="lg">
+            <Stack gap="xl">
               {readOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
