@@ -10,7 +10,12 @@
     "submit": "Đăng nhập",
     "loading": "Đang tải",
     "required": "Bắt buộc",
-    "invalid": "Không thể đăng nhập. Kiểm tra email và mật khẩu."
+    "invalid": "Không thể đăng nhập. Kiểm tra email và mật khẩu.",
+    "sso": {
+      "divider": "hoặc",
+      "button": "Đăng nhập với {name}",
+      "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại."
+    }
   },
   "Shell": {
     "nav": {

@@ -10,7 +10,12 @@
     "submit": "Sign in",
     "loading": "Loading",
     "required": "Required",
-    "invalid": "Couldn’t sign in. Check your email and password."
+    "invalid": "Couldn’t sign in. Check your email and password.",
+    "sso": {
+      "divider": "or",
+      "button": "Sign in with {name}",
+      "failed": "Couldn’t start single sign-on. Try again."
+    }
   },
   "Shell": {
     "nav": {

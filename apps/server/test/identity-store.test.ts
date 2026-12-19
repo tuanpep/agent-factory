@@ -61,6 +61,16 @@ adapters.forEach(([name, skip, open]) => {
         await expect(store.createIdentity({ provider: "okta", subject: "sub-1", userID: account.id })).rejects.toThrow()
         await store.createIdentity({ provider: "okta", subject: "sub-2", userID: account.id })
         expect(await store.identity("okta", "sub-2")).toMatchObject({ userID: account.id })
+        expect(await store.identitiesForUser(account.id)).toEqual([
+          { provider: "okta", subject: "sub-1", userID: account.id },
+          { provider: "okta", subject: "sub-2", userID: account.id },
+        ])
+        expect(await store.deleteIdentity("okta", "sub-1", Id.create("user"))).toBe(false)
+        expect(await store.deleteIdentity("okta", "sub-1", account.id)).toBe(true)
+        expect(await store.identity("okta", "sub-1")).toBeUndefined()
+        expect(await store.identitiesForUser(account.id)).toEqual([
+          { provider: "okta", subject: "sub-2", userID: account.id },
+        ])
       } finally {
         await dispose()
       }

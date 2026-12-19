@@ -244,9 +244,19 @@ export function connect(sql: SQL): Store {
         WHERE provider = ${provider} AND subject = ${subject}`
       return rows[0] ? readIdentity(rows[0]) : undefined
     },
+    async identitiesForUser(userID) {
+      const rows = await sql<IdentityRow[]>`SELECT provider, subject, user_id FROM auth_identity
+        WHERE user_id = ${userID} ORDER BY provider COLLATE "C", subject COLLATE "C"`
+      return rows.map(readIdentity)
+    },
     async createIdentity(identity) {
       await sql`INSERT INTO auth_identity (provider, subject, user_id)
         VALUES (${identity.provider}, ${identity.subject}, ${identity.userID})`
+    },
+    async deleteIdentity(provider, subject, userID) {
+      const rows: unknown[] = await sql`DELETE FROM auth_identity
+        WHERE provider = ${provider} AND subject = ${subject} AND user_id = ${userID} RETURNING provider`
+      return rows.length > 0
     },
     async recordAuthEvent(event) {
       await sql`INSERT INTO auth_event (user_id, type, detail, created_at)

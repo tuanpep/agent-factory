@@ -13,6 +13,11 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("GET", "/api/settings/preferences")).toBe(true);
   expect(isAllowed("PATCH", "/api/settings/preferences")).toBe(true);
   expect(isAllowed("POST", "/api/permissions/per_1/reply")).toBe(true);
+  expect(isAllowed("GET", "/api/auth/sso/providers")).toBe(true);
+  expect(isAllowed("POST", "/api/auth/sso/start")).toBe(true);
+  expect(isAllowed("GET", "/api/auth/sso/callback")).toBe(true);
+  expect(isAllowed("GET", "/api/auth/identities")).toBe(true);
+  expect(isAllowed("DELETE", "/api/auth/identities")).toBe(true);
 });
 
 it("keeps agent building out", () => {

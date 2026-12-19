@@ -68,7 +68,11 @@ export interface Store {
   deleteExpiredSessions(now?: string): Promise<void>
   /** The linked account for an external subject, if any. */
   identity(provider: string, subject: string): Promise<Identity | undefined>
+  /** Every external identity linked to one account, ordered by provider then subject. */
+  identitiesForUser(userID: string): Promise<Identity[]>
   createIdentity(identity: Identity): Promise<void>
+  /** Removes one identity from one account; false when it was not linked there. */
+  deleteIdentity(provider: string, subject: string, userID: string): Promise<boolean>
   /** Appends one identity audit event. */
   recordAuthEvent(event: AuthEvent): Promise<void>
   /** All identity audit events, oldest first. */
@@ -118,10 +122,22 @@ export function memory(): Store {
       const found = identities.get(identityKey(provider, subject))
       return found ? clone(found) : undefined
     },
+    identitiesForUser: async (userID) =>
+      [...identities.values()]
+        .filter((identity) => identity.userID === userID)
+        .toSorted((a, b) => a.provider.localeCompare(b.provider) || a.subject.localeCompare(b.subject))
+        .map(clone),
     createIdentity: async (identity) => {
       const key = identityKey(identity.provider, identity.subject)
       if (identities.has(key)) throw new Error("That identity is already linked")
       identities.set(key, clone(identity))
+    },
+    deleteIdentity: async (provider, subject, userID) => {
+      const key = identityKey(provider, subject)
+      const found = identities.get(key)
+      if (!found || found.userID !== userID) return false
+      identities.delete(key)
+      return true
     },
     recordAuthEvent: async (event) => void events.push(clone(event)),
     authEvents: async () => events.map(clone),

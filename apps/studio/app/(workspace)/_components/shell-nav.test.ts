@@ -52,6 +52,7 @@ it("shows admin-only govern links to admins", () => {
     "/reviews",
     "/users",
     "/audit",
+    "/settings",
     "/secrets",
   ]);
 });
