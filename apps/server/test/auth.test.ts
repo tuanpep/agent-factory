@@ -15,6 +15,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
 import { Toolbox } from "@xone/contracts/toolbox"
 
@@ -811,4 +812,209 @@ test("audit export is admin-only, has document headers and never leaks secrets",
     headers: { authorization: `Bearer ${ctx.admin.token}` },
   })
   expect(bad.status).toBe(400)
+})
+
+test("sessions use Settings.Info lifetimes, slide idle expiry at most every five minutes, and reject expired sessions", async () => {
+  const ctx = await setup()
+  const defaults = await ctx.admin.client.settings.get()
+  expect(defaults.session).toEqual({ idleTimeoutSeconds: 24 * 60 * 60, absoluteTimeoutSeconds: 7 * 24 * 60 * 60 })
+
+  const token = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
+  const stored = (await ctx.identity.session(Session.hashToken(token)))!
+  expect(Date.parse(stored.expiresAt) - Date.parse(stored.createdAt)).toBe(7 * 24 * 60 * 60 * 1000)
+  expect(Date.parse(stored.idleExpiresAt) - Date.parse(stored.createdAt)).toBe(24 * 60 * 60 * 1000)
+
+  const now = Date.now()
+  const slidingToken = "sliding-refresh-token"
+  const slidingHash = Session.hashToken(slidingToken)
+  await ctx.identity.createSession({
+    tokenHash: slidingHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(now - 10 * 60 * 1000).toISOString(),
+    lastSeenAt: new Date(now - 6 * 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(now + 10 * 60 * 1000).toISOString(),
+    expiresAt: new Date(now + 6 * 24 * 60 * 60 * 1000).toISOString(),
+    ip: "127.0.0.1",
+    userAgent: "TestAgent/1",
+  })
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${slidingToken}` } })).status).toBe(
+    200,
+  )
+  const touched = (await ctx.identity.session(slidingHash))!
+  expect(touched.userAgent).toBe("TestAgent/1")
+  expect(Date.parse(touched.lastSeenAt)).toBeGreaterThan(Date.parse(new Date(now - 6 * 60 * 1000).toISOString()))
+  expect(Date.parse(touched.idleExpiresAt) - Date.parse(touched.lastSeenAt)).toBe(24 * 60 * 60 * 1000)
+
+  // A second request inside the five-minute window must not write the session again.
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${slidingToken}` } })).status).toBe(
+    200,
+  )
+  expect(await ctx.identity.session(slidingHash)).toEqual(touched)
+
+  const recentToken = "recent-active-token"
+  const recentHash = Session.hashToken(recentToken)
+  await ctx.identity.createSession({
+    tokenHash: recentHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(now - 60 * 1000).toISOString(),
+    lastSeenAt: new Date(now - 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(now + 60 * 1000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+  })
+  const recentBefore = await ctx.identity.session(recentHash)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${recentToken}` } })).status).toBe(
+    200,
+  )
+  expect(await ctx.identity.session(recentHash)).toEqual(recentBefore)
+
+  const idleExpiredToken = "idle-expired-token"
+  const idleExpiredHash = Session.hashToken(idleExpiredToken)
+  await ctx.identity.createSession({
+    tokenHash: idleExpiredHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(now - 60 * 60 * 1000).toISOString(),
+    lastSeenAt: new Date(now - 60 * 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+  })
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${idleExpiredToken}` } })).status,
+  ).toBe(401)
+  expect(await ctx.identity.session(idleExpiredHash)).toBeUndefined()
+
+  // Admin-editable settings apply to new sessions, sliding refresh and the absolute cap.
+  const current = await ctx.admin.client.settings.get()
+  const saved = await ctx.admin.client.settings.update({
+    ...current,
+    session: { idleTimeoutSeconds: 120, absoluteTimeoutSeconds: 3600 },
+  })
+  expect(saved.session).toEqual({ idleTimeoutSeconds: 120, absoluteTimeoutSeconds: 3600 })
+  const customToken = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
+  const customStored = (await ctx.identity.session(Session.hashToken(customToken)))!
+  expect(Date.parse(customStored.idleExpiresAt) - Date.parse(customStored.createdAt)).toBe(120 * 1000)
+  expect(Date.parse(customStored.expiresAt) - Date.parse(customStored.createdAt)).toBe(3600 * 1000)
+
+  const customSlidingToken = "custom-sliding-token"
+  const customSlidingHash = Session.hashToken(customSlidingToken)
+  const customNow = Date.now()
+  await ctx.identity.createSession({
+    tokenHash: customSlidingHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(customNow - 10 * 60 * 1000).toISOString(),
+    lastSeenAt: new Date(customNow - 6 * 60 * 1000).toISOString(),
+    idleExpiresAt: new Date(customNow + 10 * 60 * 1000).toISOString(),
+    expiresAt: new Date(customNow + 60 * 60 * 1000).toISOString(),
+  })
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${customSlidingToken}` } })).status,
+  ).toBe(200)
+  const customTouched = (await ctx.identity.session(customSlidingHash))!
+  expect(Date.parse(customTouched.idleExpiresAt) - Date.parse(customTouched.lastSeenAt)).toBe(120 * 1000)
+
+  const absoluteToken = "absolute-expired-token"
+  const absoluteHash = Session.hashToken(absoluteToken)
+  await ctx.identity.createSession({
+    tokenHash: absoluteHash,
+    userID: ctx.admin.account.id,
+    createdAt: new Date(customNow - 3601 * 1000).toISOString(),
+    lastSeenAt: new Date(customNow).toISOString(),
+    idleExpiresAt: new Date(customNow + 60 * 1000).toISOString(),
+    expiresAt: new Date(customNow + 60 * 60 * 1000).toISOString(),
+  })
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${absoluteToken}` } })).status,
+  ).toBe(401)
+  expect(await ctx.identity.session(absoluteHash)).toBeUndefined()
+})
+
+test("session management lists own sessions without tokens, revokes by opaque ID, and revokes other sessions", async () => {
+  const ctx = await setup()
+  expect((await fetch(`${ctx.url}/api/auth/sessions`)).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/sessions/sid_x`, { method: "DELETE" })).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/sessions/revoke-others`, { method: "POST" })).status).toBe(401)
+
+  const secondToken = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test", name: "Alice" })
+
+  const listed = await ctx.admin.client.auth.sessions()
+  expect(listed).toHaveLength(2)
+  for (const session of listed) {
+    expect(Object.keys(session).toSorted()).toEqual([
+      "createdAt",
+      "current",
+      "expiresAt",
+      "id",
+      "idleExpiresAt",
+      "ip",
+      "lastSeenAt",
+      "userAgent",
+    ])
+  }
+  const serialized = JSON.stringify(listed)
+  for (const secret of [
+    ctx.admin.token,
+    secondToken,
+    Session.hashToken(ctx.admin.token),
+    Session.hashToken(secondToken),
+  ]) {
+    expect(serialized).not.toContain(secret)
+  }
+  const current = listed.find((session) => session.current)!
+  const other = listed.find((session) => !session.current)!
+  expect(current.id).not.toBe(Session.hashToken(ctx.admin.token))
+
+  const listedBySecond = (await (
+    await fetch(`${ctx.url}/api/auth/sessions`, { headers: { authorization: `Bearer ${secondToken}` } })
+  ).json()) as Auth.Session[]
+  expect(listedBySecond.find((session) => session.current)!.id).toBe(other.id)
+  expect(listedBySecond.find((session) => !session.current)!.id).toBe(current.id)
+
+  const aliceList = await alice.client.auth.sessions()
+  expect(aliceList).toHaveLength(1)
+  expect(aliceList[0]!.current).toBe(true)
+  expect(aliceList.map((session) => session.id)).not.toContain(current.id)
+  expect(aliceList.map((session) => session.id)).not.toContain(other.id)
+
+  const foreign = await fetch(`${ctx.url}/api/auth/sessions/${current.id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${alice.token}` },
+  })
+  expect(foreign.status).toBe(404)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${secondToken}` } })).status).toBe(
+    200,
+  )
+
+  const byHash = await fetch(`${ctx.url}/api/auth/sessions/${Session.hashToken(secondToken)}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${ctx.admin.token}` },
+  })
+  expect(byHash.status).toBe(404)
+
+  const revoke = await fetch(`${ctx.url}/api/auth/sessions/${other.id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${ctx.admin.token}` },
+  })
+  expect(revoke.status).toBe(204)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${secondToken}` } })).status).toBe(
+    401,
+  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${ctx.admin.token}` } })).status,
+  ).toBe(200)
+  expect((await ctx.admin.client.auth.sessions()).map((session) => session.current)).toEqual([true])
+
+  const thirdToken = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
+  const revokedOthers = await fetch(`${ctx.url}/api/auth/sessions/revoke-others`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${ctx.admin.token}` },
+  })
+  expect(revokedOthers.status).toBe(204)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${thirdToken}` } })).status).toBe(
+    401,
+  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${ctx.admin.token}` } })).status,
+  ).toBe(200)
+  expect((await alice.client.auth.me()).email).toBe("alice@example.test")
+  expect((await alice.client.auth.sessions()).map((session) => session.current)).toEqual([true])
 })

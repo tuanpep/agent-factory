@@ -1,6 +1,7 @@
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
 import type { Auth } from "@xone/contracts/auth"
+import { Settings } from "@xone/contracts/settings"
 import { Hono } from "hono"
 
 import { Account } from "../auth/account"
@@ -10,8 +11,20 @@ import { Session } from "../auth/session"
 import { Throttle } from "../auth/throttle"
 import { Http } from "../http"
 
-export function authHandlers(identity: IdentityStore.Store, options: { cookieSecure?: boolean } = {}) {
+type SessionSettings = Settings.Info["session"]
+const DEFAULT_SESSION = Settings.Info.parse({}).session
+
+/** Stable opaque identifier for a stored session, derived so the token hash never leaves the server. */
+function publicSessionID(tokenHash: string) {
+  return `sid_${Session.hashToken(`xone-session:${tokenHash}`)}`
+}
+
+export function authHandlers(
+  identity: IdentityStore.Store,
+  options: { cookieSecure?: boolean; session?: () => SessionSettings } = {},
+) {
   const cookieSecure = options.cookieSecure ?? false
+  const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
   const throttle = Throttle.create()
 
   const invalidCredentials = () => Http.error("unauthorized", "Invalid email or password")
@@ -30,6 +43,13 @@ export function authHandlers(identity: IdentityStore.Store, options: { cookieSec
     return { account }
   }
 
+  function createSession(userID: string, request: Request, policy: SessionSettings) {
+    return Session.create(identity, userID, new Date(), request, {
+      idleTimeoutSeconds: policy.idleTimeoutSeconds,
+      absoluteTimeoutSeconds: policy.absoluteTimeoutSeconds,
+    })
+  }
+
   return new Hono()
     .get(Api.routes.auth.me.path, async (c) => {
       const account = await identity.user(Middleware.actorOf(c).id)
@@ -43,9 +63,10 @@ export function authHandlers(identity: IdentityStore.Store, options: { cookieSec
       // Rotate any session the browser already had, so a new login never keeps an older cookie valid.
       const previous = Session.fromCookie(c.req.header("cookie"))
       if (previous) await identity.deleteSession(Session.hashToken(previous))
-      const session = await Session.create(identity, signed.account.id)
+      const policy = sessionSettings()
+      const session = await createSession(signed.account.id, c.req.raw, policy)
       return Http.json(Account.publicUser(signed.account), 200, {
-        "Set-Cookie": Session.cookieHeader(session.token, cookieSecure),
+        "Set-Cookie": Session.cookieHeader(session.token, cookieSecure, policy.absoluteTimeoutSeconds),
       })
     })
     .post(Api.routes.auth.token.path, async (c) => {
@@ -53,7 +74,7 @@ export function authHandlers(identity: IdentityStore.Store, options: { cookieSec
       if ("response" in input) return input.response
       const signed = await signIn(input.data.email, input.data.password)
       if ("response" in signed) return signed.response
-      const session = await Session.create(identity, signed.account.id)
+      const session = await createSession(signed.account.id, c.req.raw, sessionSettings())
       const result: Auth.TokenResult = {
         token: session.token,
         expiresAt: session.expiresAt,
@@ -64,6 +85,47 @@ export function authHandlers(identity: IdentityStore.Store, options: { cookieSec
     .post(Api.routes.auth.logout.path, async (c) => {
       await identity.deleteSession(Middleware.sessionHashOf(c))
       return Http.empty({ "Set-Cookie": Session.clearCookieHeader(cookieSecure) })
+    })
+    .get(Api.routes.auth.sessions.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const current = Middleware.sessionHashOf(c)
+      const policy = sessionSettings()
+      const now = Date.now()
+      const sessions = (await identity.listSessionsForUser(actor.id)).filter(
+        (session) =>
+          Date.parse(session.expiresAt) > now &&
+          Date.parse(session.idleExpiresAt) > now &&
+          Date.parse(session.createdAt) + policy.absoluteTimeoutSeconds * 1000 > now,
+      )
+      return Http.json(
+        sessions.map((session): Auth.Session => ({
+          id: publicSessionID(session.tokenHash),
+          createdAt: session.createdAt,
+          lastSeenAt: session.lastSeenAt,
+          expiresAt: session.expiresAt,
+          idleExpiresAt: session.idleExpiresAt,
+          ip: session.ip,
+          userAgent: session.userAgent,
+          current: session.tokenHash === current,
+        })),
+      )
+    })
+    .delete(Api.routes.auth.revokeSession.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const sessionID = c.req.param("sessionID")
+      const target = (await identity.listSessionsForUser(actor.id)).find(
+        (session) => publicSessionID(session.tokenHash) === sessionID,
+      )
+      if (!target) return Http.error("not_found", "No session with that ID")
+      const deleted = await identity.deleteSessionForUser(actor.id, target.tokenHash)
+      return deleted ? Http.empty() : Http.error("not_found", "No session with that ID")
+    })
+    .post(Api.routes.auth.revokeOtherSessions.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const current = Middleware.sessionHashOf(c)
+      const others = (await identity.listSessionsForUser(actor.id)).filter((session) => session.tokenHash !== current)
+      await Promise.all(others.map((session) => identity.deleteSessionForUser(actor.id, session.tokenHash)))
+      return Http.empty()
     })
     .post(Api.routes.auth.password.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.password.body)
