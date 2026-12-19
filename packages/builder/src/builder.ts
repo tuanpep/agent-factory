@@ -89,6 +89,23 @@ export type Saved =
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+/** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
+export interface ToolDefinitionChange {
+  toolName: string
+  before: string | null
+  after: string | null
+}
+export interface ToolboxSyncInput {
+  /** The MCP source to re-read; optional when the toolbox has one MCP source. */
+  sourceID?: string
+  expectedDraftVersion?: number
+  expectedPublishedVersion?: number | null
+}
+export interface ToolboxSyncDiff {
+  tools: ToolDefinitionChange[]
+}
+export type SyncedToolbox =
+  { detail: Toolbox.Detail; diff: ToolboxSyncDiff } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedReview =
@@ -208,6 +225,10 @@ export interface Info extends Host.Info {
     reviews(id: string): ToolboxReview.Record[] | undefined
     rollback(id: string, input: Toolbox.RollbackInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     import(id: string, input: OpenApiContract.Input, actor: Auth.Actor): Promise<SavedImport | undefined>
+    /** Re-reads an MCP source into a new draft and returns the tool-definition diff against the published version. */
+    sync(id: string, sourceID: string, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
+    sync(id: string, input: ToolboxSyncInput, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
+    sync(id: string, sourceID: string, input: ToolboxSyncInput, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
     submit(id: string, input: ToolboxReview.SubmitInput, actor: Auth.Actor): Promise<SavedReview | undefined>
     approve(
       id: string,
@@ -396,6 +417,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   )
   await scrubMcpDefinitions()
   await reconnectMcp((item) => !trackedMcpServers.has(item.id))
+  await reconnectToolboxMcp()
   const compiled = new Map<string, Exclude<ReturnType<typeof compile>, { errors: FieldError[] }>>()
   const broken = new Map<string, FieldError[]>()
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
@@ -855,7 +877,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           state.settings = entry.value
           state.settingsRevision = entry.revision
           await scrubMcpDefinitions()
-          if (!sameAllowEnv(previous.registry.allowEnv, entry.value.registry.allowEnv)) await reconnectMcp(() => false)
+          if (!sameAllowEnv(previous.registry.allowEnv, entry.value.registry.allowEnv)) {
+            await reconnectMcp(() => false)
+            await reconnectToolboxMcp()
+          }
           refresh()
           return structuredClone(entry.value)
         }),
@@ -901,6 +926,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const removed = { ...head, deletedAt: now, updatedAt: now }
           await toolboxStore.remove(removed)
           toolboxHeads.set(id, removed)
+          await closeToolboxMcp(id)
           refresh()
           return true
         }),
@@ -960,6 +986,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           Access.requireOwnerOrAdmin(head.ownerID, actor)
           return importToolbox(head, input, actor)
         }),
+      sync: syncToolbox,
       submit: (id, input, actor) =>
         serialize(async () => {
           const head = activeHead(id)
@@ -1243,7 +1270,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     refresh()
   }
 
-  function conflictAfterReload(id: string, fields: Toolbox.FieldError[]): SavedToolbox {
+  function conflictAfterReload(
+    id: string,
+    fields: Toolbox.FieldError[],
+  ): { conflict: Toolbox.Conflict } | { errors: Toolbox.FieldError[] } {
     const latest = activeHead(id)
     return latest
       ? { conflict: { fields, current: detailOf(latest) } }
@@ -1368,11 +1398,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return removed
   }
 
-  function publishedOperations(spec: Toolbox.Spec): string[] {
-    const source = spec.sources[0]
+  function publishedOperations(version: ToolboxStore.VersionRecord): string[] {
+    const source = version.spec.sources[0]
     if (!source) return []
     if (source.type === "native") return [...source.tools]
-    if (source.type === "mcp") return source.tools ?? []
+    if (source.type === "mcp")
+      return (toolboxSnapshots.get(snapshotKey(version.id, version.version)) ?? []).map(
+        (snapshot) => snapshot.definition.remoteName ?? snapshot.toolName,
+      )
     return source.operations.map((operation) => operation.name)
   }
 
@@ -1390,7 +1423,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       enabled: head.enabled,
       draftVersion: head.draftVersion,
       publishedVersion: head.publishedVersion,
-      publishedOperations: published ? publishedOperations(published.spec) : [],
+      publishedOperations: published ? publishedOperations(published) : [],
       ownerID: head.ownerID,
       ownerName: ownerNameOf(head.ownerID),
       reviewState: latest?.state ?? null,
@@ -1616,6 +1649,94 @@ export async function create(config: Config.Resolved, options: Options): Promise
     envFallback?: boolean
   }
 
+  function mcpSourceOf(spec: Toolbox.Spec) {
+    const index = spec.sources.findIndex((source) => source.type === "mcp")
+    const source = spec.sources[index]
+    return source?.type === "mcp" ? { index, source } : undefined
+  }
+
+  function mcpSourceKey(toolboxID: string, version: number, sourceID: string) {
+    return `toolbox:${toolboxID}:${version}:${sourceID}`
+  }
+
+  function mcpTargetOf(spec: Toolbox.Spec, source: Toolbox.McpSource, toolboxID: string, version: number) {
+    return {
+      id: mcpSourceKey(toolboxID, version, source.id),
+      prefix: spec.prefix,
+      transport: source.transport,
+    } satisfies McpServers.Target
+  }
+
+  function selectedMcpTools(source: Toolbox.McpSource, tools: Tool.Info[]) {
+    if (source.tools === undefined) return tools
+    const allowed = new Set(source.tools)
+    return tools.filter((tool) => allowed.has(tool.remoteName ?? tool.name) || allowed.has(tool.name))
+  }
+
+  function mcpToolFromSnapshot(live: Tool.Info, definition: Toolbox.Definition): Tool.Info {
+    const next: Tool.Info = {
+      ...live,
+      name: definition.name,
+      description: definition.description,
+      parameters: definition.parameters,
+      strict: definition.strict,
+    }
+    if (definition.outputSchema === undefined) delete next.outputSchema
+    else next.outputSchema = definition.outputSchema
+    if (definition.annotations === undefined) delete next.annotations
+    else next.annotations = definition.annotations
+    if (definition.remoteName === undefined) delete next.remoteName
+    else next.remoteName = definition.remoteName
+    return next
+  }
+
+  function withMcpPin(
+    tool: Tool.Info,
+    spec: Toolbox.Spec,
+    source: Toolbox.McpSource,
+    context: CompileContext,
+  ): Tool.Info {
+    const pin: Toolbox.ToolPin = {
+      ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
+      ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
+      sourceID: source.id,
+      toolName: tool.name,
+      definitionHash: Tool.hash(tool),
+    }
+    return { ...tool, pin }
+  }
+
+  function compileMcpTools(
+    spec: Toolbox.Spec,
+    source: Toolbox.McpSource,
+    context: CompileContext,
+    liveTools: Tool.Info[],
+  ): Tool.Info[] {
+    if (context.toolboxID === undefined || context.toolboxVersion === undefined)
+      throw new Error("An MCP toolbox source needs a toolbox version to compile")
+    const selected = selectedMcpTools(source, liveTools)
+    const key = snapshotKey(context.toolboxID, context.toolboxVersion)
+    const published = versionsOf(context.toolboxID).some(
+      (version) => version.version === context.toolboxVersion && version.status === "published",
+    )
+    if (!published) return selected.map((tool) => withMcpPin(tool, spec, source, context))
+    return (toolboxSnapshots.get(key) ?? []).map((snapshot) => {
+      const definition = snapshot.definition
+      const live =
+        selected.find(
+          (tool) =>
+            tool.name === definition.name &&
+            (definition.remoteName === undefined || tool.remoteName === definition.remoteName),
+        ) ?? selected.find((tool) => definition.remoteName !== undefined && tool.remoteName === definition.remoteName)
+      if (!live) throw new Error(`MCP tool '${snapshot.toolName}' is missing from the server`)
+      if (Tool.hash(live) !== snapshot.hash)
+        throw new Error(
+          `MCP tool '${snapshot.toolName}' changed on the server; sync the source and publish a new version`,
+        )
+      return withMcpPin(mcpToolFromSnapshot(live, definition), spec, source, context)
+    })
+  }
+
   function compileTools(spec: Toolbox.Spec, context: CompileContext = {}): Tool.Info[] {
     const ownerID = context.ownerID ?? null
     const envFallback = context.envFallback ?? true
@@ -1630,7 +1751,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source,
         category: safe.category,
       })
-    if (source.type === "mcp") throw new Error("MCP toolbox sources are not supported by the builder yet")
+    if (source.type === "mcp") {
+      if (context.toolboxID === undefined || context.toolboxVersion === undefined)
+        throw new Error("An MCP toolbox source needs a toolbox version to compile")
+      const connection = mcp.get(mcpSourceKey(context.toolboxID, context.toolboxVersion, source.id))
+      if ("error" in connection) throw new Error(connection.error)
+      return compileMcpTools(spec, source, context, connection.tools)
+    }
     return HttpOperation.tools({
       ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
       ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
@@ -1659,8 +1786,33 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }))
   }
 
+  function validateMcpSource(spec: Toolbox.Spec, source: Toolbox.McpSource): Toolbox.FieldError[] {
+    const errors: Toolbox.FieldError[] = []
+    const fail = (path: (string | number)[], text: string) => void errors.push({ path, message: text })
+    if (spec.sources.length !== 1) fail(["sources"], "A toolbox needs exactly one MCP source")
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.prefix) || spec.prefix.length > 24)
+      fail(["prefix"], "Use lowercase letters, digits and - (at most 24)")
+    if (source.transport.type !== "http")
+      fail(["sources", 0, "transport"], "Stdio MCP servers are not supported; use an HTTP MCP server instead")
+    else {
+      const [name] = McpServers.refused(source.transport, state.settings.registry.allowEnv)
+      if (name)
+        fail(
+          ["sources", 0, "transport", "headers"],
+          `Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`,
+        )
+    }
+    const seen = new Set<string>()
+    source.tools?.forEach((name, index) => {
+      if (seen.has(name)) fail(["sources", 0, "tools", index], `Tool '${name}' is listed twice`)
+      seen.add(name)
+    })
+    return errors
+  }
+
   function validateSpec(spec: Toolbox.Spec, ownerID: string | null = null, envFallback = true): Toolbox.FieldError[] {
     const source = spec.sources[0]
+    if (source?.type === "mcp") return validateMcpSource(spec, source)
     const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
     if (errors.length) return errors
     try {
@@ -1785,6 +1937,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       id,
       [...versionsOf(id), version].sort((a, b) => a.version - b.version),
     )
+    await startToolboxMcpVersion(id, version.version, spec)
     await scrubMcpDefinitions()
     refresh()
     return { detail: detailOf(head) }
@@ -1794,13 +1947,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const draft = draftOf(head)
     if (!draft) return { ok: false, errors: [{ path: ["id"], message: "The toolbox has no draft" }], tools: [] }
     const errors = validateSpec(draft.spec, head.ownerID, head.envFallback)
-    const tools = errors.length
-      ? []
-      : snapshotsOf(draft.spec, head.id, draft.version, head.ownerID, head.envFallback).map((snapshot) => ({
+    let tools: Toolbox.Snapshot[] = []
+    if (!errors.length) {
+      try {
+        tools = snapshotsOf(draft.spec, head.id, draft.version, head.ownerID, head.envFallback).map((snapshot) => ({
           toolName: snapshot.toolName,
           definition: snapshot.definition,
           hash: snapshot.hash,
         }))
+      } catch (cause) {
+        errors.push({ path: ["sources"], message: message(cause) })
+      }
+    }
     return { ok: errors.length === 0, errors, tools }
   }
 
@@ -1979,7 +2137,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function expectedConflict(
     head: ToolboxStore.HeadRecord,
     input: { expectedDraftVersion?: number; expectedPublishedVersion?: number | null },
-  ): SavedToolbox | undefined {
+  ): { conflict: Toolbox.Conflict } | undefined {
     const fields: Toolbox.FieldError[] = []
     if (input.expectedDraftVersion !== undefined && input.expectedDraftVersion !== head.draftVersion)
       fields.push({
@@ -2029,6 +2187,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
           decidedAt: now,
         }
       : undefined
+    const mcpSource = mcpSourceOf(target.spec)
+    if (mcpSource) {
+      const failed = await mcp.replace(mcpTargetOf(target.spec, mcpSource.source, head.id, versionNumber)).then(
+        () => undefined,
+        (cause: unknown) => message(cause),
+      )
+      if (failed)
+        return {
+          errors: [{ path: ["sources", mcpSource.index, "transport"], message: `Cannot connect: ${failed}` }],
+        }
+    }
     const snapshots = snapshotsOf(target.spec, head.id, versionNumber, head.ownerID, head.envFallback)
     const updated = withActiveSpec(head, target.spec, { publishedVersion: versionNumber, updatedAt: now })
     const failed = await toolboxStore.publish(updated, version, snapshots, expectedOf(head), finalized).then(
@@ -2051,6 +2220,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     )
     toolboxSnapshots.set(snapshotKey(head.id, versionNumber), snapshots)
     if (finalized) rememberReview(finalized)
+    await reconnectToolboxMcpFor(head.id, versionNumber)
     refresh()
     return { detail: detailOf(updated) }
   }
@@ -2061,6 +2231,141 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
     return publishVersion(head, draft, input.note ?? null, null)
+  }
+
+  function syncToolbox(id: string, sourceID: string, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
+  function syncToolbox(id: string, input: ToolboxSyncInput, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
+  function syncToolbox(
+    id: string,
+    sourceID: string,
+    input: ToolboxSyncInput,
+    actor: Auth.Actor,
+  ): Promise<SyncedToolbox | undefined>
+  async function syncToolbox(
+    id: string,
+    sourceIDOrInput: string | ToolboxSyncInput,
+    inputOrActor?: ToolboxSyncInput | Auth.Actor,
+    maybeActor?: Auth.Actor,
+  ): Promise<SyncedToolbox | undefined> {
+    const isActor = (value: unknown): value is Auth.Actor =>
+      typeof value === "object" && value !== null && "role" in value && "id" in value
+    const input: ToolboxSyncInput =
+      typeof sourceIDOrInput === "string"
+        ? maybeActor === undefined && isActor(inputOrActor)
+          ? {}
+          : ((inputOrActor as ToolboxSyncInput | undefined) ?? {})
+        : sourceIDOrInput
+    const actor =
+      typeof sourceIDOrInput === "string"
+        ? (maybeActor ?? (isActor(inputOrActor) ? inputOrActor : undefined))
+        : isActor(inputOrActor)
+          ? inputOrActor
+          : maybeActor
+    return serialize(async () => {
+      const head = activeHead(id)
+      if (!head) return undefined
+      if (!actor) return { errors: [{ path: ["actor"], message: "An actor is required to sync a source" }] }
+      Access.requireOwnerOrAdmin(head.ownerID, actor)
+      const stale = expectedConflict(head, input)
+      if (stale) return stale
+      const draft = draftOf(head)
+      if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
+      const sourceID =
+        typeof sourceIDOrInput === "string"
+          ? sourceIDOrInput
+          : (sourceIDOrInput.sourceID ?? draft.spec.sources.find((source) => source.type === "mcp")?.id)
+      const found = draft.spec.sources.find((source) => source.type === "mcp" && source.id === sourceID)
+      if (found?.type !== "mcp") {
+        const index = sourceID === undefined ? -1 : draft.spec.sources.findIndex((source) => source.id === sourceID)
+        return {
+          errors: [
+            {
+              path: index < 0 ? ["sourceID"] : ["sources", index, "type"],
+              message:
+                index < 0 ? `Unknown MCP source '${sourceID ?? ""}'` : `Source '${sourceID}' is not an MCP source`,
+            },
+          ],
+        }
+      }
+      const staticErrors = validateMcpSource(draft.spec, found)
+      if (staticErrors.length) return { errors: staticErrors }
+      const discovered = await mcp.test({ id: "sync", prefix: draft.spec.prefix, transport: found.transport }).then(
+        (tools) => ({ tools }),
+        (cause: unknown) => ({ error: message(cause) }),
+      )
+      if ("error" in discovered)
+        return {
+          errors: [
+            {
+              path: ["sources", draft.spec.sources.indexOf(found), "transport"],
+              message: `Cannot connect: ${discovered.error}`,
+            },
+          ],
+        }
+      const selected = selectedMcpTools(found, discovered.tools)
+      const after: ToolboxStore.SnapshotRecord[] = selected.map((tool) => ({
+        toolboxID: head.id,
+        version: 0,
+        toolName: tool.name,
+        definition: Tool.definition(tool),
+        hash: Tool.hash(tool),
+      }))
+      const published = publishedOf(head)
+      const before = published ? (toolboxSnapshots.get(snapshotKey(head.id, published.version)) ?? []) : []
+      const diff: ToolboxSyncDiff = { tools: diffSnapshots(before, after) }
+      const now = new Date().toISOString()
+      const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
+      const version: ToolboxStore.VersionRecord = {
+        id: head.id,
+        version: versionNumber,
+        spec: draft.spec,
+        hash: Hash.sha256(draft.spec),
+        status: "draft",
+        note: null,
+        revertedFrom: null,
+        ownerID: head.ownerID,
+        envFallback: head.envFallback,
+        createdAt: now,
+        publishedAt: null,
+      }
+      const updated = withActiveSpec(head, draft.spec, { draftVersion: versionNumber, updatedAt: now })
+      const failed = await toolboxStore.save(updated, version, expectedOf(head)).then(
+        () => false,
+        (cause: unknown) => {
+          if (cause instanceof ToolboxStore.ConflictError) return cause.message
+          throw cause
+        },
+      )
+      if (failed) {
+        await reloadToolboxState()
+        return conflictAfterReload(head.id, [
+          { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
+        ])
+      }
+      await supersedePendingReviews(head.id, now)
+      toolboxHeads.set(head.id, updated)
+      toolboxVersions.set(
+        head.id,
+        [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
+      )
+      await startToolboxMcpVersion(head.id, versionNumber, draft.spec)
+      await reconnectToolboxMcpFor(head.id, versionNumber)
+      refresh()
+      return { detail: detailOf(updated), diff }
+    })
+  }
+
+  function diffSnapshots(
+    before: ToolboxStore.SnapshotRecord[],
+    after: ToolboxStore.SnapshotRecord[],
+  ): ToolDefinitionChange[] {
+    const left = new Map(before.map((snapshot) => [snapshot.toolName, snapshot.hash]))
+    const right = new Map(after.map((snapshot) => [snapshot.toolName, snapshot.hash]))
+    return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((toolName) => {
+      const first = left.get(toolName) ?? null
+      const second = right.get(toolName) ?? null
+      return first === second ? [] : [{ toolName, before: first, after: second }]
+    })
   }
 
   async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
@@ -2289,6 +2594,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         tools.map((tool) => {
           const first = safe.sources[0]
           if (first?.type === "native") return [tool.name, tool.name]
+          if (first?.type === "mcp") return [tool.name, tool.remoteName ?? tool.name]
           if (first?.type !== "api") return [tool.name, ""]
           const operation = first.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
           return [tool.name, operation?.name ?? ""]
@@ -2418,7 +2724,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const version = versionsOf(pin.toolboxID).find(
         (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
       )
-      const operationName = version ? operationNameForPin(version.spec, pin.toolName) : undefined
+      const operationName = version
+        ? operationNameForPin(version.spec, pin.toolName, pin.toolboxID, pin.toolboxVersion)
+        : undefined
       if (!version || !operationName) continue
       const existing = pinnedByToolbox.get(pin.toolboxID)
       if (existing) {
@@ -2471,11 +2779,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
-  function operationNameForPin(spec: Toolbox.Spec, toolName: string): string | undefined {
+  function operationNameForPin(
+    spec: Toolbox.Spec,
+    toolName: string,
+    toolboxID?: string,
+    version?: number,
+  ): string | undefined {
     const source = spec.sources[0]
     if (!source) return undefined
     if (source.type === "native") return source.tools.some((entry) => entry === toolName) ? toolName : undefined
-    if (source.type === "mcp") return undefined
+    if (source.type === "mcp") {
+      if (toolboxID === undefined || version === undefined) return undefined
+      const snapshot = toolboxSnapshots
+        .get(snapshotKey(toolboxID, version))
+        ?.find((entry) => entry.toolName === toolName)
+      return snapshot ? (snapshot.definition.remoteName ?? snapshot.toolName) : undefined
+    }
     return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === toolName)?.name
   }
 
@@ -2488,12 +2807,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!published) continue
       const source = redactSpec(published.spec, published.ownerID, published.envFallback).sources[0]
       if (!source) continue
-      for (const tool of compileTools(published.spec, {
-        toolboxID: head.id,
-        toolboxVersion: published.version,
-        ownerID: published.ownerID,
-        envFallback: published.envFallback,
-      })) {
+      let compiledTools: Tool.Info[]
+      try {
+        compiledTools = compileTools(published.spec, {
+          toolboxID: head.id,
+          toolboxVersion: published.version,
+          ownerID: published.ownerID,
+          envFallback: published.envFallback,
+        })
+      } catch {
+        continue
+      }
+      for (const tool of compiledTools) {
         const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
         const resource = source.type === "api" ? new URL(source.baseUrl).hostname : tool.name
         const pin = tool.pin
@@ -2775,6 +3100,46 @@ export async function create(config: Config.Resolved, options: Options): Promise
         spec.skills.includes(id) ||
         spec.policies.includes(id) ||
         spec.tools.some((ref) => "mcp" in ref && ref.mcp === id),
+    )
+  }
+
+  async function startToolboxMcpVersion(toolboxID: string, version: number, spec: Toolbox.Spec) {
+    const found = mcpSourceOf(spec)
+    if (!found) return
+    await mcp.start(mcpTargetOf(spec, found.source, toolboxID, version))
+  }
+
+  async function reconnectToolboxMcpFor(toolboxID: string, skipVersion?: number) {
+    const head = toolboxHeads.get(toolboxID)
+    if (!head || head.deletedAt) return
+    await Promise.all(
+      versionsOf(toolboxID).flatMap((version) => {
+        if (version.version === skipVersion) return []
+        const found = mcpSourceOf(version.spec)
+        if (!found) return []
+        return [
+          mcp.start({
+            id: mcpSourceKey(toolboxID, version.version, found.source.id),
+            prefix: version.spec.prefix,
+            transport: found.source.transport,
+          }),
+        ]
+      }),
+    )
+  }
+
+  async function reconnectToolboxMcp() {
+    await Promise.all(
+      [...toolboxHeads.values()].filter((head) => !head.deletedAt).map((head) => reconnectToolboxMcpFor(head.id)),
+    )
+  }
+
+  async function closeToolboxMcp(toolboxID: string) {
+    await Promise.all(
+      versionsOf(toolboxID).flatMap((version) => {
+        const found = mcpSourceOf(version.spec)
+        return found ? [mcp.close(mcpSourceKey(toolboxID, version.version, found.source.id))] : []
+      }),
     )
   }
 
