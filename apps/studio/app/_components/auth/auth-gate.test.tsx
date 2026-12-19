@@ -86,6 +86,20 @@ it("clears the client cache on logout", async () => {
   expect(mocks.replace).toHaveBeenCalledWith("/login");
 });
 
+it("shows the mapped error message when the session check fails", async () => {
+  mocks.me.mockRejectedValue({
+    status: 500,
+    message: "Session store down",
+  });
+  render(
+    <AuthGate>
+      <div>workspace</div>
+    </AuthGate>,
+  );
+
+  expect(await screen.findByText("Session store down")).toBeInTheDocument();
+});
+
 it("clears the client cache when a request answers 401", async () => {
   render(
     <AuthGate>

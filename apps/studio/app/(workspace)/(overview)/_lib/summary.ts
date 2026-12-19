@@ -58,6 +58,20 @@ export type OverviewSummary = {
   mcpReviews: McpReviewItem[];
 };
 
+/** Maximum rows an overview attention card shows before summarizing the rest. */
+export const OVERVIEW_MAX_ROWS = 5;
+
+/** The visible rows for an overview card and the count hidden behind the "more" line. */
+export function overviewRows<T>(items: readonly T[]): {
+  shown: T[];
+  more: number;
+} {
+  return {
+    shown: items.slice(0, OVERVIEW_MAX_ROWS),
+    more: Math.max(0, items.length - OVERVIEW_MAX_ROWS),
+  };
+}
+
 function pendingReviews({
   user,
   toolboxes,

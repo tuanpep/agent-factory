@@ -15,7 +15,7 @@ import {
 import type { Auth } from "@xone/contracts/auth";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useCallback, useState } from "react";
 
@@ -26,6 +26,7 @@ import { LoadState } from "@/app/_components/load-state";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import type { Issues } from "@/app/_lib/issues";
 import {
   canApprove,
@@ -75,15 +76,6 @@ export type VersionsPanelProps = {
   onConflict: (conflict: Toolbox.Conflict) => void;
   onNavigate?: NavigateHandler;
 };
-
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
 
 function ChangeList({ changes }: { changes: FieldChange[] }) {
   return (
@@ -150,7 +142,7 @@ function VersionDetailCard({
   onNavigate?: NavigateHandler;
 }) {
   const t = useTranslations("Toolboxes.versions");
-  const locale = useLocale();
+  const format = useFormatter();
   const changes = diffVersions(previous, version);
   const impact = rollbackImpact(
     version.references,
@@ -222,7 +214,7 @@ function VersionDetailCard({
           <Text size="xs" c="dimmed">
             <time dateTime={version.createdAt}>
               {t("detail.createdAt", {
-                value: formatDate(version.createdAt, locale),
+                value: formatDateTimeValue(version.createdAt, format.dateTime),
               })}
             </time>
           </Text>
@@ -230,7 +222,10 @@ function VersionDetailCard({
             <Text size="xs" c="dimmed">
               <time dateTime={version.publishedAt}>
                 {t("detail.publishedAt", {
-                  value: formatDate(version.publishedAt, locale),
+                  value: formatDateTimeValue(
+                    version.publishedAt,
+                    format.dateTime,
+                  ),
                 })}
               </time>
             </Text>
@@ -356,7 +351,7 @@ function VersionDetailCard({
 
 function ReviewRecordDetails({ record }: { record: ToolboxReview.Record }) {
   const t = useTranslations("Toolboxes.versions");
-  const locale = useLocale();
+  const format = useFormatter();
   return (
     <Stack gap={4}>
       <Group gap="xs" wrap="wrap">
@@ -371,7 +366,7 @@ function ReviewRecordDetails({ record }: { record: ToolboxReview.Record }) {
       <Text size="xs" c="dimmed">
         <time dateTime={record.createdAt}>
           {t("review.submittedAt", {
-            value: formatDate(record.createdAt, locale),
+            value: formatDateTimeValue(record.createdAt, format.dateTime),
           })}
         </time>
       </Text>
@@ -387,7 +382,7 @@ function ReviewRecordDetails({ record }: { record: ToolboxReview.Record }) {
         <Text size="xs" c="dimmed">
           <time dateTime={record.decidedAt}>
             {t("review.decidedAt", {
-              value: formatDate(record.decidedAt, locale),
+              value: formatDateTimeValue(record.decidedAt, format.dateTime),
             })}
           </time>
         </Text>
@@ -472,7 +467,7 @@ function SavedVersionsPanel(
     onNavigate,
   } = props;
   const t = useTranslations("Toolboxes.versions");
-  const locale = useLocale();
+  const format = useFormatter();
   const id = detail.id;
   const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
   const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
@@ -714,7 +709,7 @@ function SavedVersionsPanel(
           <Text size="xs" c="dimmed">
             <time dateTime={row.createdAt}>
               {t("history.createdAt", {
-                value: formatDate(row.createdAt, locale),
+                value: formatDateTimeValue(row.createdAt, format.dateTime),
               })}
             </time>
           </Text>
@@ -722,7 +717,7 @@ function SavedVersionsPanel(
             <Text size="xs" c="dimmed">
               <time dateTime={row.publishedAt}>
                 {t("history.publishedAt", {
-                  value: formatDate(row.publishedAt, locale),
+                  value: formatDateTimeValue(row.publishedAt, format.dateTime),
                 })}
               </time>
             </Text>
@@ -808,7 +803,10 @@ function SavedVersionsPanel(
               <Text size="xs" c="dimmed">
                 <time dateTime={detail.publishedAt}>
                   {t("status.publishedAt", {
-                    value: formatDate(detail.publishedAt, locale),
+                    value: formatDateTimeValue(
+                      detail.publishedAt,
+                      format.dateTime,
+                    ),
                   })}
                 </time>
               </Text>

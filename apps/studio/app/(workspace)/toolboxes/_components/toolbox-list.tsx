@@ -3,7 +3,7 @@
 import { Anchor, Badge, Button, Select, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import type { Toolbox } from "@xone/contracts/toolbox";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
@@ -14,6 +14,7 @@ import { ListToolbar } from "@/app/_components/list-toolbar";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
 import { Keys } from "@/app/_lib/keys";
 import { useResource } from "@/app/_lib/use-request";
@@ -29,18 +30,9 @@ import {
 
 const loadToolboxes = () => client.toolbox.list();
 
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
-  const locale = useLocale();
+  const format = useFormatter();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -185,7 +177,7 @@ export function ToolboxList() {
       header: t("list.columns.updatedAt"),
       render: (row) => (
         <Text size="sm" component="time" dateTime={row.updatedAt}>
-          {formatDate(row.updatedAt, locale)}
+          {formatDateTimeValue(row.updatedAt, format.dateTime)}
         </Text>
       ),
     },

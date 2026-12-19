@@ -13,7 +13,7 @@ import {
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { IconPlus } from "@tabler/icons-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
@@ -25,6 +25,7 @@ import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import { formatDateTimeValue } from "@/app/_lib/format";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
 import { Keys } from "@/app/_lib/keys";
@@ -47,19 +48,10 @@ import {
 
 const loadCategories = () => client.registry.categories();
 
-function formatDate(value: string, locale: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 /** P1 registry list with URL-backed kind tabs, counts, category and search. */
 export function RegistryListPage() {
   const t = useTranslations("Registry");
-  const locale = useLocale();
+  const format = useFormatter();
   const { user } = useAuth();
   const admin = isAdmin(user);
   const router = useRouter();
@@ -171,7 +163,7 @@ export function RegistryListPage() {
       header: t("columns.updatedAt"),
       render: (row) => (
         <Text size="sm" component="time" dateTime={row.updatedAt}>
-          {formatDate(row.updatedAt, locale)}
+          {formatDateTimeValue(row.updatedAt, format.dateTime)}
         </Text>
       ),
     },
