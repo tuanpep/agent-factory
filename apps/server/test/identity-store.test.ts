@@ -65,5 +65,60 @@ adapters.forEach(([name, skip, open]) => {
         await dispose()
       }
     })
+
+    test("stores sealed MFA fields and identity audit events", async () => {
+      const { store, dispose } = await open()
+      try {
+        const now = "2026-01-01T00:00:00.000Z"
+        const account = {
+          id: Id.create("user"),
+          email: "mfa@example.test",
+          name: "MFA",
+          role: "contributor" as const,
+          passwordHash: "",
+          disabled: false,
+          createdAt: now,
+          updatedAt: now,
+        }
+        await store.createUser(account)
+        expect(await store.user(account.id)).toEqual(account)
+
+        const updated = {
+          ...account,
+          mfa: {
+            secret: "sealed-active",
+            pendingSecret: "sealed-pending",
+            recoveryCodes: ["hash-1", "hash-2"],
+            lastUsedStep: 58_000_000,
+          },
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        }
+        await store.updateUser(updated)
+        expect(await store.user(account.id)).toEqual(updated)
+
+        const cleared = { ...account, updatedAt: "2026-01-03T00:00:00.000Z" }
+        await store.updateUser(cleared)
+        expect(await store.user(account.id)).toEqual(cleared)
+
+        await store.recordAuthEvent({ userID: account.id, type: "mfa.enrolled", time: now })
+        await store.recordAuthEvent({
+          userID: account.id,
+          type: "mfa.verify_failed",
+          time: "2026-01-01T00:00:01.000Z",
+          detail: "verify:invalid_code",
+        })
+        expect(await store.authEvents()).toEqual([
+          { userID: account.id, type: "mfa.enrolled", time: now },
+          {
+            userID: account.id,
+            type: "mfa.verify_failed",
+            time: "2026-01-01T00:00:01.000Z",
+            detail: "verify:invalid_code",
+          },
+        ])
+      } finally {
+        await dispose()
+      }
+    })
   })
 })

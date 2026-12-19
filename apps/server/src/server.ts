@@ -52,6 +52,7 @@ type Application = {
   artifacts: Artifacts.Service
   identity: IdentityStore.Store
   resolveSecret: (name: string) => Promise<string | undefined>
+  secretBox?: SecretBox.Box
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
@@ -119,6 +120,8 @@ export async function compose(
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
     identity: (provider, subject) => identity.identity(provider, subject),
     createIdentity: (link) => identity.createIdentity(link),
+    recordAuthEvent: (event) => identity.recordAuthEvent(event),
+    authEvents: () => identity.authEvents(),
     close: () => identity.close(),
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
@@ -137,7 +140,7 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity, resolveSecret }
+  return { builder, artifacts, identity: liveIdentity, resolveSecret, secretBox }
 }
 
 /**
@@ -145,7 +148,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, resolveSecret }: Application,
+  { builder: app, artifacts, identity, resolveSecret, secretBox }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -181,6 +184,7 @@ export function create(
           allowedHosts,
           settings: () => app.settings.current(),
           resolveSecret,
+          secretBox,
         }),
       )
       .route("/", userHandlers(identity))

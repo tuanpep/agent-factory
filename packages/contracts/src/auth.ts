@@ -65,6 +65,47 @@ export const TokenResult = z.object({
 })
 export type TokenResult = z.infer<typeof TokenResult>
 
+/** Returned instead of a session when the account has MFA enrolled. */
+export const MfaChallenge = z.object({
+  mfaRequired: z.literal(true),
+  challenge: z.string().min(1),
+  expiresAt: z.string(),
+})
+export type MfaChallenge = z.infer<typeof MfaChallenge>
+
+export const LoginResult = z.union([User, MfaChallenge])
+export type LoginResult = z.infer<typeof LoginResult>
+
+export const TokenLoginResult = z.union([TokenResult, MfaChallenge])
+export type TokenLoginResult = z.infer<typeof TokenLoginResult>
+
+/** Shown once when enrollment starts; the secret is sealed with the server keyring before storage. */
+export const MfaEnrollResult = z.object({
+  secret: z.string().min(1),
+  otpauthUri: z.string().url(),
+})
+export type MfaEnrollResult = z.infer<typeof MfaEnrollResult>
+
+export const MfaCodeInput = z.object({
+  code: z.string().min(1),
+})
+export type MfaCodeInput = z.infer<typeof MfaCodeInput>
+
+/** Recovery codes are shown once, when enrollment is confirmed. */
+export const MfaConfirmResult = z.object({
+  recoveryCodes: z.array(z.string().min(1)).length(10),
+})
+export type MfaConfirmResult = z.infer<typeof MfaConfirmResult>
+
+export const MfaVerifyInput = z.object({
+  challenge: z.string().min(1),
+  code: z.string().min(1),
+})
+export type MfaVerifyInput = z.infer<typeof MfaVerifyInput>
+
+export const MfaVerifyResult = z.union([User, TokenResult])
+export type MfaVerifyResult = z.infer<typeof MfaVerifyResult>
+
 /** Public provider listing: names only. Issuer, client IDs and secret references stay on the server. */
 export const SsoProvider = z.object({
   id: z.string().min(1),

@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
 import { SQL } from "bun"
 
-import type { Account, Identity, Session } from "../identity-store"
+import type { Account, AuthEvent, Identity, Session } from "../identity-store"
 import type { Store } from "../identity-store"
 
 const STEPS = [
@@ -37,6 +37,20 @@ const STEPS = [
       PRIMARY KEY (provider, subject)
     );
     CREATE INDEX auth_identity_user ON auth_identity (user_id);`,
+  `ALTER TABLE account
+      ADD COLUMN mfa_secret TEXT,
+      ADD COLUMN mfa_pending_secret TEXT,
+      ADD COLUMN mfa_recovery_codes JSONB,
+      ADD COLUMN mfa_last_used_step INTEGER;
+
+    CREATE TABLE auth_event (
+      id         BIGSERIAL PRIMARY KEY,
+      user_id    TEXT COLLATE "C",
+      type       TEXT NOT NULL,
+      detail     TEXT,
+      created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX auth_event_user ON auth_event (user_id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -59,6 +73,17 @@ interface AccountRow {
   disabled: boolean
   created_at: Date | string
   updated_at: Date | string
+  mfa_secret: string | null
+  mfa_pending_secret: string | null
+  mfa_recovery_codes: unknown
+  mfa_last_used_step: number | null
+}
+
+interface EventRow {
+  user_id: string | null
+  type: string
+  detail: string | null
+  created_at: Date | string
 }
 
 interface SessionRow {
@@ -79,6 +104,22 @@ function iso(value: Date | string) {
 }
 
 function readAccount(row: AccountRow): Account {
+  const rawRecovery =
+    typeof row.mfa_recovery_codes === "string"
+      ? (() => {
+          try {
+            return JSON.parse(row.mfa_recovery_codes)
+          } catch {
+            return undefined
+          }
+        })()
+      : row.mfa_recovery_codes
+  const recoveryCodes = Array.isArray(rawRecovery)
+    ? rawRecovery.filter((value): value is string => typeof value === "string")
+    : []
+  const lastUsedStep = row.mfa_last_used_step === null ? undefined : Number(row.mfa_last_used_step)
+  const hasMfa =
+    row.mfa_secret !== null || row.mfa_pending_secret !== null || recoveryCodes.length > 0 || lastUsedStep !== undefined
   return {
     id: row.id,
     email: row.email,
@@ -88,6 +129,35 @@ function readAccount(row: AccountRow): Account {
     disabled: row.disabled,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
+    ...(hasMfa
+      ? {
+          mfa: {
+            ...(row.mfa_secret === null ? {} : { secret: row.mfa_secret }),
+            ...(row.mfa_pending_secret === null ? {} : { pendingSecret: row.mfa_pending_secret }),
+            ...(recoveryCodes.length === 0 ? {} : { recoveryCodes }),
+            ...(lastUsedStep === undefined ? {} : { lastUsedStep }),
+          },
+        }
+      : {}),
+  }
+}
+
+function readEvent(row: EventRow): AuthEvent {
+  return {
+    userID: row.user_id,
+    type: row.type as AuthEvent["type"],
+    time: iso(row.created_at),
+    ...(row.detail === null ? {} : { detail: row.detail }),
+  }
+}
+
+function mfaValues(account: Account) {
+  const mfa = account.mfa
+  return {
+    secret: mfa?.secret ?? null,
+    pending: mfa?.pendingSecret ?? null,
+    recovery: mfa?.recoveryCodes && mfa.recoveryCodes.length > 0 ? JSON.stringify(mfa.recoveryCodes) : null,
+    lastStep: mfa?.lastUsedStep ?? null,
   }
 }
 
@@ -119,23 +189,32 @@ export function connect(sql: SQL): Store {
       return rows[0] ? readAccount(rows[0]) : undefined
     },
     async createUser(account) {
+      const mfa = mfaValues(account)
       await sql`INSERT INTO account
-        (id, email, name, role, password_hash, disabled, created_at, updated_at)
+        (id, email, name, role, password_hash, disabled, created_at, updated_at,
+          mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step)
         VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
-          ${account.disabled}, ${account.createdAt}::timestamptz, ${account.updatedAt}::timestamptz)`
+          ${account.disabled}, ${account.createdAt}::timestamptz, ${account.updatedAt}::timestamptz,
+          ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep})`
     },
     async updateUser(account) {
+      const mfa = mfaValues(account)
       await sql`UPDATE account SET
         email = ${account.email}, name = ${account.name}, role = ${account.role},
         password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+        mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
+        mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
         updated_at = ${account.updatedAt}::timestamptz
         WHERE id = ${account.id}`
     },
     async updateUserAndRevokeSessions(account) {
+      const mfa = mfaValues(account)
       await Database.transaction(sql, async (tx) => {
         await tx`UPDATE account SET
           email = ${account.email}, name = ${account.name}, role = ${account.role},
           password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+          mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
+          mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
           updated_at = ${account.updatedAt}::timestamptz
           WHERE id = ${account.id}`
         await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`
@@ -168,6 +247,14 @@ export function connect(sql: SQL): Store {
     async createIdentity(identity) {
       await sql`INSERT INTO auth_identity (provider, subject, user_id)
         VALUES (${identity.provider}, ${identity.subject}, ${identity.userID})`
+    },
+    async recordAuthEvent(event) {
+      await sql`INSERT INTO auth_event (user_id, type, detail, created_at)
+        VALUES (${event.userID}, ${event.type}, ${event.detail ?? null}, ${event.time}::timestamptz)`
+    },
+    async authEvents() {
+      const rows = await sql<EventRow[]>`SELECT user_id, type, detail, created_at FROM auth_event ORDER BY id`
+      return rows.map(readEvent)
     },
     close: async () => {},
   }

@@ -2,6 +2,28 @@ export * as IdentityStore from "./identity-store"
 
 import type { Auth } from "@xone/contracts/auth"
 
+/** MFA state kept with an account. Secrets are sealed by the server keyring before they reach the store. */
+export interface Mfa {
+  /** Sealed active TOTP secret. */
+  secret?: string
+  /** Sealed TOTP secret waiting for its first confirming code. */
+  pendingSecret?: string
+  /** SHA-256 hashes of the unused single-use recovery codes. */
+  recoveryCodes?: string[]
+  /** Highest accepted TOTP time step, so a code cannot be replayed. */
+  lastUsedStep?: number
+}
+
+export type AuthEventType = "mfa.enrolled" | "mfa.verify_failed" | "mfa.recovery_code_used"
+
+/** Audit trail entry for identity security events. Never carries secrets or codes. */
+export interface AuthEvent {
+  userID: string | null
+  type: AuthEventType
+  time: string
+  detail?: string
+}
+
 /** Stored account. The server hashes passwords before they reach the store. */
 export interface Account {
   id: string
@@ -12,6 +34,7 @@ export interface Account {
   disabled: boolean
   createdAt: string
   updatedAt: string
+  mfa?: Mfa
 }
 
 export interface Session {
@@ -46,6 +69,10 @@ export interface Store {
   /** The linked account for an external subject, if any. */
   identity(provider: string, subject: string): Promise<Identity | undefined>
   createIdentity(identity: Identity): Promise<void>
+  /** Appends one identity audit event. */
+  recordAuthEvent(event: AuthEvent): Promise<void>
+  /** All identity audit events, oldest first. */
+  authEvents(): Promise<AuthEvent[]>
   close(): Promise<void>
 }
 
@@ -53,6 +80,7 @@ export function memory(): Store {
   const accounts = new Map<string, Account>()
   const sessions = new Map<string, Session>()
   const identities = new Map<string, Identity>()
+  const events: AuthEvent[] = []
   const identityKey = (provider: string, subject: string) => `${provider}\u0000${subject}`
   const clone = <T>(value: T): T => structuredClone(value)
   return {
@@ -95,6 +123,8 @@ export function memory(): Store {
       if (identities.has(key)) throw new Error("That identity is already linked")
       identities.set(key, clone(identity))
     },
+    recordAuthEvent: async (event) => void events.push(clone(event)),
+    authEvents: async () => events.map(clone),
     close: async () => {},
   }
 }
