@@ -899,3 +899,53 @@ describe("currentPlan", () => {
     expect(currentPlan(finishing.reduce(applyEvent, asked))).toBeUndefined();
   });
 });
+
+describe("citations", () => {
+  const citations = [
+    {
+      knowledgeBaseID: "knb_1",
+      knowledgeBaseName: "Travel",
+      documentID: "knd_1",
+      documentName: "policy.txt",
+      chunkIndex: 0,
+      text: "Economy under six hours.",
+    },
+  ];
+
+  it("folds sources from the finished event and stored run info", () => {
+    const asked = asking.reduce(applyEvent, start);
+    const finished = applyEvent(asked, {
+      ...base,
+      seq: 5,
+      type: "run.finished",
+      status: "completed",
+      answer: "Economy is required.",
+      citations,
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+    });
+    expect(finished.citations).toEqual(citations);
+
+    const stored = fromInfo({
+      id: runID,
+      task: "task",
+      agentID: "agt_assistant",
+      agent: "assistant",
+      model: "m",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: time,
+      finishedAt: time,
+      answer: "Economy is required.",
+      citations,
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+    });
+    expect(stored.citations).toEqual(citations);
+  });
+});

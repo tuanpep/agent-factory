@@ -345,7 +345,10 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   if (knowledgeBases.length && all.some((tool) => tool.name === Knowledge.TOOL_NAMES.search)) {
     const list = knowledgeBases.map((base) => `- ${base.name}: ${base.description || "(no description)"}`).join("\n")
     parts.push({
-      text: `Knowledge bases you can search with the \`${Knowledge.TOOL_NAMES.search}\` tool:\n${list}`,
+      text:
+        `Knowledge bases you can search with the \`${Knowledge.TOOL_NAMES.search}\` tool:\n${list}\n` +
+        "When your answer uses a passage from a knowledge base, cite its document name and quote the supporting text " +
+        "so the reader can check the source.",
       label: { kind: "knowledge" },
     })
   }

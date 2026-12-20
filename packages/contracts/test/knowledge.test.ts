@@ -55,6 +55,23 @@ describe("Knowledge contracts", () => {
         text: "Economy under six hours.",
       }),
     ).toMatchObject({ chunkIndex: 0 })
+    expect(
+      Knowledge.Citation.parse({
+        knowledgeBaseID: baseID,
+        knowledgeBaseName: "travel",
+        documentID,
+        documentName: "policy.pdf",
+        chunkIndex: 0,
+        text: "Economy under six hours.",
+      }),
+    ).toMatchObject({ documentID, chunkIndex: 0 })
+    expect(Knowledge.PromoteInput.parse({ artifactID: "art_1" })).toEqual({ artifactID: "art_1" })
+    expect(Knowledge.PromoteInput.parse({ artifactID: " art_1 ", name: " report.md " })).toEqual({
+      artifactID: "art_1",
+      name: "report.md",
+    })
+    expect(Knowledge.PromoteInput.safeParse({ artifactID: "" }).success).toBe(false)
+    expect(Knowledge.PromoteInput.safeParse({ artifactID: "art_1", name: "../secret" }).success).toBe(false)
   })
 
   test("adds agent knowledge references and routes, with search declared before get", () => {
@@ -72,6 +89,7 @@ describe("Knowledge contracts", () => {
     expect(keys.indexOf("search")).toBeLessThan(keys.indexOf("get"))
     expect(Api.routes.knowledge.search.path).toBe("/api/knowledge/search")
     expect(Api.routes.knowledge.upload.method).toBe("POST")
+    expect(Api.routes.knowledge.promote.path).toBe("/api/knowledge/:knowledgeBaseID/documents/from-artifact")
     expect(Api.routes.knowledge.removeDocument.path).toBe("/api/knowledge/:knowledgeBaseID/documents/:documentID")
   })
 })

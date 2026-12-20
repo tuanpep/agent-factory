@@ -63,6 +63,16 @@ export function knowledgeHandlers(app: Builder.Info) {
         if (!saved) return missingBase()
         return "errors" in saved ? Http.error("bad_request", errorsText(saved.errors)) : Http.json(saved.document, 201)
       })
+      .post(Api.routes.knowledge.promote.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.knowledge.promote.body)
+        if ("response" in input) return input.response
+        const actor = Middleware.actorOf(c)
+        const baseID = c.req.param("knowledgeBaseID")
+        if (!(await knowledge.get(baseID, actor))) return missingBase()
+        const saved = await knowledge.promote(baseID, input.data, actor)
+        if (!saved) return Http.error("not_found", "No ready artifact with that ID")
+        return "errors" in saved ? Http.error("bad_request", errorsText(saved.errors)) : Http.json(saved.document, 201)
+      })
       .get(Api.routes.knowledge.download.path, async (c) => {
         const found = await knowledge.download(
           c.req.param("knowledgeBaseID"),

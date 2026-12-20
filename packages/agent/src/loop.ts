@@ -3,6 +3,7 @@ export * as Loop from "./loop"
 import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import { TokenUsage } from "@xone/contracts/token-usage"
@@ -115,6 +116,8 @@ export interface Checkpoint {
   /** Invalid structured-result submissions so far; the run fails after the second. */
   invalidSubmissions?: number
   lastSubmissionError?: string
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
   /** The model was already told it must call `submit_result` before finishing. */
   submissionNudged?: boolean
   /** The model was already told a required declared output file is missing. */
@@ -996,6 +999,7 @@ async function finish(options: Options, state: State, running: Running) {
   const outcome = options.toolOutputMaxChars
     ? { ...settled, output: Tool.truncate(settled.output, options.toolOutputMaxChars) }
     : settled
+  if (outcome.citations?.length) state.citations = mergeCitations(state.citations, outcome.citations)
   await options.publish({
     type: "tool.finished",
     step: state.steps,
@@ -1007,6 +1011,7 @@ async function finish(options: Options, state: State, running: Running) {
     ...(running.audit.pin ? { pin: running.audit.pin } : {}),
     resources: running.audit.resources,
     approval: running.audit.approval,
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
   })
   state.toolCalls++
   if (outcome.isError) state.toolErrors++
@@ -1084,4 +1089,20 @@ function lastText(messages: Model.Message[]) {
     if (message?.role === "assistant") return message.content ?? ""
   }
   return ""
+}
+
+/** Adds citations not already recorded for the same document passage, keeping first-seen order. */
+function mergeCitations(
+  existing: readonly Knowledge.Citation[] | undefined,
+  incoming: readonly Knowledge.Citation[],
+): Knowledge.Citation[] {
+  const merged = [...(existing ?? [])]
+  const seen = new Set(merged.map((citation) => `${citation.documentID}:${citation.chunkIndex}`))
+  for (const citation of incoming) {
+    const key = `${citation.documentID}:${citation.chunkIndex}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(citation)
+  }
+  return merged
 }

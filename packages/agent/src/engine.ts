@@ -698,6 +698,7 @@ export function create(options: Options) {
       .catch((cause: unknown): Store.Outcome => ({
         status: "failed",
         answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+        ...(resume?.citations?.length ? { citations: resume.citations } : {}),
         steps: info.steps,
         toolCalls: info.toolCalls,
         toolErrors: info.toolErrors,
@@ -823,6 +824,7 @@ export function create(options: Options) {
         const outcome: Store.Outcome = {
           status: "failed",
           answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+          ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
           steps: info.steps,
           toolCalls: info.toolCalls,
           toolErrors: info.toolErrors,
@@ -864,6 +866,7 @@ export function create(options: Options) {
         recovery.resume && exhausted
           ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
           : "The run stopped because its process ended.",
+      ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
       steps: info.steps,
       toolCalls: info.toolCalls,
       toolErrors: info.toolErrors,

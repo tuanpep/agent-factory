@@ -52,7 +52,11 @@ function fakeStore() {
     },
     async read({ baseIDs, documentID: id }) {
       return baseIDs.includes(baseID) && id === documentID
-        ? { document, chunks: ["Economy under six hours.", "Domestic cap is 3000000 VND."] }
+        ? {
+            document,
+            knowledgeBaseName: "Travel",
+            chunks: ["Economy under six hours.", "Domestic cap is 3000000 VND."],
+          }
         : undefined
     },
   }
@@ -73,6 +77,16 @@ describe("knowledge tools", () => {
     expect(found.output).toContain("[1] Travel / travel-policy.txt")
     expect(found.output).toContain(`document ${documentID}`)
     expect(found.output).toContain("Economy under six hours.")
+    expect(found.citations).toEqual([
+      {
+        knowledgeBaseID: baseID,
+        knowledgeBaseName: "Travel",
+        documentID,
+        documentName: "travel-policy.txt",
+        chunkIndex: 0,
+        text: "Economy under six hours.",
+      },
+    ])
     expect(calls.at(-1)).toMatchObject({ baseIDs: [baseID], userID: "usr_alice" })
 
     expect((await call(tools, "knowledge_search", { query: "finance" }, context)).output).toBe(
@@ -95,10 +109,21 @@ describe("knowledge tools", () => {
     expect(first.output).toContain("Economy under six ho")
     expect(first.output).toContain("Characters 0-20 of")
     expect(first.output).toContain("Call again with offset 20")
+    expect(first.citations).toEqual([
+      {
+        knowledgeBaseID: baseID,
+        knowledgeBaseName: "Travel",
+        documentID,
+        documentName: "travel-policy.txt",
+        chunkIndex: 0,
+        text: "Economy under six hours.",
+      },
+    ])
     const next = await call(tools, "knowledge_read", { documentID, offset: 20, limit: 100 }, context)
     expect(next.output).toContain("urs.")
     expect(next.output).toContain("Domestic cap is 3000000 VND.")
     expect(next.output).toContain("End of document.")
+    expect(next.citations?.map((citation) => citation.chunkIndex)).toEqual([0, 1])
     expect(calls).toEqual([])
 
     const outside = await call(tools, "knowledge_read", { documentID }, { knowledgeBases: [otherBaseID] })

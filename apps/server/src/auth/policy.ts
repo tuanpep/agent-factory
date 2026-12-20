@@ -65,6 +65,7 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.remove": "authenticated",
   "knowledge.documents": "authenticated",
   "knowledge.upload": "authenticated",
+  "knowledge.promote": "authenticated",
   "knowledge.download": "authenticated",
   "knowledge.documentText": "authenticated",
   "knowledge.removeDocument": "authenticated",
