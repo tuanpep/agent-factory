@@ -4,20 +4,31 @@ import { Tabs } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 
-/** Switches between the toolbox-call and auth audit views. */
-export function AuditTabs({ active }: { active: "toolbox" | "auth" }) {
+/** Switches between the toolbox-call, auth and configuration audit views. */
+export function AuditTabs({
+  active,
+}: {
+  active: "toolbox" | "auth" | "config";
+}) {
   const t = useTranslations("Audit.tabs");
   const router = useRouter();
+  const paths = {
+    toolbox: "/audit",
+    auth: "/audit/auth",
+    config: "/audit/config",
+  } as const;
   return (
     <Tabs
       value={active}
       onChange={(value) => {
-        if (value) router.push(value === "auth" ? "/audit/auth" : "/audit");
+        if (value === "toolbox" || value === "auth" || value === "config")
+          router.push(paths[value]);
       }}
     >
       <Tabs.List>
         <Tabs.Tab value="toolbox">{t("toolbox")}</Tabs.Tab>
         <Tabs.Tab value="auth">{t("auth")}</Tabs.Tab>
+        <Tabs.Tab value="config">{t("config")}</Tabs.Tab>
       </Tabs.List>
     </Tabs>
   );

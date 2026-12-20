@@ -103,6 +103,12 @@ const STEPS = [
   FROM registry_item AS item
   WHERE item.kind IN ('skill', 'prompt', 'policy');
   DROP FUNCTION xone_registry_canonical(jsonb);`,
+  // The fail-closed default permission is empty (read allow, idempotent/unsafe ask by tool effect). Keep every stored
+  // setting, but rewrite only the old shipped default so migrated installations stop running unsafe tools unasked.
+  `UPDATE setting
+     SET value = jsonb_set(value::jsonb, '{permission}', '{}'::jsonb)::json
+   WHERE key = 'settings'
+     AND value::jsonb -> 'permission' = '{"*":"allow","write_file":"ask"}'::jsonb;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }

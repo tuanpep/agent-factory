@@ -24,6 +24,8 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   are `Settings.Info` references resolved from an admin-owned encrypted secret
   through the secret keyring; values are never stored in settings. External identities are unique on provider +
   subject; email linking requires `email_verified` and an allowed domain.
+- Mail goes through the `Mailer.Port` (`@xone/builder/mailer`); the console adapter logs only that a mail was sent,
+  never addresses, subject, bodies or links. TOTP secrets are sealed with the same keyring as per-user secrets.
 - Agents are data created through the API (`AgentSpec`), stored by `@xone/builder`. Never define one in code or files.
   If an agent needs an engine change, the engine is missing a feature.
 - Packages do not read the environment at import time and do not start servers. Apps load config and start things.
@@ -33,18 +35,26 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   `src/api.ts`), so server, client and both sites agree. Adding an event type also needs handling in
   `apps/chat/modules/agent/lib/run-state.ts`.
 - The API requires a session: cookie `__Host-xone_session` when Secure (`xone_session` when not, and the legacy
-  `xone_session` name is still read for one release) for the sites, or a bearer token from `/api/auth/token` for clients.
-  `apps/server/src/auth/policy.ts` classifies every `Api.routes` entry (`public`/`authenticated`/`admin`; default deny);
-  new routes must be added there. Resource ownership/role checks live in `@xone/builder/src/access.ts`. The server and
-  both sites still refuse any `Host` not in `XONE_ALLOWED_HOSTS` (default localhost, 127.0.0.1, [::1]); only apps read
-  that variable, and `Hosts` in `@xone/contracts/hosts` decides. Cookie writes and login also require an allowed `Origin`.
+  `xone_session` name is still read for one release) for the sites, or a personal access token (`xone_pat_…`) from
+  `/api/tokens` for clients. Personal access tokens carry scopes `read`, `write`, `admin` (`GET`/`HEAD` need `read`,
+  unsafe methods need `write`, admin-policy routes need `admin`; only admins may grant `admin`).
+  `apps/server/src/auth/policy.ts` classifies every `Api.routes` entry (`public`/`authenticated`/`recent`/`admin`/
+  `admin-recent`; default deny); `recent` requires authentication within 10 minutes (`POST /api/auth/reauth`) and
+  `admin-recent` also requires the admin role. New routes must be added there. Resource ownership/role checks live in
+  `@xone/builder/src/access.ts`. The middleware also enforces the MFA enrollment grace gate
+  (`403 mfa_enrollment_required`) and step-up (`401 reauth_required`). The server and both sites still refuse any
+  `Host` not in `XONE_ALLOWED_HOSTS` (default localhost, 127.0.0.1, [::1]); only apps read that variable, and `Hosts`
+  in `@xone/contracts/hosts` decides. Cookie writes, login and browser SSO/passkey/MFA starts require an allowed
+  `Origin`.
 - Every ID we make is a prefixed UUIDv7 from `Id.create(kind)`; a new kind adds its prefix to `Id.prefixes`.
   They sort by creation, and lists rely on that.
 - Behavior settings live in persisted platform settings (`Settings.Info`, admin `GET/PUT /api/settings`), not a
-  file. Bootstrap secrets live in `.env`; per-user toolbox secrets are encrypted at rest through the write-only
-  `GET/PUT/DELETE /api/secrets` API using the `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. Only admin/legacy
-  toolboxes and MCP `registry.allowEnv` may resolve environment names; contributors resolve only their own secrets, and
-  known secret values must be redacted from tests, records, events, notes and exports. Secret values are never returned.
+  file, including auth settings `session`, `rateLimit`, `sso.providers` and `mfa`. Bootstrap secrets live in `.env`;
+  per-user toolbox secrets are encrypted at rest through the write-only `GET/PUT/DELETE /api/secrets` API using the
+  `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring; TOTP secrets and SSO provider client secrets use the same
+  keyring. Only admin/legacy toolboxes and MCP `registry.allowEnv` may resolve environment names; contributors resolve
+  only their own secrets, and known secret values must be redacted from tests, records, events, notes and exports.
+  Secret values are never returned. Auth audit facts are append-only and never carry passwords, tokens or digests.
 
 ## Checks
 

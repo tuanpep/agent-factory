@@ -1,4 +1,5 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
+import { Inputs } from "@xone/contracts/inputs";
 import { Registry } from "@xone/contracts/registry";
 
 import {
@@ -44,15 +45,40 @@ export type ToolDraft = {
   tools: string[];
 };
 
+export type InputFieldDraft = {
+  name: string;
+  type: "string" | "date" | "number" | "integer" | "boolean" | "enum";
+  required: boolean;
+  description: string;
+  /** Comma-separated options for an enum field. */
+  enumValues: string;
+  /** Stored property key this row edits, so renames and edits patch the original property. */
+  sourceName?: string;
+};
+
+export type InputFilesDraft = {
+  /** Comma-separated media types or extensions. */
+  accept: string;
+  min: number | string;
+  max: number | string;
+  description: string;
+};
+
 export type AgentDraft = Omit<
   AgentSpec.Input,
-  "tools" | "permission" | "limits"
+  "tools" | "permission" | "limits" | "io"
 > & {
   tools: ToolDraft[];
   rules: RuleRow[];
   maxSteps: number | string;
   maxTokens: number | string;
   maxCost: number | string;
+  inputFields: InputFieldDraft[];
+  inputFiles: InputFilesDraft;
+  /** Stored input schema; edited rows patch it so unsupported fields and constraints survive. */
+  inputSchemaBase?: Record<string, unknown>;
+  /** Preserved unchanged; this editor only builds the input contract. */
+  ioOutput?: AgentSpec.IO["output"];
 };
 
 export type RuleMessages = Record<RuleError, string>;
@@ -61,6 +87,13 @@ export const DEFAULT_RULE_MESSAGES: RuleMessages = {
   tool: "Every rule needs a tool.",
   duplicate: "Two rules cover the same tool and pattern.",
 };
+
+const emptyInputFiles = (): InputFilesDraft => ({
+  accept: "",
+  min: "",
+  max: "",
+  description: "",
+});
 
 export const emptyDraft = (): AgentDraft => ({
   name: "",
@@ -75,12 +108,66 @@ export const emptyDraft = (): AgentDraft => ({
   skills: [],
   subagents: [],
   policies: [],
+  guardrails: [],
   memory: { scope: "user_agent" },
   rules: [],
   maxSteps: "",
   maxTokens: "",
   maxCost: "",
+  inputFields: [],
+  inputFiles: emptyInputFiles(),
 });
+
+const editableFieldType = (
+  field: Inputs.FormField,
+): InputFieldDraft["type"] | undefined =>
+  field.kind === "string"
+    ? field.format === "date"
+      ? "date"
+      : "string"
+    : field.kind === "enum"
+      ? "enum"
+      : field.kind === "number" ||
+          field.kind === "integer" ||
+          field.kind === "boolean"
+        ? field.kind
+        : undefined;
+
+function inputFieldsFromSchema(
+  schema: Record<string, unknown> | undefined,
+): InputFieldDraft[] {
+  return Inputs.formFields(schema).flatMap((field): InputFieldDraft[] => {
+    const type = editableFieldType(field);
+    if (!type) return [];
+    return [
+      {
+        name: field.name,
+        type,
+        required: field.required,
+        description: field.description ?? "",
+        enumValues:
+          type === "enum"
+            ? (field.options ?? [])
+                .map((option) => String(option.raw))
+                .join(", ")
+            : "",
+        sourceName: field.name,
+      },
+    ];
+  });
+}
+
+function inputFilesFrom(
+  files: AgentSpec.InputFiles | undefined,
+): InputFilesDraft {
+  if (!files) return emptyInputFiles();
+  return {
+    accept: files.accept.join(", "),
+    min: files.min ?? "",
+    max: files.max ?? "",
+    description: files.description ?? "",
+  };
+}
 
 const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
   "toolbox" in tool
@@ -109,15 +196,278 @@ const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
 
 /** Converts a stored agent into the editable draft, keeping reference and rule order. */
 export function toDraft(spec: AgentSpec.Info): AgentDraft {
-  const { id: _, tools, permission, limits, ...rest } = spec;
+  const { id: _, tools, permission, limits, io, ...rest } = spec;
+  const inputSchemaBase = io?.input?.schema;
   return {
     ...rest,
+    ...(io?.output === undefined ? {} : { ioOutput: io.output }),
+    ...(inputSchemaBase === undefined ? {} : { inputSchemaBase }),
+    inputFields: inputFieldsFromSchema(inputSchemaBase),
+    inputFiles: inputFilesFrom(io?.input?.files),
     tools: tools.map(toToolDraft),
     rules: toRows(permission),
     maxSteps: limits.maxSteps ?? "",
     maxTokens: limits.budget?.maxTokens ?? "",
     maxCost: limits.budget?.maxCost ?? "",
   };
+}
+
+const splitList = (value: string) =>
+  value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+const isEditableField = (field: Inputs.FormField) =>
+  editableFieldType(field) !== undefined;
+
+const baseEditableFields = (
+  schema: Record<string, unknown> | undefined,
+): Inputs.FormField[] => Inputs.formFields(schema).filter(isEditableField);
+
+/** Properties the row editor cannot represent, kept verbatim from the stored schema. */
+export function preservedInputProperties(
+  schema: Record<string, unknown> | undefined,
+): [string, unknown][] {
+  if (!isRecord(schema) || schema.type !== "object") return [];
+  const editable = new Set(
+    baseEditableFields(schema).map((field) => field.name),
+  );
+  const properties = schema.properties;
+  if (!isRecord(properties)) return [];
+  return Object.entries(properties).flatMap(([name, property]) =>
+    editable.has(name) ? [] : [[name, property]],
+  );
+}
+
+type RowShape = Pick<
+  InputFieldDraft,
+  "name" | "type" | "required" | "description" | "enumValues"
+>;
+
+const sameShape = (a: RowShape, b: RowShape) =>
+  a.name === b.name &&
+  a.type === b.type &&
+  a.required === b.required &&
+  a.description === b.description &&
+  a.enumValues === b.enumValues;
+
+function freshProperty(row: InputFieldDraft): Record<string, unknown> {
+  const property: Record<string, unknown> = {};
+  if (row.description.trim()) property.description = row.description.trim();
+  if (row.type === "date") {
+    property.type = "string";
+    property.format = "date";
+  } else if (row.type === "enum") {
+    property.type = "string";
+    property.enum = splitList(row.enumValues);
+  } else {
+    property.type = row.type;
+  }
+  return property;
+}
+
+function enumFromRow(
+  original: Record<string, unknown>,
+  values: string[],
+): { type: string; values: unknown[] } {
+  const raw = Array.isArray(original.enum) ? original.enum : [];
+  const declared = Array.isArray(original.type)
+    ? original.type.find(
+        (value): value is string =>
+          typeof value === "string" && value !== "null",
+      )
+    : original.type;
+  const numeric =
+    declared === "number" ||
+    declared === "integer" ||
+    (declared === undefined &&
+      raw.length > 0 &&
+      raw.every((value) => typeof value === "number"));
+  if (numeric) {
+    const parsed = values.map(Number);
+    if (parsed.every((value) => Number.isFinite(value))) {
+      const integer =
+        declared === "integer" ||
+        (declared === undefined &&
+          raw.every((value) => Number.isInteger(value))) ||
+        false;
+      if (!integer || parsed.every((value) => Number.isInteger(value)))
+        return {
+          type: integer ? "integer" : "number",
+          values: parsed,
+        };
+    }
+  }
+  const boolean =
+    declared === "boolean" ||
+    (declared === undefined &&
+      raw.length > 0 &&
+      raw.every((value) => typeof value === "boolean"));
+  if (boolean && values.every((value) => value === "true" || value === "false"))
+    return {
+      type: "boolean",
+      values: values.map((value) => value === "true"),
+    };
+  return { type: "string", values };
+}
+
+function propertyFromRow(
+  row: InputFieldDraft,
+  original:
+    { field: InputFieldDraft; property: Record<string, unknown> } | undefined,
+): Record<string, unknown> {
+  if (!original) return freshProperty(row);
+  if (
+    sameShape(row, original.field) &&
+    row.sourceName === original.field.sourceName &&
+    row.name === original.field.name
+  )
+    return clone(original.property);
+
+  const property = clone(original.property);
+  const typeChanged = row.type !== original.field.type;
+  const enumValuesChanged =
+    row.type === "enum" &&
+    (typeChanged || row.enumValues !== original.field.enumValues);
+  if (row.type === "enum") {
+    if (enumValuesChanged) {
+      const next = enumFromRow(original.property, splitList(row.enumValues));
+      if (typeChanged) {
+        property.type = next.type;
+        delete property.format;
+      }
+      property.enum = next.values;
+    }
+  } else if (typeChanged) {
+    delete property.enum;
+    delete property.format;
+    if (row.type === "date") {
+      property.type = "string";
+      property.format = "date";
+    } else {
+      property.type = row.type;
+    }
+  }
+  const description = row.description.trim();
+  if (description) property.description = description;
+  else delete property.description;
+  return property;
+}
+
+/** Builds the JSON Schema for the input fields, preserving untouched stored schema parts. */
+export function inputSchema(
+  draft: Pick<AgentDraft, "inputFields" | "inputSchemaBase">,
+): Record<string, unknown> | undefined {
+  const base = draft.inputSchemaBase;
+  const rows = draft.inputFields.filter((field) => field.name.trim());
+  const editableBase = new Map(
+    inputFieldsFromSchema(base).map((field) => [field.name, field]),
+  );
+  const baseProperties = isRecord(base?.properties) ? base.properties : {};
+  const preserved = preservedInputProperties(base);
+  const preservedNames = new Set(preserved.map(([name]) => name));
+  const originalFieldFor = (field: InputFieldDraft) =>
+    field.sourceName === undefined
+      ? undefined
+      : editableBase.get(field.sourceName);
+  const originalPropertyFor = (field: InputFieldDraft) => {
+    const property =
+      field.sourceName === undefined
+        ? undefined
+        : baseProperties[field.sourceName];
+    return isRecord(property) ? property : undefined;
+  };
+
+  const properties: Record<string, unknown> = {};
+  const emittedRows = new Set<InputFieldDraft>();
+  for (const name of Object.keys(baseProperties)) {
+    if (preservedNames.has(name)) {
+      properties[name] = clone(baseProperties[name]);
+      continue;
+    }
+    const row = rows.find((field) => field.sourceName === name);
+    if (!row) continue;
+    const originalField = originalFieldFor(row);
+    const originalProperty = originalPropertyFor(row);
+    properties[row.name.trim()] = propertyFromRow(
+      row,
+      originalField && originalProperty
+        ? { field: originalField, property: originalProperty }
+        : undefined,
+    );
+    emittedRows.add(row);
+  }
+  for (const row of rows) {
+    if (emittedRows.has(row)) continue;
+    const originalField = originalFieldFor(row);
+    const originalProperty = originalPropertyFor(row);
+    properties[row.name.trim()] = propertyFromRow(
+      row,
+      originalField && originalProperty
+        ? { field: originalField, property: originalProperty }
+        : undefined,
+    );
+  }
+
+  const presentNames = new Set(Object.keys(properties));
+  const requiredNames = new Set(
+    rows.filter((field) => field.required).map((field) => field.name.trim()),
+  );
+  const baseRequired = Array.isArray(base?.required)
+    ? base.required.filter(
+        (value): value is string => typeof value === "string",
+      )
+    : [];
+  const required: string[] = [];
+  for (const name of baseRequired) {
+    if (!presentNames.has(name)) continue;
+    if (preservedNames.has(name) || requiredNames.has(name)) {
+      if (!required.includes(name)) required.push(name);
+    }
+  }
+  for (const row of rows) {
+    const name = row.name.trim();
+    if (row.required && presentNames.has(name) && !required.includes(name))
+      required.push(name);
+  }
+
+  const standardTopLevel = new Set([
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+  ]);
+  if (base !== undefined && base.type !== "object" && rows.length === 0)
+    return clone(base);
+  if (
+    rows.length === 0 &&
+    preserved.length === 0 &&
+    (base === undefined ||
+      Object.keys(base).every((key) => standardTopLevel.has(key)))
+  )
+    return undefined;
+
+  if (base === undefined)
+    return {
+      type: "object",
+      properties,
+      ...(required.length ? { required } : {}),
+      additionalProperties: false,
+    };
+
+  const schema = clone(base);
+  delete schema.properties;
+  delete schema.required;
+  schema.type = "object";
+  if (Object.keys(properties).length > 0) schema.properties = properties;
+  if (required.length > 0) schema.required = required;
+  return schema;
 }
 
 const optionalNumber = (
@@ -140,11 +490,36 @@ export function toInput(
     category,
     provider,
     model,
+    inputFields,
+    inputFiles,
+    inputSchemaBase,
+    ioOutput,
     ...rest
   } = draft;
   const ruleset = toRuleset(rules);
   const local: Issues =
     "error" in ruleset ? { permission: ruleMessages[ruleset.error] } : {};
+  inputFields.forEach((field, index) => {
+    if (!field.name.trim())
+      local[`inputFields.${index}.name`] = "Name the input field.";
+    if (field.type === "enum" && splitList(field.enumValues).length === 0)
+      local[`inputFields.${index}.enumValues`] = "Add at least one option.";
+  });
+  const seenFieldNames = new Set<string>();
+  const preservedNames = new Set(
+    preservedInputProperties(inputSchemaBase).map(([name]) => name),
+  );
+  inputFields.forEach((field, index) => {
+    const name = field.name.trim();
+    if (!name) return;
+    if (seenFieldNames.has(name))
+      local["inputFields.duplicate"] =
+        `Use each input field name once (${name}).`;
+    if (preservedNames.has(name))
+      local[`inputFields.${index}.name`] =
+        "This name is used by a preserved input field.";
+    seenFieldNames.add(name);
+  });
 
   const maxStepsValue = optionalNumber(maxSteps);
   const maxTokensValue = optionalNumber(maxTokens);
@@ -154,11 +529,49 @@ export function toInput(
     ...(maxCostValue === undefined ? {} : { maxCost: maxCostValue }),
   };
 
+  const schema = inputSchema({ inputFields, inputSchemaBase });
+  const accept = splitList(inputFiles.accept);
+  const minFiles = optionalNumber(inputFiles.min);
+  const maxFiles = optionalNumber(inputFiles.max);
+  if (
+    accept.length === 0 &&
+    (minFiles !== undefined ||
+      maxFiles !== undefined ||
+      inputFiles.description.trim())
+  )
+    local["inputFiles.accept"] = "Add at least one accepted file type.";
+  const files =
+    accept.length > 0
+      ? {
+          accept,
+          ...(minFiles === undefined ? {} : { min: minFiles }),
+          ...(maxFiles === undefined ? {} : { max: maxFiles }),
+          ...(inputFiles.description.trim()
+            ? { description: inputFiles.description.trim() }
+            : {}),
+        }
+      : undefined;
+  const input =
+    schema === undefined && files === undefined
+      ? undefined
+      : {
+          ...(schema === undefined ? {} : { schema }),
+          ...(files === undefined ? {} : { files }),
+        };
+  const io =
+    input === undefined && ioOutput === undefined
+      ? undefined
+      : {
+          ...(input === undefined ? {} : { input }),
+          ...(ioOutput === undefined ? {} : { output: ioOutput }),
+        };
+
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {}),
     ...(changelog.trim() ? { changelog: changelog.trim() } : {}),
+    ...(io === undefined ? {} : { io }),
     category: category || Registry.DEFAULT_CATEGORY,
     tools: tools.map((tool) => {
       const picked = tool.tools.length > 0 ? { tools: tool.tools } : {};
@@ -215,6 +628,7 @@ export type NamedItem = { id: string; name: string };
 export type AgentLabelSources = {
   prompts?: readonly NamedItem[];
   policies?: readonly NamedItem[];
+  guardrails?: readonly NamedItem[];
   skills?: readonly NamedItem[];
   subagents?: readonly NamedItem[];
   toolboxes?: readonly NamedItem[];
@@ -249,6 +663,9 @@ export function agentPathLabels(
   });
   draft.policies.forEach((id, index) => {
     items[`policies.${index}`] = sourceName(sources.policies, id);
+  });
+  draft.guardrails.forEach((id, index) => {
+    items[`guardrails.${index}`] = sourceName(sources.guardrails, id);
   });
   draft.rules.forEach((row, index) => {
     items[`rules.${index}`] = ruleLabel(row, `Rule ${index + 1}`);

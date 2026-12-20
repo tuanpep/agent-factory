@@ -34,10 +34,32 @@ export const User = z.object({
   name: z.string(),
   role: Role,
   disabled: z.boolean(),
+  /** A non-signing identity that triggers and agent keys may run as without a personal grant. */
+  service: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type User = z.infer<typeof User>
+
+/** Admin-only creation of a non-human account that may be selected as a trigger or key run-as identity. */
+export const ServiceAccountInput = z.object({
+  name: z.string().trim().min(1, "Use a service account name").max(100, "Use a name of at most 100 characters"),
+})
+export type ServiceAccountInput = z.infer<typeof ServiceAccountInput>
+
+/**
+ * Explicit consent for one user (`granteeID`) to start triggers and agent-key runs as another (`userID`). Only the
+ * user whose identity is used may create or revoke it.
+ */
+export const RunAsGrant = z.object({
+  userID: Id.User,
+  granteeID: Id.User,
+  createdAt: z.string(),
+})
+export type RunAsGrant = z.infer<typeof RunAsGrant>
+
+export const RunAsGrantInput = z.object({ granteeID: Id.User })
+export type RunAsGrantInput = z.infer<typeof RunAsGrantInput>
 
 export const Actor = z.object({
   id: Id.User,

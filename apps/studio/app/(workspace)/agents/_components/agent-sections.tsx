@@ -279,6 +279,17 @@ export function ReferencesSection({
         disabled={disabled}
       />
       <MultiSelect
+        id={fieldAnchorId("guardrails")}
+        label={t("guardrails")}
+        description={t("guardrailsHint")}
+        data={choices(ofKind("guardrail"), draft.guardrails)}
+        value={draft.guardrails}
+        onChange={(guardrails) => onChange({ guardrails })}
+        error={issueAt(issues, "guardrails")}
+        searchable
+        disabled={disabled}
+      />
+      <MultiSelect
         id={fieldAnchorId("subagents")}
         label={t("subagents")}
         data={choices(subagentItems, draft.subagents)}

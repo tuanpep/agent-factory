@@ -47,3 +47,7 @@ test("the prompt lists skills with their files", () => {
     ]),
   ).toBe("Skills you can load with the `skill` tool:\n- t: d (files: a.docx)")
 })
+
+test("labels skill instructions and files untrusted", () => {
+  expect(tool.trust).toBe("untrusted")
+})

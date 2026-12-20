@@ -561,6 +561,7 @@ async function promoteTarget(
     const { id: _id, ...fields } = current.spec
     const saved = await connection.client.agent.update(target.id, {
       ...fields,
+      revision: current.revision,
       ...(changelog === undefined ? {} : { changelog }),
     })
     const versions = await connection.client.agent.versions(saved.id)
@@ -578,20 +579,22 @@ async function promoteTarget(
 }
 
 function registryUpdateInput(item: Registry.Item, changelog: string | undefined) {
-  if (item.kind === "mcp") throw new Errors.Cli("MCP servers are not versioned or promoted")
   const common = {
     name: item.name,
     description: item.description,
     category: item.category,
+    revision: item.revision,
     ...(changelog === undefined ? {} : { changelog }),
   }
   if (item.kind === "skill") return { kind: "skill" as const, ...common, spec: { body: item.spec.body } }
   if (item.kind === "prompt") return { kind: "prompt" as const, ...common, spec: { body: item.spec.body } }
-  return {
-    kind: "policy" as const,
-    ...common,
-    spec: { rules: item.spec.rules, noRemember: item.spec.noRemember },
-  }
+  if (item.kind === "policy")
+    return {
+      kind: "policy" as const,
+      ...common,
+      spec: { rules: item.spec.rules, noRemember: item.spec.noRemember },
+    }
+  throw new Errors.Cli("Only skill, prompt and policy items can be promoted")
 }
 
 function writePromoted(

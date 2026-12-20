@@ -8,6 +8,7 @@ import { Identifier } from "./identifier"
 export const prefixes = {
   agent: "agt",
   policy: "pol",
+  guardrail: "grd",
   skill: "skl",
   mcp: "mcp",
   prompt: "prm",
@@ -27,6 +28,8 @@ export const prefixes = {
   provider: "prv",
   connection: "con",
   memory: "mem",
+  knowledgeBase: "knb",
+  knowledgeDocument: "knd",
   trigger: "trg",
   agentKey: "aak",
   pat: "pat",
@@ -43,6 +46,7 @@ function schema(prefix: string) {
 
 export const Agent = schema(prefixes.agent)
 export const Policy = schema(prefixes.policy)
+export const Guardrail = schema(prefixes.guardrail)
 export const Skill = schema(prefixes.skill)
 export const McpServer = schema(prefixes.mcp)
 export const Prompt = schema(prefixes.prompt)
@@ -55,6 +59,8 @@ export const ChangeRequest = schema(prefixes.changeRequest)
 export const Provider = schema(prefixes.provider)
 export const Connection = schema(prefixes.connection)
 export const Memory = schema(prefixes.memory)
+export const KnowledgeBase = schema(prefixes.knowledgeBase)
+export const KnowledgeDocument = schema(prefixes.knowledgeDocument)
 export const Trigger = schema(prefixes.trigger)
 export const AgentKey = schema(prefixes.agentKey)
 export const Token = schema(prefixes.pat)

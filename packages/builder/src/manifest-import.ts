@@ -218,6 +218,7 @@ export async function agentInput(
       prompt: manifest.prompt,
       skills,
       policies,
+      guardrails: [],
       subagents,
       tools,
       permission: manifest.permission,

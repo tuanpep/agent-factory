@@ -18,7 +18,7 @@ import { FileStore } from "../src/file-store"
 import { RegistryStore } from "../src/registry-store"
 import { ToolboxOpenApi } from "../src/toolbox-openapi"
 import { ToolboxStore } from "../src/toolbox-store"
-import { publishNative } from "./lib/native"
+import { adminActor, publishNative } from "./lib/native"
 
 async function setup(
   options: {
@@ -588,6 +588,7 @@ describe("Deferred toolbox discovery end to end", () => {
           prompt: "Use tools.",
           tools: [{ toolbox: created.detail.id, version: 2, discover: true }],
         }),
+        adminActor,
       )
       if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
       const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
@@ -756,6 +757,7 @@ describe("OpenAPI sources with stored documents and Overlay 1.0 curation", () =>
             update: {
               "x-xone-name": "fetch_orders",
               "x-xone-risk": "write",
+              "x-xone-trust": "trusted",
               "x-xone-select": ["id", "status"],
             },
           },
@@ -788,6 +790,7 @@ describe("OpenAPI sources with stored documents and Overlay 1.0 curation", () =>
       method: "GET",
       path: "/orders",
       risk: "write",
+      trust: "trusted",
       response: { select: ["id", "status"] },
       parameters: {
         properties: { status: { enum: ["open", "paid"] } },

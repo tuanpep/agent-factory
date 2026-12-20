@@ -188,5 +188,51 @@ adapters.forEach(([name, skip, open]) => {
         await dispose()
       }
     })
+
+    test("stores service accounts and explicit run-as grants", async () => {
+      const { store, dispose } = await open()
+      try {
+        const now = "2026-01-01T00:00:00.000Z"
+        const user = {
+          id: Id.create("user"),
+          email: "owner@example.test",
+          name: "Owner",
+          role: "admin" as const,
+          passwordHash: "",
+          disabled: false,
+          createdAt: now,
+          updatedAt: now,
+        }
+        const service = {
+          id: Id.create("user"),
+          email: "service@service.invalid",
+          name: "Service",
+          role: "contributor" as const,
+          passwordHash: null,
+          disabled: false,
+          service: true,
+          createdAt: now,
+          updatedAt: now,
+        }
+        await store.createUser(user)
+        await store.createUser(service)
+        expect(await store.user(service.id)).toMatchObject({ id: service.id, service: true })
+        expect(await store.user(user.id)).not.toHaveProperty("service")
+
+        const grant = { userID: user.id, granteeID: service.id, createdAt: now }
+        await store.createRunAsGrant(grant)
+        await store.createRunAsGrant({ ...grant, createdAt: "2026-01-02T00:00:00.000Z" })
+        expect(await store.hasRunAsGrant(user.id, service.id)).toBe(true)
+        expect(await store.hasRunAsGrant(service.id, user.id)).toBe(false)
+        expect(await store.listRunAsGrants(user.id)).toEqual([grant])
+        expect(await store.listRunAsGrants(service.id)).toEqual([grant])
+        expect(await store.listRunAsGrants()).toEqual([grant])
+        expect(await store.deleteRunAsGrant(user.id, service.id)).toBe(true)
+        expect(await store.deleteRunAsGrant(user.id, service.id)).toBe(false)
+        expect(await store.hasRunAsGrant(user.id, service.id)).toBe(false)
+      } finally {
+        await dispose()
+      }
+    })
   })
 })
