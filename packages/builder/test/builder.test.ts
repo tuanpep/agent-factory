@@ -743,11 +743,12 @@ test("compiles and records part pins for the agent, prompts, skills and policies
     skills: [skill.id],
     policies: [policy.id],
   })
+  expect(user.policies).toEqual([{ policy: policy.id, version: 1 }])
   const expected: Run.PartPin[] = [
     { kind: "agent", id: user.id, version: 1, hash: Hash.agent(user) },
     { kind: "prompt", id: prompt.id, version: 1, label: "production", hash: Hash.item(prompt) },
     { kind: "skill", id: skill.id, version: 1, label: "production", hash: Hash.item(skill) },
-    { kind: "policy", id: policy.id, version: 1, label: "production", hash: Hash.item(policy) },
+    { kind: "policy", id: policy.id, version: 1, hash: Hash.item(policy) },
   ]
   expect(ctx.builder.engine.agents.get(user.id)?.parts).toEqual(expected)
 
@@ -1417,7 +1418,7 @@ describe("version history", () => {
       name: "follower",
       ref: { label: "production" },
       resolvedVersion: 1,
-      versionsBehind: 1,
+      versionsBehind: 0,
     })
 
     await ctx.builder.registry.promote(voice.id, "production", { version: 2 }, adminActor)
@@ -1515,6 +1516,163 @@ describe("version history", () => {
     expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "ask" })
     await ctx.builder.registry.promote(strict.id, "production", { version: 2 }, adminActor)
     expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "deny" })
+  })
+
+  test("new agents pin policies to the current production version", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "deny" }, noRemember: [] } }),
+    )
+    const pinned = await agent(ctx.builder, { name: "pinned", policies: [policy.id] })
+    expect(pinned.policies).toEqual([{ policy: policy.id, version: 2 }])
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts).toContainEqual({
+      kind: "policy",
+      id: policy.id,
+      version: 2,
+      hash: Hash.sha256({ rules: { "*": "deny" }, noRemember: [] }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.permission).toMatchObject({ "*": "deny" })
+    const explicit = await agent(ctx.builder, {
+      name: "explicit",
+      policies: [{ policy: policy.id, label: "production" }],
+    })
+    expect(explicit.policies).toEqual([{ policy: policy.id, label: "production" }])
+
+    // A later production release reaches label followers without changing the new agent's pin.
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "allow" }, noRemember: [] } }),
+    )
+    expect(ctx.builder.engine.agents.get(pinned.id)?.permission).toMatchObject({ "*": "deny" })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts).toContainEqual({
+      kind: "policy",
+      id: policy.id,
+      version: 2,
+      hash: Hash.sha256({ rules: { "*": "deny" }, noRemember: [] }),
+    })
+    expect(ctx.builder.engine.agents.get(explicit.id)?.permission).toMatchObject({ "*": "allow" })
+  })
+
+  test("registry usage reports ref form, resolved version and versions behind production", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    const early = await agent(ctx.builder, { name: "early", policies: [policy.id] })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask", write_file: "ask" } } }),
+    )
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask", write_file: "deny" } } }),
+    )
+    const follower = await agent(ctx.builder, {
+      name: "follower",
+      policies: [{ policy: policy.id, label: "production" }],
+    })
+    expect(ctx.builder.registry.usage(policy.id)).toEqual({
+      agents: [
+        { id: early.id, name: "early", ref: { version: 1 }, resolvedVersion: 1, versionsBehind: 2 },
+        {
+          id: follower.id,
+          name: "follower",
+          ref: { label: "production" },
+          resolvedVersion: 3,
+          versionsBehind: 0,
+        },
+      ],
+      ceiling: false,
+    })
+
+    // A newer version that production has not promoted does not count as lag.
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask", write_file: "allow" } } }),
+    )
+    expect(ctx.builder.registry.usage(policy.id)?.agents).toEqual([
+      { id: early.id, name: "early", ref: { version: 1 }, resolvedVersion: 1, versionsBehind: 2 },
+      {
+        id: follower.id,
+        name: "follower",
+        ref: { label: "production" },
+        resolvedVersion: 3,
+        versionsBehind: 0,
+      },
+    ])
+  })
+
+  test("update-pin rewrites one agent ref through a normal agent save", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { write_file: "allow" }, noRemember: [] },
+    })
+    const other = await created(ctx.builder, {
+      kind: "policy",
+      name: "other",
+      spec: { rules: { read_file: "allow" }, noRemember: [] },
+    })
+    const worker = await agent(ctx.builder, { name: "worker", policies: [policy.id, other.id] })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { write_file: "ask" }, noRemember: [] } }),
+    )
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { write_file: "deny" }, noRemember: [] } }),
+    )
+
+    const updated = await ctx.builder.agents.updatePin(worker.id, policy.id, 3, adminActor)
+    expect(updated).toMatchObject({
+      spec: {
+        policies: [
+          { policy: policy.id, version: 3 },
+          { policy: other.id, version: 1 },
+        ],
+      },
+    })
+    const versions = await ctx.builder.agents.versions(worker.id)
+    expect(versions?.map((version) => version.version)).toEqual([1, 2])
+    expect(versions?.[1]).toMatchObject({ author: adminActor.id })
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ write_file: "deny" })
+    expect(ctx.builder.registry.usage(policy.id)?.agents).toContainEqual({
+      id: worker.id,
+      name: "worker",
+      ref: { version: 3 },
+      resolvedVersion: 3,
+      versionsBehind: 0,
+    })
+    expect(ctx.builder.registry.usage(other.id)?.agents).toContainEqual({
+      id: worker.id,
+      name: "worker",
+      ref: { version: 1 },
+      resolvedVersion: 1,
+      versionsBehind: 0,
+    })
+
+    expect(await ctx.builder.agents.updatePin("agt_00000000-0000-7000-8000-000000000099", policy.id, 3)).toBeUndefined()
+    expect(await ctx.builder.agents.updatePin(worker.id, policy.id, 3)).toEqual({
+      errors: [{ path: ["version"], message: expect.stringContaining("already at version 3") }],
+    })
+    expect(await ctx.builder.agents.updatePin(worker.id, policy.id, 99)).toEqual({
+      errors: [{ path: ["version"], message: expect.stringContaining("no published version 99") }],
+    })
+    const plain = await agent(ctx.builder, { name: "plain" })
+    expect(await ctx.builder.agents.updatePin(plain.id, policy.id, 3)).toEqual({
+      errors: [{ path: ["policies"], message: expect.stringContaining("does not reference policy 'rules'") }],
+    })
   })
 
   test("MCP items stay unversioned and cannot be promoted or deprecated", async () => {

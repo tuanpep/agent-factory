@@ -155,7 +155,7 @@ describe("registry releases", () => {
     const follower = await ctx.builder.agents.create(spec({ name: "follower", prompts: [prompt.id] }))
     if (!("spec" in follower)) throw new Error(JSON.stringify(follower))
     expect(ctx.builder.registry.usage(prompt.id)?.agents).toEqual([
-      { id: follower.spec.id, name: "follower", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 1 },
+      { id: follower.spec.id, name: "follower", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 0 },
     ])
 
     await expect(
