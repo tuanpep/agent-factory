@@ -7,6 +7,7 @@ import { Memory } from "@xone/contracts/memory"
 import { SQL } from "bun"
 
 import type { ListOptions, Record, Store, UpdateInput } from "../memory-store"
+import type { Jobs } from "./jobs"
 import { Search } from "./search"
 
 const STEPS = [
@@ -45,6 +46,16 @@ const STEPS = [
   `ALTER TABLE memory ADD COLUMN search_vector tsvector
       GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
     CREATE INDEX memory_search_vector ON memory USING GIN (search_vector);`,
+  `CREATE TABLE memory_extraction_job (
+      run_id     TEXT COLLATE "C" PRIMARY KEY,
+      status     TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed')),
+      owner      TEXT,
+      attempts   INTEGER NOT NULL DEFAULT 1 CHECK (attempts > 0),
+      error      TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    CREATE INDEX memory_extraction_job_due ON memory_extraction_job (status, updated_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "memory", steps: STEPS }
@@ -276,6 +287,61 @@ export function connect(sql: SQL): Store {
     async all() {
       const rows = await sql<MemoryRow[]>`SELECT ${columns} FROM memory ORDER BY updated_at DESC, id DESC`
       return rows.map(readMemory)
+    },
+    close: async () => {},
+  }
+}
+
+interface JobRow {
+  run_id: string
+  status: string
+  owner: string | null
+  attempts: number
+  error: string | null
+  updated_at: Date | string
+}
+
+/** PostgreSQL adapter for background memory-extraction job claims. */
+export function connectJobs(sql: SQL): Jobs.Store {
+  return {
+    async claim(runID, owner, now, staleBefore) {
+      const rows: { run_id: string }[] = await sql`
+        INSERT INTO memory_extraction_job (run_id, status, owner, attempts, created_at, updated_at)
+        VALUES (${runID}, 'running', ${owner}, 1, ${now.toISOString()}::timestamptz, ${now.toISOString()}::timestamptz)
+        ON CONFLICT (run_id) DO UPDATE SET
+          status = 'running',
+          owner = EXCLUDED.owner,
+          attempts = memory_extraction_job.attempts + 1,
+          error = NULL,
+          updated_at = EXCLUDED.updated_at
+        WHERE memory_extraction_job.status = 'running'
+          AND memory_extraction_job.updated_at < ${staleBefore.toISOString()}::timestamptz
+        RETURNING run_id`
+      return rows.length > 0
+    },
+    async complete(runID, now) {
+      await sql`UPDATE memory_extraction_job
+        SET status = 'done', error = NULL, updated_at = ${now.toISOString()}::timestamptz
+        WHERE run_id = ${runID}`
+    },
+    async fail(runID, error, now) {
+      await sql`UPDATE memory_extraction_job
+        SET status = 'failed', error = ${error}, updated_at = ${now.toISOString()}::timestamptz
+        WHERE run_id = ${runID}`
+    },
+    async get(runID) {
+      const rows: JobRow[] = await sql`SELECT run_id, status, owner, attempts, error, updated_at
+        FROM memory_extraction_job WHERE run_id = ${runID}`
+      const row = rows[0]
+      if (!row) return undefined
+      return {
+        runID: row.run_id,
+        status: row.status as Jobs.Status,
+        ...(row.owner === null ? {} : { owner: row.owner }),
+        attempts: row.attempts,
+        ...(row.error === null ? {} : { error: row.error }),
+        updatedAt: iso(row.updated_at),
+      }
     },
     close: async () => {},
   }

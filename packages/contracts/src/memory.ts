@@ -23,20 +23,42 @@ export type Recall = z.infer<typeof Recall>
 export const DEFAULT_BUDGET_CHARS = 4000
 export const DEFAULT_RECALL: Recall = { mode: "relevant", budgetChars: DEFAULT_BUDGET_CHARS }
 
+/** What kind of long-term entry this is. */
+export const Kind = z.enum(["fact", "preference", "episode", "instruction"])
+export type Kind = z.infer<typeof Kind>
+
+/** One topic background extraction looks for in a finished run. */
+export const Topic = z.object({
+  label: z.string().trim().min(1).max(100),
+  instructions: z.string().trim().min(1).max(2000),
+  kind: Kind.default("fact"),
+  examples: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
+})
+export type Topic = z.infer<typeof Topic>
+
+/** Background extraction from a finished run: enabled only when configured, consolidating by default. */
+export const Extraction = z.object({
+  enabled: z.boolean().default(false),
+  topics: z.array(Topic).max(20).default([]),
+  /** When false, candidates are only added (deduped) and existing entries are never updated or invalidated. */
+  consolidate: z.boolean().default(true),
+})
+export type Extraction = z.infer<typeof Extraction>
+
+export const DEFAULT_EXTRACTION: Extraction = { enabled: false, topics: [], consolidate: true }
+
 /** Per-agent memory settings. `readOnly` keeps existing memories readable but disables save and forget. */
 export const Settings = z.object({
   scope: Scope.default("user_agent"),
   readOnly: z.boolean().optional(),
   /** Recall behavior for prompt injection; omitted uses relevant recall with the default character budget. */
   recall: Recall.optional(),
+  /** Background extraction topics and consolidation behavior; omitted disables extraction. */
+  extraction: Extraction.optional(),
 })
 export type Settings = z.infer<typeof Settings>
 
-export const DEFAULT_SETTINGS: Settings = { scope: "user_agent" }
-
-/** What kind of long-term entry this is. */
-export const Kind = z.enum(["fact", "preference", "episode", "instruction"])
-export type Kind = z.infer<typeof Kind>
+export const DEFAULT_SETTINGS: Settings = { scope: "user_agent", extraction: DEFAULT_EXTRACTION }
 
 /** Lifecycle of an entry: active entries are used, pending ones await review, invalid ones were forgotten. */
 export const Status = z.enum(["active", "pending", "invalid"])
