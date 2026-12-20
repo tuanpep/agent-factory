@@ -773,6 +773,7 @@
       "promptPart": {
         "agent": "Agent prompt",
         "skills": "Available skills summary",
+        "knowledge": "Available knowledge bases summary",
         "tools": "Tool definitions"
       },
       "block": "Prompt block: {name}",
@@ -815,7 +816,11 @@
         "revoke": "Revoke",
         "revoked": "Revoked",
         "active": "Active"
-      }
+      },
+      "inputMap": "Webhook input map",
+      "inputMapHint": "JSON object mapping input names to JSON Pointers in the webhook body, such as /order/from.",
+      "inputs": "Trigger inputs",
+      "inputsHint": "JSON values passed as run inputs. Use computed now, today or lastRunAt for scheduled values."
     },
     "versionMode": "Version range",
     "versionModes": {
@@ -841,6 +846,37 @@
       "noSchemes": "No auth schemes declared for this toolbox version.",
       "loading": "Loading auth schemes…",
       "loadFailed": "Could not load auth schemes for this toolbox version."
+    },
+    "inputs": {
+      "title": "Run inputs",
+      "description": "Declare the fields and files a run of this agent accepts.",
+      "fields": "Input fields",
+      "addField": "Add field",
+      "noFields": "No input fields yet.",
+      "field": "Field {name}",
+      "removeField": "Remove field {name}",
+      "name": "Field name",
+      "type": "Type",
+      "types": {
+        "string": "Text",
+        "date": "Date",
+        "number": "Number",
+        "integer": "Integer",
+        "boolean": "True or false",
+        "enum": "Choice"
+      },
+      "fieldDescription": "Description",
+      "enumValues": "Choices",
+      "enumValuesHint": "Comma-separated options.",
+      "required": "Required",
+      "files": "Accepted files",
+      "accept": "Accepted file types",
+      "acceptHint": "Comma-separated media types or extensions, such as text/csv, .pdf.",
+      "minFiles": "Minimum files",
+      "maxFiles": "Maximum files",
+      "filesDescription": "File instructions",
+      "preview": "Form preview",
+      "previewEmpty": "Add a field to preview the caller form."
     }
   },
   "Toolboxes": {
@@ -1017,6 +1053,8 @@
       "memory_save": "Save a memory",
       "memory_search": "Search saved memories",
       "memory_forget": "Delete a saved memory",
+      "knowledge_search": "Search knowledge bases",
+      "knowledge_read": "Read a knowledge document",
       "get_current_time": "Get current time",
       "http_fetch": "Fetch an HTTP URL",
       "save_note": "Save a note",

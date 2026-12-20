@@ -5,6 +5,8 @@ export type TriggerDraft = {
   kind: Trigger.Kind;
   schedule: string;
   taskTemplate: string;
+  inputMap?: string;
+  inputs?: string;
   enabled: boolean;
 };
 
@@ -12,25 +14,57 @@ export const emptyTriggerDraft = (): TriggerDraft => ({
   kind: "cron",
   schedule: "0 9 * * *",
   taskTemplate: "",
+  inputMap: "",
+  inputs: "",
   enabled: true,
 });
 
 export type DraftIssues = Record<string, string>;
+
+function parseObjectField(
+  text: string,
+  path: string,
+  issues: DraftIssues,
+): Record<string, unknown> | undefined {
+  if (!text.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      issues[path] = "Use a JSON object.";
+      return undefined;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    issues[path] = "Enter valid JSON.";
+    return undefined;
+  }
+}
 
 /** The API body, or what is wrong with the trigger form. */
 export function toTriggerInput(
   draft: TriggerDraft,
   runAs: string,
 ): { input: Trigger.CreateInput } | { issues: DraftIssues } {
+  const issues: DraftIssues = {};
+  const inputMap =
+    draft.kind === "webhook"
+      ? parseObjectField(draft.inputMap ?? "", "inputMap", issues)
+      : undefined;
+  const inputs = parseObjectField(draft.inputs ?? "", "inputs", issues);
+  if (Object.keys(issues).length > 0) return { issues };
+  const taskTemplate = draft.taskTemplate.trim()
+    ? draft.taskTemplate
+    : undefined;
   const parsed = Trigger.CreateInput.safeParse({
     kind: draft.kind,
     ...(draft.kind === "cron" ? { schedule: draft.schedule } : {}),
-    taskTemplate: draft.taskTemplate,
+    ...(taskTemplate === undefined ? {} : { taskTemplate }),
+    ...(inputMap === undefined ? {} : { inputMap }),
+    ...(inputs === undefined ? {} : { inputs }),
     runAs,
     enabled: draft.enabled,
   });
   if (parsed.success) return { input: parsed.data };
-  const issues: DraftIssues = {};
   for (const issue of parsed.error.issues) {
     const path = issue.path.map(String).join(".") || "form";
     issues[path] ??= issue.message;

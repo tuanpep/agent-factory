@@ -625,6 +625,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       agentID: string | null,
       onSessionCreated: (id: string) => void,
       files: File[] = [],
+      inputs?: Record<string, unknown>,
     ) => {
       const session =
         sessionID ??
@@ -656,7 +657,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           attachments.push(uploaded.id);
         }
         const info = await client.run.create({
-          task,
+          ...(task ? { task } : {}),
+          ...(inputs === undefined ? {} : { inputs }),
           sessionID: session,
           ...(attachments.length ? { attachments } : {}),
         });

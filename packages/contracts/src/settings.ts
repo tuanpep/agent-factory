@@ -3,6 +3,7 @@ export * as Settings from "./settings"
 import { z } from "zod"
 
 import { Auth } from "./auth"
+import { Id } from "./id"
 import { Permission } from "./permission"
 import { Secret } from "./secret"
 
@@ -71,6 +72,8 @@ export const Info = z.object({
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
+  /** Optional age cap in days for stored artifacts and session files; unset keeps them indefinitely. */
+  artifactRetentionDays: z.number().int().positive().optional(),
   permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
@@ -98,6 +101,18 @@ export const Info = z.object({
       maxResumes: z.number().int().nonnegative().default(3),
       /** A process that has not renewed its lease for this long is dead, and its runs are orphans. */
       leaseSeconds: z.number().int().positive().default(30),
+    })
+    .prefault({}),
+  /** Knowledge base search behavior. Embeddings are optional; unset keeps keyword search only. */
+  knowledge: z
+    .object({
+      /** Provider and embedding model used for hybrid search over knowledge chunks. */
+      embedding: z
+        .object({
+          provider: Id.Provider,
+          model: z.string().trim().min(1).max(200),
+        })
+        .optional(),
     })
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */

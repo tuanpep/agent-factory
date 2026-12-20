@@ -1,6 +1,7 @@
 export * as Store from "./store"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -22,6 +23,8 @@ export class SessionActiveError extends Error {
 export interface CreateInput {
   id: string
   task: string
+  /** Validated declared run input values, kept for callers and display. */
+  inputs?: Record<string, unknown>
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -43,6 +46,12 @@ export interface CreateInput {
 export interface Outcome {
   status: Run.Status
   answer: string
+  /** Validated structured result when the agent declared an output schema. */
+  output?: unknown
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
+  /** Run-level warnings, such as declared output files still missing at the end. */
+  warnings?: string[]
   presentation?: Presentation.Info
   steps: number
   toolCalls: number
@@ -345,6 +354,7 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",
@@ -364,6 +374,9 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     status: outcome.status,
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
@@ -378,6 +391,9 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     type: "run.finished",
     status: outcome.status,
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,

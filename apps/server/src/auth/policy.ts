@@ -57,6 +57,20 @@ export const MATRIX: Record<string, Policy> = {
   "memory.list": "authenticated",
   "memory.remove": "authenticated",
 
+  "knowledge.list": "authenticated",
+  "knowledge.create": "authenticated",
+  "knowledge.search": "authenticated",
+  "knowledge.reindex": "authenticated",
+  "knowledge.get": "authenticated",
+  "knowledge.update": "authenticated",
+  "knowledge.remove": "authenticated",
+  "knowledge.documents": "authenticated",
+  "knowledge.upload": "authenticated",
+  "knowledge.promote": "authenticated",
+  "knowledge.download": "authenticated",
+  "knowledge.documentText": "authenticated",
+  "knowledge.removeDocument": "authenticated",
+
   "connection.list": "authenticated",
   "connection.create": "authenticated",
   "connection.get": "authenticated",
@@ -164,6 +178,8 @@ export const MATRIX: Record<string, Policy> = {
   "settings.updatePreferences": "authenticated",
 
   "artifact.list": "authenticated",
+  "artifact.link": "authenticated",
+  "artifact.download": "public",
 
   "run.list": "authenticated",
   "run.create": "authenticated",

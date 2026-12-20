@@ -9,6 +9,7 @@ import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
+import type { Knowledge } from "./knowledge"
 import type { Permission } from "./permission"
 import type { Preferences } from "./preferences"
 import type { Registry } from "./registry"
@@ -145,6 +146,59 @@ export function create(options: Options = {}) {
     memory: {
       list: async () => read(await send(Api.routes.memory.list), Api.routes.memory.list.response),
       remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
+    },
+
+    knowledge: {
+      list: async () => read(await send(Api.routes.knowledge.list), Api.routes.knowledge.list.response),
+      /** Fields left out take the base's defaults. */
+      create: async (input: z.input<typeof Api.routes.knowledge.create.body>) =>
+        read(await send(Api.routes.knowledge.create, { body: input }), Api.routes.knowledge.create.response),
+      get: async (knowledgeBaseID: string) =>
+        read(await send(Api.routes.knowledge.get, { params: { knowledgeBaseID } }), Api.routes.knowledge.get.response),
+      update: async (knowledgeBaseID: string, input: z.input<typeof Api.routes.knowledge.update.body>) =>
+        read(
+          await send(Api.routes.knowledge.update, { params: { knowledgeBaseID }, body: input }),
+          Api.routes.knowledge.update.response,
+        ),
+      remove: async (knowledgeBaseID: string) =>
+        void (await send(Api.routes.knowledge.remove, { params: { knowledgeBaseID } })),
+      documents: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.documents, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.documents.response,
+        ),
+      /** Uploads a document; its name keeps the extension, which decides how its text is read. */
+      upload: async (knowledgeBaseID: string, file: Blob, name: string) =>
+        read(
+          await send(Api.routes.knowledge.upload, { params: { knowledgeBaseID }, file, fileName: name }),
+          Api.routes.knowledge.upload.response,
+        ),
+      /** Copies one ready run artifact the caller can read into a knowledge base as a document. */
+      promote: async (knowledgeBaseID: string, input: z.input<typeof Api.routes.knowledge.promote.body>) =>
+        read(
+          await send(Api.routes.knowledge.promote, { params: { knowledgeBaseID }, body: input }),
+          Api.routes.knowledge.promote.response,
+        ),
+      download: async (knowledgeBaseID: string, documentID: string) =>
+        (await send(Api.routes.knowledge.download, { params: { knowledgeBaseID, documentID } })).blob(),
+      documentText: async (knowledgeBaseID: string, documentID: string) =>
+        read(
+          await send(Api.routes.knowledge.documentText, { params: { knowledgeBaseID, documentID } }),
+          Api.routes.knowledge.documentText.response,
+        ),
+      removeDocument: async (knowledgeBaseID: string, documentID: string) =>
+        void (await send(Api.routes.knowledge.removeDocument, { params: { knowledgeBaseID, documentID } })),
+      search: async (query: { q: string; knowledgeBaseID?: string; limit?: number; mode?: Knowledge.SearchMode }) =>
+        read(
+          await send(Api.routes.knowledge.search, { query: definedNumbers(query) }),
+          Api.routes.knowledge.search.response,
+        ),
+      /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
+      reindex: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.reindex, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.reindex.response,
+        ),
     },
 
     agent: {
@@ -460,6 +514,15 @@ export function create(options: Options = {}) {
     artifact: {
       list: async (query: Artifact.ListQuery = {}) =>
         read(await send(Api.routes.artifact.list, { query: definedNumbers(query) }), Api.routes.artifact.list.response),
+      /** Creates a signed, expiring download URL for one artifact. */
+      link: async (artifactID: string, input: Artifact.LinkInput = {}) =>
+        read(
+          await send(Api.routes.artifact.link, { params: { artifactID }, body: input }),
+          Api.routes.artifact.link.response,
+        ),
+      /** Public signed download; no authentication is needed when given a valid token. */
+      download: async (artifactID: string, token: string, signal?: AbortSignal) =>
+        send(Api.routes.artifact.download, { params: { artifactID }, query: { token }, signal }),
     },
 
     run: {
@@ -468,8 +531,19 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.run.get, { params: { runID } }), Api.routes.run.get.response),
       artifacts: async (runID: string, signal?: AbortSignal) =>
         read(await send(Api.routes.run.artifacts, { params: { runID }, signal }), Api.routes.run.artifacts.response),
-      download: (runID: string, artifactID: string, signal?: AbortSignal) =>
-        send(Api.routes.run.download, { params: { runID, artifactID }, signal }),
+      /** Downloads an artifact, optionally selecting a version of the same filename in the run's workspace. */
+      download: (
+        runID: string,
+        artifactID: string,
+        options?: AbortSignal | { version?: number; signal?: AbortSignal },
+      ) => {
+        const resolved = options instanceof AbortSignal ? { signal: options } : (options ?? {})
+        return send(Api.routes.run.download, {
+          params: { runID, artifactID },
+          ...(resolved.version === undefined ? {} : { query: { version: resolved.version } }),
+          signal: resolved.signal,
+        })
+      },
       /** Starts a run on the server and returns at once. Follow it with `events`. */
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),

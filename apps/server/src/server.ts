@@ -15,6 +15,7 @@ import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
+import { Knowledge } from "@xone/contracts/knowledge"
 import { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -30,6 +31,7 @@ import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
 import { authHandlers } from "./handlers/auth"
 import { healthHandlers } from "./handlers/health"
+import { knowledgeHandlers } from "./handlers/knowledge"
 import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
 import { providerHandlers } from "./handlers/provider"
@@ -52,12 +54,12 @@ const MAX_BODY_BYTES = 1024 * 1024
 /** Expired sessions are swept from the server app once an hour. */
 export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads, the routes whose body is not JSON. */
-const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files)$/
+const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
 
 const limit = (maxSize: number) =>
   bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
 const jsonLimit = limit(MAX_BODY_BYTES)
-const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES))
+const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES, Knowledge.MAX_DOCUMENT_BYTES))
 
 type Application = {
   builder: Builder.Info
@@ -183,6 +185,7 @@ export async function compose(
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
     attachments,
+    artifacts,
     native: {
       workspaceDir: () => path.resolve(config.directory, settings().workspace),
       artifacts,
@@ -228,9 +231,7 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(
-        Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }),
-      )
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -252,10 +253,11 @@ export function create(
       .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
       .route("/", secretHandlers(app))
       .route("/", memoryHandlers(app))
+      .route("/", knowledgeHandlers(app))
       .route("/", agentHandlers(app))
       .route("/", triggerHandlers(app, identity))
       .route("/", providerHandlers(app))
-      .route("/", artifactHandlers(app, artifacts))
+      .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))

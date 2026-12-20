@@ -54,6 +54,7 @@ interface TriggerRow {
   info: string
   secret_hash: string | null
   next_run_at: Date | string | null
+  last_run_at: Date | string | null
   revision: number
 }
 
@@ -76,6 +77,7 @@ function readTrigger(row: TriggerRow): TriggerRecord {
     trigger: Trigger.Info.parse(JSON.parse(row.info)),
     secretHash: row.secret_hash,
     nextRunAt: row.next_run_at === null ? null : iso(row.next_run_at),
+    lastRunAt: row.last_run_at === null ? null : iso(row.last_run_at),
   }
 }
 
@@ -92,7 +94,7 @@ function readKey(row: KeyRow): Trigger.Key {
 }
 
 export function connect(sql: SQL): Store {
-  const triggerColumns = sql`id, info::text AS info, secret_hash, next_run_at, revision::int AS revision`
+  const triggerColumns = sql`id, info::text AS info, secret_hash, next_run_at, last_run_at, revision::int AS revision`
   const keyColumns = sql`id, agent_id, name, created_by, created_at, last_used_at, revoked_at`
   const currentTrigger = async (id: string): Promise<Revision.Entry<TriggerRecord> | undefined> => {
     const rows = await sql<TriggerRow[]>`SELECT ${triggerColumns} FROM trigger WHERE id = ${id}`
@@ -147,7 +149,7 @@ export function connect(sql: SQL): Store {
         ORDER BY next_run_at, id`
       return rows.map((row) => {
         const record = readTrigger(row)
-        return { trigger: record.trigger, dueAt: record.nextRunAt! }
+        return { trigger: record.trigger, dueAt: record.nextRunAt!, lastRunAt: record.lastRunAt ?? null }
       })
     },
     async claim(triggerID, dueAt, nextRunAt, at) {
