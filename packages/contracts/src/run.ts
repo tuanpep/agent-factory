@@ -2,6 +2,7 @@ export * as Run from "./run"
 
 import { z } from "zod"
 
+import { AgentSpec } from "./agent-spec"
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
@@ -21,15 +22,24 @@ export const Status = z.enum([
 ])
 export type Status = z.infer<typeof Status>
 
-export const CreateInput = z.object({
-  task: z.string().trim().min(1, "Describe a task"),
-  /** The ID of the agent that runs the task. The server's default agent when left out. */
-  agentID: z.string().min(1).optional(),
-  /** Continue this session: the run starts from the session's history and uses the session's agent. */
-  sessionID: z.string().min(1).optional(),
-  /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
-  attachments: z.array(z.string().trim().min(1)).max(20).optional(),
-})
+export const CreateInput = z
+  .object({
+    task: z.string().trim().min(1, "Describe a task"),
+    /** The ID of the agent that runs the task. The server's default agent when left out. */
+    agentID: z.string().min(1).optional(),
+    /** Resolve the agent through this label when starting a run; `production` by default. */
+    label: AgentSpec.Label.optional(),
+    /** Run this exact agent version instead of following a label. */
+    version: z.number().int().positive().optional(),
+    /** Continue this session: the run starts from the session's history and uses the session's agent. */
+    sessionID: z.string().min(1).optional(),
+    /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
+    attachments: z.array(z.string().trim().min(1)).max(20).optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.label !== undefined && input.version !== undefined)
+      ctx.addIssue({ code: "custom", path: ["version"], message: "Use a label or a version, not both" })
+  })
 export type CreateInput = z.infer<typeof CreateInput>
 
 /**
