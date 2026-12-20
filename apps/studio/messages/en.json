@@ -796,6 +796,8 @@
       "scheduleHint": "Five fields in UTC: minute hour day month weekday.",
       "taskTemplate": "Task template",
       "templateHint": "For webhooks, insert JSON body fields with double curly braces around a dotted path.",
+      "previewTitle": "Task preview",
+      "previewHint": "The rendered task keeps your template and passes the named webhook fields in a fenced data block marked as untrusted data, not instructions.",
       "enabled": "Enabled",
       "disabled": "Disabled",
       "runAs": "Runs as",

@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Code,
   Group,
   Select,
   Stack,
@@ -28,6 +29,7 @@ import {
   toKeyInput,
   toTriggerInput,
   webhookPath,
+  webhookPreview,
   type DraftIssues,
   type TriggerDraft,
 } from "../_lib/triggers";
@@ -188,6 +190,9 @@ export function TriggersPanel({
     );
   }
 
+  const templatePreview =
+    draft.kind === "webhook" ? webhookPreview(draft.taskTemplate) : undefined;
+
   return (
     <Stack gap="xl">
       <FormSection
@@ -317,6 +322,23 @@ export function TriggersPanel({
               minRows={3}
               onKeyDown={stopEnterSubmit}
             />
+            {templatePreview !== undefined && (
+              <Stack gap={4}>
+                <Text size="sm" fw={500}>
+                  {t("previewTitle")}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {t("previewHint")}
+                </Text>
+                <Code
+                  block
+                  data-testid="trigger-template-preview"
+                  style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                >
+                  {templatePreview}
+                </Code>
+              </Stack>
+            )}
             <Switch
               label={t("enabled")}
               checked={draft.enabled}
