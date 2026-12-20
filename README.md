@@ -170,17 +170,17 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 
 `apps/` are deployables: thin wiring and I/O. `packages/` are libraries.
 
-| Path                 | What it is                                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------------------- |
-| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.           |
-| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.            |
-| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                        |
+| Path                 | What it is                                                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.                                                      |
+| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.                                                       |
+| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                                                                   |
 | `apps/cli`           | `xone toolbox` and `xone skill\|prompt\|policy\|agent validate \| diff \| push \| pull \| promote`: manifest CLI over the contracts `Client`. |
-| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.             |
-| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring).        |
-| `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch.        |
-| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                                   |
-| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.                |
+| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.                                                        |
+| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring).                                                   |
+| `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch.                                                   |
+| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                                                                              |
+| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.                                                           |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 
@@ -455,6 +455,153 @@ compile warns. A yanked version is skipped by range resolution; an exact version
 a warning. The toolbox owner or an admin may deprecate, undeprecate or yank a published version; rollback publishes a
 new patch version copied from an older published version without changing existing references.
 
+## Manifests and the xone CLI
+
+Portable manifests keep toolboxes, registry items and agents in git; the database remains the store and a manifest is
+input/output only. Import and export work on drafts: they never publish a version or move a label. Every manifest object
+is strict, so an unknown key fails validation with its field path.
+
+### Manifest formats
+
+- **Toolbox** (`xone.dev/toolbox/v1`, YAML or JSON): `apiVersion`, `name`, `prefix`, optional `title`, `description`,
+  `category` and `version` (exported for round-tripping and ignored on import), plus `sources` using the `native`, `api`
+  or `openapi` forms from [Toolbox sources](#toolbox-sources). An `openapi` manifest source names a local JSON
+  `document` path beside the manifest and an optional `overlay` path; `validate` and `push` read the document and
+  convert the source to an `api` source before sending. HTTP MCP sources are not part of the manifest schema. `auth`,
+  `tests` and `overlay` exist in the v1 schema, but the server does not store auth schemes or saved tests yet and
+  overlays are not applied: `validate` and `push` report them as field errors instead of dropping them.
+
+  ```yaml
+  apiVersion: xone.dev/toolbox/v1
+  name: orders
+  prefix: orders
+  description: Read orders.
+  category: commerce
+  sources:
+    - type: native
+      tools: [get_current_time]
+  ```
+
+- **Skill**: a folder named after the item with `SKILL.md` at its root and attached files flat beside it, the exported
+  `.zip`, or a single `SKILL.md`. Frontmatter requires `name` and `description` and allows `metadata.category`
+  (default `common`), `metadata.version` (decimal string for a published export, ignored on import) and
+  `metadata.xone-id` (provenance only). Standard Agent Skills keys outside this mapping (`license`, `compatibility`,
+  `allowed-tools`) are accepted and dropped; any other key in the frontmatter or `metadata` is refused. The body after
+  the closing `---` is preserved byte for byte. Attached files keep their names and bytes, sit flat beside `SKILL.md`
+  with unique case-insensitive names, and import regenerates their IDs, sizes and extracted text.
+
+  ```markdown
+  ---
+  name: leave-policy
+  description: Answers questions about employee leave.
+  metadata:
+    category: hr
+  ---
+
+  # Leave policy
+  ```
+
+- **Prompt**: one Markdown file with the same frontmatter mapping as `SKILL.md`, a non-empty body and no attached files.
+- **Policy** (`apiVersion: xone.dev/policy/v1`, YAML or JSON): `name`, optional `description`, `category`, `version`
+  and `xone-id` (`version` and `xone-id` are export provenance, ignored on import), required `rules` keyed by tool name
+  or `*`, and optional `noRemember` (default `[]`).
+- **Agent** (`apiVersion: xone.dev/agent/v1`, YAML or JSON): head fields as for a policy plus `mode`, `provider`
+  (provider name, not ID), `model`, `prompt`, `permission`, `memory`, `limits`, and ordered `prompts`, `skills`,
+  `policies`, `subagents` and `tools`. A part or subagent ref has the item name plus exactly one selector,
+  `{ "skill": "leave-policy", "label": "production" }` or `{ "skill": "leave-policy", "version": 3 }` (same for
+  `prompt`, `policy` and subagent `agent`; exports write `label: production` for stored ID refs and this build accepts
+  only that label). Toolbox refs are `{ "toolbox": "orders", "version": "^1.4", "tools"?, "discover"?, "auth"? }`.
+  Names resolve in the target install at import; a missing item, version or label is an error at the ref's path. An
+  optional `lock` lists
+  `{ kind, name, label?, version, hash }` entries; export adds it only when requested, resolving each ref and failing
+  if one cannot resolve, and import ignores it unless `locked=true` requires every ref to match its locked version and
+  content hash.
+
+### Manifest routes
+
+- `GET /api/toolboxes/:toolboxID/export` answers the toolbox manifest as JSON or YAML (`Accept: application/yaml` or
+  `?format=yaml|json`); `?version=<n>` selects a published version or current draft build instead of the head draft.
+- `POST /api/toolboxes/import` accepts a bare manifest or `{ manifest, toolboxID?, expectedDraftVersion? }` as JSON or
+  YAML; it creates a draft (`201`) or replaces the target draft (`200`) and never publishes. `expectedDraftVersion` is
+  valid only with `toolboxID` and a stale value answers `409`.
+- `GET /api/registry/:itemID/export` answers a skill `.zip`, prompt `.md` or policy `.yaml`; `?version=<n>` selects a
+  published version instead of the current draft. Legacy MCP servers have no manifest and are refused.
+- `POST /api/registry/import` takes `{ kind, manifest, itemID?, expectedDraftRevision? }` and creates or updates the
+  draft selected by `itemID` or by case-insensitive `name`, never publishing.
+- `GET /api/agents/:agentID/export` answers an agent YAML manifest; `?version=<n>` selects a published version and
+  `?lock=true` adds resolved pins.
+- `POST /api/agents/import` takes `{ manifest, agentID?, expectedDraftRevision?, locked? }` and creates or updates the
+  draft, never publishing. Every name resolves in the target install and `locked=true` verifies the lock.
+
+All import routes return field errors with manifest paths (`400`), a stale compare-and-set value as `409`, and a missing
+explicit target ID as `404`.
+
+### CLI commands
+
+`bun run xone` from the repo root runs `apps/cli/src/main.ts` (from `apps/cli`, use `bun run start -- ...`). It needs
+the server origin and a bearer token: `--url` or `XONE_SERVER_URL` (default `http://localhost:${XONE_PORT:-3001}`),
+and `XONE_TOKEN`; when `XONE_TOKEN` is unset, `XONE_EMAIL` and `XONE_PASSWORD` sign in and create a personal access
+token. Tokens are read at run time and never printed. Usage errors exit `2`; validation, API, diff and test failures
+exit `1` and write to stderr. `--json` prints structured output where supported, and `--id` targets an explicit ID
+instead of a case-insensitive name lookup, which refuses ambiguous names.
+
+```bash
+export XONE_SERVER_URL=http://localhost:3001
+export XONE_TOKEN=xone_pat_...
+bun run xone toolbox validate orders.yaml
+bun run xone toolbox diff orders.yaml
+bun run xone toolbox push orders.yaml --submit --note "Sync orders manifest"
+bun run xone toolbox pull orders --out orders.yaml
+bun run xone toolbox test orders.yaml --id tbx_...
+bun run xone skill validate skills/leave-policy
+bun run xone skill push skills/leave-policy --expected-draft-revision 2
+bun run xone prompt diff prompts/system-rules.md
+bun run xone policy pull spend-approval --version 1 --out spend-approval.yaml
+bun run xone agent push agents/travel-planner.yaml --locked
+bun run xone promote agent travel-planner --changelog "Release travel planner"
+```
+
+Toolbox commands:
+
+- `xone toolbox validate [manifest] [--server] [--id <id>] [--json]` checks the manifest locally with the same rules
+  as server import, resolving relative OpenAPI documents. With `--server` it also validates the stored draft for `--id`
+  or the manifest's toolbox name; the manifest is optional when validating by `--id`.
+- `xone toolbox diff <manifest> [--id <id>] [--json]` exports the published version and prints structural differences
+  (`+ path: value`, `- path: value`, `~ path: before -> after`), ignoring `version`. It exits `1` when anything differs
+  or there is no published version.
+- `xone toolbox push <manifest> [--id <id>] [--expected-draft-version <n>] [--submit] [--note <text>] [--json]`
+  validates locally, resolves the target by `--id` or unique name (creating a toolbox when absent) and imports a draft
+  through `POST /api/toolboxes/import`; it never publishes. `--submit` submits the returned draft for review and
+  `--note` (only with `--submit`) accompanies that submission.
+- `xone toolbox pull <toolbox> [--id <id>] [--version <n>] [--format yaml|json] [--out <file>]` exports the head draft
+  or a named version. It prints YAML by default (JSON when `--format json` or `--out` ends in `.json`); `--out` writes
+  the file relative to the current directory and `-` writes stdout.
+- `xone toolbox test <manifest> [--id <id>] [--json]` runs the manifest's saved `tests` through
+  `POST /api/toolboxes/:id/test` against the target draft. Only read-only cases execute; write and destructive cases
+  come back as skipped without confirming. `expect.status` accepts a class such as `2xx` or a failure status; exact 2xx
+  numbers and `matchesOutputSchema` are reported as failures because the server test result does not report them.
+
+Manifest commands (`<kind>` is `skill`, `prompt`, `policy` or `agent`):
+
+- `xone <kind> validate <manifest> [--json]` checks the local folder, zip or file against the portable format and
+  prints field errors at their paths.
+- `xone <kind> diff <manifest> [--id <id>] [--version <n>] [--lock] [--json]` resolves the item by `--id` or name,
+  exports the latest published version (or `--version`), ignores `version` and `xone-id` (and `lock` unless `--lock`),
+  and exits `1` on differences or when the item has no published version.
+- `xone <kind> push <manifest> [--id <id>] [--expected-draft-revision <n>] [--locked] [--json]` validates and imports
+  a draft through `POST /api/registry/import` or `POST /api/agents/import`; it never publishes.
+  `--expected-draft-revision` is the server's optimistic guard, and `--locked` (agents only) asks the server to verify
+  every lock entry.
+- `xone <kind> pull <name-or-id>` (`--id`, `--version`, `--format yaml|json|md|zip`, `--out <file-or-folder>`,
+  `--lock`) exports the draft or `--version`. A skill writes a folder when `--out` is a path, or the zip bytes when it
+  ends in `.zip`; a prompt writes Markdown; policy and agent write YAML. `--format json|yaml|md|zip` selects another
+  form (`zip` only for skills and requires `--out`; `md` only for skills and prompts), and agent exports accept
+  `--lock`. Without `--out` or with `--out -`, the content goes to stdout.
+- `xone <kind> promote <name-or-id> [--id <id>] [--changelog <text>] [--json]`, `xone promote <kind> <name-or-id>` or
+  `xone promote <id>` (the ID prefix names the kind) publishes the current server draft through the admin update route,
+  the same rights as Studio; a contributor token is refused with `403`. Names resolve case-insensitively and are
+  refused when more than one matches.
+
 ## How a run flows
 
 A run lives in the server process, not in a request. The browser starts it, then listens.
@@ -547,6 +694,8 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                                          |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
 | `DELETE /api/agents/:agentID`                                  | Remove an agent. Refused while another delegates to it.                                                                                                                                                               |
+| `GET /api/agents/:agentID/export`                              | Export an agent manifest (`xone.dev/agent/v1`) as a YAML attachment; omitted `version` exports the draft, `?version=<n>` a published version, and `lock=true` includes resolved pins.                                 |
+| `POST /api/agents/import`                                      | Admin: import an agent manifest as a draft and never publish or move labels. Body `{ manifest, agentID?, expectedDraftRevision?, locked? }`; names resolve in the target install and `locked` verifies the lock.      |
 | `GET /api/providers`                                           | Model provider settings (`name`, `model`, optional `baseUrl`); API keys are never returned.                                                                                                                           |
 | `POST /api/providers`                                          | Admin: create a model provider with its write-only API key (`Provider.CreateInput`). Answers `201`.                                                                                                                   |
 | `GET /api/providers/:providerID`                               | One model provider's settings.                                                                                                                                                                                        |
@@ -593,7 +742,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                                   |
-| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                               |
+| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                              |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
 | `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                                  |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                               |
@@ -604,8 +753,8 @@ field is the agent's name at the time, for display.
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                                          |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
-| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                     |
+| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                             |
+| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                      |
 | `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                             |
 | `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.            |
 | `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                                      |
@@ -621,6 +770,8 @@ field is the agent's name at the time, for display.
 | `GET /api/registry/:itemID/files/:fileID`                      | Download the original file.                                                                                                                                                                                           |
 | `GET /api/registry/:itemID/files/:fileID/text`                 | The extracted text the model reads.                                                                                                                                                                                   |
 | `DELETE /api/registry/:itemID/files/:fileID`                   | Remove a file from a skill and publish a new skill version.                                                                                                                                                           |
+| `GET /api/registry/:itemID/export`                             | Export a skill zip, prompt Markdown or policy YAML manifest; omitted `version` exports the draft, `?version=<n>` a published version; legacy MCP servers are refused.                                                 |
+| `POST /api/registry/import`                                    | Admin: import a skill, prompt or policy manifest as a draft and never publish. Body `{ kind, manifest, itemID?, expectedDraftRevision? }`; names resolve case-insensitively.                                          |
 | `GET /api/settings`                                            | Persisted platform behavior settings (`Settings.Info`).                                                                                                                                                               |
 | `PUT /api/settings`                                            | Replace platform settings. Applies to later compiles, runs and live tool behavior without restart.                                                                                                                    |
 | `GET /api/settings/ceiling`                                    | The policy that caps every agent's permissions (`{ policyID }`, null: the platform settings `permission`).                                                                                                            |
@@ -880,19 +1031,19 @@ The default platform settings allow every tool except `write_file`, which asks. 
 
 ## Scripts
 
-| Command              | What it does                                              |
-| -------------------- | --------------------------------------------------------- |
-| `bun run dev`        | Server (watch) and both sites, through turbo              |
-| `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                |
-| `bun run dev:chat`   | Chat only                                                 |
-| `bun run dev:studio` | Studio only                                               |
+| Command              | What it does                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| `bun run dev`        | Server (watch) and both sites, through turbo                                                      |
+| `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                                                        |
+| `bun run dev:chat`   | Chat only                                                                                         |
+| `bun run dev:studio` | Studio only                                                                                       |
 | `bun run xone`       | Manifest CLI for toolboxes, skills, prompts, policies and agents (arguments after `bun run xone`) |
-| `bun run build`      | Build every workspace that has a build                    |
-| `bun run typecheck`  | Typecheck every workspace                                 |
-| `bun run lint`       | Lint every workspace                                      |
-| `bun run test`       | Tests in every workspace. Never `bun test` from the root. |
-| `bun run check`      | Typecheck and lint                                        |
-| `bun run format`     | Prettier on packages, server and root files               |
+| `bun run build`      | Build every workspace that has a build                                                            |
+| `bun run typecheck`  | Typecheck every workspace                                                                         |
+| `bun run lint`       | Lint every workspace                                                                              |
+| `bun run test`       | Tests in every workspace. Never `bun test` from the root.                                         |
+| `bun run check`      | Typecheck and lint                                                                                |
+| `bun run format`     | Prettier on packages, server and root files                                                       |
 
 ## Testing
 
