@@ -186,6 +186,11 @@ export interface Info extends Host.Info {
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
+    /**
+     * Rewrites one registry part ref in an agent to a newer exact version and saves the agent like `update`. Undefined
+     * when there is no such agent.
+     */
+    updatePin(agentID: string, itemID: string, version: number, actor?: Auth.Actor): Promise<Saved | undefined>
     remove(id: string): Promise<Removed>
     /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
     versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
@@ -874,6 +879,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () =>
           specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
         ),
+      updatePin: (id, itemID, version, actor) =>
+        serialize(async () => {
+          const spec = specs.get(id)
+          if (!spec) return undefined
+          const result = withUpdatedPin(spec, itemID, version)
+          if ("errors" in result) return result
+          return saveAgent(result.input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor)
+        }),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
@@ -1360,19 +1373,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
       usage(id) {
         const item = items.get(id)
         if (!item) return undefined
-        const latest = itemVersions.get(id)
         const labels = "labels" in item && item.labels ? item.labels : {}
+        const production = labels[Registry.DEFAULT_LABEL]
         return {
           agents: usersOf(id).map((spec) => {
             const ref = usageRefOf(spec, id)
-            const resolvedVersion =
-              "version" in ref
-                ? itemHistory.get(id)?.has(ref.version)
-                  ? ref.version
-                  : null
-                : (labels[ref.label] ?? null)
+            const resolvedVersion = resolvedVersionOf(item, id, ref)
             const versionsBehind =
-              latest !== undefined && resolvedVersion !== null ? Math.max(0, latest - resolvedVersion) : 0
+              production !== undefined && resolvedVersion !== null ? Math.max(0, production - resolvedVersion) : 0
             return { id: spec.id, name: spec.name, ref, resolvedVersion, versionsBehind }
           }),
           ceiling: state.ceiling === id,
@@ -1915,7 +1923,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   ): Promise<Saved> {
     await refreshConnections()
     const { changelog, ...fields } = input
-    const spec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
+    const rawSpec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
+    const spec = existing === undefined ? pinNewPolicyRefs(rawSpec) : rawSpec
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -6593,6 +6602,94 @@ export async function create(config: Config.Resolved, options: Options): Promise
     )
     if (ref === undefined || typeof ref === "string") return { label: Registry.DEFAULT_LABEL }
     return "label" in ref ? { label: ref.label } : { version: ref.version }
+  }
+
+  /** The published version a part ref currently resolves to, or null when its label/version is missing. */
+  function resolvedVersionOf(
+    item: Registry.Item,
+    id: string,
+    ref: AgentSpecContract.PartRef | Registry.UsageRef,
+  ): number | null {
+    const labels = "labels" in item && item.labels ? item.labels : {}
+    if (typeof ref === "string") return labels[Registry.DEFAULT_LABEL] ?? null
+    if ("label" in ref) return labels[ref.label] ?? null
+    return itemHistory.get(id)?.has(ref.version) ? ref.version : null
+  }
+
+  /** New agents pin bare policy refs to the version `production` points at now; explicit labels stay labels. */
+  function pinNewPolicyRefs(spec: AgentSpecContract.Info): AgentSpecContract.Info {
+    if (!spec.policies.some((ref) => typeof ref === "string")) return spec
+    return {
+      ...spec,
+      policies: spec.policies.map((ref) => {
+        if (typeof ref !== "string") return ref
+        const result = resolvePartRef(ref, "policy")
+        return result.kind === "ok" ? { policy: ref, version: result.part.version } : ref
+      }),
+    }
+  }
+
+  /** Builds an updated agent spec with one part ref pinned to a published version newer than its current one. */
+  function withUpdatedPin(
+    spec: AgentSpecContract.Info,
+    itemID: string,
+    version: number,
+  ): { input: AgentSpecContract.Info } | { errors: FieldError[] } {
+    const item = items.get(itemID)
+    if (!item) return { errors: [{ path: ["itemID"], message: `Unknown item '${itemID}'` }] }
+    if (item.kind === "mcp")
+      return { errors: [{ path: ["itemID"], message: `The item '${item.name}' has no version pins` }] }
+    if (!itemHistory.get(itemID)?.has(version))
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' has no published version ${version}`,
+          },
+        ],
+      }
+    const refs = item.kind === "prompt" ? spec.prompts : item.kind === "skill" ? spec.skills : spec.policies
+    const current = refs.find((ref) => AgentSpec.partID(ref) === itemID)
+    const field = item.kind === "prompt" ? "prompts" : item.kind === "skill" ? "skills" : "policies"
+    if (!current)
+      return {
+        errors: [
+          {
+            path: [field],
+            message: `The agent '${spec.name}' does not reference ${item.kind} '${item.name}'`,
+          },
+        ],
+      }
+    const resolved = resolvedVersionOf(item, itemID, current)
+    if (resolved !== null && version <= resolved)
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' is already at version ${resolved}`,
+          },
+        ],
+      }
+    if (item.kind === "prompt")
+      return {
+        input: {
+          ...spec,
+          prompts: spec.prompts.map((ref) => (AgentSpec.partID(ref) === itemID ? { prompt: itemID, version } : ref)),
+        },
+      }
+    if (item.kind === "skill")
+      return {
+        input: {
+          ...spec,
+          skills: spec.skills.map((ref) => (AgentSpec.partID(ref) === itemID ? { skill: itemID, version } : ref)),
+        },
+      }
+    return {
+      input: {
+        ...spec,
+        policies: spec.policies.map((ref) => (AgentSpec.partID(ref) === itemID ? { policy: itemID, version } : ref)),
+      },
+    }
   }
 
   function usersOf(id: string) {
