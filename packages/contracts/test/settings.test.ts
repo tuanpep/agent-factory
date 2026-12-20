@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { Api } from "../src/api"
+import { Id } from "../src/id"
 import { Settings } from "../src/settings"
 
 describe("Settings contracts", () => {
@@ -14,6 +15,7 @@ describe("Settings contracts", () => {
       permission: { "*": "allow", write_file: "ask" },
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
+      knowledge: {},
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
     })
@@ -30,6 +32,13 @@ describe("Settings contracts", () => {
       Settings.Info.parse({ egress: { approvedInternalHosts: [" 127.0.0.1 "] } }).egress.approvedInternalHosts,
     ).toEqual(["127.0.0.1"])
     expect(Settings.Info.safeParse({ egress: { approvedInternalHosts: [""] } }).success).toBe(false)
+    const provider = Id.create("provider")
+    expect(
+      Settings.Info.parse({ knowledge: { embedding: { provider, model: "text-embedding-3-small" } } }).knowledge,
+    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" } })
+    expect(Settings.Info.safeParse({ knowledge: { embedding: { provider: "prv_bad", model: "m" } } }).success).toBe(
+      false,
+    )
   })
 
   test("admin settings routes get and replace the whole persisted document", () => {

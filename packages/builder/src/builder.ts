@@ -9,6 +9,7 @@ import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
+import { OpenAIModel } from "@xone/agent/model/openai"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -118,6 +119,8 @@ export interface Options {
   audit?: AuditStore.Store
   /** In place of the model the config names, for tests. */
   model?: Model.Info
+  /** In place of the configured embedding model, for tests. */
+  embedder?: Model.Embedder
   /** Reads workspace attachments referenced by runs and model content parts. */
   attachments?: Model.AttachmentSource
   /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
@@ -311,7 +314,7 @@ export interface Info extends Host.Info {
     listOwned(userID: string): Promise<Memory.Info[]>
     removeOwned(userID: string, memoryID: string): Promise<boolean>
   }
-  /** Knowledge bases with ingested documents, keyword search and agent tools. */
+  /** Knowledge bases with ingested documents, hybrid search and agent tools. */
   knowledge: {
     /** With an actor, only bases that actor may read; without one, every base. */
     list(actor?: Auth.Actor): Promise<Knowledge.Info[]>
@@ -329,8 +332,13 @@ export interface Info extends Host.Info {
     ): Promise<{ document: Knowledge.Document; blob: Blob } | undefined>
     documentText(id: string, documentID: string, actor?: Auth.Actor): Promise<string | undefined>
     removeDocument(id: string, documentID: string, actor: Auth.Actor): Promise<boolean>
-    /** Keyword search over the readable bases, optionally one base. */
+    /** Hybrid or keyword search over the readable bases, optionally one base. */
     search(query: Knowledge.SearchQuery, actor?: Auth.Actor): Promise<Knowledge.Hit[]>
+    /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
+    reindex(
+      id: string,
+      actor: Auth.Actor,
+    ): Promise<{ result: Knowledge.ReindexResult } | { errors: FieldError[] } | undefined>
   }
   /** Per-user write-only secrets. Values are sealed before storage and never returned. */
   secrets: {
@@ -618,7 +626,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return base !== undefined && readableKnowledge(base, userID)
       })
       if (!allowed.length) return []
-      return knowledgeStore.search({ baseIDs: allowed, query, limit })
+      return searchKnowledge(allowed, query, limit)
     },
     async read({ baseIDs, userID, documentID }) {
       const document = await knowledgeStore.getDocument(documentID)
@@ -658,6 +666,68 @@ export async function create(config: Config.Resolved, options: Options): Promise
   for (const entry of await providerStore.entries()) {
     providerRevisions.set(entry.value.info.id, entry.revision)
     await rememberProvider(entry.value)
+  }
+  const embedders = new Map<string, Model.Embedder>()
+  const configuredEmbedder = (): Model.Embedder | undefined => {
+    if (options.embedder) return options.embedder
+    const setting = state.settings.knowledge.embedding
+    if (!setting) return undefined
+    const record = providerRecords.get(setting.provider)
+    const apiKey = providerKeys.get(setting.provider)
+    if (!record || apiKey === undefined) return undefined
+    const key = JSON.stringify([setting.provider, setting.model, record.info.baseUrl ?? null, apiKey])
+    const cached = embedders.get(key)
+    if (cached) return cached
+    const adapter = OpenAIModel.createEmbedder({
+      apiKey,
+      ...(record.info.baseUrl === undefined ? {} : { baseURL: record.info.baseUrl }),
+      model: setting.model,
+    })
+    const built: Model.Embedder = {
+      id: `${setting.provider}/${setting.model}`,
+      embed: (texts) => adapter.embed(texts),
+    }
+    embedders.set(key, built)
+    return built
+  }
+  const embedPassages = async (
+    embedder: Model.Embedder,
+    texts: readonly string[],
+  ): Promise<KnowledgeStore.ChunkEmbedding> => {
+    const vectors = await embedder.embed(texts)
+    if (vectors.length !== texts.length || vectors.some((vector) => !vector.length))
+      throw new Error(`The embedding model returned ${vectors.length} vectors for ${texts.length} passages`)
+    return { model: embedder.id, vectors }
+  }
+  const embedQuery = async (embedder: Model.Embedder, query: string): Promise<number[] | undefined> => {
+    const vector = await embedder
+      .embed([query])
+      .then((vectors) => vectors[0])
+      .catch(() => undefined)
+    return vector?.length ? vector : undefined
+  }
+  const searchKnowledge = async (
+    baseIDs: readonly string[],
+    query: string,
+    limit: number,
+    mode: Knowledge.SearchMode = "hybrid",
+  ): Promise<Knowledge.Hit[]> => {
+    if (!baseIDs.length) return []
+    if (mode === "hybrid") {
+      const embedder = configuredEmbedder()
+      if (embedder) {
+        const vector = await embedQuery(embedder, query)
+        if (vector)
+          return knowledgeStore.search({
+            baseIDs,
+            query,
+            limit,
+            queryVector: vector,
+            embeddingModel: embedder.id,
+          })
+      }
+    }
+    return knowledgeStore.search({ baseIDs, query, limit })
   }
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
@@ -969,6 +1039,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const extracted = await Extract.text(upload.bytes, upload.name).catch((cause: unknown) => cause as Error)
           if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
           const chunks = KnowledgeIndex.chunk(extracted)
+          const embedder = configuredEmbedder()
+          const embedding = embedder
+            ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
+            : undefined
+          if (embedding instanceof Error)
+            return {
+              errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
+            }
           const document: Knowledge.Document = {
             id: Id.create("knowledgeDocument"),
             knowledgeBaseID: id,
@@ -981,7 +1059,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }
           await KnowledgeFiles.put(options.files, document, upload.bytes, extracted)
           try {
-            await knowledgeStore.addDocument(document, chunks)
+            await knowledgeStore.addDocument(document, chunks, embedding)
           } catch (cause) {
             await options.files.remove(KnowledgeFiles.keys(document))
             throw cause
@@ -1027,8 +1105,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .filter((base): base is Knowledge.Info => base !== undefined && knowledgeCanRead(base, actor))
           .map((base) => base.id)
         if (!allowed.length) return []
-        return knowledgeStore.search({ baseIDs: allowed, query: query.q, limit: query.limit ?? 5 })
+        return searchKnowledge(allowed, query.q, query.limit ?? 5, query.mode)
       },
+      reindex: (id, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return undefined
+          requireKnowledgeManage(base, actor)
+          const embedder = configuredEmbedder()
+          if (!embedder)
+            return {
+              errors: [
+                {
+                  path: ["embedding"],
+                  message: "No embedding model is configured; set knowledge.embedding in platform settings",
+                },
+              ],
+            }
+          const pending = await knowledgeStore.pendingEmbeddings(embedder.id, id)
+          let chunks = 0
+          for (const document of pending) {
+            const textChunks = await knowledgeStore.documentChunks(document.id)
+            if (!textChunks.length) continue
+            const embedding = await embedPassages(embedder, textChunks).catch((cause: unknown) => cause as Error)
+            if (embedding instanceof Error)
+              return {
+                errors: [
+                  { path: ["embedding"], message: `Could not embed document '${document.name}': ${embedding.message}` },
+                ],
+              }
+            await knowledgeStore.setEmbedding(document.id, embedding)
+            chunks += textChunks.length
+          }
+          return { result: { model: embedder.id, documents: pending.length, chunks } }
+        }),
     },
     agents: {
       get(id) {
