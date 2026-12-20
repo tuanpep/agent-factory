@@ -13,6 +13,7 @@ import { Settings } from "@xone/contracts/settings"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { AgentStore } from "../src/agent-store"
 import { MemoryExtraction } from "../src/memory-extraction"
 import { MemoryStore } from "../src/memory-store"
 import { Jobs } from "../src/memory-store/jobs"
@@ -37,7 +38,7 @@ function agentWith(extraction: Partial<Memory.Extraction> = {}, scope: Memory.Se
     memory: {
       scope,
       shared: { access: "none" },
-      extraction: { enabled: true, topics: TOPICS, consolidate: true, ...extraction },
+      extraction: { ...Memory.DEFAULT_EXTRACTION, enabled: true, topics: TOPICS, consolidate: true, ...extraction },
     },
   })
 }
@@ -193,7 +194,7 @@ describe("background memory extraction", () => {
       memory: {
         scope: "user_agent",
         shared: { access: "none" },
-        extraction: { enabled: false, topics: TOPICS, consolidate: true },
+        extraction: { ...Memory.DEFAULT_EXTRACTION, enabled: false, topics: TOPICS, consolidate: true },
       },
     })
     const readOnly = Agent.define({
@@ -205,7 +206,7 @@ describe("background memory extraction", () => {
         scope: "user_agent",
         shared: { access: "none" },
         readOnly: true,
-        extraction: { enabled: true, topics: TOPICS, consolidate: true },
+        extraction: { ...Memory.DEFAULT_EXTRACTION, enabled: true, topics: TOPICS, consolidate: true },
       },
     })
     const ctx = setup({ agents: [agentWith(), disabled, readOnly], script: [] })
@@ -302,7 +303,7 @@ describe("background memory extraction", () => {
       memory: {
         scope: "user_agent",
         shared: { access: "none" },
-        extraction: { enabled: true, topics: TOPICS, consolidate: false },
+        extraction: { ...Memory.DEFAULT_EXTRACTION, enabled: true, topics: TOPICS, consolidate: false },
       },
     })
     const registry = Agent.registry([noConsolidate])
@@ -384,6 +385,275 @@ describe("background memory extraction", () => {
     })
     expect(await ctx.extractor.runDue()).toEqual({ processed: 1, failed: 0 })
     expect(await ctx.memories.list(namespace, { status: "active" })).toEqual([])
+  })
+
+  test("repeated instruction corrections open one agent draft with evidence runs and never change the published agent", async () => {
+    const prompt = "Be helpful."
+    const agentID = Id.agent()
+    const agent = Agent.define({
+      id: agentID,
+      name: "procedure",
+      description: "Procedural memory agent",
+      prompt,
+      tools: [],
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: {
+          enabled: true,
+          consolidate: true,
+          procedural: "agent",
+          proceduralThreshold: 2,
+          topics: [
+            {
+              label: "procedure",
+              instructions: "Corrections about how the agent should behave.",
+              kind: "instruction",
+              examples: ["Always cite sources"],
+            },
+          ],
+        },
+      },
+    })
+    const agentStore = AgentStore.memory()
+    await agentStore.create({
+      id: agentID,
+      name: "procedure",
+      description: "Procedural memory agent",
+      category: "general",
+      prompts: [],
+      prompt,
+      tools: [],
+      skills: [],
+      subagents: [],
+      policies: [],
+      permission: {},
+      memory: agent.memory ?? Memory.DEFAULT_SETTINGS,
+      limits: {},
+      mode: "primary",
+    })
+    const published = await agentStore.publish(agentID, { author: "maintainer", changelog: "baseline" })
+    const scripted = ScriptedModel.create([
+      { text: JSON.stringify({ candidates: [{ topic: "procedure", text: "Always cite sources" }] }) },
+      { text: JSON.stringify({ candidates: [{ topic: "procedure", text: "Always cite sources" }] }) },
+      { text: JSON.stringify({ candidates: [{ topic: "procedure", text: "Always cite sources" }] }) },
+    ])
+    const runs = Store.memory()
+    const memories = MemoryStore.memory()
+    const extractor = MemoryExtraction.create({
+      runs,
+      memories,
+      agents: Agent.registry([agent]),
+      agentStore,
+      jobs: Jobs.memory(),
+      settings: () => Settings.Info.parse({}),
+      modelFor: () => scripted.model,
+      owner: "proc_test",
+      now: () => new Date("2026-12-20T00:00:00.000Z"),
+      log: () => {},
+    })
+
+    const run1 = await finishRun(runs, agent, {
+      userID: "usr_alice",
+      answer: "Noted.",
+      messages: [{ role: "user", content: "Please always cite sources." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(await agentStore.instructionDrafts(agentID)).toHaveLength(1)
+    expect((await agentStore.instructionDrafts(agentID))[0]).toMatchObject({
+      text: "Always cite sources",
+      evidenceRunIDs: [run1],
+      status: "pending",
+    })
+    expect(await memories.all()).toEqual([])
+
+    const run2 = await finishRun(runs, agent, {
+      userID: "usr_bob",
+      answer: "Will do.",
+      messages: [{ role: "user", content: "Again: always cite sources." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    const drafts = await agentStore.instructionDrafts(agentID)
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]).toMatchObject({
+      text: "Always cite sources",
+      evidenceRunIDs: [run1, run2],
+      status: "pending",
+    })
+
+    await finishRun(runs, agent, {
+      userID: "usr_carol",
+      answer: "OK.",
+      messages: [{ role: "user", content: "Cite sources every time." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(await agentStore.instructionDrafts(agentID)).toHaveLength(1)
+    expect((await agentStore.instructionDrafts(agentID))[0]!.evidenceRunIDs).toHaveLength(3)
+
+    // The live draft and published version stay untouched until a maintainer publishes.
+    const head = (await agentStore.entries()).find((entry) => entry.value.id === agentID)
+    expect(head?.value.prompt).toBe(prompt)
+    const versions = await agentStore.versions(agentID)
+    expect(versions).toHaveLength(1)
+    expect(versions[0]).toMatchObject({ version: published.version, hash: published.hash })
+    expect(versions[0]!.spec.prompt).toBe(prompt)
+    expect(await memories.all()).toEqual([])
+  })
+
+  test("repeated instruction corrections in personal scope become one ordinary instruction entry", async () => {
+    const agentID = Id.agent()
+    const agent = Agent.define({
+      id: agentID,
+      name: "personal-procedure",
+      description: "Personal procedural memory",
+      prompt: "Be helpful.",
+      tools: [],
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: {
+          enabled: true,
+          consolidate: true,
+          procedural: "personal",
+          proceduralThreshold: 2,
+          topics: [
+            {
+              label: "rule",
+              instructions: "How the user wants answers formatted.",
+              kind: "instruction",
+            },
+          ],
+        },
+      },
+    })
+    const scripted = ScriptedModel.create([
+      { text: JSON.stringify({ candidates: [{ topic: "rule", text: "Answer in bullet points" }] }) },
+      { text: JSON.stringify({ candidates: [{ topic: "rule", text: "Answer in bullet points" }] }) },
+    ])
+    const runs = Store.memory()
+    const memories = MemoryStore.memory()
+    const agentStore = AgentStore.memory()
+    const extractor = MemoryExtraction.create({
+      runs,
+      memories,
+      agents: Agent.registry([agent]),
+      agentStore,
+      jobs: Jobs.memory(),
+      settings: () => Settings.Info.parse({}),
+      modelFor: () => scripted.model,
+      owner: "proc_test",
+      now: () => new Date("2026-12-20T00:00:00.000Z"),
+      log: () => {},
+    })
+    const namespace = `user:usr_alice/agent:${agentID}`
+
+    await finishRun(runs, agent, {
+      userID: "usr_alice",
+      answer: "Noted.",
+      messages: [{ role: "user", content: "Please answer in bullet points." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(await memories.list(namespace, { status: "all" })).toMatchObject([
+      { text: "Answer in bullet points", kind: "instruction", status: "pending" },
+    ])
+    expect(await agentStore.instructionDrafts(agentID)).toEqual([])
+
+    await finishRun(runs, agent, {
+      userID: "usr_alice",
+      answer: "Done.",
+      messages: [{ role: "user", content: "Bullet points again please." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    const entries = await memories.list(namespace, { status: "all" })
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      text: "Answer in bullet points",
+      kind: "instruction",
+      status: "active",
+    })
+    expect(await agentStore.instructionDrafts(agentID)).toEqual([])
+  })
+
+  test("personal proceduralThreshold above 2 accumulates intermediate runs before promoting", async () => {
+    const agentID = Id.agent()
+    const agent = Agent.define({
+      id: agentID,
+      name: "personal-procedure-threshold",
+      description: "Personal procedural memory with threshold 3",
+      prompt: "Be helpful.",
+      tools: [],
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: {
+          enabled: true,
+          consolidate: true,
+          procedural: "personal",
+          proceduralThreshold: 3,
+          topics: [
+            {
+              label: "rule",
+              instructions: "How the user wants answers formatted.",
+              kind: "instruction",
+            },
+          ],
+        },
+      },
+    })
+    const scripted = ScriptedModel.create([
+      { text: JSON.stringify({ candidates: [{ topic: "rule", text: "Answer in bullet points" }] }) },
+      { text: JSON.stringify({ candidates: [{ topic: "rule", text: "Answer in bullet points" }] }) },
+      { text: JSON.stringify({ candidates: [{ topic: "rule", text: "Answer in bullet points" }] }) },
+    ])
+    const runs = Store.memory()
+    const memories = MemoryStore.memory()
+    const extractor = MemoryExtraction.create({
+      runs,
+      memories,
+      agents: Agent.registry([agent]),
+      agentStore: AgentStore.memory(),
+      jobs: Jobs.memory(),
+      settings: () => Settings.Info.parse({}),
+      modelFor: () => scripted.model,
+      owner: "proc_test",
+      now: () => new Date("2026-12-20T00:00:00.000Z"),
+      log: () => {},
+    })
+    const namespace = `user:usr_alice/agent:${agentID}`
+
+    await finishRun(runs, agent, {
+      userID: "usr_alice",
+      answer: "Noted.",
+      messages: [{ role: "user", content: "Please answer in bullet points." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(await memories.list(namespace, { status: "all" })).toMatchObject([
+      { text: "Answer in bullet points", kind: "instruction", status: "pending" },
+    ])
+
+    await finishRun(runs, agent, {
+      userID: "usr_alice",
+      answer: "Still pending.",
+      messages: [{ role: "user", content: "Bullet points please." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(await memories.list(namespace, { status: "all" })).toMatchObject([
+      { text: "Answer in bullet points", kind: "instruction", status: "pending" },
+    ])
+
+    await finishRun(runs, agent, {
+      userID: "usr_alice",
+      answer: "Done.",
+      messages: [{ role: "user", content: "Bullet points again." }],
+    })
+    expect(await extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    const entries = await memories.list(namespace, { status: "all" })
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      text: "Answer in bullet points",
+      kind: "instruction",
+      status: "active",
+    })
   })
 
   test("retention only invalidates old extractor-owned entries and honors explicit expiresAt", async () => {

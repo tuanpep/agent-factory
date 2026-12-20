@@ -23,6 +23,8 @@ const draft: AgentDraft = {
     extraction: {
       enabled: true,
       consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
       topics: [
         {
           label: "budget",

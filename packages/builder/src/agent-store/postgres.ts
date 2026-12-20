@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { SQL } from "bun"
 
-import type { AgentStore } from "../agent-store"
+import { AgentStore } from "../agent-store"
 import { Hash } from "../hash"
 import { Revision } from "../revision"
 
@@ -144,6 +144,19 @@ const STEPS = [
     END LOOP;
   END
   $migration$;`,
+  // Human-gated instruction drafts from procedural memory extraction (M6); never mutates agent head or versions.
+  `CREATE TABLE agent_instruction_draft (
+      agent_id          TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      id                TEXT NOT NULL,
+      text              TEXT NOT NULL,
+      evidence_run_ids  JSON NOT NULL,
+      status            TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'accepted', 'rejected')),
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (agent_id, id)
+    );
+  CREATE INDEX agent_instruction_draft_agent ON agent_instruction_draft (agent_id, created_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -168,6 +181,16 @@ interface VersionRow {
   created_at: Date | string
 }
 
+interface InstructionDraftRow {
+  agent_id: string
+  id: string
+  text: string
+  evidence_run_ids: string
+  status: string
+  created_at: Date | string
+  updated_at: Date | string
+}
+
 const iso = (value: Date | string): string => new Date(value).toISOString()
 
 const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
@@ -178,6 +201,16 @@ const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
   changelog: row.changelog,
   author: row.author,
   createdAt: iso(row.created_at),
+})
+
+const readDraft = (row: InstructionDraftRow): AgentStore.InstructionDraftRecord => ({
+  id: row.id,
+  agentID: row.agent_id,
+  text: row.text,
+  evidenceRunIDs: JSON.parse(row.evidence_run_ids) as string[],
+  status: row.status as AgentStore.InstructionDraftRecord["status"],
+  createdAt: iso(row.created_at),
+  updatedAt: iso(row.updated_at),
 })
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
@@ -255,6 +288,50 @@ export function connect(sql: SQL): AgentStore.Store {
             ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
         return record
       }) as Promise<AgentStore.VersionRecord>,
+    async proposeInstruction(agentID, input) {
+      const text = AgentStore.normalizeInstruction(input.text).slice(0, 500)
+      if (!text) throw new Error("Instruction draft text is empty")
+      const runIDs = [...new Set(input.evidenceRunIDs.map((id) => id.trim()).filter(Boolean))]
+      if (!runIDs.length) throw new Error("Instruction draft needs at least one evidence run")
+      const id = AgentStore.instructionDraftId(agentID, text)
+      const now = (input.now ?? new Date()).toISOString()
+      return sql.begin(async (tx) => {
+        const existing: InstructionDraftRow[] =
+          await tx`SELECT agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at
+            FROM agent_instruction_draft WHERE agent_id = ${agentID} AND id = ${id} FOR UPDATE`
+        const row = existing[0]
+        if (row) {
+          const evidenceRunIDs = JSON.parse(row.evidence_run_ids) as string[]
+          for (const runID of runIDs) {
+            if (!evidenceRunIDs.includes(runID)) evidenceRunIDs.push(runID)
+          }
+          const updated: InstructionDraftRow[] = await tx`UPDATE agent_instruction_draft
+              SET text = ${text}, evidence_run_ids = ${JSON.stringify(evidenceRunIDs)}::text::json,
+                  updated_at = ${now}::timestamptz
+              WHERE agent_id = ${agentID} AND id = ${id}
+              RETURNING agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at`
+          return readDraft(updated[0]!)
+        }
+        const created: InstructionDraftRow[] =
+          await tx`INSERT INTO agent_instruction_draft (agent_id, id, text, evidence_run_ids, status, created_at, updated_at)
+            VALUES (${agentID}, ${id}, ${text}, ${JSON.stringify(runIDs)}::text::json, 'pending',
+              ${now}::timestamptz, ${now}::timestamptz)
+            RETURNING agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at`
+        return readDraft(created[0]!)
+      }) as Promise<AgentStore.InstructionDraftRecord>
+    },
+    async instructionDrafts(agentID) {
+      const rows: InstructionDraftRow[] =
+        await sql`SELECT agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at
+          FROM agent_instruction_draft WHERE agent_id = ${agentID} ORDER BY created_at, id`
+      return rows.map(readDraft)
+    },
+    async instructionDraft(agentID, id) {
+      const rows: InstructionDraftRow[] =
+        await sql`SELECT agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at
+          FROM agent_instruction_draft WHERE agent_id = ${agentID} AND id = ${id}`
+      return rows[0] ? readDraft(rows[0]) : undefined
+    },
     close: async () => {},
   }
 }

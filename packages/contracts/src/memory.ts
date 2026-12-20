@@ -46,16 +46,61 @@ export const Topic = z.object({
 })
 export type Topic = z.infer<typeof Topic>
 
+/**
+ * Where repeated instruction corrections land after the procedural threshold.
+ * - `personal`: ordinary memory entries of kind instruction in the run's namespace.
+ * - `agent`: draft proposals on the agent store for a maintainer to accept; never edits the live prompt or published versions.
+ */
+export const ProceduralTarget = z.enum(["personal", "agent"])
+export type ProceduralTarget = z.infer<typeof ProceduralTarget>
+
+/** Distinct finished runs that must propose the same instruction before it becomes procedural memory. */
+export const DEFAULT_PROCEDURAL_THRESHOLD = 2
+
 /** Background extraction from a finished run: enabled only when configured, consolidating by default. */
 export const Extraction = z.object({
   enabled: z.boolean().default(false),
   topics: z.array(Topic).max(20).default([]),
   /** When false, candidates are only added (deduped) and existing entries are never updated or invalidated. */
   consolidate: z.boolean().default(true),
+  /**
+   * Where repeated instruction corrections go. Defaults to personal entries; `agent` opens human-gated draft
+   * proposals instead of writing memory or editing the agent prompt (experience-to-procedure poisoning channel).
+   */
+  procedural: ProceduralTarget.default("personal"),
+  /** Distinct runs required before an instruction becomes an entry or draft; defaults to 2. */
+  proceduralThreshold: z.number().int().positive().max(20).default(DEFAULT_PROCEDURAL_THRESHOLD),
 })
 export type Extraction = z.infer<typeof Extraction>
 
-export const DEFAULT_EXTRACTION: Extraction = { enabled: false, topics: [], consolidate: true }
+export const DEFAULT_EXTRACTION: Extraction = {
+  enabled: false,
+  topics: [],
+  consolidate: true,
+  procedural: "personal",
+  proceduralThreshold: DEFAULT_PROCEDURAL_THRESHOLD,
+}
+
+/** Lifecycle of a proposed change to an agent's instructions. */
+export const InstructionDraftStatus = z.enum(["pending", "accepted", "rejected"])
+export type InstructionDraftStatus = z.infer<typeof InstructionDraftStatus>
+
+/**
+ * A proposed append to an agent's instructions, opened by extraction when the same correction repeats across runs.
+ * Never applied to the live draft or published versions until a maintainer accepts and publishes.
+ */
+export const InstructionDraft = z.object({
+  /** Stable id for this agent + normalized instruction text. */
+  id: z.string().min(1).max(128),
+  agentID: Id.Agent,
+  text: z.string().min(1).max(500),
+  /** Finished runs that evidenced this correction, oldest first, unique. */
+  evidenceRunIDs: z.array(z.string().min(1)).min(1),
+  status: InstructionDraftStatus.default("pending"),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type InstructionDraft = z.infer<typeof InstructionDraft>
 
 /** Per-agent memory settings. `readOnly` keeps existing memories readable but disables save and forget. */
 export const Settings = z.object({

@@ -41,6 +41,8 @@ it("toggles extraction with defaults and edits topics with examples", () => {
     enabled: true,
     topics: [],
     consolidate: true,
+    procedural: "personal",
+    proceduralThreshold: 2,
   });
   const topic = {
     ...blankTopic(),
