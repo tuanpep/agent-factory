@@ -4,6 +4,7 @@ import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
 import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
+import type { Run as RunContract } from "@xone/contracts/run"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -13,12 +14,24 @@ import { artifactResponse, downloadResponse } from "./artifact"
 
 export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
+  const keyRun = (run: { origin?: RunContract.Origin }, key: { id: string }) =>
+    run.origin?.kind === "agent_key" && run.origin.keyID === key.id
   const visible = (run: { userID?: string }, actor: ReturnType<typeof Middleware.actorOf>) =>
     Access.canManage(run.userID ?? null, actor)
+  const readable = (
+    run: { userID?: string; origin?: RunContract.Origin },
+    actor: ReturnType<typeof Middleware.actorOf>,
+    key: ReturnType<typeof Middleware.agentKeyOf>,
+  ) => (key ? keyRun(run, key) : visible(run, actor))
   return (
     new Hono()
       .get(Api.routes.run.list.path, async (c) => {
         const actor = Middleware.actorOf(c)
+        const key = Middleware.agentKeyOf(c)
+        if (key) {
+          const runs = await engine.store.listByUser(actor.id)
+          return Http.json(runs.filter((run) => keyRun(run, key)))
+        }
         const runs = Access.isAdmin(actor) ? await engine.store.list() : await engine.store.listByUser(actor.id)
         return Http.json(runs.filter((run) => visible(run, actor)))
       })
@@ -37,9 +50,18 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const session = input.data.sessionID === undefined ? undefined : await engine.getSession(input.data.sessionID)
         if (input.data.sessionID !== undefined && (!session || !Access.canManage(session.userID ?? null, actor)))
           return Http.error("not_found", "No session with that ID")
-        const start = key
-          ? { ...input.data, agentID: key.agentID, userID: actor.id }
-          : { ...input.data, userID: actor.id }
+        // The server records the origin; a browser cookie is the Chat site, other credentials are API clients.
+        const origin: RunContract.Origin = key
+          ? { kind: "agent_key", keyID: key.id }
+          : Middleware.authMethodOf(c) === "cookie"
+            ? { kind: "chat" }
+            : { kind: "api" }
+        const start = {
+          ...input.data,
+          ...(key ? { agentID: key.agentID } : {}),
+          userID: actor.id,
+          origin,
+        }
         const files: { filename: string; mediaType: string }[] = []
         if (start.attachments?.length) {
           if (start.sessionID === undefined)
@@ -76,14 +98,15 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       })
       .get(Api.routes.run.get.path, async (c) => {
         const info = await engine.store.get(c.req.param("runID"))
-        return info && visible(info, Middleware.actorOf(c))
+        return info && readable(info, Middleware.actorOf(c), Middleware.agentKeyOf(c))
           ? Http.json(info)
           : Http.error("not_found", "No run with that ID")
       })
       .get(Api.routes.run.artifacts.path, async (c) => {
         const runID = c.req.param("runID")
         const run = await engine.store.get(runID)
-        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        if (!run || !readable(run, Middleware.actorOf(c), Middleware.agentKeyOf(c)))
+          return Http.error("not_found", "No run with that ID")
         return artifactResponse(async () => {
           const response = Http.json(await artifacts.list(runID, c.req.raw.signal))
           response.headers.set("Cache-Control", "no-store")
@@ -95,7 +118,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         if ("response" in query) return query.response
         const { runID, artifactID } = c.req.param()
         const run = await engine.store.get(runID)
-        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        if (!run || !readable(run, Middleware.actorOf(c), Middleware.agentKeyOf(c)))
+          return Http.error("not_found", "No run with that ID")
         return artifactResponse(async () => {
           const file =
             query.data.version === undefined
@@ -109,7 +133,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       .get(Api.routes.run.events.path, async (c) => {
         const runID = c.req.param("runID")
         const run = await engine.store.get(runID)
-        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        if (!run || !readable(run, Middleware.actorOf(c), Middleware.agentKeyOf(c)))
+          return Http.error("not_found", "No run with that ID")
         const after = parseAfter(c.req.query("after") ?? c.req.header("Last-Event-ID"))
         if (after === undefined)
           return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")

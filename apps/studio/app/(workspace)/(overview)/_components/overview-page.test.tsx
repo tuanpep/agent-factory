@@ -69,7 +69,7 @@ function agent(
   name: string,
   errors: AgentSpec.FieldError[] = [],
 ): AgentSpec.Detail {
-  return { spec: AgentSpec.Info.parse({ id, name }), errors };
+  return { spec: AgentSpec.Info.parse({ id, name }), errors, revision: 1 };
 }
 
 function toolbox(

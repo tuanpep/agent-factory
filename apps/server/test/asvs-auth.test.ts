@@ -141,7 +141,7 @@ test("session fixation: login rotates a pre-set cookie session and returns no to
   expect(token).toBeTruthy()
   expect(token).not.toBe(attackerToken)
   expect(body).not.toHaveProperty("token")
-  expect(jsonKeys(body)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "updatedAt"])
+  expect(jsonKeys(body)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
   expect(body.email).toBe(ADMIN.email)
   expect(JSON.stringify(body)).not.toContain(token!)
   expect(JSON.stringify(body)).not.toContain(attackerToken)
@@ -211,10 +211,15 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
 
   // Safe methods do not need Origin. Bearer-auth writes are exempt because they do not use ambient credentials.
   expect((await jar.request("/api/auth/me")).status).toBe(200)
+  const current = (await (
+    await fetch(`${ctx.url}/api/settings/preferences`, {
+      headers: { authorization: `Bearer ${ctx.admin.token}` },
+    })
+  ).json()) as { revision: number }
   const bearerWrite = await fetch(`${ctx.url}/api/settings/preferences`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${ctx.admin.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ pinnedAgentIDs: [] }),
+    body: JSON.stringify({ pinnedAgentIDs: [], revision: current.revision }),
   })
   expect(bearerWrite.status).toBe(200)
 })
@@ -502,7 +507,7 @@ test("logout revokes only the current session; password change, reset and disabl
   })
   expect(changedResponse.status).toBe(200)
   const changed = (await changedResponse.json()) as Record<string, unknown>
-  expect(jsonKeys(changed)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "updatedAt"])
+  expect(jsonKeys(changed)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
   expect(JSON.stringify(changed)).not.toContain("new-sessions-pass-456")
   expect(JSON.stringify(changed)).not.toContain("passwordHash")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(401)
@@ -616,7 +621,7 @@ test("session tokens and credentials never leak in auth, user, error or audit re
   const cookieToken = jar.cookie("xone_session")!
   const loginBody = JSON.parse(loginText) as Record<string, unknown>
   expect(loginBody).not.toHaveProperty("token")
-  expect(jsonKeys(loginBody)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "updatedAt"])
+  expect(jsonKeys(loginBody)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
   expect(loginText).not.toContain(cookieToken)
   expect(loginText).not.toContain(ADMIN.password)
   expect(loginText).not.toContain("passwordHash")
@@ -719,6 +724,7 @@ test("auth contracts contain no password hints, knowledge-based answers or store
     "id",
     "name",
     "role",
+    "service",
     "updatedAt",
   ])
   const schemas = {

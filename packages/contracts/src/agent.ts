@@ -24,6 +24,22 @@ export type Summary = z.infer<typeof Summary>
 
 const limit = z.number().int().positive()
 
+/** Effective default permission counts for one risk class, ignoring resource-specific patterns. */
+export const RiskCounts = z.object({
+  allow: z.number().int().nonnegative(),
+  ask: z.number().int().nonnegative(),
+  deny: z.number().int().nonnegative(),
+})
+export type RiskCounts = z.infer<typeof RiskCounts>
+
+/** Effective tool risk summary: compiled tools grouped by risk and default permission decision. */
+export const RiskSummary = z.object({
+  read: RiskCounts,
+  write: RiskCounts,
+  destructive: RiskCounts,
+})
+export type RiskSummary = z.infer<typeof RiskSummary>
+
 /** Display-only projection of a compiled saved agent, for the admin detail response. */
 export const Effective = z.object({
   model: z.string(),
@@ -49,5 +65,7 @@ export const Effective = z.object({
     z.object({ source: z.literal("registry"), name: z.string() }),
     z.object({ source: z.literal("server") }),
   ]),
+  /** Effective risk and default permission counts for the compiled tools. */
+  riskSummary: RiskSummary.optional(),
 })
 export type Effective = z.infer<typeof Effective>

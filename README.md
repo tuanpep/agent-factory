@@ -199,10 +199,12 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 ## Database and API hardening notes
 
 - Configuration writes (agents, registry items, settings, preferences, ceiling, model providers, per-user secrets and
-  connections) store an optimistic revision. Each server's builder compares-and-swaps against the revision it loaded. A
-  concurrent change from another server makes the write fail with the typed `409 conflict` body (`fields` with path
-  `["revision"]` and the latest `current` state); the losing builder reloads that value into memory before returning, so
-  a retry uses the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review
+  connections) store an optimistic revision. Agents, registry items, settings, preferences, the ceiling, model providers
+  and per-user secrets return their revision in their detail shape and compare-and-swap against the client's revision on
+  updates, so two editors in one process conflict instead of overwriting each other; connections still compare-and-swap
+  against the revision the server loaded. A stale change makes the write fail with the typed `409 conflict` body
+  (`fields` with path `["revision"]` and the latest `current` state); the losing builder reloads that value into memory
+  before returning, so a retry uses the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review
   definitions and in-process write serialization are still per-process: a concurrent legacy registry change from another
   server is picked up when a conflict reloads that item, but live MCP connections are not hot-reloaded across processes,
   so restart or re-save the toolbox (or legacy registry item) after concurrent MCP changes. Model provider names are
@@ -453,7 +455,10 @@ or a legacy integer build number; see [Toolboxes and versions](#toolboxes-and-ve
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
 `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
-its first model) and `mode`. One provider and API key can serve many models.
+its first model) and `mode`. One provider and API key can serve many models. Platform settings cap step and run-token
+limits at compile: `maxStepsCeiling` (default 100) and `maxTokensCeiling` (default 1000000) clamp larger agent values
+with compile warnings. New saves also bound field sizes and counts (for example a prompt of at most 100000 characters,
+100 tools and 500 tool names per ref); stored specs beyond those bounds still load with warnings instead of failing.
 
 Each pinned toolbox entry may also map its auth scheme IDs to an auth mode in `auth`: `"shared"` (the default) uses
 the org connection, `"per-user"` uses the connection of the user who started the run, and
@@ -639,8 +644,8 @@ field is the agent's name at the time, for display.
 | `GET /api/agents`                                                    | What clients may know about each runnable agent.                                                                                                                                                                                         |
 | `GET /api/agent-specs`                                               | Every stored agent with its errors, those that cannot run included.                                                                                                                                                                      |
 | `POST /api/agents`                                                   | Create an agent and publish version 1. Body `AgentSpec.Input`. Answers `201`.                                                                                                                                                            |
-| `GET /api/agents/:agentID`                                           | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.                                                                                                                               |
-| `PUT /api/agents/:agentID`                                           | Replace an agent; changed content publishes an immutable version (optional `changelog`).                                                                                                                                                 |
+| `GET /api/agents/:agentID`                                           | `{ spec, errors, revision, effective? }`: saved definition, validation errors, optimistic revision, and a runtime preview when available.                                                                                                |
+| `PUT /api/agents/:agentID`                                           | Replace an agent at the `revision` the editor read (body `AgentSpec.UpdateInput`); changed content publishes an immutable version (optional `changelog`).                                                                                |
 | `GET /api/agents/:agentID/versions`                                  | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                                                       |
 | `GET /api/agents/:agentID/versions/:version`                         | One immutable agent version with its spec snapshot and hash.                                                                                                                                                                             |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`                   | Field-level changes between two agent versions.                                                                                                                                                                                          |
@@ -729,7 +734,7 @@ field is the agent's name at the time, for display.
 | `GET /api/settings/preferences`                                      | Chat preferences stored on the server: `{ pinnedAgentIDs }`.                                                                                                                                                                             |
 | `PATCH /api/settings/preferences`                                    | Update Chat preferences. Omitted fields keep their value.                                                                                                                                                                                |
 | `GET /api/permissions`                                               | Pending approval requests for the caller's runs (all runs for an admin).                                                                                                                                                                 |
-| `POST /api/permissions/:requestID/reply`                             | Body `{ reply: "once" \                                                                                                                                                                                                                  | "always" \ | "reject", message?, remember? }`. A reject message goes to the model. |
+| `POST /api/permissions/:requestID/reply`                             | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.                                                                                                                               |
 | `GET /api/permissions/rules`                                         | The caller's saved approvals (all for an admin).                                                                                                                                                                                         |
 | `DELETE /api/permissions/rules/:ruleID`                              | Forget a saved approval.                                                                                                                                                                                                                 |
 
@@ -1107,7 +1112,7 @@ the server container.
 
 ```jsonc
 "permission": {
-  "*": "allow",                          // any tool without its own rule
+  "*": "ask",                            // any tool without its own rule
   "write_file": {                        // patterns match what the call touches (file names)
     "*": "ask",
     "report*.md": "allow",               // last matching pattern wins
@@ -1116,8 +1121,15 @@ the server container.
 }
 ```
 
-The default platform settings allow every tool except `write_file`, which asks. A pattern map with no match asks.
+The platform default permission is empty: fail-closed by tool effect. A tool with effect `read` allows by default;
+tools with effect `idempotent` or `unsafe` ask by default, even when a toolbox operation declares a lower risk. Explicit
+platform rules override those defaults and remain the ceiling agents cannot loosen. A pattern map with no match asks.
 `permissionTimeoutSeconds` (default 600) sets how long an `ask` waits.
+
+Stored settings from before this default keep their custom rules. Startup migration rewrites only the old shipped
+default (`{"*":"allow","write_file":"ask"}`) to the fail-closed default, and Studio warns on the settings page when a
+stored wildcard allow rule is still present. The agent editor shows an effective risk summary of resolved tools and
+their default decisions.
 
 ## Scripts
 

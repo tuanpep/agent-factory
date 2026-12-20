@@ -51,6 +51,10 @@ it("forwards what Chat calls", () => {
 it("keeps agent building out", () => {
   expect(isAllowed("POST", "/api/agents")).toBe(false);
   expect(isAllowed("GET", "/api/agents/agt_1")).toBe(false);
+  expect(isAllowed("GET", "/api/agent-specs")).toBe(false);
+  expect(isAllowed("GET", "/api/agents/agt_1/versions")).toBe(false);
+  expect(isAllowed("GET", "/api/agents/agt_1/triggers")).toBe(false);
+  expect(isAllowed("GET", "/api/agents/agt_1/keys")).toBe(false);
   expect(isAllowed("DELETE", "/api/agents/agt_1")).toBe(false);
   expect(isAllowed("GET", "/api/registry")).toBe(false);
   expect(isAllowed("GET", "/api/settings/ceiling")).toBe(false);

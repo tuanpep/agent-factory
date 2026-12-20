@@ -259,7 +259,11 @@ test("promoting a run artifact to knowledge copies, indexes and enforces access"
     { text: "Wrote the brief." },
   )
   const run = await ctx.admin.client.run.create({ task: "Write a brief" })
-  await ctx.admin.client.run.events(run.id, { onEvent: () => undefined })
+  await ctx.admin.client.run.events(run.id, {
+    onEvent(event) {
+      if (event.type === "permission.asked") void ctx.admin.client.permission.reply(event.request.id, "once")
+    },
+  })
   const [artifact] = await ctx.admin.client.run.artifacts(run.id)
   if (!artifact) throw new Error("The run produced no artifact")
 

@@ -443,6 +443,7 @@ test("ingests documents, searches keyword passages and exposes them through agen
       tools: [{ toolbox: toolbox.id, version: toolbox.version }],
       knowledgeBases: [travel.id],
     }),
+    adminActor,
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   const compiled = ctx.builder.engine.agents.get(saved.spec.id)!
@@ -503,7 +504,7 @@ test("ingests documents, searches keyword passages and exposes them through agen
   expect(await ctx.builder.knowledge.removeDocument(travel.id, hotels.id, adminActor)).toBe(false)
   expect(await ctx.files.get(KnowledgeFiles.keys(hotels)[0])).toBeUndefined()
   expect((await ctx.builder.knowledge.get(travel.id, adminActor))?.documentCount).toBe(1)
-  await ctx.builder.agents.remove(saved.spec.id)
+  await ctx.builder.agents.remove(saved.spec.id, adminActor)
   expect(await ctx.builder.knowledge.remove(travel.id, adminActor)).toBe(true)
   expect(await ctx.files.get(KnowledgeFiles.keys(uploaded.document)[0])).toBeUndefined()
   expect(await ctx.builder.knowledge.get(travel.id, adminActor)).toBeUndefined()
@@ -578,6 +579,7 @@ test("knowledge bases enforce owner and org visibility in the API and in run too
       tools: [{ toolbox: toolbox.id, version: toolbox.version }],
       knowledgeBases: [secret.id],
     }),
+    adminActor,
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   expect(ctx.builder.engine.agents.get(saved.spec.id)?.knowledgeBases).toEqual([secret.id])
@@ -620,6 +622,7 @@ test("knowledge bases enforce owner and org visibility in the API and in run too
       name: "broken",
       knowledgeBases: ["knb_00000000-0000-7000-8000-000000000000"],
     }),
+    adminActor,
   )
   expect(bad).toEqual({
     errors: [
@@ -632,7 +635,7 @@ test("promotes a run artifact into a knowledge base with extraction, indexing an
   const script: ScriptedModel.Reply[] = []
   await using ctx = await setup(script)
   const base = await createBase(ctx.builder, { name: "research", description: "Briefs", visibility: "org" }, adminActor)
-  const writer = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "writer" }))
+  const writer = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "writer" }), adminActor)
   if (!("spec" in writer)) throw new Error(JSON.stringify(writer))
   script.push({ text: "Ready." })
   const run = await ctx.builder.engine.run({

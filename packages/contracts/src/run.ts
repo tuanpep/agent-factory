@@ -41,6 +41,23 @@ export const CreateInput = z
   })
 export type CreateInput = z.infer<typeof CreateInput>
 
+/** Where a run was started from. Server-set; a client's `Run.CreateInput` cannot choose it. */
+export const OriginKind = z.enum(["chat", "api", "cron", "webhook", "agent_key"])
+export type OriginKind = z.infer<typeof OriginKind>
+
+/**
+ * How a run was initiated: the Chat site, an interactive API call, a cron or webhook trigger (with its trigger ID), or
+ * an agent-scoped API key (with its key ID). Unattended origins apply the platform `unattended.onAsk` policy.
+ */
+export const Origin = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("chat") }),
+  z.object({ kind: z.literal("api") }),
+  z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
+  z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),
+  z.object({ kind: z.literal("agent_key"), keyID: z.string().min(1) }),
+])
+export type Origin = z.infer<typeof Origin>
+
 /**
  * One resolved part the run used: the agent, a skill, a prompt block or a policy. The exact version and content hash
  * are recorded so a later promotion cannot change what a paused run recompiles.
@@ -74,6 +91,13 @@ export const Info = z.object({
    * approvals or cancel it. Absent on runs stored before this was recorded, which only admins may act on.
    */
   userID: z.string().optional(),
+  /** The trigger that started this run, used to enforce per-trigger concurrency limits. */
+  triggerID: z.string().optional(),
+  /**
+   * Server-set origin of the run, inherited by subagent runs. Absent on runs stored before origins were recorded,
+   * which keep the interactive wait behavior.
+   */
+  origin: Origin.optional(),
   /** Tool definitions the run resolved, kept so recovery can recompile them. */
   pins: z.array(Toolbox.ToolPin).optional(),
   /** The agent, skills, prompts and policies the run resolved, with their exact versions and hashes. */

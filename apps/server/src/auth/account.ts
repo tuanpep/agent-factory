@@ -16,6 +16,7 @@ export function publicUser(account: IdentityStore.Account): Auth.User {
     name: account.name,
     role: account.role,
     disabled: account.disabled,
+    service: account.service === true,
     createdAt: account.createdAt,
     updatedAt: account.updatedAt,
   }

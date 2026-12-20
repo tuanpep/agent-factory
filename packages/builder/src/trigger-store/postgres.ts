@@ -36,6 +36,9 @@ const STEPS = [
       revoked_at   TIMESTAMPTZ
     );
     CREATE INDEX agent_api_key_agent ON agent_api_key (agent_id, created_at DESC, id DESC);`,
+  `ALTER TABLE agent_api_key
+      ADD COLUMN run_as TEXT COLLATE "C",
+      ADD COLUMN expires_at TIMESTAMPTZ;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "trigger", steps: STEPS }
@@ -62,8 +65,10 @@ interface KeyRow {
   id: string
   agent_id: string
   name: string
+  run_as: string | null
   created_by: string
   created_at: Date | string
+  expires_at: Date | string | null
   last_used_at: Date | string | null
   revoked_at: Date | string | null
 }
@@ -86,8 +91,10 @@ function readKey(row: KeyRow): Trigger.Key {
     id: row.id as Trigger.Key["id"],
     agentID: row.agent_id as Trigger.Key["agentID"],
     name: row.name,
+    runAs: (row.run_as ?? row.created_by) as Trigger.Key["runAs"],
     createdBy: row.created_by as Trigger.Key["createdBy"],
     createdAt: iso(row.created_at),
+    expiresAt: row.expires_at === null ? null : iso(row.expires_at),
     lastUsedAt: row.last_used_at === null ? null : iso(row.last_used_at),
     revokedAt: row.revoked_at === null ? null : iso(row.revoked_at),
   }
@@ -95,7 +102,7 @@ function readKey(row: KeyRow): Trigger.Key {
 
 export function connect(sql: SQL): Store {
   const triggerColumns = sql`id, info::text AS info, secret_hash, next_run_at, last_run_at, revision::int AS revision`
-  const keyColumns = sql`id, agent_id, name, created_by, created_at, last_used_at, revoked_at`
+  const keyColumns = sql`id, agent_id, name, run_as, created_by, created_at, expires_at, last_used_at, revoked_at`
   const currentTrigger = async (id: string): Promise<Revision.Entry<TriggerRecord> | undefined> => {
     const rows = await sql<TriggerRow[]>`SELECT ${triggerColumns} FROM trigger WHERE id = ${id}`
     return rows[0] ? { value: readTrigger(rows[0]), revision: rows[0].revision } : undefined
@@ -173,9 +180,10 @@ export function connect(sql: SQL): Store {
     },
     async createKey(key, tokenHash) {
       await sql`INSERT INTO agent_api_key
-        (id, agent_id, name, created_by, token_hash, created_at, last_used_at, revoked_at)
-        VALUES (${key.id}, ${key.agentID}, ${key.name}, ${key.createdBy}, ${tokenHash},
-          ${key.createdAt}::timestamptz, ${key.lastUsedAt}::timestamptz, ${key.revokedAt}::timestamptz)`
+        (id, agent_id, name, run_as, created_by, token_hash, created_at, expires_at, last_used_at, revoked_at)
+        VALUES (${key.id}, ${key.agentID}, ${key.name}, ${key.runAs}, ${key.createdBy}, ${tokenHash},
+          ${key.createdAt}::timestamptz, ${key.expiresAt}::timestamptz,
+          ${key.lastUsedAt}::timestamptz, ${key.revokedAt}::timestamptz)`
       return key
     },
     async keyByHash(tokenHash) {

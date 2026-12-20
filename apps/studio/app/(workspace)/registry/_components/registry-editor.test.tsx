@@ -228,6 +228,7 @@ it("edits and saves a policy with ordered rules, noRemember tags and the last-ma
       rules: { write_file: { "*.md": "allow" } },
       noRemember: ["spend_money"],
     },
+    revision: 1,
   });
   expect(await screen.findByText("Saved")).toBeInTheDocument();
 });

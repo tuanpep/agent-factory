@@ -50,6 +50,9 @@ it.each([
       current: "x",
       tool: "x",
       date: "x",
+      allow: 1,
+      ask: 1,
+      deny: 1,
     }),
   );
   expect(failed).toEqual([]);

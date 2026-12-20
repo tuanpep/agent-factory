@@ -86,5 +86,12 @@ export function toKeyInput(
   return { issues };
 }
 
+/** The rendered task preview for a webhook template, or undefined while it is empty or malformed. */
+export function webhookPreview(taskTemplate: string): string | undefined {
+  if (taskTemplate.trim().length === 0 || Trigger.templateError(taskTemplate))
+    return undefined;
+  return Trigger.preview(taskTemplate);
+}
+
 export const webhookPath = (triggerID: string): string =>
   Api.path(Api.routes.trigger.webhook.path, { triggerID });

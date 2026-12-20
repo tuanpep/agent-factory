@@ -1,7 +1,7 @@
 export * as AgentSpec from "./agent-spec"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
-import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
@@ -63,6 +63,10 @@ export interface Catalog {
 
 export interface Defaults {
   maxSteps: number
+  /** Platform ceiling for an agent's step limit. Unset leaves the limit unclamped. */
+  maxStepsCeiling?: number
+  /** Platform ceiling for an agent's run token budget. Unset leaves the budget unclamped. */
+  maxTokensCeiling?: number
   /** The ceiling: an agent's rules can only be as loose as these. */
   policy: Permission.Ruleset
   /** Tools whose approval is never remembered, for every agent. */
@@ -183,7 +187,15 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       return memory.scope !== "none" && !memory.readOnly
     return true
   }
-  const warnings: AgentSpecContract.FieldError[] = []
+  const warnings: AgentSpecContract.FieldError[] = [...AgentSpecContract.boundViolations(spec)]
+  const clamp = (value: number, ceiling: number | undefined, path: Path, label: string): number => {
+    if (ceiling === undefined || value <= ceiling) return value
+    warnings.push({
+      path,
+      message: `${label} ${value} exceeds the platform ceiling ${ceiling}; using ${ceiling}`,
+    })
+    return ceiling
+  }
   const resolve = <K extends Registry.Kind>(kind: K, id: string, path: Path): Registry.Of<K>[] => {
     const item = catalog.item(id)
     if (item?.kind === kind) return [item as Registry.Of<K>]
@@ -320,16 +332,13 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   }
 
   if (errors.length) return { errors }
-  // Operations that change data default to ask, below policies and the agent's own rules. Destructive tools are never remembered by default.
-  const toolboxRules: Permission.Ruleset = Object.fromEntries(
-    all
-      .filter((tool) => tool.risk === "write" || tool.risk === "destructive")
-      .map((tool) => [tool.name, "ask" as const]),
-  )
+  // Fail-closed defaults by tool effect: reads allow, idempotent and unsafe calls ask. Explicit rules (including a
+  // wildcard) win over those defaults. Destructive tools are never remembered by default.
+  const effectRule = (tool: Tool.Info): Permission.Action => (Tool.effectOf(tool) === "read" ? "allow" : "ask")
+  const baseRules = normalizeRules(defaults.policy)
   const toolboxNoRemember = all.filter((tool) => tool.risk === "destructive").map((tool) => tool.name)
-  // Toolbox defaults, then policies in order, then the agent's own rules: later keys replace earlier ones.
-  const own = [
-    toolboxRules,
+  // Policies in order, then the agent's own rules: later keys replace earlier ones.
+  const ownRules = [
     ...policies.map((policy) => normalizeRules(policy.spec.rules)),
     normalizeRules(spec.permission),
   ].reduce((merged, rules) => PermissionPolicy.merge(merged, rules), {})
@@ -338,7 +347,22 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     ...toolboxNoRemember,
     ...policies.flatMap((policy) => policy.spec.noRemember),
   ])
-  const base = normalizeRules(defaults.policy)
+  // Effect defaults apply only to tools no explicit rule covers. A wildcard in `explicit` decides every tool, so it
+  // must not be shadowed by materialized per-tool defaults; it also beats the effect default itself.
+  const withEffectDefaults = (rules: Permission.Ruleset, explicit: Permission.Ruleset = rules): Permission.Ruleset =>
+    explicit["*"] === undefined
+      ? {
+          ...rules,
+          ...Object.fromEntries(
+            all.filter((tool) => rules[tool.name] === undefined).map((tool) => [tool.name, effectRule(tool)]),
+          ),
+        }
+      : rules
+  // The ceiling is the base with effect defaults for omitted tools; policies and the agent's own rules can then
+  // tighten it, while a wildcard of theirs beats the agent-level effect defaults.
+  const base = withEffectDefaults(baseRules)
+  // An agent or policy wildcard decides every tool, so base per-tool rules must not leak into `own` and shadow it.
+  const own = withEffectDefaults(ownRules["*"] === undefined ? { ...baseRules, ...ownRules } : ownRules, ownRules)
   const parts: PromptPart[] = [
     ...prompts.map((block): PromptPart => ({
       text: block.spec.body,
@@ -363,7 +387,25 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       label: { kind: "tools" },
     })
   const included = parts.filter((part) => part.text.trim())
-  const maxSteps = spec.limits.maxSteps ?? defaults.maxSteps
+  const requestedSteps = spec.limits.maxSteps ?? defaults.maxSteps
+  const maxSteps = clamp(requestedSteps, defaults.maxStepsCeiling, ["limits", "maxSteps"], "maxSteps")
+  const sourceBudget = spec.limits.budget
+  const budget =
+    sourceBudget === undefined
+      ? undefined
+      : {
+          ...sourceBudget,
+          ...(sourceBudget.maxTokens === undefined
+            ? {}
+            : {
+                maxTokens: clamp(
+                  sourceBudget.maxTokens,
+                  defaults.maxTokensCeiling,
+                  ["limits", "budget", "maxTokens"],
+                  "Token budget",
+                ),
+              }),
+        }
   return {
     warnings,
     sources: {
@@ -379,13 +421,14 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       prompt: included.map((part) => part.text).join("\n\n"),
       tools: visible,
       ...(deferred.length ? { deferred } : {}),
-      // With no rules of its own the agent gets the policy as is.
-      permission: PermissionPolicy.strictest(base, PermissionPolicy.merge(base, own)),
+      // The base is the ceiling: effect defaults for omitted tools, explicit rules over those, policies and the
+      // agent's own rules can only tighten it.
+      permission: PermissionPolicy.strictest(base, own),
       ...(noRemember.length ? { noRemember } : {}),
       memory,
       ...(knowledgeBases.length ? { knowledgeBases: knowledgeBases.map((base) => base.id) } : {}),
       maxSteps,
-      budget: spec.limits.budget,
+      budget,
       ...(spec.io?.input === undefined ? {} : { input: spec.io.input }),
       ...(spec.io?.output === undefined ? {} : { output: spec.io.output }),
       mode: spec.mode,

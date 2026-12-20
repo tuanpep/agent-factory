@@ -13,7 +13,7 @@ import { Compaction } from "./compaction"
 import type { Connection } from "./connection"
 import { Model } from "./model"
 import { Output } from "./output"
-import type { Permission } from "./permission"
+import { Permission } from "./permission"
 import { Prompts } from "./prompts"
 import type { Store } from "./store"
 import { Tool } from "./tool"
@@ -426,6 +426,7 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
       tool: prepared.tool.name,
       resources: prepared.resources,
       arguments: call.arguments,
+      effect: options.effectOf?.(prepared) ?? Tool.effectOf(prepared.tool),
     },
     options.signal,
   )
@@ -822,6 +823,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       tool: prepared.tool.name,
       resources: prepared.resources,
       arguments: call.arguments,
+      effect: options.effectOf?.(prepared) ?? Tool.effectOf(prepared.tool),
     },
     options.signal,
   )
@@ -939,9 +941,11 @@ function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Ou
       output:
         result.answer !== null
           ? result.answer
-          : result.timedOut
-            ? "No answer: the user did not respond in time."
-            : "No answer: the question was cancelled.",
+          : result.unattended
+            ? Permission.UNATTENDED_ANSWER
+            : result.timedOut
+              ? "No answer: the user did not respond in time."
+              : "No answer: the question was cancelled.",
       isError: false,
     }))
 }

@@ -29,6 +29,7 @@ function agent(
       ...overrides,
     }),
     errors,
+    revision: 1,
   };
 }
 

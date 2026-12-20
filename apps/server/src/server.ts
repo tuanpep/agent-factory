@@ -17,6 +17,7 @@ import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Registry } from "@xone/contracts/registry"
+import { Trigger } from "@xone/contracts/trigger"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { logger } from "hono/logger"
@@ -45,7 +46,7 @@ import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
 import { usageHandlers } from "./handlers/usage"
-import { userHandlers } from "./handlers/user"
+import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { Unique } from "./unique"
 
@@ -55,11 +56,20 @@ const MAX_BODY_BYTES = 1024 * 1024
 export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads, the routes whose body is not JSON. */
 const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
+/** Inbound webhook calls get a much smaller JSON body cap than the rest of the API. */
+const WEBHOOK = /^\/api\/triggers\/webhook\/[^/]+$/
 
 const limit = (maxSize: number) =>
   bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES, Knowledge.MAX_DOCUMENT_BYTES))
+const webhookLimit = limit(Trigger.WEBHOOK_MAX_BODY_BYTES)
+const routeLimit = (method: string, path: string) =>
+  method === "POST" && UPLOAD.test(path)
+    ? uploadLimit
+    : method === "POST" && WEBHOOK.test(path)
+      ? webhookLimit
+      : jsonLimit
 
 type Application = {
   builder: Builder.Info
@@ -155,6 +165,10 @@ export async function compose(
     identitiesForUser: (userID) => identity.identitiesForUser(userID),
     createIdentity: (link) => identity.createIdentity(link),
     deleteIdentity: (provider, subject, userID) => identity.deleteIdentity(provider, subject, userID),
+    listRunAsGrants: (userID) => identity.listRunAsGrants(userID),
+    hasRunAsGrant: (userID, granteeID) => identity.hasRunAsGrant(userID, granteeID),
+    createRunAsGrant: (grant) => identity.createRunAsGrant(grant),
+    deleteRunAsGrant: (userID, granteeID) => identity.deleteRunAsGrant(userID, granteeID),
     recordAuthEvent: (event) => identity.recordAuthEvent(event),
     authEvents: () => identity.authEvents(),
     createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
@@ -166,6 +180,16 @@ export async function compose(
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
   const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  const authorizeRunAs = async (actorID: string, runAs: string) => {
+    const target = await identity.user(runAs)
+    if (!target || target.disabled) return "runAs must name an enabled user"
+    if (runAs === actorID) return undefined
+    const actor = await identity.user(actorID)
+    if (!actor || actor.disabled) return "The user who chose runAs is not active"
+    if (target.service) return undefined
+    if (await identity.hasRunAsGrant(runAs, actorID)) return undefined
+    return "runAs must be yourself, a user who granted you run-as, or a service account"
+  }
   const runSession = async (runID: string) => (await holder.builder?.engine.store.get(runID))?.sessionID ?? null
   const attachments: Model.AttachmentSource = {
     info: async (runID, artifactID) => {
@@ -182,8 +206,10 @@ export async function compose(
     audit,
     secretStore,
     secretKeyring,
+    rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
+    authorizeRunAs,
     attachments,
     artifacts,
     native: {
@@ -223,7 +249,7 @@ export function create(
       })
       .use(secureHeaders())
       .use(options.log ? logger() : async (_, next) => next())
-      .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? uploadLimit : jsonLimit)(c, next))
+      .use((c, next) => routeLimit(c.req.method, c.req.path)(c, next))
       // Authenticated API responses default to no-store; SSE and attachment routes keep their own Cache-Control.
       .use(async (c, next) => {
         await next()
@@ -251,6 +277,7 @@ export function create(
       )
       .route("/", tokenHandlers(identity, { audit }))
       .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
+      .route("/", runAsHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))

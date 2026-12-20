@@ -17,6 +17,8 @@ export interface Settings {
   retry: { attempts: number; baseMs: number; maxMs: number }
   permission: Permission.Ruleset
   permissionTimeoutSeconds: number
+  /** Unattended ask policy; omitted defaults to reject with feedback. */
+  unattended?: SettingsContract.Info["unattended"]
   compaction: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars: number
   repeatLimit: number
@@ -106,6 +108,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         model: currentModel(settings),
         ruleset: settings.permission,
         permissionTimeoutMs: settings.permissionTimeoutSeconds * 1000,
+        unattendedOnAsk: settings.unattended?.onAsk ?? "reject",
         compaction: settings.compaction,
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,

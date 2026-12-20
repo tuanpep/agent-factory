@@ -27,6 +27,8 @@ export type TraceItem =
         | {
             state: Permission.Reply;
             timedOut: boolean;
+            /** The run was unattended, so the ask was rejected without waiting for a person. */
+            unattended?: true;
             message?: string;
             remembered?: true;
             edit?: { original: string; edited: string };
@@ -50,6 +52,8 @@ export type TraceItem =
             requestID: string;
             answer: string | null;
             timedOut: boolean;
+            /** The run was unattended, so the question ended without waiting for a person. */
+            unattended?: true;
           }
         | { state: "unanswered"; request: Permission.Question };
       output?: string;
@@ -389,6 +393,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             permission: {
               state: event.reply,
               timedOut: event.timedOut,
+              ...(event.unattended ? { unattended: true } : {}),
               ...(event.message ? { message: event.message } : {}),
               ...(event.remembered ? { remembered: true } : {}),
               ...(event.edit ? { edit: event.edit } : {}),
@@ -422,6 +427,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
               requestID: event.requestID,
               answer: event.answer,
               timedOut: event.timedOut,
+              ...(event.unattended ? { unattended: true } : {}),
             },
           }),
         ),
