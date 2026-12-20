@@ -1873,12 +1873,19 @@
     "tabs": {
       "label": "Registry item sections",
       "editor": "Editor",
-      "versions": "Versions"
+      "versions": "Versions",
+      "labels": "Labels"
     },
     "changelog": {
       "title": "Version changelog",
       "label": "Changelog (optional)",
       "hint": "Optional note stored with the version this save publishes. Up to 500 characters."
+    },
+    "release": {
+      "unpublishedChanges": "Unpublished changes",
+      "publish": "Publish",
+      "publishToProduction": "Publish to production",
+      "saveFirst": "Save your changes before publishing."
     },
     "versions": {
       "title": "Version history",
@@ -1887,12 +1894,22 @@
       "empty": "No published versions yet.",
       "versionLabel": "v{version}",
       "noChangelog": "No changelog",
+      "deprecated": "Deprecated",
+      "active": "Active",
+      "deprecate": "Deprecate",
+      "deprecateVersion": "Deprecate version {version}",
+      "deprecateTitle": "Deprecate version {version}",
+      "deprecateBody": "A deprecated version stays readable but warns when referenced.",
+      "deprecateReason": "Reason (optional)",
+      "deprecateConfirm": "Deprecate",
       "columns": {
         "version": "Version",
         "hash": "Hash",
         "changelog": "Changelog",
         "author": "Author",
-        "createdAt": "Created"
+        "createdAt": "Created",
+        "status": "Status",
+        "actions": "Actions"
       },
       "diff": {
         "title": "Compare versions",
@@ -1909,6 +1926,86 @@
         "filesCaption": "Skill file changes between versions",
         "fileName": "File"
       }
+    },
+    "labels": {
+      "title": "Labels",
+      "description": "Each label points at one published version. Promote moves a label forward; roll back returns it to an earlier version.",
+      "caption": "Registry item labels",
+      "empty": "No labels yet.",
+      "versionLabel": "v{version}",
+      "deprecated": "Deprecated",
+      "protected": "Protected",
+      "server": "Managed",
+      "managed": "Moved by the server",
+      "columns": {
+        "label": "Label",
+        "version": "Version",
+        "actions": "Actions"
+      },
+      "add": "Add label",
+      "promote": "Promote",
+      "rollBack": "Roll back",
+      "promoteActionLabel": "Promote {name}",
+      "rollBackActionLabel": "Roll back {name}",
+      "addTitle": "Add label",
+      "promoteTitle": "Promote {name}",
+      "rollBackTitle": "Roll back {name}",
+      "labelField": "Label name",
+      "labelHint": "Lowercase letters, digits and -; latest is reserved.",
+      "currentVersion": "Current version: v{version}",
+      "noCurrentVersion": "This label does not point at a version yet.",
+      "versionField": "Target version",
+      "versionOption": "v{version}",
+      "versionOptionDeprecated": "v{version} (deprecated)",
+      "diffTitle": "Changes",
+      "diffUnavailable": "No version to compare against.",
+      "diffLoading": "Loading comparison...",
+      "retry": "Retry",
+      "impactTitle": "Impact",
+      "impactLoading": "Loading impact...",
+      "followingLabel": "Agents following {name}",
+      "followingEmpty": "No agent follows {name}.",
+      "followsDetail": "follows {name} · resolves to v{version}",
+      "followsUnresolved": "follows {name} · unresolved",
+      "pinned": "Pinned versions (unaffected)",
+      "pinnedEmpty": "No agent pins this item.",
+      "pinnedDetail": "pinned to v{version}",
+      "otherLabels": "Following other labels (unaffected)",
+      "unaffected": "Unaffected",
+      "reason": "Reason (optional)",
+      "reasonHint": "Stored in the release history. Up to 500 characters.",
+      "confirmAdd": "Add label",
+      "confirmPromote": "Promote",
+      "confirmRollBack": "Roll back",
+      "errors": {
+        "required": "Enter a label name.",
+        "invalid": "Use lowercase letters, digits and - (at most 40 characters).",
+        "reserved": "The latest label is reserved.",
+        "reason": "The reason must be at most 500 characters."
+      }
+    },
+    "releases": {
+      "title": "Release history",
+      "description": "Publishes, label moves and deprecations, oldest first.",
+      "caption": "Registry item release history",
+      "empty": "No release records yet.",
+      "columns": {
+        "time": "Time",
+        "action": "Action",
+        "version": "Version",
+        "label": "Label",
+        "actor": "Actor",
+        "reason": "Reason"
+      },
+      "actions": {
+        "published": "Published",
+        "promoted": "Promoted",
+        "rolled_back": "Rolled back",
+        "deprecated": "Deprecated"
+      },
+      "versionRange": "v{baseline} → v{target}",
+      "versionSingle": "v{target}",
+      "none": "—"
     },
     "searchLabel": "Search registry",
     "searchPlaceholder": "Search by name or description",

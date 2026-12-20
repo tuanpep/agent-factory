@@ -1873,12 +1873,19 @@
     "tabs": {
       "label": "Các phần của mục kho đăng ký",
       "editor": "Trình biên tập",
-      "versions": "Phiên bản"
+      "versions": "Phiên bản",
+      "labels": "Nhãn"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
       "label": "Nhật ký thay đổi (tùy chọn)",
       "hint": "Ghi chú tùy chọn được lưu cùng phiên bản mà lần lưu này xuất bản. Tối đa 500 ký tự."
+    },
+    "release": {
+      "unpublishedChanges": "Thay đổi chưa xuất bản",
+      "publish": "Xuất bản",
+      "publishToProduction": "Xuất bản lên production",
+      "saveFirst": "Hãy lưu thay đổi trước khi xuất bản."
     },
     "versions": {
       "title": "Lịch sử phiên bản",
@@ -1887,12 +1894,22 @@
       "empty": "Chưa có phiên bản xuất bản nào.",
       "versionLabel": "v{version}",
       "noChangelog": "Không có nhật ký thay đổi",
+      "deprecated": "Ngừng dùng",
+      "active": "Đang dùng",
+      "deprecate": "Ngừng dùng",
+      "deprecateVersion": "Ngừng dùng phiên bản {version}",
+      "deprecateTitle": "Ngừng dùng phiên bản {version}",
+      "deprecateBody": "Phiên bản ngừng dùng vẫn đọc được nhưng sẽ cảnh báo khi được tham chiếu.",
+      "deprecateReason": "Lý do (tùy chọn)",
+      "deprecateConfirm": "Ngừng dùng",
       "columns": {
         "version": "Phiên bản",
         "hash": "Mã băm",
         "changelog": "Nhật ký thay đổi",
         "author": "Tác giả",
-        "createdAt": "Tạo lúc"
+        "createdAt": "Tạo lúc",
+        "status": "Trạng thái",
+        "actions": "Thao tác"
       },
       "diff": {
         "title": "So sánh phiên bản",
@@ -1909,6 +1926,86 @@
         "filesCaption": "Thay đổi tệp kỹ năng giữa các phiên bản",
         "fileName": "Tệp"
       }
+    },
+    "labels": {
+      "title": "Nhãn",
+      "description": "Mỗi nhãn trỏ tới một phiên bản đã xuất bản. Thăng cấp sẽ đưa nhãn tiến lên; quay lui sẽ đưa nhãn về phiên bản trước đó.",
+      "caption": "Các nhãn của mục kho đăng ký",
+      "empty": "Chưa có nhãn nào.",
+      "versionLabel": "v{version}",
+      "deprecated": "Ngừng dùng",
+      "protected": "Được bảo vệ",
+      "server": "Do máy chủ quản lý",
+      "managed": "Do máy chủ di chuyển",
+      "columns": {
+        "label": "Nhãn",
+        "version": "Phiên bản",
+        "actions": "Thao tác"
+      },
+      "add": "Thêm nhãn",
+      "promote": "Thăng cấp",
+      "rollBack": "Quay lui",
+      "promoteActionLabel": "Thăng cấp {name}",
+      "rollBackActionLabel": "Quay lui {name}",
+      "addTitle": "Thêm nhãn",
+      "promoteTitle": "Thăng cấp {name}",
+      "rollBackTitle": "Quay lui {name}",
+      "labelField": "Tên nhãn",
+      "labelHint": "Chữ thường, chữ số và -; latest được dành riêng.",
+      "currentVersion": "Phiên bản hiện tại: v{version}",
+      "noCurrentVersion": "Nhãn này chưa trỏ tới phiên bản nào.",
+      "versionField": "Phiên bản đích",
+      "versionOption": "v{version}",
+      "versionOptionDeprecated": "v{version} (ngừng dùng)",
+      "diffTitle": "Thay đổi",
+      "diffUnavailable": "Không có phiên bản để so sánh.",
+      "diffLoading": "Đang tải so sánh...",
+      "retry": "Thử lại",
+      "impactTitle": "Ảnh hưởng",
+      "impactLoading": "Đang tải ảnh hưởng...",
+      "followingLabel": "Các trợ lý theo nhãn {name}",
+      "followingEmpty": "Không trợ lý nào theo nhãn {name}.",
+      "followsDetail": "theo {name} · phân giải thành v{version}",
+      "followsUnresolved": "theo {name} · chưa phân giải",
+      "pinned": "Phiên bản ghim (không bị ảnh hưởng)",
+      "pinnedEmpty": "Không trợ lý nào ghim mục này.",
+      "pinnedDetail": "ghim vào v{version}",
+      "otherLabels": "Theo nhãn khác (không bị ảnh hưởng)",
+      "unaffected": "Không bị ảnh hưởng",
+      "reason": "Lý do (tùy chọn)",
+      "reasonHint": "Được lưu trong lịch sử phát hành. Tối đa 500 ký tự.",
+      "confirmAdd": "Thêm nhãn",
+      "confirmPromote": "Thăng cấp",
+      "confirmRollBack": "Quay lui",
+      "errors": {
+        "required": "Hãy nhập tên nhãn.",
+        "invalid": "Dùng chữ thường, chữ số và - (tối đa 40 ký tự).",
+        "reserved": "Nhãn latest được dành riêng.",
+        "reason": "Lý do tối đa 500 ký tự."
+      }
+    },
+    "releases": {
+      "title": "Lịch sử phát hành",
+      "description": "Các lần xuất bản, di chuyển nhãn và ngừng dùng, cũ nhất trước.",
+      "caption": "Lịch sử phát hành mục kho đăng ký",
+      "empty": "Chưa có bản ghi phát hành nào.",
+      "columns": {
+        "time": "Thời điểm",
+        "action": "Hành động",
+        "version": "Phiên bản",
+        "label": "Nhãn",
+        "actor": "Người thực hiện",
+        "reason": "Lý do"
+      },
+      "actions": {
+        "published": "Đã xuất bản",
+        "promoted": "Đã thăng cấp",
+        "rolled_back": "Đã quay lui",
+        "deprecated": "Đã ngừng dùng"
+      },
+      "versionRange": "v{baseline} → v{target}",
+      "versionSingle": "v{target}",
+      "none": "—"
     },
     "searchLabel": "Tìm trong kho đăng ký",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",

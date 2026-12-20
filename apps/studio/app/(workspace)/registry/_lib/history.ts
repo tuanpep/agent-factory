@@ -1,18 +1,21 @@
 import { Api } from "@xone/contracts/api";
+import type { Audit } from "@xone/contracts/audit";
 import { Client } from "@xone/contracts/client";
 import { ErrorBody } from "@xone/contracts/error";
 import type { Registry } from "@xone/contracts/registry";
 import type { z } from "zod";
 
-export const REGISTRY_EDITOR_TABS = ["editor", "versions"] as const;
+export const REGISTRY_EDITOR_TABS = ["editor", "versions", "labels"] as const;
 export type RegistryEditorTab = (typeof REGISTRY_EDITOR_TABS)[number];
 
-/** Unknown or missing `?tab=` values fall back to the editor; only versioned items expose versions. */
+/** Unknown or missing `?tab=` values fall back to the editor; only versioned items expose versions and labels. */
 export function parseRegistryEditorTab(
   value: string | null | undefined,
   versioned: boolean,
 ): RegistryEditorTab {
-  return versioned && value === "versions" ? "versions" : "editor";
+  return versioned && (value === "versions" || value === "labels")
+    ? value
+    : "editor";
 }
 
 /** The latest two versions, or the only version twice when there is just one. */
@@ -44,6 +47,20 @@ export function formatHistoryDate(value: string, locale: string): string {
   }).format(date);
 }
 
+async function failure(response: Response): Promise<Client.Error> {
+  const body = ErrorBody.Info.safeParse(
+    await response.json().catch(() => undefined),
+  );
+  return new Client.Error(
+    response.status,
+    body.success
+      ? body.data.error.message
+      : `${response.status} ${response.statusText}`,
+    body.success ? body.data.error.fields : undefined,
+    body.success ? body.data.error.current : undefined,
+  );
+}
+
 async function request<T>(
   url: string,
   schema: z.ZodType<T>,
@@ -51,15 +68,22 @@ async function request<T>(
 ): Promise<T> {
   const response = await fetch(url);
   if (response.ok) return schema.parse(normalize(await response.json()));
-  const body = ErrorBody.Info.safeParse(
-    await response.json().catch(() => undefined),
-  );
-  throw new Client.Error(
-    response.status,
-    body.success
-      ? body.data.error.message
-      : `${response.status} ${response.statusText}`,
-  );
+  throw await failure(response);
+}
+
+async function send<T>(
+  route: { method: string; path: string },
+  params: Record<string, string>,
+  body: unknown,
+  schema: z.ZodType<T>,
+): Promise<T> {
+  const response = await fetch(Api.path(route.path, params), {
+    method: route.method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) return schema.parse(await response.json());
+  throw await failure(response);
 }
 
 /** Server diffs omit `before`/`after` keys for added or removed fields; restore them as undefined. */
@@ -98,5 +122,46 @@ export function fetchRegistryDiff(
     Api.path(route.path, { itemID, from: String(from), to: String(to) }),
     route.response,
     normalizeDiff,
+  );
+}
+
+export function fetchRegistryReleases(
+  itemID: string,
+): Promise<Audit.RegistryRelease[]> {
+  const route = Api.routes.registry.releases;
+  return request(Api.path(route.path, { itemID }), route.response);
+}
+
+/** Publishes the saved draft as the next immutable version. */
+export function publishRegistryItem(
+  itemID: string,
+  input: Registry.PublishInput = {},
+): Promise<Registry.Version> {
+  const route = Api.routes.registry.publish;
+  return send(route, { itemID }, input, route.response);
+}
+
+/** Moves a label to a published version; a rollback is the same move to an earlier version. */
+export function promoteRegistryLabel(
+  itemID: string,
+  label: string,
+  input: Registry.PromoteInput,
+): Promise<Registry.Item> {
+  const route = Api.routes.registry.promote;
+  return send(route, { itemID, label }, input, route.response);
+}
+
+/** Marks a published version deprecated; it stays readable but warns when referenced. */
+export function deprecateRegistryVersion(
+  itemID: string,
+  version: number,
+  input: Registry.DeprecateInput = {},
+): Promise<Registry.Version> {
+  const route = Api.routes.registry.deprecate;
+  return send(
+    route,
+    { itemID, version: String(version) },
+    input,
+    route.response,
   );
 }
