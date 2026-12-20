@@ -52,6 +52,8 @@ export function ChatFooter({
     draft,
     attachments,
     setAttachments,
+    inputs,
+    setInputs,
     currentIssue,
     checkError,
     checking,
@@ -119,8 +121,11 @@ export function ChatFooter({
         }
         draft={draft}
         attachments={attachments}
+        runInput={agent?.input}
+        inputValues={inputs}
         onDraftChange={setDraft}
         onAttachmentsChange={setAttachments}
+        onInputValuesChange={setInputs}
         onSubmit={send}
         stop={stop}
         isSending={sendingKey === draftKey}

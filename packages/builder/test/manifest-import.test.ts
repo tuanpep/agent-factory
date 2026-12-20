@@ -53,7 +53,7 @@ async function createdItem(builder: Builder.Info, input: object) {
 }
 
 async function createdAgent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(agentInput(input))
+  const saved = await builder.agents.create(agentInput(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }

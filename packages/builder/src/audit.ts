@@ -1,5 +1,6 @@
 export * as AuditReport from "./audit"
 
+import { Redact } from "@xone/agent/redact"
 import type { Store } from "@xone/agent/store"
 import { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -44,6 +45,38 @@ export async function auth(store: AuditStore.Store, query: Audit.AuthQuery = {})
 }
 
 /**
+ * Configuration audit export from the append-only store, newest first. Filters by actor, type, target and time range.
+ * Records carry identifiers, version and content hash only; values and secrets never enter the store.
+ */
+export async function config(store: AuditStore.Store, query: Audit.ConfigQuery = {}): Promise<Audit.ConfigExport> {
+  const parsed = Audit.ConfigQuery.parse(query)
+  const from = parsed.from === undefined ? undefined : Date.parse(parsed.from)
+  const to = parsed.to === undefined ? undefined : Date.parse(parsed.to)
+  const records = (await store.listConfig()).filter((record) => {
+    if (parsed.actor !== undefined && record.actor !== parsed.actor) return false
+    if (parsed.type !== undefined && record.type !== parsed.type) return false
+    if (parsed.target !== undefined && record.target !== parsed.target) return false
+    const time = Date.parse(record.time)
+    if (from !== undefined && !Number.isNaN(from) && time < from) return false
+    if (to !== undefined && !Number.isNaN(to) && time > to) return false
+    return true
+  })
+  const ordered = records.toSorted((a, b) => b.time.localeCompare(a.time) || b.seq - a.seq)
+  const limit = parsed.limit ?? DEFAULT_LIMIT
+  const truncated = ordered.length > limit
+  const items = ordered.slice(0, limit).map((record): Audit.ConfigRecord => ({
+    seq: record.seq,
+    time: record.time,
+    type: record.type,
+    actor: record.actor,
+    target: record.target,
+    version: record.version,
+    hash: record.hash,
+  }))
+  return { generatedAt: new Date().toISOString(), items, truncated }
+}
+
+/**
  * Toolbox call audit trail from stored run events. Includes only calls that carry a toolbox pin; never includes tool
  * output, arguments or the run task. Every string is redacted with the supplied known secret values.
  */
@@ -55,9 +88,11 @@ export async function toolboxCalls(
   const parsed = Audit.Query.parse(query)
   const from = parsed.from === undefined ? undefined : Date.parse(parsed.from)
   const to = parsed.to === undefined ? undefined : Date.parse(parsed.to)
-  const candidates = parsed.runID
-    ? [await runs.get(parsed.runID)].filter((run): run is NonNullable<typeof run> => run !== undefined)
-    : await runs.list(MAX_RUNS)
+  const candidates = (
+    parsed.runID
+      ? [await runs.get(parsed.runID)].filter((run): run is NonNullable<typeof run> => run !== undefined)
+      : await runs.list(MAX_RUNS)
+  ).filter((run) => parsed.origin === undefined || run.origin?.kind === parsed.origin)
   const calls: Audit.Call[] = []
   for (const run of candidates) {
     const events = await runs.events(run.id)
@@ -78,6 +113,7 @@ export async function toolboxCalls(
         toolboxID: pin.toolboxID,
         ...(pin.toolboxVersion === undefined ? {} : { toolboxVersion: pin.toolboxVersion }),
         ...(pin.definitionHash === undefined ? {} : { definitionHash: pin.definitionHash }),
+        ...(run.origin ? { origin: run.origin } : {}),
         targets: event.resources ?? [],
         approval: event.approval ?? "none",
         outcome: event.isError ? "error" : "ok",
@@ -92,7 +128,7 @@ export async function toolboxCalls(
   const truncated = ordered.length > limit
   const items = ordered.slice(0, limit).map((call): Audit.Call => {
     const values = typeof secrets === "function" ? secrets(call) : secrets
-    const redact = (text: string) => redactText(text, values)
+    const redact = (text: string) => Redact.text(text, values)
     return {
       ...call,
       runID: redact(call.runID),
@@ -105,13 +141,6 @@ export async function toolboxCalls(
     }
   })
   return { generatedAt: new Date().toISOString(), items, truncated }
-}
-
-function redactText(text: string, secrets: readonly string[]) {
-  return secrets
-    .filter((secret) => secret.length > 0)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
 }
 
 /** Lifecycle actions recorded when a published version is deprecated, yanked or undeprecated. */

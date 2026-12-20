@@ -15,25 +15,25 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
   const names = async () => new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
 
   async function savedResult(saved: Builder.SavedToolbox, status = 200) {
-    if ("errors" in saved) return invalid(saved.errors)
+    if ("errors" in saved) return Http.invalid(saved.errors)
     if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
     return Http.json(named(saved.detail, await names()), status)
   }
 
   async function savedReview(saved: Builder.SavedReview) {
-    if ("errors" in saved) return invalid(saved.errors)
+    if ("errors" in saved) return Http.invalid(saved.errors)
     if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
     return Http.json(saved.review)
   }
 
   async function savedChange(saved: Builder.SavedChange, status = 200) {
-    if ("errors" in saved) return invalid(saved.errors)
+    if ("errors" in saved) return Http.invalid(saved.errors)
     if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
     return Http.json(saved.change, status)
   }
 
   function savedVersion(saved: Builder.SavedVersion) {
-    return "errors" in saved ? invalid(saved.errors) : Http.json(saved.version)
+    return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.version)
   }
 
   return new Hono()
@@ -74,7 +74,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
     .delete(Api.routes.toolbox.remove.path, async (c) => {
       const removed = await toolboxes.remove(c.req.param("toolboxID"), Middleware.actorOf(c))
       if (removed === false) return missing()
-      return removed === true ? Http.empty() : invalid(removed.errors)
+      return removed === true ? Http.empty() : Http.invalid(removed.errors)
     })
     .post(Api.routes.toolbox.validate.path, (c) => {
       if (!toolboxes.get(c.req.param("toolboxID"), Middleware.actorOf(c))) return missing()
@@ -86,14 +86,14 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       if ("response" in input) return input.response
       const result = await toolboxes.test(c.req.param("toolboxID"), input.data, Middleware.actorOf(c))
       if (!result) return missing()
-      return "errors" in result ? invalid(result.errors) : Http.json(result)
+      return "errors" in result ? Http.invalid(result.errors) : Http.json(result)
     })
     .post(Api.routes.toolbox.testSource.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.testSource.body)
       if ("response" in input) return input.response
       const result = await toolboxes.testSource(c.req.param("toolboxID"), input.data, Middleware.actorOf(c))
       if (!result) return missing()
-      return "errors" in result ? invalid(result.errors) : Http.json(result)
+      return "errors" in result ? Http.invalid(result.errors) : Http.json(result)
     })
     .post(Api.routes.toolbox.syncMcp.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.syncMcp.body)
@@ -105,7 +105,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
           ? await toolboxes.sync(id, input.data, actor)
           : await toolboxes.sync(id, input.data.sourceID, input.data, actor)
       if (!saved) return missing()
-      if ("errors" in saved) return invalid(saved.errors)
+      if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
       return Http.json({ detail: named(saved.detail, await names()), diff: saved.diff })
     })
@@ -169,7 +169,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       if ("response" in input) return input.response
       const saved = await toolboxes.import(c.req.param("toolboxID"), input.data, Middleware.actorOf(c))
       if (!saved) return missing()
-      if ("errors" in saved) return invalid(saved.errors)
+      if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
       return Http.json({ ...saved.result, detail: named(saved.result.detail, await names()) })
     })
@@ -183,7 +183,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
         Middleware.actorOf(c),
       )
       if (!saved) return missing()
-      if ("errors" in saved) return invalid(saved.errors)
+      if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
       return Http.json({ ...saved.result, detail: named(saved.result.detail, await names()) })
     })
@@ -192,7 +192,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
       if ("response" in parsed) return parsed.response
       const saved = await ToolboxManifest.importDraft(toolboxes, parsed.value, Middleware.actorOf(c))
       if (!saved) return missing()
-      if ("errors" in saved) return invalid(saved.errors)
+      if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, named(saved.conflict.current, await names()))
       return Http.json(named(saved.detail, await names()), importTarget(parsed.value) === undefined ? 201 : 200)
     })
@@ -280,7 +280,7 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
         Middleware.actorOf(c),
       )
       if (!result) return missingChange()
-      return Array.isArray(result) ? Http.json(result) : invalid(result.errors)
+      return Array.isArray(result) ? Http.json(result) : Http.invalid(result.errors)
     })
     .post(Api.routes.toolbox.submitChange.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.submitChange.body)
@@ -366,10 +366,6 @@ function parseVersion(raw: string) {
 
 function invalidVersion() {
   return Http.error("bad_request", "Version must be a positive integer")
-}
-
-function invalid(errors: Toolbox.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
 }
 
 const YAML_TYPES = new Set(["application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"])

@@ -56,6 +56,8 @@ export async function exportItem(source: ItemSource, id: string, query: unknown 
   if (!item) return undefined
   if (item.kind === "mcp")
     return { errors: [{ path: ["kind"], message: "MCP items are not exported; use toolboxes instead" }] }
+  if (item.kind === "guardrail")
+    return { errors: [{ path: ["kind"], message: "Guardrail items are not exported as manifests" }] }
   const requested = parsedQuery.data.version
   const record = requested === undefined ? undefined : await source.version(id, requested)
   if (requested !== undefined && !record) return undefined

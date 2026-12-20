@@ -1,5 +1,6 @@
 export * as ToolboxChecks from "./toolbox-checks"
 
+import { Redact } from "@xone/agent/redact"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
@@ -100,14 +101,12 @@ export async function runChecks(spec: Toolbox.Spec, options: RunOptions): Promis
  */
 export function recordFixture(input: FixtureInput, knownSecrets: readonly string[] = []): Fixture {
   const request =
-    input.request === undefined
-      ? undefined
-      : (HttpOperation.redactValue(input.request, knownSecrets) as Toolbox.TestRequest)
+    input.request === undefined ? undefined : (Redact.value(input.request, knownSecrets) as Toolbox.TestRequest)
   return {
     operation: input.operation,
     arguments: redactArguments(input.arguments, knownSecrets),
     status: input.status,
-    body: HttpOperation.redactBody(input.body, knownSecrets),
+    body: Redact.body(input.body, knownSecrets),
     ...(request === undefined ? {} : { request }),
     recordedAt: input.recordedAt ?? new Date().toISOString(),
   }
@@ -379,7 +378,7 @@ function urlOrigin(value: string): string | null {
 function baseRequest(source: Toolbox.ApiSource, operation: Toolbox.HttpOperation, secrets: readonly string[]) {
   return {
     method: operation.method,
-    url: HttpOperation.redactText(source.baseUrl, secrets),
+    url: Redact.text(source.baseUrl, secrets),
     headers: {},
   }
 }
@@ -407,7 +406,7 @@ function previewCase(
       entry.arguments,
     )
   } catch (cause) {
-    const error = HttpOperation.redactText(message(cause), secrets)
+    const error = Redact.text(message(cause), secrets)
     return failedCase(index, entry.operation, baseRequest(source, operation, secrets), error)
   }
   return {
@@ -461,7 +460,7 @@ async function runCase(
       index,
       entry.operation,
       baseRequest(source, operation, secrets),
-      HttpOperation.redactText(message(cause), secrets),
+      Redact.text(message(cause), secrets),
     )
   }
   const callOptions: HttpOperation.CallOptions = {
@@ -495,13 +494,13 @@ async function runCase(
         body: fixture.body,
       })
     } catch (cause) {
-      return failedCase(index, entry.operation, request, HttpOperation.redactText(message(cause), secrets))
+      return failedCase(index, entry.operation, request, Redact.text(message(cause), secrets))
     }
   } else {
     try {
       response = await HttpOperation.call(callOptions, entry.arguments)
     } catch (cause) {
-      return failedCase(index, entry.operation, request, HttpOperation.redactText(message(cause), secrets))
+      return failedCase(index, entry.operation, request, Redact.text(message(cause), secrets))
     }
   }
   const failures: string[] = []
@@ -566,7 +565,7 @@ function redactArguments(
   argumentsInput: Record<string, unknown>,
   knownSecrets: readonly string[],
 ): Record<string, unknown> {
-  const redacted = HttpOperation.redactValue(argumentsInput, knownSecrets)
+  const redacted = Redact.value(argumentsInput, knownSecrets)
   return redacted && typeof redacted === "object" && !Array.isArray(redacted)
     ? (redacted as Record<string, unknown>)
     : {}

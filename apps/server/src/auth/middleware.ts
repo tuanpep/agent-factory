@@ -96,6 +96,7 @@ function hasMfa(account: IdentityStore.Account) {
 
 /** True once an account in scope of the MFA requirement is past its grace period without an MFA factor. */
 function enrollmentRequired(identity: IdentityStore.Store, account: IdentityStore.Account, now = Date.now()) {
+  if (account.service) return false
   const settings = settingsBindings.get(identity)?.()
   if (!settings) return false
   const required = settings.mfa.requireForEveryone || (settings.mfa.requireForAdmins && account.role === "admin")
@@ -115,6 +116,13 @@ export function actorOf(c: Context): Auth.Actor {
 /** The agent-scoped API key that authenticated this request, when there is one. */
 export function agentKeyOf(c: Context): AgentKeyActor | undefined {
   return (c as unknown as Context<AuthEnv>).get("agentKey")
+}
+
+/** How this request authenticated: browser cookie, bearer session, personal access token or agent API key. */
+export function authMethodOf(c: Context): AuthEnv["Variables"]["authMethod"] {
+  const method = (c as unknown as Context<AuthEnv>).get("authMethod")
+  if (!method) throw new Error("The authentication method is missing")
+  return method
 }
 
 /** The digest of the current session token when the request used a session; undefined for a PAT. */
@@ -140,6 +148,9 @@ function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
+/** Routes an agent API key may call: start a run of its agent or read runs it started. */
+const AGENT_KEY_ROUTES = new Set(["run.create", "run.list", "run.get", "run.artifacts", "run.download", "run.events"])
+
 /** True when `Origin` is present and its host passes the same allowed-host rules as `Host`. */
 export function originAllowed(req: Request, allowedHosts: readonly string[]) {
   const origin = req.headers.get("origin")
@@ -149,8 +160,8 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
 
 /**
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
- * cookies. An agent-scoped API key is accepted only as a bearer token and only on `run.create`. Unsafe
- * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * cookies. An agent-scoped API key is accepted only as a bearer token and only to start runs or read runs it started.
+ * Unsafe cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
  * most once per five minutes.
@@ -178,8 +189,8 @@ export function authenticate(options: {
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
-    if (resolved.method === "agentKey" && route.key !== "run.create")
-      return Http.error("forbidden", "Agent API keys may only start runs")
+    if (resolved.method === "agentKey" && !AGENT_KEY_ROUTES.has(route.key))
+      return Http.error("forbidden", "Agent API keys may only start and read their own runs")
     const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
     if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
     if (resolved.method === "pat") {
@@ -267,7 +278,7 @@ async function resolvePersonalAccessToken(identity: IdentityStore.Store, token: 
     return undefined
   }
   const account = await identity.user(record.userID)
-  if (!account || account.disabled) {
+  if (!account || account.disabled || account.service) {
     if (account?.disabled) await identity.deletePersonalAccessTokenForUser(record.userID, record.id)
     forgetAuthenticated(identity, tokenHash)
     return undefined
@@ -294,7 +305,7 @@ async function resolveToken(
     return undefined
   }
   const account = await identity.user(session.userID)
-  if (!account || account.disabled) {
+  if (!account || account.disabled || account.service) {
     if (account?.disabled) await identity.deleteSession(tokenHash)
     forgetAuthenticated(identity, tokenHash)
     return undefined

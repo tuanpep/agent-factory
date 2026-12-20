@@ -21,24 +21,49 @@ export interface Record extends Entry {
   time: string
 }
 
+/** One configuration change fact before the store assigns its sequence and time. */
+export interface ConfigEntry {
+  type: Audit.ConfigType
+  actor: string | null
+  target: string
+  version: number | null
+  hash: string | null
+}
+
+/** A stored append-only configuration audit fact. Records are never updated or deleted through this port. */
+export interface ConfigRecord extends ConfigEntry {
+  seq: number
+  time: string
+}
+
 export interface Store {
   append(entry: Entry, time?: string): Promise<Record>
+  appendConfig(entry: ConfigEntry, time?: string): Promise<ConfigRecord>
   /** Oldest first, by `seq`. */
   list(): Promise<Record[]>
+  /** Oldest first, by `seq`. */
+  listConfig(): Promise<ConfigRecord[]>
   close(): Promise<void>
 }
 
 export function memory(): Store {
-  const records: Record[] = []
+  const records: (Record | ConfigRecord)[] = []
   let next = 1
   const clone = <T>(value: T): T => structuredClone(value)
+  const isConfig = (record: Record | ConfigRecord): record is ConfigRecord => record.type.startsWith("config.")
   return {
     append: async (entry, time = new Date().toISOString()) => {
       const record: Record = { ...clone(entry), seq: next++, time }
       records.push(record)
       return clone(record)
     },
-    list: async () => records.map(clone),
+    appendConfig: async (entry, time = new Date().toISOString()) => {
+      const record: ConfigRecord = { ...clone(entry), seq: next++, time }
+      records.push(record)
+      return clone(record)
+    },
+    list: async () => records.filter((record) => !isConfig(record)).map(clone),
+    listConfig: async () => records.filter(isConfig).map(clone),
     close: async () => {},
   }
 }

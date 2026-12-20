@@ -14,13 +14,27 @@ import { mapError } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
 
 const GROUPS: Usage.GroupBy[] = ["agent", "user", "model"];
+const ORIGINS: NonNullable<Usage.Query["origin"]>[] = [
+  "chat",
+  "api",
+  "cron",
+  "webhook",
+  "agent_key",
+];
 
 export function UsagePage() {
   const t = useTranslations("Usage");
   const format = useFormatter();
   const [groupBy, setGroupBy] = useState<Usage.GroupBy>("agent");
-  const load = useCallback(() => client.usage.get({ groupBy }), [groupBy]);
-  const resource = useResource<Usage.Report>(`usage:${groupBy}`, load);
+  const [origin, setOrigin] = useState<Usage.Query["origin"]>();
+  const load = useCallback(
+    () => client.usage.get({ groupBy, ...(origin === undefined ? {} : { origin }) }),
+    [groupBy, origin],
+  );
+  const resource = useResource<Usage.Report>(
+    `usage:${groupBy}:${origin ?? "all"}`,
+    load,
+  );
 
   const columns: DataTableColumn<Usage.Row>[] = [
     {
@@ -107,6 +121,26 @@ export function UsagePage() {
               value: group,
               label: t(`groups.${group}`),
             }))}
+            allowDeselect={false}
+            w={220}
+          />
+          <Select
+            label={t("origin")}
+            value={origin ?? ""}
+            onChange={(value) => {
+              setOrigin(
+                value === "" || value === null
+                  ? undefined
+                  : ORIGINS.find((item) => item === value),
+              );
+            }}
+            data={[
+              { value: "", label: t("origins.all") },
+              ...ORIGINS.map((item) => ({
+                value: item,
+                label: t(`origins.${item}`),
+              })),
+            ]}
             allowDeselect={false}
             w={220}
           />

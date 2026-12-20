@@ -11,6 +11,7 @@ import {
   Text,
   Textarea,
 } from "@mantine/core";
+import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
 import { IconDownload, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -40,7 +41,7 @@ import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import { parseRegistryEditorTab } from "../_lib/history";
 import {
   emptyDraft,
@@ -53,10 +54,12 @@ import {
 } from "../_lib/item-form";
 import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest, manifestFileName } from "../_lib/manifest";
+import { GuardrailTestBench } from "./guardrail-test-bench";
 import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
+  GuardrailSection,
   PolicySection,
   PromptFields,
   SkillFields,
@@ -89,6 +92,12 @@ export function RegistryEditor({
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
+  const providers = useResource("provider.list", () => {
+    const provider = client.provider;
+    if (!provider || typeof provider.list !== "function")
+      return Promise.resolve([] as Provider.Info[]);
+    return provider.list();
+  });
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
@@ -97,7 +106,12 @@ export function RegistryEditor({
   const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
   const locked = readOnly || mcpReadOnly;
   const versioned = detail !== undefined && detail.kind !== "mcp";
-  const tab = parseRegistryEditorTab(searchParams.get("tab"), versioned);
+  const guardrail = kind === "guardrail" || detail?.kind === "guardrail";
+  const tab = parseRegistryEditorTab(
+    searchParams.get("tab"),
+    versioned,
+    guardrail,
+  );
   const [draft, setDraft] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
@@ -105,6 +119,9 @@ export function RegistryEditor({
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
   const [changelog, setChangelog] = useState("");
+  const [revision, setRevision] = useState<number | undefined>(
+    detail?.revision,
+  );
   const [files, setFiles] = useState<Registry.SkillFile[]>(() =>
     detail?.kind === "skill" ? detail.spec.files : [],
   );
@@ -168,6 +185,11 @@ export function RegistryEditor({
       emptyKey: t("mcp.headerIssues.emptyKey"),
       duplicate: t("mcp.headerIssues.duplicate"),
     },
+    guardrail: {
+      schema: t("guardrail.schemaInvalid"),
+      template: t("guardrail.templateInvalid"),
+      blockValues: t("guardrail.blockValuesInvalid"),
+    },
   };
 
   const labels = { labels: { transport: t("mcp.transport") } };
@@ -185,7 +207,10 @@ export function RegistryEditor({
     setSaveError(undefined);
     const result = await runDetailed(() =>
       id
-        ? client.registry.update(id, found.input)
+        ? client.registry.update(id, {
+            ...found.input,
+            revision: revision ?? detail?.revision ?? 1,
+          })
         : client.registry.create(found.input),
     );
     if ("failure" in result) {
@@ -210,6 +235,7 @@ export function RegistryEditor({
     const next = toDraft(savedItem);
     setDraft(next);
     setBaseline(next);
+    setRevision(savedItem.revision);
     setChangelog("");
     if (savedItem.kind === "skill") setFiles(savedItem.spec.files);
     setSaved(true);
@@ -233,7 +259,15 @@ export function RegistryEditor({
   }
 
   async function exportManifest() {
-    if (!id || !detail || detail.kind === "mcp" || exportAction.pending) return;
+    if (
+      !id ||
+      !detail ||
+      (detail.kind !== "skill" &&
+        detail.kind !== "prompt" &&
+        detail.kind !== "policy") ||
+      exportAction.pending
+    )
+      return;
     setExportError(undefined);
     const result = await exportAction.runDetailed(() =>
       manifestApi.export(
@@ -278,6 +312,7 @@ export function RegistryEditor({
       const next = toDraft(current);
       setDraft(next);
       setBaseline(next);
+      setRevision(current.revision);
       if (current.kind === "skill") setFiles(current.spec.files);
     }
     setConflict(undefined);
@@ -290,7 +325,7 @@ export function RegistryEditor({
   }
 
   const canDelete = Boolean(
-    usage && usage.agents.length === 0 && !usage.ceiling,
+    usage && usage.agents.length === 0 && !usage.ceiling && !usage.platform,
   );
   const deleteDisabledReason = !usage
     ? usageError
@@ -298,9 +333,11 @@ export function RegistryEditor({
       : t("usage.loading")
     : usage.ceiling
       ? t("usage.ceilingHint")
-      : usage.agents.length > 0
-        ? t("usage.agentsHint", { count: usage.agents.length })
-        : undefined;
+      : usage.platform
+        ? t("usage.platformHint")
+        : usage.agents.length > 0
+          ? t("usage.agentsHint", { count: usage.agents.length })
+          : undefined;
 
   const fieldDisabled = locked || pending || legacy;
   const saveState: SaveState = pending
@@ -354,6 +391,15 @@ export function RegistryEditor({
           onChange={updateDraft}
           issues={issues}
           disabled={fieldDisabled}
+        />
+      )}
+      {draft.kind === "guardrail" && (
+        <GuardrailSection
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          disabled={fieldDisabled}
+          providers={providers.data ?? []}
         />
       )}
       {draft.kind === "mcp" && (
@@ -412,7 +458,11 @@ export function RegistryEditor({
           </Badge>
         }
         actions={
-          id && detail && detail.kind !== "mcp" ? (
+          id &&
+          detail &&
+          (detail.kind === "skill" ||
+            detail.kind === "prompt" ||
+            detail.kind === "policy") ? (
             <Group gap="sm">
               <Button
                 type="button"
@@ -508,6 +558,21 @@ export function RegistryEditor({
                         />
                       ) : null,
                     },
+                    ...(guardrail
+                      ? [
+                          {
+                            value: "test",
+                            label: t("tabs.test"),
+                            content: id ? (
+                              <GuardrailTestBench itemID={id} />
+                            ) : (
+                              <Text size="sm" c="dimmed">
+                                {t("guardrail.test.saveFirst")}
+                              </Text>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]}
                 />
               ) : (

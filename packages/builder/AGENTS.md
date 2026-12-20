@@ -15,6 +15,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `provider-store.ts` and `provider-store/postgres.ts` persist Studio-managed model providers with their API keys only
   as `SecretBox` sealed ciphertext; plaintext keys never leave the builder except when constructing the selected
   provider's model client and are redacted from stored records, events and exports.
+- Classifier guardrails resolve their Studio provider and model through `@xone/agent`'s Model port; a provider used
+  by a guardrail cannot be removed. HTTP guardrails POST through `HttpRequest.send` (so every hop runs through
+  `Egress.inspect`) and resolve credential secret references through the `resolveSecret` server callback, never
+  storing or returning secret values.
 - `toolbox-store.ts` and `toolbox-store/postgres.ts` own versioned toolboxes in the current per-scope pattern:
   `toolbox` head, immutable `toolbox_version`, `tool_definition_snapshot` and `toolbox_test` in scope `toolbox`.
   The unified `config`/`config_version` store proposal remains a future cross-cutting migration.

@@ -18,7 +18,7 @@ import { ManifestExport } from "../src/manifest-export"
 import { ProviderStore } from "../src/provider-store"
 import { RegistryStore } from "../src/registry-store"
 import { ToolboxStore } from "../src/toolbox-store"
-import { publishNative } from "./lib/native"
+import { adminActor, publishNative } from "./lib/native"
 
 const itemInput = (input: object) => Registry.Input.parse(input)
 const agentInput = (input: object) => AgentSpec.Input.parse(input)
@@ -54,7 +54,7 @@ async function created(builder: Builder.Info, input: object) {
 }
 
 async function createdAgent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(agentInput(input))
+  const saved = await builder.agents.create(agentInput(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
@@ -368,6 +368,7 @@ describe("agent manifest export", () => {
     const agentUpdated = await ctx.builder.agents.update(
       agent.id,
       agentInput({ ...input, prompt: "You are the updated planner." }),
+      adminActor,
     )
     if (!agentUpdated || !("spec" in agentUpdated)) throw new Error(JSON.stringify(agentUpdated))
 

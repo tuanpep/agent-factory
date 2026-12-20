@@ -253,7 +253,7 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
     const registryState = await registry.state()
     await registry.setSettings(
       Settings.Info.parse({
-        permission: { "*": "allow" },
+        permission: { echo_a_b: "allow" },
         registry: { allowEnv: [] },
         egress: { approvedInternalHosts: ["127.0.0.1"] },
       }),
@@ -323,7 +323,7 @@ async function expectLegacyAgentRuns(sql: SQL, directory: string, agentID: strin
   const registryState = await registry.state()
   await registry.setSettings(
     Settings.Info.parse({
-      permission: { "*": "allow" },
+      permission: { echo_ping: "allow" },
       registry: { allowEnv: [] },
       egress: { approvedInternalHosts: ["127.0.0.1"] },
     }),
