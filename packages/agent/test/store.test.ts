@@ -117,6 +117,22 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_pins")).toMatchObject({ pins, parts })
     })
 
+    test("records the server-set origin on the run record", async () => {
+      await using made = await make()
+      const store = made.store
+      const origin = { kind: "webhook" as const, triggerID: "trg_1" }
+      await store.create({
+        id: "run_origin",
+        task: "t",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        origin,
+      })
+      expect(await store.get("run_origin")).toMatchObject({ origin })
+    })
+
     test("records the agent and the parent run", async () => {
       await using made = await make()
       const store = made.store

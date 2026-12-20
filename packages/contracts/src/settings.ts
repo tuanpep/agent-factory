@@ -3,6 +3,7 @@ export * as Settings from "./settings"
 import { z } from "zod"
 
 import { Auth } from "./auth"
+import { Id } from "./id"
 import { Permission } from "./permission"
 import { Secret } from "./secret"
 
@@ -42,9 +43,13 @@ export type Quotas = z.infer<typeof Quotas>
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
+  /** Hard ceiling for any agent's step limit; compile clamps larger values with a warning. */
+  maxStepsCeiling: z.number().int().positive().default(100),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */
   defaultAgent: z.string().min(1).optional(),
   maxTokens: z.number().int().positive().default(2048),
+  /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */
+  maxTokensCeiling: z.number().int().positive().default(1_000_000),
   /** Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. */
   compaction: z
     .object({
@@ -71,7 +76,17 @@ export const Info = z.object({
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
-  permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
+  /** Optional age cap in days for stored artifacts and session files; unset keeps them indefinitely. */
+  artifactRetentionDays: z.number().int().positive().optional(),
+  /**
+   * Platform permission rules layered over every agent. Empty means fail closed by tool effect: `read` tools allow,
+   * `idempotent` and `unsafe` tools ask. Explicit rules override those defaults and cap agent rules.
+   */
+  permission: Permission.Ruleset.default({}),
+  /**
+   * Guardrails applied to every run in this order, before any agent's own guardrails. Agents cannot remove them.
+   */
+  guardrails: z.array(Id.Guardrail).default([]),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.
@@ -100,8 +115,29 @@ export const Info = z.object({
       leaseSeconds: z.number().int().positive().default(30),
     })
     .prefault({}),
+  /** Knowledge base search behavior. Embeddings are optional; unset keeps keyword search only. */
+  knowledge: z
+    .object({
+      /** Provider and embedding model used for hybrid search over knowledge chunks. */
+      embedding: z
+        .object({
+          provider: Id.Provider,
+          model: z.string().trim().min(1).max(200),
+        })
+        .optional(),
+    })
+    .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /**
+   * What an unattended run (cron, webhook or agent API key) does when a tool asks for approval or a question.
+   * `reject` answers immediately with feedback for the model; `wait` waits for a reply or the permission timeout.
+   */
+  unattended: z
+    .object({
+      onAsk: z.enum(["reject", "wait"]).default("reject"),
+    })
+    .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
   /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
@@ -173,3 +209,11 @@ export const Info = z.object({
     .prefault({}),
 })
 export type Info = z.infer<typeof Info>
+
+/** The stored platform settings with the optimistic revision used by updates. */
+export const Detail = Info.extend({ revision: z.number().int().nonnegative() })
+export type Detail = z.infer<typeof Detail>
+
+/** Replace the platform settings only while they are still at the revision the editor read. */
+export const UpdateInput = Info.extend({ revision: z.number().int().nonnegative() })
+export type UpdateInput = z.infer<typeof UpdateInput>

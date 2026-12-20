@@ -23,6 +23,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { Server } from "../src/server"
 import { adminSession, cookieJar, userSession } from "./lib/client"
 import { CERT, KEY } from "./fixtures/tls"
+import { adminActor } from "../../../packages/builder/test/lib/native"
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
 
@@ -250,6 +251,7 @@ async function createAgent(
         },
       ],
     }),
+    adminActor,
   )
   if (!("spec" in created)) throw new Error(JSON.stringify(created))
   return created.spec

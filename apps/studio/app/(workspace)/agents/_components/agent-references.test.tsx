@@ -13,10 +13,12 @@ const agents = [
   AgentSpec.Detail.parse({
     spec: { id: HELPER_ID, name: "Helper", mode: "subagent" },
     errors: [],
+    revision: 1,
   }),
   AgentSpec.Detail.parse({
     spec: { id: OTHER_ID, name: "Other", mode: "subagent" },
     errors: [],
+    revision: 1,
   }),
 ];
 

@@ -2,6 +2,7 @@ export * as PostgresRegistryStore from "./postgres"
 
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
+import { Audit } from "@xone/contracts/audit"
 import { Preferences } from "@xone/contracts/preferences"
 import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
@@ -103,6 +104,45 @@ const STEPS = [
   FROM registry_item AS item
   WHERE item.kind IN ('skill', 'prompt', 'policy');
   DROP FUNCTION xone_registry_canonical(jsonb);`,
+  // The fail-closed default permission is empty (read allow, idempotent/unsafe ask by tool effect). Keep every stored
+  // setting, but rewrite only the old shipped default so migrated installations stop running unsafe tools unasked.
+  `UPDATE setting
+     SET value = jsonb_set(value::jsonb, '{permission}', '{}'::jsonb)::json
+   WHERE key = 'settings'
+     AND value::jsonb -> 'permission' = '{"*":"allow","write_file":"ask"}'::jsonb;`,
+  // Labels point at immutable versions; deprecation is a lifecycle mark; releases are an append-only audit trail.
+  `ALTER TABLE registry_item_version ADD COLUMN deprecated_at TIMESTAMPTZ;
+   CREATE TABLE registry_item_label (
+      item_id    TEXT NOT NULL REFERENCES registry_item (id) ON DELETE CASCADE,
+      label      TEXT NOT NULL,
+      version    INTEGER NOT NULL CHECK (version >= 1),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_by TEXT NOT NULL,
+      PRIMARY KEY (item_id, label),
+      FOREIGN KEY (item_id, version) REFERENCES registry_item_version (item_id, version) ON DELETE CASCADE
+    );
+   CREATE TABLE registry_release (
+      seq           BIGSERIAL PRIMARY KEY,
+      time          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      actor         TEXT NOT NULL,
+      item_id       TEXT NOT NULL,
+      action        TEXT NOT NULL CHECK (action IN ('published', 'promoted', 'rolled_back', 'deprecated')),
+      label         TEXT,
+      from_version  INTEGER,
+      to_version    INTEGER NOT NULL CHECK (to_version >= 1),
+      reason        TEXT
+    );
+   CREATE INDEX registry_release_item ON registry_release (item_id, seq);
+   INSERT INTO registry_item_label (item_id, label, version, updated_at, updated_by)
+   SELECT latest.item_id, pointer.label, latest.version, now(), 'system'
+   FROM (
+     SELECT version.item_id, MAX(version.version) AS version
+     FROM registry_item_version AS version
+     JOIN registry_item AS item ON item.id = version.item_id
+     WHERE item.kind IN ('skill', 'prompt', 'policy')
+     GROUP BY version.item_id
+   ) AS latest
+   CROSS JOIN (VALUES ('latest'), ('production')) AS pointer(label);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -131,6 +171,18 @@ interface VersionRow {
   changelog: string | null
   author: string
   created_at: Date | string
+  deprecated_at: Date | string | null
+}
+
+interface ReleaseRow {
+  time: Date | string
+  actor: string
+  item_id: string
+  action: string
+  label: string | null
+  from_version: number | null
+  to_version: number
+  reason: string | null
 }
 
 const iso = (value: Date | string): string => new Date(value).toISOString()
@@ -143,7 +195,26 @@ const readVersion = (row: VersionRow): RegistryStore.VersionRecord => ({
   changelog: row.changelog,
   author: row.author,
   createdAt: iso(row.created_at),
+  ...(row.deprecated_at === null ? {} : { deprecated: true, deprecatedAt: iso(row.deprecated_at) }),
 })
+
+const readRelease = (row: ReleaseRow): Audit.RegistryRelease =>
+  Audit.RegistryRelease.parse({
+    time: iso(row.time),
+    actor: row.actor,
+    itemID: row.item_id,
+    action: row.action,
+    ...(row.label === null ? {} : { label: row.label }),
+    ...(row.from_version === null ? {} : { from: row.from_version }),
+    to: row.to_version,
+    ...(row.reason === null ? {} : { reason: row.reason }),
+  })
+
+const withoutLabels = (item: Registry.Item): Record<string, unknown> => {
+  const value = { ...item } as Record<string, unknown>
+  if (item.kind !== "mcp") delete value.labels
+  return value
+}
 
 const readCeiling = (text: string): string | null => {
   const parsed = JSON.parse(text) as { policyID?: string | null }
@@ -152,16 +223,43 @@ const readCeiling = (text: string): string | null => {
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): RegistryStore.Store {
+  const allLabelVersions = async (): Promise<Map<string, Registry.Labels>> => {
+    const rows: { item_id: string; label: string; version: number }[] =
+      await sql`SELECT item_id, label, version::int AS version FROM registry_item_label`
+    const result = new Map<string, Registry.Labels>()
+    for (const row of rows) {
+      const labels = result.get(row.item_id) ?? {}
+      labels[row.label] = row.version
+      result.set(row.item_id, labels)
+    }
+    return result
+  }
+  const labelVersions = async (itemID: string): Promise<Registry.Labels> => {
+    const rows: { label: string; version: number }[] =
+      await sql`SELECT label, version::int AS version FROM registry_item_label WHERE item_id = ${itemID}`
+    return Object.fromEntries(rows.map((row) => [row.label, row.version]))
+  }
+  const withLabels = (item: Registry.Item, labels: Registry.Labels): Registry.Item =>
+    item.kind === "mcp" ? item : { ...item, labels }
   const entries = async (): Promise<Revision.Entry<Registry.Item>[]> => {
     const rows: { item: string; revision: number }[] =
       await sql`SELECT item::text AS item, revision::int AS revision FROM registry_item ORDER BY created_at, id`
-    return rows.map((row) => ({ value: Registry.Item.parse(JSON.parse(row.item)), revision: row.revision }))
+    const labels = await allLabelVersions()
+    return rows.map((row) => {
+      const item = Registry.Item.parse(JSON.parse(row.item))
+      return { value: withLabels(item, labels.get(item.id) ?? {}), revision: row.revision }
+    })
   }
   const current = async (id: string): Promise<Revision.Entry<Registry.Item> | undefined> => {
     const rows: { item: string; revision: number }[] =
       await sql`SELECT item::text AS item, revision::int AS revision FROM registry_item WHERE id = ${id}`
     const row = rows[0]
-    return row && { value: Registry.Item.parse(JSON.parse(row.item)), revision: row.revision }
+    return (
+      row && {
+        value: withLabels(Registry.Item.parse(JSON.parse(row.item)), await labelVersions(id)),
+        revision: row.revision,
+      }
+    )
   }
   const state = async (): Promise<RegistryStore.State> => {
     const rows: SettingRow[] = await sql`SELECT key, value::text AS value, revision::int AS revision FROM setting
@@ -214,21 +312,27 @@ export function connect(sql: SQL): RegistryStore.Store {
   return {
     async list() {
       const rows: { item: string }[] = await sql`SELECT item::text AS item FROM registry_item ORDER BY created_at, id`
-      return rows.map((row) => Registry.Item.parse(JSON.parse(row.item)))
+      const labels = await allLabelVersions()
+      return rows.map((row) => {
+        const item = Registry.Item.parse(JSON.parse(row.item))
+        return withLabels(item, labels.get(item.id) ?? {})
+      })
     },
     entries,
     async create(item) {
       const rows: { revision: number }[] = await sql`INSERT INTO registry_item (id, kind, name, category, item)
-        VALUES (${item.id}, ${item.kind}, ${item.name}, ${item.category}, ${JSON.stringify(item)}::text::json)
+        VALUES (${item.id}, ${item.kind}, ${item.name}, ${item.category}, ${JSON.stringify(withoutLabels(item))}::text::json)
         RETURNING revision::int AS revision`
-      return { value: item, revision: rows[0]!.revision }
+      return { value: withLabels(item, {}), revision: rows[0]!.revision }
     },
     async update(item, expectedRevision) {
       const rows: { revision: number }[] = await sql`UPDATE registry_item
-        SET name = ${item.name}, category = ${item.category}, item = ${JSON.stringify(item)}::text::json,
+        SET name = ${item.name}, category = ${item.category}, item = ${JSON.stringify(withoutLabels(item))}::text::json,
           updated_at = now(), revision = revision + 1
         WHERE id = ${item.id} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
-      if (rows[0]) return { value: item, revision: rows[0].revision }
+      if (rows[0]) {
+        return { value: withLabels(item, await labelVersions(item.id)), revision: rows[0].revision }
+      }
       throw new Revision.ConflictError(`Registry item ${item.id} changed while saving`, await current(item.id))
     },
     async remove(id) {
@@ -236,13 +340,13 @@ export function connect(sql: SQL): RegistryStore.Store {
     },
     async versions(itemID) {
       const rows: VersionRow[] =
-        await sql`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at
+        await sql`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at, deprecated_at
           FROM registry_item_version WHERE item_id = ${itemID} ORDER BY version`
       return rows.map(readVersion)
     },
     async version(itemID, version) {
       const rows: VersionRow[] =
-        await sql`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at
+        await sql`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at, deprecated_at
           FROM registry_item_version WHERE item_id = ${itemID} AND version = ${version}`
       return rows[0] ? readVersion(rows[0]) : undefined
     },
@@ -253,7 +357,14 @@ export function connect(sql: SQL): RegistryStore.Store {
             WHERE id = ${itemID} FOR UPDATE`
         const row = rows[0]
         if (!row) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
-        const item = Registry.Item.parse(JSON.parse(row.item))
+        const item = withLabels(
+          Registry.Item.parse(JSON.parse(row.item)),
+          Object.fromEntries(
+            (await tx`SELECT label, version::int AS version FROM registry_item_label WHERE item_id = ${itemID}`).map(
+              (label: { label: string; version: number }) => [label.label, label.version],
+            ),
+          ),
+        )
         if (options.expectedRevision !== undefined && row.revision !== options.expectedRevision) {
           throw new Revision.ConflictError(`Registry item ${itemID} changed while saving`, {
             value: item,
@@ -263,6 +374,8 @@ export function connect(sql: SQL): RegistryStore.Store {
         if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
         const [latest]: { version: number }[] = await tx`SELECT COALESCE(MAX(version), 0)::int AS version
           FROM registry_item_version WHERE item_id = ${itemID}`
+        const [previous]: { version: number }[] = await tx`SELECT version::int AS version
+          FROM registry_item_label WHERE item_id = ${itemID} AND label = 'latest'`
         const record: RegistryStore.VersionRecord = {
           itemID,
           version: (latest?.version ?? 0) + 1,
@@ -275,8 +388,101 @@ export function connect(sql: SQL): RegistryStore.Store {
         await tx`INSERT INTO registry_item_version (item_id, version, spec, hash, changelog, author, created_at)
           VALUES (${record.itemID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
             ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
+        await tx`INSERT INTO registry_item_label (item_id, label, version, updated_at, updated_by)
+          VALUES (${itemID}, 'latest', ${record.version}, ${record.createdAt}::timestamptz, ${record.author})
+          ON CONFLICT (item_id, label) DO UPDATE
+          SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`
+        await tx`INSERT INTO registry_release (time, actor, item_id, action, from_version, to_version)
+          VALUES (${record.createdAt}::timestamptz, ${record.author}, ${itemID}, 'published',
+            ${previous?.version ?? null}::int, ${record.version})`
         return record
       }) as Promise<RegistryStore.VersionRecord>,
+    promote: (itemID, label, version, options = {}) =>
+      sql.begin(async (tx) => {
+        const rows: { item: string; revision: number }[] =
+          await tx`SELECT item::text AS item, revision::int AS revision FROM registry_item
+            WHERE id = ${itemID} FOR UPDATE`
+        const row = rows[0]
+        if (!row) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
+        const item = Registry.Item.parse(JSON.parse(row.item))
+        if (item.kind === "mcp") throw new Error("MCP items are not versioned, labelled or hashed")
+        const name = Registry.Label.parse(label)
+        const versions: { version: number }[] =
+          await tx`SELECT version FROM registry_item_version WHERE item_id = ${itemID} AND version = ${version}`
+        if (!versions[0]) throw new Error(`Registry item ${itemID} has no version ${version}`)
+        const labelRows: { label: string; version: number }[] =
+          await tx`SELECT label, version::int AS version FROM registry_item_label WHERE item_id = ${itemID}`
+        const labels = new Map(labelRows.map((entry) => [entry.label, entry.version]))
+        const currentItem = withLabels(item, Object.fromEntries(labels))
+        const existing = labels.get(name)
+        if (options.expectedVersion !== undefined && existing !== options.expectedVersion) {
+          throw new Revision.ConflictError(`Label '${name}' on registry item ${itemID} changed while moving`, {
+            value: currentItem,
+            revision: row.revision,
+          })
+        }
+        if (existing === version) return currentItem
+        const now = new Date().toISOString()
+        const actor = options.actor ?? "system"
+        if (existing === undefined) {
+          const inserted: { label: string }[] =
+            await tx`INSERT INTO registry_item_label (item_id, label, version, updated_at, updated_by)
+              VALUES (${itemID}, ${name}, ${version}, ${now}::timestamptz, ${actor})
+              ON CONFLICT (item_id, label) DO NOTHING RETURNING label`
+          if (!inserted[0]) {
+            throw new Revision.ConflictError(`Label '${name}' on registry item ${itemID} changed while moving`, {
+              value: currentItem,
+              revision: row.revision,
+            })
+          }
+        } else {
+          const updated: { label: string }[] =
+            await tx`UPDATE registry_item_label SET version = ${version}, updated_at = ${now}::timestamptz,
+                updated_by = ${actor}
+              WHERE item_id = ${itemID} AND label = ${name} AND version = ${existing} RETURNING label`
+          if (!updated[0]) {
+            throw new Revision.ConflictError(`Label '${name}' on registry item ${itemID} changed while moving`, {
+              value: currentItem,
+              revision: row.revision,
+            })
+          }
+        }
+        labels.set(name, version)
+        await tx`INSERT INTO registry_release (time, actor, item_id, action, label, from_version, to_version, reason)
+          VALUES (${now}::timestamptz, ${actor}, ${itemID},
+            ${existing !== undefined && version < existing ? "rolled_back" : "promoted"}, ${name},
+            ${existing ?? null}::int, ${version}, ${options.reason ? options.reason : null})`
+        return withLabels(item, Object.fromEntries(labels))
+      }) as Promise<Registry.Item>,
+    deprecate: (itemID, version, options = {}) =>
+      sql.begin(async (tx) => {
+        const items: { kind: string }[] = await tx`SELECT kind FROM registry_item WHERE id = ${itemID} FOR UPDATE`
+        if (!items[0]) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
+        if (items[0].kind === "mcp") throw new Error("MCP items are not versioned, labelled or hashed")
+        const rows: VersionRow[] =
+          await tx`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at, deprecated_at
+            FROM registry_item_version WHERE item_id = ${itemID} AND version = ${version} FOR UPDATE`
+        const row = rows[0]
+        if (!row) throw new Error(`Registry item ${itemID} has no version ${version}`)
+        const existing = readVersion(row)
+        if (existing.deprecated) return existing
+        const now = new Date().toISOString()
+        const actor = options.actor ?? "system"
+        const updated: VersionRow[] = await tx`UPDATE registry_item_version SET deprecated_at = ${now}::timestamptz
+            WHERE item_id = ${itemID} AND version = ${version}
+            RETURNING item_id, version, spec::text AS spec, hash, changelog, author, created_at, deprecated_at`
+        await tx`INSERT INTO registry_release (time, actor, item_id, action, to_version, reason)
+          VALUES (${now}::timestamptz, ${actor}, ${itemID}, 'deprecated', ${version},
+            ${options.reason ? options.reason : null})`
+        return readVersion(updated[0]!)
+      }) as Promise<RegistryStore.VersionRecord>,
+    async releases(itemID) {
+      const rows: ReleaseRow[] =
+        await sql`SELECT time, actor, item_id, action, label, from_version::int AS from_version,
+            to_version::int AS to_version, reason
+          FROM registry_release WHERE item_id = ${itemID} ORDER BY seq`
+      return rows.map(readRelease)
+    },
     async ceiling() {
       const rows: { policy_id: string | null }[] =
         await sql`SELECT value->>'policyID' AS policy_id FROM setting WHERE key = ${CEILING}`

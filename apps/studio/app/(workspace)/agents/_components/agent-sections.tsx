@@ -37,6 +37,13 @@ import {
   type AgentDraft,
   type SubagentMode,
 } from "../_lib/agent-form";
+import {
+  defaultPolicyPin,
+  partID,
+  replaceRefAt,
+  versionRef,
+} from "../_lib/part-refs";
+import { PartRefRow } from "./part-ref-fields";
 import { ToolFields } from "./tool-fields";
 
 type Patch = (patch: Partial<AgentDraft>) => void;
@@ -115,19 +122,22 @@ export function PromptSection({
   onChange,
   issues,
   prompts,
+  partItems = [],
   disabled,
 }: {
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
   prompts: Registry.Summary[];
+  partItems?: Registry.Item[];
   disabled?: boolean;
 }) {
   const t = useTranslations("Agents");
   const names = new Map(prompts.map((item) => [item.id, item.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
+  const itemFor = (id: string) => partItems.find((item) => item.id === id);
   const options = prompts
-    .filter((item) => !draft.prompts.includes(item.id))
+    .filter((item) => !draft.prompts.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
 
   return (
@@ -161,36 +171,34 @@ export function PromptSection({
             <OrderedList
               label={t("prompts")}
               items={draft.prompts}
-              getKey={(id, index) => `${id}:${index}`}
-              getLabel={(id) => nameOf(id)}
+              getKey={(ref, index) => `${partID(ref)}:${index}`}
+              getLabel={(ref) => nameOf(partID(ref))}
               onMove={(from, to) =>
                 onChange({ prompts: moveItem(draft.prompts, from, to) })
               }
               disabled={disabled}
             >
-              {(id, index) => (
-                <Group
-                  justify="space-between"
-                  gap="xs"
-                  wrap="nowrap"
-                  align="center"
-                >
-                  <Text size="sm">{nameOf(id)}</Text>
-                  <ActionIcon
-                    variant="subtle"
-                    color="red"
-                    size="lg"
-                    aria-label={t("removePrompt", { name: nameOf(id) })}
-                    onClick={() =>
-                      onChange({
-                        prompts: draft.prompts.filter((_, at) => at !== index),
-                      })
-                    }
-                    disabled={disabled}
-                  >
-                    <IconTrash size={16} aria-hidden />
-                  </ActionIcon>
-                </Group>
+              {(ref, index) => (
+                <PartRefRow
+                  kind="prompt"
+                  partRef={ref}
+                  item={itemFor(partID(ref))}
+                  name={nameOf(partID(ref))}
+                  disabled={disabled}
+                  removeLabel={t("removePrompt", {
+                    name: nameOf(partID(ref)),
+                  })}
+                  onChange={(next) =>
+                    onChange({
+                      prompts: replaceRefAt(draft.prompts, index, next),
+                    })
+                  }
+                  onRemove={() =>
+                    onChange({
+                      prompts: draft.prompts.filter((_, at) => at !== index),
+                    })
+                  }
+                />
               )}
             </OrderedList>
           )}
@@ -249,6 +257,7 @@ export function ReferencesSection({
   onChange,
   issues,
   items,
+  partItems = [],
   agents,
   selfID,
   disabled,
@@ -257,6 +266,7 @@ export function ReferencesSection({
   onChange: Patch;
   issues: Issues;
   items: Registry.Summary[];
+  partItems?: Registry.Item[];
   agents: AgentSpec.Detail[];
   selfID?: string;
   disabled?: boolean;
@@ -268,8 +278,14 @@ export function ReferencesSection({
   const policyItems = ofKind("policy");
   const policyNames = new Map(policyItems.map((item) => [item.id, item.name]));
   const policyName = (id: string) => policyNames.get(id) ?? id;
+  const skillNames = new Map(skills.map((item) => [item.id, item.name]));
+  const skillName = (id: string) => skillNames.get(id) ?? id;
+  const itemFor = (id: string) => partItems.find((item) => item.id === id);
+  const skillOptions = skills
+    .filter((item) => !draft.skills.some((ref) => partID(ref) === item.id))
+    .map((item) => ({ value: item.id, label: item.name }));
   const policyOptions = policyItems
-    .filter((item) => !draft.policies.includes(item.id))
+    .filter((item) => !draft.policies.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
   const subagentItems = agents
     .map(({ spec }) => spec)
@@ -285,16 +301,84 @@ export function ReferencesSection({
   );
   const subagentsIssue = issueAt(issues, "subagents");
   const policiesIssue = issueAt(issues, "policies");
+  const skillIssue = issueAt(issues, "skills");
 
   return (
     <FormSection id="references" title={t("sections.references")}>
+      <Box id={fieldAnchorId("skills")}>
+        <Stack gap="xs">
+          <Stack gap={2}>
+            <Text size="sm" fw={500}>
+              {t("skills")}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {t("skillsHint")}
+            </Text>
+          </Stack>
+          <Select
+            aria-label={t("addSkill")}
+            placeholder={t("selectSkill")}
+            data={skillOptions}
+            value={null}
+            onChange={(value) => {
+              if (value) onChange({ skills: [...draft.skills, value] });
+            }}
+            searchable
+            clearable={false}
+            disabled={disabled || skillOptions.length === 0}
+          />
+          {draft.skills.length === 0 ? (
+            <Text size="sm" c="dimmed">
+              {t("noSkills")}
+            </Text>
+          ) : (
+            <Stack
+              gap="xs"
+              component="ul"
+              aria-label={t("skills")}
+              style={{ margin: 0, padding: 0, listStyle: "none" }}
+            >
+              {draft.skills.map((ref, index) => (
+                <Box component="li" key={`${partID(ref)}:${index}`}>
+                  <PartRefRow
+                    kind="skill"
+                    partRef={ref}
+                    item={itemFor(partID(ref))}
+                    name={skillName(partID(ref))}
+                    disabled={disabled}
+                    removeLabel={t("removeSkill", {
+                      name: skillName(partID(ref)),
+                    })}
+                    onChange={(next) =>
+                      onChange({
+                        skills: replaceRefAt(draft.skills, index, next),
+                      })
+                    }
+                    onRemove={() =>
+                      onChange({
+                        skills: draft.skills.filter((_, at) => at !== index),
+                      })
+                    }
+                  />
+                </Box>
+              ))}
+            </Stack>
+          )}
+          {skillIssue && (
+            <Text size="xs" c="red">
+              {skillIssue}
+            </Text>
+          )}
+        </Stack>
+      </Box>
       <MultiSelect
-        id={fieldAnchorId("skills")}
-        label={t("skills")}
-        data={choices(skills, draft.skills)}
-        value={draft.skills}
-        onChange={(skills) => onChange({ skills })}
-        error={issueAt(issues, "skills")}
+        id={fieldAnchorId("guardrails")}
+        label={t("guardrails")}
+        description={t("guardrailsHint")}
+        data={choices(ofKind("guardrail"), draft.guardrails)}
+        value={draft.guardrails}
+        onChange={(guardrails) => onChange({ guardrails })}
+        error={issueAt(issues, "guardrails")}
         searchable
         disabled={disabled}
       />
@@ -460,7 +544,16 @@ export function ReferencesSection({
             data={policyOptions}
             value={null}
             onChange={(value) => {
-              if (value) onChange({ policies: [...draft.policies, value] });
+              if (!value) return;
+              const version = defaultPolicyPin(itemFor(value));
+              onChange({
+                policies: [
+                  ...draft.policies,
+                  version === undefined
+                    ? value
+                    : versionRef("policy", value, version),
+                ],
+              });
             }}
             searchable
             clearable={false}
@@ -474,38 +567,34 @@ export function ReferencesSection({
             <OrderedList
               label={t("policies")}
               items={draft.policies}
-              getKey={(id, index) => `${id}:${index}`}
-              getLabel={(id) => policyName(id)}
+              getKey={(ref, index) => `${partID(ref)}:${index}`}
+              getLabel={(ref) => policyName(partID(ref))}
               onMove={(from, to) =>
                 onChange({ policies: moveItem(draft.policies, from, to) })
               }
               disabled={disabled}
             >
-              {(id, index) => (
-                <Group
-                  justify="space-between"
-                  gap="xs"
-                  wrap="nowrap"
-                  align="center"
-                >
-                  <Text size="sm">{policyName(id)}</Text>
-                  <ActionIcon
-                    variant="subtle"
-                    color="red"
-                    size="lg"
-                    aria-label={t("removePolicy", { name: policyName(id) })}
-                    onClick={() =>
-                      onChange({
-                        policies: draft.policies.filter(
-                          (_, at) => at !== index,
-                        ),
-                      })
-                    }
-                    disabled={disabled}
-                  >
-                    <IconTrash size={16} aria-hidden />
-                  </ActionIcon>
-                </Group>
+              {(ref, index) => (
+                <PartRefRow
+                  kind="policy"
+                  partRef={ref}
+                  item={itemFor(partID(ref))}
+                  name={policyName(partID(ref))}
+                  disabled={disabled}
+                  removeLabel={t("removePolicy", {
+                    name: policyName(partID(ref)),
+                  })}
+                  onChange={(next) =>
+                    onChange({
+                      policies: replaceRefAt(draft.policies, index, next),
+                    })
+                  }
+                  onRemove={() =>
+                    onChange({
+                      policies: draft.policies.filter((_, at) => at !== index),
+                    })
+                  }
+                />
               )}
             </OrderedList>
           )}

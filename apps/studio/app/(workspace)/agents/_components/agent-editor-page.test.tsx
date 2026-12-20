@@ -69,6 +69,7 @@ const admin = {
 const detail = {
   spec: AgentSpec.Info.parse({ id: AGENT_ID, name: "orders-agent" }),
   errors: [] as AgentSpec.FieldError[],
+  revision: 1,
 };
 
 const draftRecord = AgentSpec.Draft.parse({

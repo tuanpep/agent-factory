@@ -33,6 +33,7 @@ function detail(): AgentDetail {
       category: "common",
     }),
     errors: [],
+    revision: 1,
   };
 }
 
@@ -318,4 +319,138 @@ it("promotes a label and rolls a label back to its previous version", async () =
       reason: "Roll back to v1",
     },
   });
+});
+
+function stubDownload() {
+  const blobs: Blob[] = [];
+  const createObjectURL = vi.fn((blob: Blob) => {
+    blobs.push(blob);
+    return "blob:manifest";
+  });
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+  return {
+    blobs,
+    revokeObjectURL,
+    clicked: () => clicked,
+    restore: () => click.mockRestore(),
+  };
+}
+
+it("exports a published agent version and downloads the attachment", async () => {
+  const versions = [
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: "First",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 2,
+      hash: "b".repeat(64),
+      changelog: "Second",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
+      return json(versions);
+    }
+    if (
+      url.includes(`/api/agents/${AGENT_ID}/versions/`) &&
+      url.includes("/diff/")
+    ) {
+      return json({ fields: [], files: [] });
+    }
+    if (url.endsWith(`/api/agents/${AGENT_ID}/export?version=2`)) {
+      return new Response("apiVersion: xone.dev/agent/v1\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/yaml",
+          "Content-Disposition": 'attachment; filename="orders-agent.yaml"',
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const download = stubDownload();
+
+  renderEditor(draftRecord());
+  await screen.findByRole("table", { name: "Agent versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/agents/${AGENT_ID}/export?version=2`,
+      { method: "GET", headers: { Accept: "*/*" } },
+    ),
+  );
+  expect(download.clicked()).toEqual({
+    href: "blob:manifest",
+    download: "orders-agent.yaml",
+  });
+  expect(download.blobs[0]).toBeInstanceOf(Blob);
+  expect(download.revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  download.restore();
+});
+
+it("shows an agent export failure in the versions panel", async () => {
+  const versions = [
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: null,
+      author: "alice",
+      createdAt: STAMP,
+    }),
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
+      return json(versions);
+    }
+    if (url.includes("/diff/")) {
+      return json({ fields: [], files: [] });
+    }
+    if (url.endsWith(`/api/agents/${AGENT_ID}/export?version=1`)) {
+      return json(
+        {
+          error: {
+            code: "not_found",
+            message: "No exported version with that number",
+          },
+        },
+        404,
+      );
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderEditor(draftRecord());
+  await screen.findByRole("table", { name: "Agent versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  expect(
+    await screen.findByText("No exported version with that number"),
+  ).toBeInTheDocument();
 });

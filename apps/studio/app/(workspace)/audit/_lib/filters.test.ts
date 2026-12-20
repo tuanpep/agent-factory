@@ -29,6 +29,7 @@ describe("audit filter validation", () => {
       to: TO,
       toolboxID: TOOLBOX_ID,
       runID: "run_1",
+      origin: "cron",
       limit: "0010",
     });
 
@@ -38,6 +39,7 @@ describe("audit filter validation", () => {
       to: TO,
       toolboxID: TOOLBOX_ID,
       runID: "run_1",
+      origin: "cron",
       limit: "10",
     });
     expect(result.query).toEqual(
@@ -46,9 +48,16 @@ describe("audit filter validation", () => {
         to: TO,
         toolboxID: TOOLBOX_ID,
         runID: "run_1",
+        origin: "cron",
         limit: 10,
       }),
     );
+  });
+
+  it("reports an unknown origin and keeps valid filters", () => {
+    const result = validateFilters({ origin: "other", runID: "run_1" });
+    expect(Object.keys(result.issues)).toEqual(["origin"]);
+    expect(result.query).toEqual({ runID: "run_1" });
   });
 
   it("reports invalid fields and keeps the valid ones", () => {
@@ -101,7 +110,14 @@ describe("audit filter validation", () => {
   });
 
   it("serializes filters in canonical order without unknown or invalid values", () => {
-    expect(FILTER_KEYS).toEqual(["from", "to", "toolboxID", "runID", "limit"]);
+    expect(FILTER_KEYS).toEqual([
+      "from",
+      "to",
+      "toolboxID",
+      "runID",
+      "origin",
+      "limit",
+    ]);
 
     const params = new URLSearchParams();
     params.set("from", FROM);
@@ -113,6 +129,7 @@ describe("audit filter validation", () => {
         to: "",
         toolboxID: "bad",
         runID: "run_1",
+        origin: "",
         limit: "25",
       }),
     ).toBe(params.toString());

@@ -64,6 +64,8 @@ export interface Store {
   ready(runID: string, id: string, expiresAt: number, signal?: AbortSignal): Promise<boolean>
   list(runID: string): Promise<Artifact.Info[]>
   get(runID: string, id: string): Promise<Artifact.Info | undefined>
+  /** Finds a ready artifact by its globally unique ID, across runs. */
+  locate(id: string): Promise<{ runID: string; artifact: Artifact.Info } | undefined>
   /** Resolves the conversation a run belongs to, when this store can see runs. */
   sessionOf?(runID: string): Promise<string | null | undefined>
   /** Ready artifacts across every run of one session. */
@@ -76,6 +78,8 @@ export interface Store {
   tombstone(runIDs: string[]): Promise<Scope[]>
   /** Removes index rows after their object bytes were removed. */
   remove(scopes: Scope[]): Promise<void>
+  /** Ready artifacts and session files created before `before` (epoch ms), oldest first, up to `BATCH` each. */
+  expired(before: number): Promise<{ artifacts: Scope[]; sessionFiles: SessionFileScope[] }>
   /** Records an uploaded file in a session's workspace. */
   saveSessionFile(input: SessionFileReservation): Promise<Artifact.Info>
   listSessionFiles(sessionID: string): Promise<Artifact.Info[]>
@@ -102,18 +106,42 @@ export function memory(now = Date.now): Store {
     info: Artifact.Info
     sessionID: string
     digest: string
+    created: number
   }
   const executions = new Map<string, Entry>()
   const ids = new Map<string, Entry>()
   const sessionFiles = new Map<string, SessionFileEntry>()
+  const nextVersion = (sessionID: string | null, runID: string, filename: string) => {
+    const versions = [
+      ...[...ids.values()]
+        .filter(
+          (row) =>
+            row.info.filename === filename &&
+            (sessionID === null ? row.sessionID === null && row.runID === runID : row.sessionID === sessionID),
+        )
+        .map((row) => row.info.version),
+      ...[...sessionFiles.values()]
+        .filter((entry) => sessionID !== null && entry.sessionID === sessionID && entry.info.filename === filename)
+        .map((entry) => entry.info.version),
+    ]
+    return Math.max(0, ...versions) + 1
+  }
 
   return {
     async reserve(input, expiresAt) {
       const { id, runID, step, callID, filename, mediaType, sizeBytes, digest } = input
       const execution = JSON.stringify([runID, step, callID])
+      const existing = executions.get(execution)
       const created = now()
-      const entry = executions.get(execution) ?? {
-        info: { id, filename, mediaType, sizeBytes, createdAt: new Date(created).toISOString() },
+      const entry = existing ?? {
+        info: {
+          id,
+          filename,
+          mediaType,
+          sizeBytes,
+          version: nextVersion(input.sessionID ?? null, runID, filename),
+          createdAt: new Date(created).toISOString(),
+        },
         runID,
         sessionID: input.sessionID ?? null,
         digest,
@@ -145,6 +173,10 @@ export function memory(now = Date.now): Store {
     async get(runID, id) {
       const row = ids.get(id)
       return row?.runID === runID && row.status === "ready" ? row.info : undefined
+    },
+    async locate(id) {
+      const row = ids.get(id)
+      return row?.status === "ready" ? { runID: row.runID, artifact: row.info } : undefined
     },
     async listSessionArtifacts(sessionID) {
       return [...ids.values()]
@@ -210,15 +242,31 @@ export function memory(now = Date.now): Store {
         }
       }
     },
+    async expired(before) {
+      return {
+        artifacts: [...ids.values()]
+          .filter((row) => row.status === "ready" && row.created < before)
+          .toSorted((a, b) => a.created - b.created || a.info.id.localeCompare(b.info.id))
+          .slice(0, BATCH)
+          .map((row) => ({ runID: row.runID, id: row.info.id, sessionID: row.sessionID })),
+        sessionFiles: [...sessionFiles.values()]
+          .filter((entry) => entry.created < before)
+          .toSorted((a, b) => a.created - b.created || a.info.id.localeCompare(b.info.id))
+          .slice(0, BATCH)
+          .map((entry) => ({ sessionID: entry.sessionID, id: entry.info.id })),
+      }
+    },
     async saveSessionFile(input) {
+      const created = now()
       const info: Artifact.Info = {
         id: input.id,
         filename: input.filename,
         mediaType: input.mediaType,
         sizeBytes: input.sizeBytes,
-        createdAt: new Date(now()).toISOString(),
+        version: nextVersion(input.sessionID, "", input.filename),
+        createdAt: new Date(created).toISOString(),
       }
-      sessionFiles.set(input.id, { info, sessionID: input.sessionID, digest: input.digest })
+      sessionFiles.set(input.id, { info, sessionID: input.sessionID, digest: input.digest, created })
       return info
     },
     async listSessionFiles(sessionID) {
