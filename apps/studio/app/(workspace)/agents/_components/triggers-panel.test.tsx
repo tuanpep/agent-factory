@@ -64,6 +64,7 @@ const apiKey = Trigger.Key.parse({
   id: KEY_ID,
   agentID: AGENT_ID,
   name: "CI",
+  runAs: ADMIN_ID,
   createdBy: ADMIN_ID,
   createdAt: STAMP,
   lastUsedAt: null,

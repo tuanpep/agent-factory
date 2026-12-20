@@ -291,6 +291,8 @@ const fields = {
 const storedFields = {
   ...fields,
   version: z.number().int().positive().optional(),
+  /** The actor whose self identity or explicit grant authorized `runAs`; re-checked when each run starts. */
+  runAsBy: Id.User.optional(),
 }
 
 function refine(
@@ -368,15 +370,25 @@ export const Key = z.object({
   id: Id.AgentKey,
   agentID: Id.Agent,
   name: keyName,
-  /** The user whose runs the key starts and who may revoke its runs. */
+  /** The user the key's runs belong to and run as. */
+  runAs: Id.User,
+  /** The admin who created the key. */
   createdBy: Id.User,
   createdAt: z.string(),
+  /** When the key stops authenticating; null means it does not expire. */
+  expiresAt: z.string().nullable().default(null),
   lastUsedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
 })
 export type Key = z.infer<typeof Key>
 
-export const KeyCreateInput = z.object({ name: keyName })
+export const KeyCreateInput = z.object({
+  name: keyName,
+  /** The user the key runs as; defaults to the creating admin. */
+  runAs: Id.User.optional(),
+  /** Days until expiry; omit for a key that does not expire. */
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+})
 export type KeyCreateInput = z.infer<typeof KeyCreateInput>
 
 export const KeyResult = z.object({

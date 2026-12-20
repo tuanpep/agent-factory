@@ -1,5 +1,5 @@
 import { SQL } from "bun"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { createHmac } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -32,6 +32,7 @@ async function setup(
     model?: Model.Info
     runs?: Store.Store
     agentID?: string
+    authorizeRunAs?: (actorID: string, runAs: string) => Promise<string | undefined>
   } = {},
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-triggers-"))
@@ -48,6 +49,7 @@ async function setup(
     triggers,
     native: { workspaceDir: path.join(directory, "workspace") },
     model: options.model ?? scripted.model,
+    ...(options.authorizeRunAs ? { authorizeRunAs: options.authorizeRunAs } : {}),
   })
   let agentID = options.agentID
   if (agentID === undefined) {
@@ -303,6 +305,68 @@ describe("Builder triggers", () => {
     expect(await ctx.builder.agentKeys.authenticate(createdKey.key)).toBeUndefined()
     expect(await ctx.builder.agentKeys.list(ctx.agentID)).toMatchObject([{ revokedAt: expect.any(String) }])
   })
+
+  test("triggers and agent keys require run-as authority, which is re-checked, and keys expire", async () => {
+    const allowed = new Set<string>()
+    await using ctx = await setup({
+      script: [{ text: "Done." }],
+      authorizeRunAs: async (actorID, runAs) => {
+        if (actorID === runAs || allowed.has(`${actorID}:${runAs}`)) return undefined
+        return "run-as is not allowed"
+      },
+    })
+    const other = Id.create("user")
+
+    expect(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "webhook", taskTemplate: "Tick", runAs: other },
+        adminActor,
+      ),
+    ).toEqual({ errors: [{ path: ["runAs"], message: "run-as is not allowed" }] })
+    expect(await ctx.builder.agentKeys.create(ctx.agentID, { name: "CI", runAs: other }, adminActor)).toEqual({
+      errors: [{ path: ["runAs"], message: "run-as is not allowed" }],
+    })
+
+    allowed.add(`${adminActor.id}:${other}`)
+    const trigger = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "webhook", taskTemplate: "Tick", runAs: other },
+        adminActor,
+      ),
+    )
+    expect(trigger.trigger).toMatchObject({ runAs: other, runAsBy: adminActor.id })
+    expect("run" in (await ctx.builder.triggers.webhook(trigger.trigger.id, trigger.secret!, {}))).toBe(true)
+
+    const key = await ctx.builder.agentKeys.create(
+      ctx.agentID,
+      { name: "CI", runAs: other, expiresInDays: 1 },
+      adminActor,
+    )
+    if ("errors" in key) throw new Error(JSON.stringify(key))
+    expect(key.info.runAs).toBe(other)
+    expect(key.info.expiresAt).toEqual(expect.any(String))
+    expect(await ctx.builder.agentKeys.authenticate(key.key)).toEqual({
+      keyID: key.info.id,
+      agentID: ctx.agentID,
+      userID: other,
+    })
+    setSystemTime(new Date(Date.parse(key.info.expiresAt!) + 1000))
+    try {
+      expect(await ctx.builder.agentKeys.authenticate(key.key)).toBeUndefined()
+    } finally {
+      setSystemTime()
+    }
+    expect(await ctx.builder.agentKeys.authenticate(key.key)).toMatchObject({ userID: other })
+
+    allowed.delete(`${adminActor.id}:${other}`)
+    expect(await ctx.builder.agentKeys.authenticate(key.key)).toBeUndefined()
+    expect(await ctx.builder.triggers.webhook(trigger.trigger.id, trigger.secret!, {})).toMatchObject({
+      error: "bad_request",
+      message: "run-as is not allowed",
+    })
+  })
 })
 
 test.skipIf(!url)("PostgreSQL trigger store: due claim compare-and-swap and agent keys persist", async () => {
@@ -338,14 +402,21 @@ test.skipIf(!url)("PostgreSQL trigger store: due claim compare-and-swap and agen
       id: keyID,
       agentID: trigger.agentID,
       name: "CI",
+      runAs: trigger.runAs,
       createdBy: trigger.runAs,
       createdAt: now,
+      expiresAt: "2027-01-01T00:00:00.000Z",
       lastUsedAt: null,
       revokedAt: null,
     },
     "hash",
   )
-  expect(await store.keyByHash("hash")).toMatchObject({ id: keyID, agentID: trigger.agentID })
+  expect(await store.keyByHash("hash")).toMatchObject({
+    id: keyID,
+    agentID: trigger.agentID,
+    runAs: trigger.runAs,
+    expiresAt: "2027-01-01T00:00:00.000Z",
+  })
   await store.revokeKey(trigger.agentID, keyID, now)
   expect((await store.getKey(keyID))?.revokedAt).toBe(now)
 })

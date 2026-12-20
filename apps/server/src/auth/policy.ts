@@ -49,6 +49,11 @@ export const MATRIX: Record<string, Policy> = {
   "user.invite": "admin-recent",
   "user.update": "admin-recent",
   "user.resetLink": "admin-recent",
+  "user.service": "admin-recent",
+
+  "runAs.list": "authenticated",
+  "runAs.grant": "authenticated",
+  "runAs.revoke": "authenticated",
 
   "secret.list": "authenticated",
   "secret.put": "recent",

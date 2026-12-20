@@ -44,7 +44,7 @@ import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
 import { usageHandlers } from "./handlers/usage"
-import { userHandlers } from "./handlers/user"
+import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { Unique } from "./unique"
 
@@ -163,6 +163,10 @@ export async function compose(
     identitiesForUser: (userID) => identity.identitiesForUser(userID),
     createIdentity: (link) => identity.createIdentity(link),
     deleteIdentity: (provider, subject, userID) => identity.deleteIdentity(provider, subject, userID),
+    listRunAsGrants: (userID) => identity.listRunAsGrants(userID),
+    hasRunAsGrant: (userID, granteeID) => identity.hasRunAsGrant(userID, granteeID),
+    createRunAsGrant: (grant) => identity.createRunAsGrant(grant),
+    deleteRunAsGrant: (userID, granteeID) => identity.deleteRunAsGrant(userID, granteeID),
     recordAuthEvent: (event) => identity.recordAuthEvent(event),
     authEvents: () => identity.authEvents(),
     createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
@@ -174,6 +178,16 @@ export async function compose(
   }
   // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
   const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  const authorizeRunAs = async (actorID: string, runAs: string) => {
+    const target = await identity.user(runAs)
+    if (!target || target.disabled) return "runAs must name an enabled user"
+    if (runAs === actorID) return undefined
+    const actor = await identity.user(actorID)
+    if (!actor || actor.disabled) return "The user who chose runAs is not active"
+    if (target.service) return undefined
+    if (await identity.hasRunAsGrant(runAs, actorID)) return undefined
+    return "runAs must be yourself, a user who granted you run-as, or a service account"
+  }
   const runSession = async (runID: string) => (await holder.builder?.engine.store.get(runID))?.sessionID ?? null
   const attachments: Model.AttachmentSource = {
     info: async (runID, artifactID) => {
@@ -193,6 +207,7 @@ export async function compose(
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
+    authorizeRunAs,
     attachments,
     native: {
       workspaceDir: () => path.resolve(config.directory, settings().workspace),
@@ -239,9 +254,7 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(
-        Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }),
-      )
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -261,6 +274,7 @@ export function create(
       )
       .route("/", tokenHandlers(identity, { audit }))
       .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
+      .route("/", runAsHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", memoryHandlers(app))
       .route("/", agentHandlers(app))

@@ -196,6 +196,15 @@ export const routes = {
     },
     /** Issues a one-time password-reset link for an existing account. */
     resetLink: { method: "POST", path: "/api/users/:userID/reset-link", response: Auth.IssuedLink },
+    /** Admin: create a non-signing service account that may be used as a trigger or key run-as identity. */
+    service: { method: "POST", path: "/api/service-accounts", body: Auth.ServiceAccountInput, response: Auth.User },
+  },
+  runAs: {
+    /** Grants the caller gave or received. */
+    list: { method: "GET", path: "/api/run-as-grants", response: z.array(Auth.RunAsGrant) },
+    /** The caller explicitly allows `granteeID` to run as them. */
+    grant: { method: "POST", path: "/api/run-as-grants", body: Auth.RunAsGrantInput, response: Auth.RunAsGrant },
+    revoke: { method: "DELETE", path: "/api/run-as-grants/:granteeID" },
   },
   secret: {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
