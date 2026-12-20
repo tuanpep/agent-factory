@@ -45,6 +45,8 @@ export interface Options {
   memory?: Engine.MemorySource
   /** Content guards applied by the engine at each stage. */
   guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
   /** Redacts live-only events before they reach listeners. */
@@ -121,6 +123,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
+    ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,

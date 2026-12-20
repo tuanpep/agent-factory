@@ -781,6 +781,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     },
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    knownSecrets: () => redactionValues(),
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })

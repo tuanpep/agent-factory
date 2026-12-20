@@ -67,6 +67,8 @@ export interface Options {
   maxResumes?: number
   /** Content guards applied at the loop's stages in list order. */
   guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** The clock for leases, in epoch milliseconds. Tests pass their own. */
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
@@ -696,6 +698,7 @@ export function create(options: Options) {
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
           ...(guards.length ? { guards } : {}),
+          ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
           signal: controller.signal,
         }),
       )
