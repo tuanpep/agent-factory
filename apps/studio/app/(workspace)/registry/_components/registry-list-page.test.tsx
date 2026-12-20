@@ -12,12 +12,13 @@ const mocks = vi.hoisted(() => ({
   categories: vi.fn(),
   list: vi.fn(),
   replace: vi.fn(),
+  push: vi.fn(),
   search: "",
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/registry",
-  useRouter: () => ({ replace: mocks.replace }),
+  useRouter: () => ({ replace: mocks.replace, push: mocks.push }),
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
@@ -110,6 +111,7 @@ beforeEach(() => {
   clearClientCache();
   mocks.search = "";
   mocks.replace.mockReset();
+  mocks.push.mockReset();
   mocks.categories.mockReset().mockResolvedValue(categories);
   mocks.list
     .mockReset()
@@ -265,4 +267,24 @@ it("maps a load error to a retryable state", async () => {
   expect(
     await screen.findByRole("link", { name: "safety" }),
   ).toBeInTheDocument();
+});
+
+it("shows the import manifest action only to admins outside the MCP tab and opens the dialog", async () => {
+  const view = renderList(admin);
+  expect(
+    await screen.findByRole("button", { name: "Import manifest" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Import manifest" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Import registry manifest" }),
+  ).toBeInTheDocument();
+  view.unmount();
+
+  clearClientCache();
+  mocks.search = "kind=mcp";
+  renderList(admin);
+  expect(
+    await screen.findByText("MCP servers moved to toolboxes"),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Import manifest" })).toBeNull();
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { Group, NativeSelect, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, NativeSelect, Stack, Text } from "@mantine/core";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Registry } from "@xone/contracts/registry";
 import { useLocale, useTranslations } from "next-intl";
@@ -10,6 +10,8 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { errorMessage } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest } from "../_lib/manifest";
 import {
   defaultVersionPair,
   diffValueText,
@@ -137,15 +139,41 @@ function VersionComparison({
 }
 
 /** Published history, changelog and side-by-side diff for one agent. */
-export function AgentVersionsPanel({ agentID }: { agentID: string }) {
+export function AgentVersionsPanel({
+  agentID,
+  name,
+}: {
+  agentID: string;
+  name?: string;
+}) {
   const t = useTranslations("Agents.versions");
+  const tManifest = useTranslations("Agents.manifest");
   const locale = useLocale();
   const loadVersions = useCallback(
     () => fetchAgentVersions(agentID),
     [agentID],
   );
   const versions = useResource(`agent:${agentID}:versions`, loadVersions);
+  const [exportingVersion, setExportingVersion] = useState<number>();
+  const [exportError, setExportError] = useState<string>();
   const rows = versions.data ?? [];
+
+  async function handleExport(version: number) {
+    setExportError(undefined);
+    setExportingVersion(version);
+    try {
+      const exported = await manifestApi.export(
+        agentID,
+        version,
+        `${name ?? agentID}.yaml`,
+      );
+      downloadManifest(exported.blob, exported.filename);
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setExportingVersion(undefined);
+    }
+  }
 
   const columns: DataTableColumn<AgentSpec.VersionSummary>[] = [
     {
@@ -194,10 +222,34 @@ export function AgentVersionsPanel({ agentID }: { agentID: string }) {
         </Text>
       ),
     },
+    {
+      key: "actions",
+      header: t("columns.actions"),
+      render: (row) => (
+        <Button
+          type="button"
+          size="xs"
+          variant="subtle"
+          aria-label={t("exportVersion", { version: row.version })}
+          loading={exportingVersion === row.version}
+          disabled={
+            exportingVersion !== undefined && exportingVersion !== row.version
+          }
+          onClick={() => void handleExport(row.version)}
+        >
+          {t("export")}
+        </Button>
+      ),
+    },
   ];
 
   return (
     <Stack gap="xl">
+      {exportError && (
+        <Alert color="red" title={tManifest("exportFailed")} role="alert">
+          <Text size="sm">{exportError}</Text>
+        </Alert>
+      )}
       <FormSection
         id="versions-history"
         title={t("title")}

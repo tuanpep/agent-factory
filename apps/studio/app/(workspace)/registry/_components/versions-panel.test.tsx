@@ -235,3 +235,137 @@ it("shows no differences for the only version", async () => {
     await screen.findByText("No differences between the selected versions."),
   ).toBeInTheDocument();
 });
+
+function stubDownload() {
+  const blobs: Blob[] = [];
+  const createObjectURL = vi.fn((blob: Blob) => {
+    blobs.push(blob);
+    return "blob:manifest";
+  });
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+  return {
+    blobs,
+    revokeObjectURL,
+    clicked: () => clicked,
+    restore: () => click.mockRestore(),
+  };
+}
+
+it("exports a published version from the version table and downloads the attachment", async () => {
+  const versions = [
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: "First",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 2,
+      hash: "b".repeat(64),
+      changelog: "Second",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
+      return json(versions);
+    }
+    if (
+      url.includes(`/api/registry/${POLICY_ID}/versions/`) &&
+      url.includes("/diff/")
+    ) {
+      return json({ fields: [], files: [] });
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/export?version=2`)) {
+      return new Response("apiVersion: xone.dev/policy/v1\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/yaml",
+          "Content-Disposition": 'attachment; filename="safety.yaml"',
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const download = stubDownload();
+
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+  await screen.findByRole("table", { name: "Registry item versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/registry/${POLICY_ID}/export?version=2`,
+      { method: "GET", headers: { Accept: "*/*" } },
+    ),
+  );
+  expect(download.clicked()).toEqual({
+    href: "blob:manifest",
+    download: "safety.yaml",
+  });
+  expect(download.blobs[0]).toBeInstanceOf(Blob);
+  expect(download.revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  download.restore();
+});
+
+it("shows an export failure in the versions panel", async () => {
+  const versions = [
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: null,
+      author: "alice",
+      createdAt: STAMP,
+    }),
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
+      return json(versions);
+    }
+    if (url.includes("/diff/")) {
+      return json({ fields: [], files: [] });
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/export?version=1`)) {
+      return json(
+        {
+          error: {
+            code: "not_found",
+            message: "No exported version with that number",
+          },
+        },
+        404,
+      );
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+  await screen.findByRole("table", { name: "Registry item versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  expect(
+    await screen.findByText("No exported version with that number"),
+  ).toBeInTheDocument();
+});
