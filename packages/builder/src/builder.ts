@@ -3,6 +3,9 @@ export * as Builder from "./builder"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { isIP } from "node:net"
 
+/** Default max characters for a registry prompt body when settings do not set `registry.promptMaxChars`. */
+export const DEFAULT_PROMPT_MAX_CHARS = 100_000
+
 import type { Agent } from "@xone/agent/agent"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
@@ -192,6 +195,11 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
     /** Differences between two published versions. Undefined when the agent or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Static checks for the current agent (refs resolve). Undefined when there is no such agent. Errors block
+     * publish; warnings are informational.
+     */
+    checks(id: string): Registry.Check[] | undefined
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -259,6 +267,11 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Promise<Registry.Version | undefined>
     /** Differences between two published versions. Undefined when the item or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Static checks for a skill, prompt or policy (and empty for MCP). Undefined when there is no such item. Errors
+     * block publish; warnings are informational. Labels pointing at a deprecated version are reported when present.
+     */
+    checks(id: string): Registry.Check[] | undefined
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -474,6 +487,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
       )
     ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  )
+  /** Keys `${itemID}:${version}` for published versions marked deprecated (when the store carries that flag). */
+  const deprecatedVersions = new Map<string, true>()
+  await Promise.all(
+    itemEntries.map(async (entry) => {
+      if (entry.value.kind === "mcp") return
+      for (const version of await options.registry.versions(entry.value.id)) {
+        const record = version as { deprecated?: boolean; deprecatedAt?: string | null }
+        if (record.deprecated || record.deprecatedAt)
+          deprecatedVersions.set(`${entry.value.id}:${version.version}`, true)
+      }
+    }),
   )
   const configState = await options.registry.state()
   const state: {
@@ -872,6 +897,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const record = await options.agents.version(id, version)
         return record && agentVersion(record)
       },
+      checks: (id) => {
+        const spec = specs.get(id)
+        return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
+      },
       diff: async (id, from, to) => {
         if (!specs.has(id)) return undefined
         const [before, after] = await Promise.all([options.agents.version(id, from), options.agents.version(id, to)])
@@ -1244,6 +1273,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffItem(item.kind, before.spec, after.spec)
       },
+      checks: (id) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        return itemStaticChecks(item).map(toRegistryCheck)
+      },
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -1317,7 +1351,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           )
           if (!replaced.ok) {
             await releaseUnreferencedFiles([file])
-            return { conflict: replaced.conflict }
+            return "errors" in replaced ? { errors: replaced.errors } : { conflict: replaced.conflict }
           }
           return { file }
         }),
@@ -1342,7 +1376,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             },
             actor,
           )
-          if (!replaced.ok) return { conflict: replaced.conflict }
+          if (!replaced.ok) return "errors" in replaced ? false : { conflict: replaced.conflict }
           await releaseUnreferencedFiles([file])
           return true
         }),
@@ -1819,6 +1853,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
+    const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
+    if (checkErrors.length) return { errors: checkErrors }
     // Agents that delegate to this one must still compile, for example after its mode changes.
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
@@ -1947,9 +1983,103 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (failed) return fail(["spec", "transport"], `Cannot connect: ${failed}`)
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
+    } else {
+      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(item))
+      if (checkErrors.length) return { errors: checkErrors }
     }
     const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
+  }
+
+  /**
+   * Cheap static checks for skill, prompt and policy items before publish. MCP is out of scope. Errors block publish;
+   * warnings are returned by `checks` and do not block.
+   */
+  function itemStaticChecks(item: Registry.Item): StaticFinding[] {
+    if (item.kind === "mcp") return []
+    const findings: StaticFinding[] = []
+    if (item.kind === "skill") {
+      // Description is what the model uses to decide when to load the skill; missing is a warning so older
+      // clients can still publish, but Studio and checks() surface it. An empty body blocks publish.
+      if (!item.description.trim())
+        findings.push({ level: "warning", path: ["description"], message: "A skill needs a description" })
+      if (!item.spec.body.trim())
+        findings.push({ level: "error", path: ["body"], message: "A skill needs a body" })
+    }
+    if (item.kind === "prompt") {
+      const max = promptMaxChars()
+      if (item.spec.body.length > max)
+        findings.push({
+          level: "error",
+          path: ["body"],
+          message: `Prompt body is ${item.spec.body.length} characters; the limit is ${max}`,
+        })
+    }
+    if (item.kind === "policy") {
+      const parsed = Registry.PolicySpec.safeParse(item.spec)
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          findings.push({
+            level: "error",
+            path: issue.path.length ? (issue.path as FieldError["path"]) : ["rules"],
+            message: issue.message,
+          })
+        }
+      } else if (state.ceiling !== null) {
+        // Only when a registry policy is the ceiling: settings permission is the fallback floor and is not used
+        // to refuse other policies (agents are still capped at compile time).
+        const ceilingRules = ceiling().policy
+        if (!policyWithinCeiling(parsed.data.rules, ceilingRules))
+          findings.push({
+            level: "error",
+            path: ["rules"],
+            message: "Policy rules exceed the policy ceiling",
+          })
+      }
+    }
+    findings.push(...labelDeprecatedFindings(item))
+    return findings
+  }
+
+  /** Agent static checks: every prompt, skill, policy, tool and subagent ref must resolve. */
+  function agentStaticChecks(spec: AgentSpecContract.Info): StaticFinding[] {
+    const result = compile(spec)
+    if ("errors" in result)
+      return result.errors.map((error) => ({ level: "error" as const, path: error.path, message: error.message }))
+    const findings: StaticFinding[] = (result.warnings ?? []).map((warning) => ({
+      level: "warning" as const,
+      path: warning.path,
+      message: warning.message,
+    }))
+    return findings
+  }
+
+  /** Prompt size limit from settings when present, otherwise the builder default. */
+  function promptMaxChars(): number {
+    const configured = (state.settings.registry as { promptMaxChars?: number }).promptMaxChars
+    return typeof configured === "number" && configured > 0 ? configured : DEFAULT_PROMPT_MAX_CHARS
+  }
+
+  /**
+   * When labels and deprecation exist on an item (Registry v2 phase 2+), a label must not point at a deprecated
+   * version. Duck-types optional `labels` on the item and optional `deprecated` / `deprecatedAt` on version records
+   * returned by the registry store when those fields exist.
+   */
+  function labelDeprecatedFindings(item: Registry.Item): StaticFinding[] {
+    const labels = (item as { labels?: Record<string, number> }).labels
+    if (!labels || typeof labels !== "object") return []
+    const findings: StaticFinding[] = []
+    for (const [label, version] of Object.entries(labels)) {
+      if (typeof version !== "number") continue
+      const meta = deprecatedVersions.get(`${item.id}:${version}`)
+      if (!meta) continue
+      findings.push({
+        level: "error",
+        path: ["labels", label],
+        message: `Label '${label}' points to deprecated version ${version}`,
+      })
+    }
+    return findings
   }
 
   function compile(
@@ -6131,12 +6261,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
     })
   }
 
-  /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
+  /**
+   * Stores a changed item and recompiles, as a save does. Static checks still apply so file uploads cannot publish a
+   * skill that fails them.
+   */
   async function replaceItem(
     item: Registry.Item,
     actor?: Auth.Actor,
-  ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
+  ): Promise<
+    { ok: true } | { ok: false; conflict: Conflict<Registry.Item> } | { ok: false; errors: FieldError[] }
+  > {
     const updated = { ...item, updatedAt: new Date().toISOString() }
+    if (updated.kind !== "mcp") {
+      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(updated))
+      if (checkErrors.length) return { ok: false, errors: checkErrors }
+    }
     const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
     return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
   }
@@ -6309,6 +6448,61 @@ export async function create(config: Config.Resolved, options: Options): Promise
     writing = next.catch(() => undefined)
     return next
   }
+}
+
+/** One static-check finding before it is turned into a `Registry.Check` or field error. */
+interface StaticFinding {
+  level: "error" | "warning"
+  path: FieldError["path"]
+  message: string
+}
+
+function toRegistryCheck(finding: StaticFinding): Registry.Check {
+  return {
+    level: finding.level,
+    path: finding.path.map(String).join("."),
+    message: finding.message,
+  }
+}
+
+function fieldErrorsFromFindings(findings: StaticFinding[]): FieldError[] {
+  return findings
+    .filter((finding) => finding.level === "error")
+    .map((finding) => ({ path: finding.path, message: finding.message }))
+}
+
+const ACTION_RANK: Record<Permission.Action, number> = { allow: 0, ask: 1, deny: 2 }
+
+/**
+ * A policy stays within the ceiling when none of its tool rules is looser than the ceiling's rule for the same tool
+ * (stricter policies are fine).
+ */
+function policyWithinCeiling(policy: Permission.Ruleset, ceilingRules: Permission.Ruleset): boolean {
+  const normalized = AgentSpec.normalizeRules(policy)
+  const floor = AgentSpec.normalizeRules(ceilingRules)
+  const keys = new Set([...Object.keys(normalized), ...Object.keys(floor)])
+  for (const key of keys) {
+    const policyRule = normalized[key] ?? normalized["*"] ?? "ask"
+    const ceilingRule = floor[key] ?? floor["*"] ?? "ask"
+    if (ruleLooserThan(policyRule, ceilingRule)) return false
+  }
+  return true
+}
+
+function ruleLooserThan(
+  policyRule: Permission.Ruleset[string],
+  ceilingRule: Permission.Ruleset[string],
+): boolean {
+  const patterns = new Set<string>(["*"])
+  if (typeof policyRule === "object") Object.keys(policyRule).forEach((pattern) => patterns.add(pattern))
+  if (typeof ceilingRule === "object") Object.keys(ceilingRule).forEach((pattern) => patterns.add(pattern))
+  for (const pattern of patterns) {
+    const resource = pattern === "*" ? undefined : pattern
+    const policyAction = PermissionPolicy.evaluate({ tool: policyRule }, "tool", resource)
+    const ceilingAction = PermissionPolicy.evaluate({ tool: ceilingRule }, "tool", resource)
+    if (ACTION_RANK[policyAction] < ACTION_RANK[ceilingAction]) return true
+  }
+  return false
 }
 
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
