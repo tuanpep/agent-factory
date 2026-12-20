@@ -14,18 +14,33 @@ import { Toolbox } from "./toolbox"
 export const Kind = z.enum(["policy", "skill", "mcp", "prompt"])
 export type Kind = z.infer<typeof Kind>
 
+const slug = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(40)
+
 /**
  * Groups items for reuse and for pickers: `common` for company-wide parts, one per domain (`travel`, `finance`). It
  * does not limit which agent may use an item.
  */
-export const Category = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
-  .max(40)
-  .default("common")
+export const Category = slug.default("common")
 export type Category = z.infer<typeof Category>
 
 export const DEFAULT_CATEGORY = "common"
+
+/** Label the server moves to every newly published version and reserves for itself. */
+export const LATEST = "latest"
+
+/** Label followed by a bare ID reference and by publishing when auto-promotion is on. */
+export const DEFAULT_LABEL = "production"
+
+/** A movable label name: follows the category rules, with `latest` reserved for the server. */
+export const Label = slug.refine((name) => name !== LATEST, "The latest label is reserved")
+export type Label = z.infer<typeof Label>
+
+/** Labels on an item head: `latest` plus custom labels, each pointing at one published version. */
+export const Labels = z.record(z.union([z.literal(LATEST), Label]), z.number().int().positive())
+export type Labels = z.infer<typeof Labels>
 
 /** Unique per kind. Renaming breaks nothing, because agents refer to items by ID. */
 const Name = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _")
@@ -139,11 +154,13 @@ export const Input = z.discriminatedUnion("kind", [
 ])
 export type Input = z.infer<typeof Input>
 
+const itemLabels = { labels: Labels.default({}) }
+
 export const Item = z.discriminatedUnion("kind", [
-  inputs.policy.extend({ id: Id.Policy, ...stamps }),
-  inputs.skill.extend({ id: Id.Skill, ...stamps, spec: SkillSpec }),
+  inputs.policy.extend({ id: Id.Policy, ...stamps, ...itemLabels }),
+  inputs.skill.extend({ id: Id.Skill, ...stamps, ...itemLabels, spec: SkillSpec }),
   inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec }),
-  inputs.prompt.extend({ id: Id.Prompt, ...stamps }),
+  inputs.prompt.extend({ id: Id.Prompt, ...stamps, ...itemLabels }),
 ])
 export type Item = z.infer<typeof Item>
 export type Of<K extends Kind> = Extract<Item, { kind: K }>
@@ -166,6 +183,8 @@ const versionFields = {
   changelog: z.string().nullable(),
   author: z.string(),
   createdAt: z.string(),
+  /** True when this version is deprecated; stored versions are immutable, only this lifecycle mark changes. */
+  deprecated: z.boolean().optional(),
 }
 
 /** One published version of a registry item in a history list, without its spec snapshot. */
@@ -177,6 +196,29 @@ export const Version = VersionSummary.extend({
   spec: z.record(z.string(), z.unknown()),
 })
 export type Version = z.infer<typeof Version>
+
+/** Publish the current draft as the next immutable version; `latest` moves to it. */
+export const PublishInput = z.object({
+  changelog: z.string().trim().max(500).optional(),
+  /** Compare-and-set on the draft revision. */
+  expectedDraftRevision: z.number().int().positive().optional(),
+})
+export type PublishInput = z.infer<typeof PublishInput>
+
+/** Move a label to a published version; a rollback is a promotion to an earlier version. */
+export const PromoteInput = z.object({
+  version: z.number().int().positive(),
+  /** Compare-and-set: refuse when the label no longer points at this version. */
+  expectedVersion: z.number().int().positive().optional(),
+  reason: z.string().trim().max(500).optional(),
+})
+export type PromoteInput = z.infer<typeof PromoteInput>
+
+/** Deprecate a published version: it stays readable but warns when referenced. */
+export const DeprecateInput = z.object({
+  reason: z.string().trim().max(500).optional(),
+})
+export type DeprecateInput = z.infer<typeof DeprecateInput>
 
 /** One leaf field that differs between two versions, at a dotted/bracketed path such as `body`. */
 export const FieldChange = z.object({
@@ -206,9 +248,28 @@ export type Diff = z.infer<typeof Diff>
 export const ListQuery = z.object({ kind: Kind.optional(), category: z.string().optional() })
 export type ListQuery = z.infer<typeof ListQuery>
 
+/** How an agent refers to a registry part: follow a label (a bare ID means `production`) or pin a version. */
+export const UsageRef = z.union([
+  z.strictObject({ label: Label }),
+  z.strictObject({ version: z.number().int().positive() }),
+])
+export type UsageRef = z.infer<typeof UsageRef>
+
+/** One agent using an item, how it refers to it, the resolved version and how far behind it lags. */
+export const UsageEntry = z.object({
+  id: Id.Agent,
+  name: z.string(),
+  ref: UsageRef,
+  /** Version the reference currently resolves to; null when its label points at no published version. */
+  resolvedVersion: z.number().int().positive().nullable(),
+  /** Published versions newer than the resolved version. */
+  versionsBehind: z.number().int().nonnegative(),
+})
+export type UsageEntry = z.infer<typeof UsageEntry>
+
 /** Who uses an item: shown before an edit, and the reason a delete is refused. */
 export const Usage = z.object({
-  agents: z.array(z.object({ id: Id.Agent, name: z.string() })),
+  agents: z.array(UsageEntry),
   /** True when the item is the policy ceiling. */
   ceiling: z.boolean(),
 })
