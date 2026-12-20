@@ -29,7 +29,7 @@ import { accountSettings } from "@/app/_components/account-source";
 import { ReauthDialog } from "@/modules/auth/reauth-dialog";
 import { SecurityDialog } from "@/modules/auth/security-dialog";
 
-import { errorMessage } from "../lib/format";
+import { errorMessage, sessionAgentLabel } from "../lib/format";
 import { pendingApprovals, pendingConnections } from "../lib/run-state";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { ChatFooter } from "./chat-footer";
@@ -336,7 +336,9 @@ export function AgentConsole() {
                 </Title>
                 {session && (
                   <Text size="xs" c="dimmed" truncate flex="none" maw="40%">
-                    {session.agent}
+                    {sessionAgentLabel(session, (version) =>
+                      t("agentVersion", { version }),
+                    )}
                   </Text>
                 )}
               </Group>
