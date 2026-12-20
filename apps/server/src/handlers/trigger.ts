@@ -13,7 +13,11 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
 
   async function checkRunAs(runAs: string) {
     const account = await identity.user(runAs)
-    if (!account || account.disabled) return Http.error("bad_request", "runAs must name an enabled user")
+    if (!account || account.disabled)
+      return Http.invalid(
+        [{ path: ["runAs"], message: "runAs must name an enabled user" }],
+        "runAs must name an enabled user",
+      )
     return undefined
   }
 
@@ -85,7 +89,7 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
       const input = await Http.body(c.req.raw, Api.routes.agentKey.create.body)
       if ("response" in input) return input.response
       const created = await app.agentKeys.create(agentID, input.data, Middleware.actorOf(c))
-      return "errors" in created ? invalid(created.errors) : Http.json(created, 201)
+      return "errors" in created ? Http.invalid(created.errors) : Http.json(created, 201)
     })
     .post(Api.routes.agentKey.revoke.path, async (c) => {
       const revoked = await app.agentKeys.revoke(c.req.param("agentID"), c.req.param("keyID"), Middleware.actorOf(c))
@@ -95,9 +99,5 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
 
 function respond(saved: Builder.SavedTrigger, status = 200) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-  return "errors" in saved ? invalid(saved.errors) : Http.json(saved, status)
-}
-
-function invalid(errors: Trigger.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved, status)
 }

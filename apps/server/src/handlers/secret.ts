@@ -1,6 +1,5 @@
 import type { Builder } from "@xone/builder/builder"
 import { Api } from "@xone/contracts/api"
-import type { Toolbox } from "@xone/contracts/toolbox"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -20,14 +19,10 @@ export function secretHandlers(app: Builder.Info) {
         input.data.revision,
       )
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.secret)
+      return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.secret)
     })
     .delete(Api.routes.secret.remove.path, async (c) => {
       const removed = await secrets.remove(Middleware.actorOf(c).id, c.req.param("name"))
       return removed ? Http.empty() : Http.error("not_found", "No secret with that name")
     })
-}
-
-function invalid(errors: Toolbox.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
 }
