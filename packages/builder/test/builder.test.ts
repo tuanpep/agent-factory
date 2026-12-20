@@ -311,8 +311,8 @@ describe("registry", () => {
     ])
     expect(ctx.builder.registry.usage(voice.id)).toEqual({
       agents: [
-        { id: a.id, name: "a" },
-        { id: b.id, name: "b" },
+        { id: a.id, name: "a", ref: { label: "production" }, resolvedVersion: 2, versionsBehind: 0 },
+        { id: b.id, name: "b", ref: { label: "production" }, resolvedVersion: 2, versionsBehind: 0 },
       ],
       ceiling: false,
     })

@@ -1272,7 +1272,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
       usage(id) {
         if (!items.has(id)) return undefined
-        return { agents: usersOf(id).map(({ id, name }) => ({ id, name })), ceiling: state.ceiling === id }
+        const latest = itemVersions.get(id)
+        return {
+          agents: usersOf(id).map((spec) => {
+            const ref = usageRefOf(spec, id)
+            const resolvedVersion = "version" in ref ? ref.version : (latest ?? null)
+            const versionsBehind = "version" in ref && latest !== undefined ? Math.max(0, latest - ref.version) : 0
+            return { id: spec.id, name: spec.name, ref, resolvedVersion, versionsBehind }
+          }),
+          ceiling: state.ceiling === id,
+        }
       },
       async test(id) {
         const item = items.get(id)
@@ -2033,9 +2042,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (resolvedAgentVersion !== undefined) {
       pins.push({ kind: "agent", id: spec.id, version: resolvedAgentVersion, hash: Hash.agent(spec) })
     }
-    spec.prompts.forEach((id) => addItem("prompt", id))
-    spec.skills.forEach((id) => addItem("skill", id))
-    spec.policies.forEach((id) => addItem("policy", id))
+    spec.prompts.forEach((ref) => addItem("prompt", AgentSpec.partID(ref)))
+    spec.skills.forEach((ref) => addItem("skill", AgentSpec.partID(ref)))
+    spec.policies.forEach((ref) => addItem("policy", AgentSpec.partID(ref)))
     if (ceilingID) addItem("policy", ceilingID)
     return pins
   }
@@ -5809,7 +5818,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
     }
     // A pinned policy the agent itself does not list is the ceiling policy it ran under.
-    const ceilingPin = pins.find((pin) => pin.kind === "policy" && !spec.policies.includes(pin.id))
+    const ceilingPin = pins.find(
+      (pin) => pin.kind === "policy" && !spec.policies.some((ref) => AgentSpec.partID(ref) === pin.id),
+    )
     const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
     return {
       spec,
@@ -6239,12 +6250,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (keys.size) await options.files.remove([...keys])
   }
 
+  function usageRefOf(spec: AgentSpecContract.Info, id: string): Registry.UsageRef {
+    const ref = [...spec.prompts, ...spec.skills, ...spec.policies].find(
+      (candidate) => AgentSpec.partID(candidate) === id,
+    )
+    if (ref === undefined || typeof ref === "string") return { label: Registry.DEFAULT_LABEL }
+    return "label" in ref ? { label: ref.label } : { version: ref.version }
+  }
+
   function usersOf(id: string) {
     return [...specs.values()].filter(
       (spec) =>
-        spec.prompts.includes(id) ||
-        spec.skills.includes(id) ||
-        spec.policies.includes(id) ||
+        spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.policies.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.tools.some((ref) => "mcp" in ref && ref.mcp === id),
     )
   }

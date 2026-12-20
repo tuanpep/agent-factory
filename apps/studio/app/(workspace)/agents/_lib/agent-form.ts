@@ -221,6 +221,15 @@ export type AgentLabelSources = {
   servers?: readonly NamedItem[];
 };
 
+export const partID = (ref: AgentSpec.PartRef): string =>
+  typeof ref === "string"
+    ? ref
+    : "prompt" in ref
+      ? ref.prompt
+      : "skill" in ref
+        ? ref.skill
+        : ref.policy;
+
 const sourceName = (
   items: readonly NamedItem[] | undefined,
   id: string,
@@ -238,17 +247,17 @@ export function agentPathLabels(
         ? `${sourceName(sources.toolboxes, tool.ref)} v${tool.version ?? "?"}`
         : sourceName(sources.servers, tool.ref);
   });
-  draft.prompts.forEach((id, index) => {
-    items[`prompts.${index}`] = sourceName(sources.prompts, id);
+  draft.prompts.forEach((ref, index) => {
+    items[`prompts.${index}`] = sourceName(sources.prompts, partID(ref));
   });
-  draft.skills.forEach((id, index) => {
-    items[`skills.${index}`] = sourceName(sources.skills, id);
+  draft.skills.forEach((ref, index) => {
+    items[`skills.${index}`] = sourceName(sources.skills, partID(ref));
   });
   draft.subagents.forEach((id, index) => {
     items[`subagents.${index}`] = sourceName(sources.subagents, id);
   });
-  draft.policies.forEach((id, index) => {
-    items[`policies.${index}`] = sourceName(sources.policies, id);
+  draft.policies.forEach((ref, index) => {
+    items[`policies.${index}`] = sourceName(sources.policies, partID(ref));
   });
   draft.rules.forEach((row, index) => {
     items[`rules.${index}`] = ruleLabel(row, `Rule ${index + 1}`);
