@@ -37,6 +37,13 @@ export function knowledgeHandlers(app: Builder.Info) {
         if (removed === false) return missingBase()
         return removed === true ? Http.empty() : Http.error("bad_request", errorsText(removed.errors))
       })
+      .post(Api.routes.knowledge.reindex.path, async (c) => {
+        const reindexed = await knowledge.reindex(c.req.param("knowledgeBaseID"), Middleware.actorOf(c))
+        if (!reindexed) return missingBase()
+        return "errors" in reindexed
+          ? Http.error("bad_request", errorsText(reindexed.errors))
+          : Http.json(reindexed.result)
+      })
       .get(Api.routes.knowledge.documents.path, async (c) => {
         const documents = await knowledge.documents(c.req.param("knowledgeBaseID"), Middleware.actorOf(c))
         return documents ? Http.json(documents) : missingBase()

@@ -41,6 +41,9 @@ const STEPS = [
       PRIMARY KEY (document_id, chunk_index)
     );
     CREATE INDEX knowledge_chunk_base ON knowledge_chunk (knowledge_base_id);`,
+  `ALTER TABLE knowledge_chunk
+      ADD COLUMN embedding_model TEXT,
+      ADD COLUMN embedding JSONB;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "knowledge", steps: STEPS }
@@ -83,6 +86,8 @@ interface ChunkRow {
   document_name: string
   chunk_index: number
   text: string
+  embedding_model: string | null
+  embedding: string | null
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString()
@@ -159,18 +164,62 @@ export function connect(sql: SQL): Store {
       const rows: DocumentRow[] = await sql`SELECT ${documentColumns} FROM knowledge_document d WHERE d.id = ${id}`
       return rows[0] && readDocument(rows[0])
     },
-    async addDocument(document, textChunks) {
+    async addDocument(document, textChunks, embedding) {
+      if (embedding && embedding.vectors.length !== textChunks.length)
+        throw new Error(`Expected ${textChunks.length} embedding vectors, received ${embedding.vectors.length}`)
       await Database.transaction(sql, async (tx) => {
         await tx`INSERT INTO knowledge_document
           (id, knowledge_base_id, name, content_type, size_bytes, chars, chunk_count, uploaded_at)
           VALUES (${document.id}, ${document.knowledgeBaseID}, ${document.name}, ${document.contentType},
             ${document.sizeBytes}, ${document.chars}, ${document.chunks}, ${document.uploadedAt}::timestamptz)`
         for (const [index, text] of textChunks.entries()) {
-          await tx`INSERT INTO knowledge_chunk (document_id, knowledge_base_id, chunk_index, text)
-            VALUES (${document.id}, ${document.knowledgeBaseID}, ${index}, ${text})`
+          const vector = embedding ? JSON.stringify(embedding.vectors[index]!) : null
+          await tx`INSERT INTO knowledge_chunk
+            (document_id, knowledge_base_id, chunk_index, text, embedding_model, embedding)
+            VALUES (${document.id}, ${document.knowledgeBaseID}, ${index}, ${text}, ${embedding?.model ?? null},
+              ${vector}::text::jsonb)`
         }
       })
       return document
+    },
+    async setEmbedding(documentID, embedding) {
+      return Database.transaction(sql, async (tx) => {
+        const rows: { chunk_count: number }[] =
+          await tx`SELECT chunk_count FROM knowledge_document WHERE id = ${documentID} FOR UPDATE`
+        const document = rows[0]
+        if (!document) return false
+        if (embedding && embedding.vectors.length !== document.chunk_count)
+          throw new Error(`Expected ${document.chunk_count} embedding vectors, received ${embedding.vectors.length}`)
+        if (!embedding) {
+          await tx`UPDATE knowledge_chunk SET embedding_model = NULL, embedding = NULL
+            WHERE document_id = ${documentID}`
+          return true
+        }
+        for (const [index, vector] of embedding.vectors.entries()) {
+          await tx`UPDATE knowledge_chunk SET embedding_model = ${embedding.model},
+              embedding = ${JSON.stringify(vector)}::text::jsonb
+            WHERE document_id = ${documentID} AND chunk_index = ${index}`
+        }
+        return true
+      })
+    },
+    async pendingEmbeddings(model, knowledgeBaseID) {
+      const rows: DocumentRow[] =
+        knowledgeBaseID === undefined
+          ? await sql`SELECT ${documentColumns} FROM knowledge_document d
+              WHERE EXISTS (
+                SELECT 1 FROM knowledge_chunk c
+                WHERE c.document_id = d.id AND (c.embedding_model IS NULL OR c.embedding_model <> ${model})
+              )
+              ORDER BY d.uploaded_at, d.id`
+          : await sql`SELECT ${documentColumns} FROM knowledge_document d
+              WHERE d.knowledge_base_id = ${knowledgeBaseID}
+                AND EXISTS (
+                  SELECT 1 FROM knowledge_chunk c
+                  WHERE c.document_id = d.id AND (c.embedding_model IS NULL OR c.embedding_model <> ${model})
+                )
+              ORDER BY d.uploaded_at, d.id`
+      return rows.map(readDocument)
     },
     async removeDocument(knowledgeBaseID, documentID) {
       const rows: unknown[] = await sql`DELETE FROM knowledge_document
@@ -182,10 +231,11 @@ export function connect(sql: SQL): Store {
         WHERE document_id = ${documentID} ORDER BY chunk_index`
       return rows.map((row) => row.text)
     },
-    async search({ baseIDs, query, limit }) {
+    async search({ baseIDs, query, limit, queryVector, embeddingModel }) {
       if (!baseIDs.length) return []
       const rows: ChunkRow[] = await sql`SELECT c.knowledge_base_id, b.name AS knowledge_base_name,
-          c.document_id, d.name AS document_name, c.chunk_index, c.text
+          c.document_id, d.name AS document_name, c.chunk_index, c.text,
+          c.embedding_model, c.embedding::text AS embedding
         FROM knowledge_chunk c
         JOIN knowledge_base b ON b.id = c.knowledge_base_id
         JOIN knowledge_document d ON d.id = c.document_id
@@ -194,16 +244,24 @@ export function connect(sql: SQL): Store {
         )
         ORDER BY c.document_id, c.chunk_index`
       return KnowledgeIndex.rank(
-        rows.map((row) => ({
-          knowledgeBaseID: row.knowledge_base_id,
-          knowledgeBaseName: row.knowledge_base_name,
-          documentID: row.document_id,
-          documentName: row.document_name,
-          chunkIndex: row.chunk_index,
-          text: row.text,
-        })),
+        rows.map((row) => {
+          const embedding =
+            queryVector && embeddingModel && row.embedding_model === embeddingModel && row.embedding
+              ? (JSON.parse(row.embedding) as number[])
+              : undefined
+          return {
+            knowledgeBaseID: row.knowledge_base_id,
+            knowledgeBaseName: row.knowledge_base_name,
+            documentID: row.document_id,
+            documentName: row.document_name,
+            chunkIndex: row.chunk_index,
+            text: row.text,
+            ...(embedding ? { embedding } : {}),
+          }
+        }),
         query,
         limit,
+        queryVector ? { vector: queryVector } : undefined,
       )
     },
     close: async () => {},

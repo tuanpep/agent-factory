@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { Config } from "@xone/agent/config"
+import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { AgentStore } from "@xone/builder/agent-store"
@@ -25,7 +26,7 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
-async function setup(script: ScriptedModel.Reply[] = []) {
+async function setup(script: ScriptedModel.Reply[] = [], options: { embedder?: Model.Embedder } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-knowledge-server-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
@@ -40,6 +41,7 @@ async function setup(script: ScriptedModel.Reply[] = []) {
     runs: Store.memory(),
     knowledgeStore: KnowledgeStore.memory(),
     model: ScriptedModel.create(script).model,
+    ...(options.embedder === undefined ? {} : { embedder: options.embedder }),
   })
   const app = application.builder
   await app.settings.update({ ...app.settings.get(), permission: { "*": "allow" } })
@@ -194,10 +196,37 @@ test("an agent run searches attached knowledge bases through the HTTP-created to
   expect((await ctx.admin.client.knowledge.documents(base.id)).map((document) => document.id)).toEqual([uploaded.id])
 })
 
+test("knowledge hybrid search and reindex expose embeddings through the HTTP API", async () => {
+  const embedder: Model.Embedder = {
+    id: "http-embed",
+    async embed(texts) {
+      return texts.map((text) => (/cat|feline/i.test(text) ? [1, 0] : [0, 1]))
+    },
+  }
+  const ctx = await setup([], { embedder })
+  const base = await ctx.admin.client.knowledge.create({ name: "pets", visibility: "org" })
+  const uploaded = await ctx.admin.client.knowledge.upload(
+    base.id,
+    new Blob(["Feline care is simple."], { type: "text/plain" }),
+    "pets.txt",
+  )
+  expect(await ctx.admin.client.knowledge.search({ q: "cat", limit: 5 })).toMatchObject([
+    { knowledgeBaseID: base.id, documentID: uploaded.id, documentName: "pets.txt" },
+  ])
+  expect(await ctx.admin.client.knowledge.search({ q: "cat", mode: "keyword" })).toEqual([])
+  expect(await ctx.admin.client.knowledge.reindex(base.id)).toEqual({ model: "http-embed", documents: 0, chunks: 0 })
+
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "bob@test.local", name: "Bob" })
+  await expect(contributor.client.knowledge.reindex(base.id)).rejects.toMatchObject({ status: 403 })
+  await expect(ctx.admin.client.knowledge.reindex(Id.create("knowledgeBase"))).rejects.toMatchObject({ status: 404 })
+})
+
 test("knowledge base IDs and routes stay authenticated and scoped", async () => {
   const ctx = await setup()
   const raw = await fetch(`${ctx.url}/api/knowledge`)
   expect(raw.status).toBe(401)
   const missing = await ctx.admin.client.knowledge.get(Id.create("knowledgeBase")).catch((cause: unknown) => cause)
   expect(missing).toMatchObject({ status: 404 })
+  const noEmbedder = await ctx.admin.client.knowledge.create({ name: "keyword-only" })
+  await expect(ctx.admin.client.knowledge.reindex(noEmbedder.id)).rejects.toMatchObject({ status: 400 })
 })

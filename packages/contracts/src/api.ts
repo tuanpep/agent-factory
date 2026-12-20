@@ -242,12 +242,18 @@ export const routes = {
     /** Knowledge bases the signed-in user can read: their own, org-visible ones and, for admins, all. */
     list: { method: "GET", path: "/api/knowledge", response: z.array(Knowledge.Info) },
     create: { method: "POST", path: "/api/knowledge", body: Knowledge.Input, response: Knowledge.Info },
-    /** Keyword search over readable knowledge bases, optionally one base. Declared before `get` because the paths overlap. */
+    /** Hybrid (keyword plus vector) search over readable knowledge bases, optionally one base. Declared before `get` because the paths overlap. */
     search: {
       method: "GET",
       path: "/api/knowledge/search",
       query: Knowledge.SearchQuery,
       response: z.array(Knowledge.Hit),
+    },
+    /** Owner or admin: embeds chunks missing vectors for the configured embedding model in one base. */
+    reindex: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/reindex",
+      response: Knowledge.ReindexResult,
     },
     get: { method: "GET", path: "/api/knowledge/:knowledgeBaseID", response: Knowledge.Info },
     update: {

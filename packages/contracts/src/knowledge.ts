@@ -52,15 +52,21 @@ export const Document = z.object({
 })
 export type Document = z.infer<typeof Document>
 
-/** Keyword search over readable knowledge bases, optionally narrowed to one base. */
+/** How search ranks passages: keyword only, or keyword plus vector similarity when embeddings are configured. */
+export const SearchMode = z.enum(["hybrid", "keyword"])
+export type SearchMode = z.infer<typeof SearchMode>
+
+/** Search over readable knowledge bases, optionally narrowed to one base. */
 export const SearchQuery = z.object({
   q: z.string().trim().min(1).max(500),
   knowledgeBaseID: Id.KnowledgeBase.optional(),
   limit: z.coerce.number().int().min(1).max(20).optional(),
+  /** `hybrid` (default when omitted) adds vector similarity to keyword ranking when embeddings exist; `keyword` ignores them. */
+  mode: SearchMode.optional(),
 })
 export type SearchQuery = z.infer<typeof SearchQuery>
 
-/** One matching passage, ranked by how many query terms it matches and how often. */
+/** One matching passage, ranked by keyword relevance and, when embeddings exist, vector similarity. */
 export const Hit = z.object({
   knowledgeBaseID: Id.KnowledgeBase,
   knowledgeBaseName: z.string(),
@@ -74,6 +80,16 @@ export type Hit = z.infer<typeof Hit>
 
 export const DocumentText = z.object({ text: z.string() })
 export type DocumentText = z.infer<typeof DocumentText>
+
+/** Outcome of embedding every chunk missing vectors for the active embedding model in one knowledge base. */
+export const ReindexResult = z.object({
+  /** Embedding model identifier that produced the vectors. */
+  model: z.string(),
+  /** Documents and chunks that were embedded; documents already embedded by this model are skipped. */
+  documents: z.number().int().nonnegative(),
+  chunks: z.number().int().nonnegative(),
+})
+export type ReindexResult = z.infer<typeof ReindexResult>
 
 /** Core knowledge tool names. They are fixed because permission rules key on them. */
 export const TOOL_NAMES = {
