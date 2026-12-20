@@ -31,6 +31,8 @@ export const prefixes = {
   agentKey: "aak",
   pat: "pat",
   authToken: "atk",
+  agentTest: "ats",
+  agentTestRun: "atr",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -59,6 +61,8 @@ export const Trigger = schema(prefixes.trigger)
 export const AgentKey = schema(prefixes.agentKey)
 export const Token = schema(prefixes.pat)
 export const AuthToken = schema(prefixes.authToken)
+export const AgentTest = schema(prefixes.agentTest)
+export const AgentTestRun = schema(prefixes.agentTestRun)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])
