@@ -8,6 +8,7 @@ import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
 import { Host } from "@xone/agent/host"
+import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
@@ -1262,6 +1263,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             trigger,
             secretHash: secret === undefined ? null : Tokens.digest(secret),
             nextRunAt,
+            lastRunAt: null,
           })
           return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
         }),
@@ -1297,7 +1299,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt: now,
           })
           try {
-            const entry = await triggerStore.update({ trigger, secretHash, nextRunAt }, current.revision)
+            const entry = await triggerStore.update(
+              { trigger, secretHash, nextRunAt, lastRunAt: previous.lastRunAt ?? null },
+              current.revision,
+            )
             return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
@@ -1356,8 +1361,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
           // Only the process that wins the compare-and-swap on this due cursor starts the run.
           if (!(await triggerStore.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue
           try {
+            const inputs = Trigger.resolveInputs(trigger.inputs, {
+              now: nowIso,
+              lastRunAt: item.lastRunAt ?? null,
+            })
+            const checked = validateTriggerRun(trigger.agentID, trigger.taskTemplate, inputs, [])
+            if ("error" in checked) throw new Error(checked.error)
             const info = await host.engine.start({
-              task: trigger.taskTemplate,
+              ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
+              ...(inputs === undefined ? {} : { inputs }),
               agentID: trigger.agentID,
               userID: trigger.runAs,
             })
@@ -1379,11 +1391,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const body = Trigger.WebhookBody.safeParse(rawBody)
         if (!body.success)
           return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
-        const rendered = Trigger.render(trigger.taskTemplate, body.data)
-        if ("error" in rendered) return { error: "bad_request", message: rendered.error }
+        let task: string | undefined
+        if (trigger.taskTemplate !== undefined) {
+          const rendered = Trigger.render(trigger.taskTemplate, body.data)
+          if ("error" in rendered) return { error: "bad_request", message: rendered.error }
+          task = rendered.text
+        }
+        const map = trigger.inputMap
+        const hasMap = map !== undefined && Object.keys(map).length > 0
+        const mapped = hasMap && map !== undefined ? Trigger.mapBody(body.data, map) : { inputs: {} }
+        if ("error" in mapped) return { error: "bad_request", message: mapped.error }
+        const fixed = Trigger.resolveInputs(trigger.inputs, {
+          now: new Date().toISOString(),
+          lastRunAt: null,
+        })
+        const inputs = fixed === undefined && !hasMap ? undefined : { ...(fixed ?? {}), ...mapped.inputs }
+        const checked = validateTriggerRun(trigger.agentID, task, inputs, [])
+        if ("error" in checked) return { error: "bad_request", message: checked.error }
         try {
           const run = await host.engine.start({
-            task: rendered.text,
+            ...(task === undefined ? {} : { task }),
+            ...(inputs === undefined ? {} : { inputs }),
             agentID: trigger.agentID,
             userID: trigger.runAs,
           })
@@ -6361,6 +6389,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if ("errors" in result) return void broken.set(spec.id, result.errors)
       compiled.set(spec.id, result)
     })
+  }
+
+  /** Validates a trigger's mapped inputs against the agent's declaration once, before starting its run. */
+  function validateTriggerRun(
+    agentID: string,
+    task: string | undefined,
+    inputs: Record<string, unknown> | undefined,
+    files: readonly { filename: string; mediaType: string }[],
+  ): { ok: true } | { error: string } {
+    const agent = compiled.get(agentID)?.agent
+    if (!agent) return { ok: true }
+    const checked = Input.validate(agent.input, {
+      ...(task === undefined ? {} : { task }),
+      ...(inputs === undefined ? {} : { inputs }),
+      files,
+    })
+    if (!("errors" in checked)) return { ok: true }
+    return {
+      error: checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
+    }
   }
 
   /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */

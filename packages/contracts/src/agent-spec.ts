@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Agent } from "./agent"
 import { Id } from "./id"
+import { Inputs } from "./inputs"
 import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
@@ -87,7 +88,14 @@ export const Output = z.strictObject({
 })
 export type Output = z.infer<typeof Output>
 
+export const InputSpec = Inputs.Spec
+export type InputSpec = z.infer<typeof InputSpec>
+
+export const InputFiles = Inputs.Files
+export type InputFiles = z.infer<typeof InputFiles>
+
 export const IO = z.strictObject({
+  input: InputSpec.optional(),
   output: Output.optional(),
 })
 export type IO = z.infer<typeof IO>

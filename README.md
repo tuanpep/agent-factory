@@ -63,6 +63,13 @@ tools resolve file names against that workspace:
   a built-in `submit_result` tool whose parameters are the schema; a valid call ends the run with `Run.Info.output`
   and `run.finished.output` (an invalid result is returned to the model once, then the run fails). With `files`, a
   missing `required` file is reported to the model once and then recorded in `Run.Info.warnings`.
+- An agent's `io.input` may declare a JSON Schema for the fields a task needs and accepted files (`accept` media
+  types or extensions, optional `min`/`max`). `POST /api/runs` validates `inputs` once against the schema at the HTTP
+  boundary; `task` becomes optional when inputs satisfy it, and the engine renders validated values into the first
+  user message as a fenced JSON block. Runs keep `Run.Info.inputs`. Accepted files are checked against the run's
+  session attachments. Chat renders a form from the schema in the composer and uses `accept` for its file picker;
+  Studio's agent editor builds the fields and previews that form. Webhook triggers map body fields to inputs with a
+  JSON Pointer map (`inputMap`), and scheduled triggers can use computed `now`, `today` and `lastRunAt` input values.
 - `artifactRetentionDays` in platform settings optionally expires old session artifacts and uploaded files; unset
   keeps them as long as the session. `POST /api/artifacts/:artifactID/links` creates a signed, expiring public
   download URL for one artifact, and `GET /api/artifacts/:artifactID/download?token=…` redeems it without a session.
@@ -643,7 +650,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                           | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                       | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/runs`                                                      | Runs, newest first.                                                                                                                                                                                                   |
-| `POST /api/runs`                                                     | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                              |
+| `POST /api/runs`                                                     | Start a run. Body `{ task?, inputs?, agentID?, sessionID?, attachments? }`; task is optional when `inputs` satisfy the agent's `io.input.schema`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs. |
 | `GET /api/runs/:runID`                                               | One run.                                                                                                                                                                                                              |
 | `GET /api/runs/:runID/artifacts`                                     | Ready artifact metadata for one run, with versions for repeated file names.                                                                                                                                           |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`                | Private file download as an attachment; optional `?version=` selects another version of that filename.                                                                                                                |

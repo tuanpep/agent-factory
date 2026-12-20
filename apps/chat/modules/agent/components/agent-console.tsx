@@ -89,6 +89,9 @@ export function AgentConsole() {
   const agent =
     state.agents.find((item) => item.id === chosen) ?? state.agents[0];
   const startingChat = !history && !library && sessionID === null;
+  const composerAgent = startingChat
+    ? agent
+    : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
   const title = library
     ? t("library")
     : history
@@ -365,7 +368,7 @@ export function AgentConsole() {
             visible={!history && !library}
             draftKey={key}
             sessionID={sessionID}
-            agent={startingChat ? agent : undefined}
+            agent={composerAgent}
             busy={busy}
             state={state}
             navigate={navigate}

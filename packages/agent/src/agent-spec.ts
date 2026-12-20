@@ -9,6 +9,7 @@ import type { Registry } from "@xone/contracts/registry"
 import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Agent } from "./agent"
+import { Input } from "./input"
 import { Output } from "./output"
 import { PermissionPolicy } from "./permission/policy"
 import { Tool } from "./tool"
@@ -298,6 +299,10 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   })
   if (subagents.length && names.includes(TaskTool.NAME))
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
+  if (spec.io?.input?.schema !== undefined) {
+    const checked = Input.compile(spec.io.input.schema)
+    if ("error" in checked) errors.push({ path: ["io", "input", "schema"], message: checked.error })
+  }
   if (spec.io?.output?.schema !== undefined) {
     const checked = Output.compile(spec.io.output.schema)
     if ("error" in checked) errors.push({ path: ["io", "output", "schema"], message: checked.error })
@@ -378,6 +383,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(knowledgeBases.length ? { knowledgeBases: knowledgeBases.map((base) => base.id) } : {}),
       maxSteps,
       budget: spec.limits.budget,
+      ...(spec.io?.input === undefined ? {} : { input: spec.io.input }),
       ...(spec.io?.output === undefined ? {} : { output: spec.io.output }),
       mode: spec.mode,
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
