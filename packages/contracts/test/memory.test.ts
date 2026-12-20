@@ -68,6 +68,44 @@ describe("Memory.Info", () => {
   })
 })
 
+describe("procedural memory contracts", () => {
+  test("extraction defaults procedural to personal with threshold 2", () => {
+    expect(Memory.Extraction.parse({})).toMatchObject({
+      enabled: false,
+      consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
+    })
+    expect(Memory.DEFAULT_EXTRACTION.procedural).toBe("personal")
+    expect(Memory.DEFAULT_PROCEDURAL_THRESHOLD).toBe(2)
+    expect(Memory.Extraction.parse({ procedural: "agent", proceduralThreshold: 3 })).toMatchObject({
+      procedural: "agent",
+      proceduralThreshold: 3,
+    })
+    expect(Memory.Extraction.safeParse({ procedural: "shared" }).success).toBe(false)
+  })
+
+  test("instruction drafts carry evidence runs and stay pending until accepted", () => {
+    const agentID = "agt_00000000-0000-7000-8000-000000000001"
+    const draft = Memory.InstructionDraft.parse({
+      id: "a".repeat(32),
+      agentID,
+      text: "Always cite sources",
+      evidenceRunIDs: ["run_1", "run_2"],
+      status: "pending",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:01:00.000Z",
+    })
+    expect(draft).toMatchObject({
+      text: "Always cite sources",
+      evidenceRunIDs: ["run_1", "run_2"],
+      status: "pending",
+    })
+    expect(Memory.InstructionDraft.safeParse({ ...draft, evidenceRunIDs: [] }).success).toBe(false)
+    expect(Memory.InstructionDraftStatus.options).toEqual(["pending", "accepted", "rejected"])
+  })
+})
+
 describe("shared memory contracts", () => {
   test("shared access defaults to none and names the agent:<id> namespace", () => {
     expect(Memory.Settings.parse({})).toMatchObject({ scope: "user_agent", shared: { access: "none" } })

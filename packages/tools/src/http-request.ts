@@ -8,14 +8,7 @@ import { Tool } from "@xone/agent/tool"
 import { Egress } from "./egress"
 
 export type FailureKind =
-  | "http"
-  | "redirect"
-  | "timeout"
-  | "cancelled"
-  | "transport"
-  | "egress"
-  | "limit"
-  | "validation"
+  "http" | "redirect" | "timeout" | "cancelled" | "transport" | "egress" | "limit" | "validation"
 
 /** Typed failure from the shared outbound HTTP transport. */
 export class Failure extends Tool.Error {
@@ -131,11 +124,7 @@ async function runAttempt(input: RequestInput): Promise<Response> {
   }
 }
 
-async function follow(
-  input: RequestInput,
-  signal: AbortSignal,
-  abortFailure: () => Failure,
-): Promise<Response> {
+async function follow(input: RequestInput, signal: AbortSignal, abortFailure: () => Failure): Promise<Response> {
   let method = input.method
   let headers = { ...(input.headers ?? {}) }
   let body = input.body
@@ -177,9 +166,7 @@ async function follow(
     if (response.status === 303) {
       method = "GET"
       body = undefined
-      headers = Object.fromEntries(
-        Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-type"),
-      )
+      headers = Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-type"))
     }
     url = next
   }

@@ -393,9 +393,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!account) return ssoRefused()
     if (hasMfa(account)) {
       const challenge = issueMfaChallenge(account.id, "sso")
-      return redirectWithHeaders(
-        `${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`,
-      )
+      return redirectWithHeaders(`${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`)
     }
     const cookies = await browserSession(c, account)
     return redirectWithHeaders(`${transaction.origin}/`, cookies)

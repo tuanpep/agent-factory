@@ -30,7 +30,7 @@ thin wiring over `@xone/contracts`: `Client` handles every typed route, and `src
 | --------------- | ------------------------------------------------------------------------------------------------ |
 | `main.ts`       | Entrypoint: passes `process.argv.slice(2)` to `Cli.run` and sets the exit code.                  |
 | `cli.ts`        | Argument parsing, command handlers, output formatting, `USAGE`.                                  |
-| `connection.ts` | Server origin, bearer token from env or sign-in with a token, and the typed `Client`.             |
+| `connection.ts` | Server origin, bearer token from env or sign-in with a token, and the typed `Client`.            |
 | `transport.ts`  | Manifest import/export through the contracts route table and typed error bodies.                 |
 | `manifest.ts`   | Reads YAML/JSON manifests and adjacent OpenAPI documents; schema parse and raw name lookup.      |
 | `validate.ts`   | Local validation with `@xone/builder/toolbox-manifest` and error formatting.                     |

@@ -125,6 +125,7 @@ const memoryExtraction = MemoryExtraction.create({
   runs: app.engine.store,
   memories: memoryStore,
   agents: app.engine.agents,
+  agentStore: store,
   jobs: memoryJobs,
   settings: () => app.settings.current(),
   modelFor: ({ agent }) => {

@@ -10,6 +10,7 @@ import type { Run } from "@xone/contracts/run"
 import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { z } from "zod"
 
+import type { AgentStore } from "./agent-store"
 import type { MemoryStore } from "./memory-store"
 import { Jobs } from "./memory-store/jobs"
 
@@ -24,6 +25,11 @@ export interface Options {
   memories: MemoryStore.Store
   /** Compiled agents by ID, with their effective memory settings. */
   agents: { get(id: string): Agent.Info | undefined }
+  /**
+   * Agent definitions store: used when extraction.procedural is `agent` to open instruction draft proposals.
+   * Never edits the agent head or published versions.
+   */
+  agentStore?: Pick<AgentStore.Store, "proposeInstruction" | "instructionDrafts">
   /** Live platform settings. */
   settings: () => SettingsContract.Info
   /** Returns the model to use for one run's extraction. */
@@ -106,6 +112,21 @@ export function create(options: Options): Extractor {
       ...(run.userID === undefined ? {} : { userID: run.userID }),
     }
     for (const candidate of candidates) {
+      if (candidate.kind === "instruction") {
+        await applyInstructionCandidate({
+          memories: options.memories,
+          agentStore: options.agentStore,
+          agentID: run.agentID,
+          namespace,
+          candidate,
+          extraction,
+          source,
+          settings,
+          clock,
+          log,
+        })
+        continue
+      }
       await applyCandidate(options.memories, namespace, candidate, extraction, source, model, settings, clock, log)
     }
     await maintainNamespace(options.memories, namespace, settings, clock)
@@ -199,6 +220,107 @@ async function extractCandidates(
   return candidates
 }
 
+/**
+ * Instruction candidates become procedural memory only after the same correction repeats across sessions.
+ * Personal scope stores an ordinary instruction entry; agent target opens a draft proposal and never edits the prompt.
+ */
+async function applyInstructionCandidate(input: {
+  memories: MemoryStore.Store
+  agentStore?: Pick<AgentStore.Store, "proposeInstruction" | "instructionDrafts">
+  agentID: string
+  namespace: string
+  candidate: ParsedCandidate
+  extraction: Memory.Extraction
+  source: Memory.Source
+  settings: SettingsContract.Info
+  clock: () => Date
+  log: (message: string) => void
+}) {
+  const runID = input.source.runID
+  if (!runID) return
+  const text = normalize(input.candidate.text).slice(0, 500)
+  if (!text) return
+  const threshold = input.extraction.proceduralThreshold ?? Memory.DEFAULT_PROCEDURAL_THRESHOLD
+  const procedural = input.extraction.procedural ?? "personal"
+  const key = normalize(text).toLowerCase()
+
+  if (procedural === "agent") {
+    if (!input.agentStore) {
+      input.log(
+        `Memory extraction skipped an agent instruction draft for run '${runID}': no agent store is configured.`,
+      )
+      return
+    }
+    // Merge this run's evidence into one pending draft. The agent head and published versions stay unchanged.
+    await input.agentStore.proposeInstruction(input.agentID, {
+      text,
+      evidenceRunIDs: [runID],
+      now: input.clock(),
+    })
+    return
+  }
+
+  // Personal scope: wait until the same correction appears across enough sessions, then one ordinary instruction entry.
+  // Evidence is the union of source.runID across the pending entry's revisions (each sighting updates source).
+  const matches = await input.memories.list(input.namespace, { kind: "instruction", status: "all" })
+  const same = matches.filter((entry) => normalize(entry.text).toLowerCase() === key && entry.status !== "invalid")
+  const evidence = new Set<string>()
+  for (const entry of same) {
+    const history = await input.memories.versions(input.namespace, entry.id)
+    for (const rev of history) {
+      if (rev.source.runID) evidence.add(rev.source.runID)
+    }
+    if (entry.source.runID) evidence.add(entry.source.runID)
+  }
+  if (evidence.has(runID)) return
+  evidence.add(runID)
+  const topicPatch = input.candidate.topic === undefined ? {} : { topic: Memory.redact(input.candidate.topic) }
+  const pending = same.find((entry) => entry.status === "pending")
+  if (evidence.size < threshold) {
+    if (pending) {
+      await input.memories.update(input.namespace, pending.id, {
+        text,
+        kind: "instruction",
+        status: "pending",
+        source: input.source,
+        ...topicPatch,
+      })
+      return
+    }
+    await saveCandidate(
+      input.memories,
+      input.namespace,
+      { ...input.candidate, text, kind: "instruction" },
+      input.source,
+      input.settings,
+      input.clock,
+      "pending",
+    )
+    return
+  }
+  const active = same.find((entry) => entry.status === "active")
+  if (active) return
+  if (pending) {
+    await input.memories.update(input.namespace, pending.id, {
+      text,
+      kind: "instruction",
+      status: "active",
+      source: input.source,
+      ...topicPatch,
+    })
+    return
+  }
+  await saveCandidate(
+    input.memories,
+    input.namespace,
+    { ...input.candidate, text, kind: "instruction" },
+    input.source,
+    input.settings,
+    input.clock,
+    "active",
+  )
+}
+
 async function applyCandidate(
   memories: MemoryStore.Store,
   namespace: string,
@@ -276,6 +398,7 @@ async function saveCandidate(
   source: Memory.Source,
   settings: SettingsContract.Info,
   clock: () => Date,
+  status: Memory.Status = "active",
 ) {
   const retentionDays = settings.memory.retentionDays
   const expiresAt =
@@ -284,11 +407,12 @@ async function saveCandidate(
       : new Date(clock().getTime() + retentionDays * 24 * 60 * 60 * 1000).toISOString()
   await memories.save(namespace, candidate.text, {
     kind: candidate.kind,
-    status: "active",
+    status,
     source,
     ...(candidate.topic === undefined ? {} : { topic: Memory.redact(candidate.topic) }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
   })
+  if (status !== "active") return
   const maxEntries = settings.memory.maxEntriesPerNamespace
   if (maxEntries === undefined) return
   const active = await memories.list(namespace, { status: "active" })

@@ -59,8 +59,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `admin`) and route matching.                  |
 | `auth/middleware.ts`     | Bearer/cookie actor resolution, policy enforcement, unsafe-method and login `Origin` checks, actor helper.          |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                   |
-| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                      |
-| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                          |
+| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                       |
+| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                           |
 | `handlers/auth.ts`       | Login/token/logout/me/password, cookie and bearer sessions, login throttling.                                       |
 | `handlers/user.ts`       | Admin user list/create/update/password reset, session revocation and self/last-admin protection.                    |
 | `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                          |

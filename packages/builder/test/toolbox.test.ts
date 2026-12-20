@@ -1840,9 +1840,7 @@ test("MCP output, tool errors and connection errors redact every known secret va
     }),
   )
   if (!("item" in created)) throw new Error(JSON.stringify(created))
-  const agent = await ctx.builder.agents.create(
-    legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }),
-  )
+  const agent = await ctx.builder.agents.create(legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }))
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
   const leak = tools.find((tool) => tool.name === "secret_leak")!
@@ -1914,9 +1912,7 @@ test("MCP tool names, resources and provenance redact known secrets while execut
     }),
   )
   if (!("item" in created)) throw new Error(JSON.stringify(created))
-  const agent = await ctx.builder.agents.create(
-    legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }),
-  )
+  const agent = await ctx.builder.agents.create(legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }))
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
   const named = tools.find((tool) => tool.name === "secret_named_***")
@@ -2009,9 +2005,7 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
 
   // New selection is blocked until an operator accepts the changed definition.
   expect(
-    await ctx.builder.agents.create(
-      legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] }),
-    ),
+    await ctx.builder.agents.create(legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] })),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
@@ -2110,9 +2104,7 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   expect(await existing.execute({}, { runID: "r", callID: "c", step: 1 })).toBe("called:a.b")
   expect(remote.called.at(-1)).toBe("a.b")
   expect(
-    await ctx.builder.agents.create(
-      legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
-    ),
+    await ctx.builder.agents.create(legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] })),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
@@ -2188,18 +2180,14 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
   expect(withNew.find((record) => record.toolName === "echo_ping")).toMatchObject({ state: "approved" })
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(false)
   expect(
-    await ctx.builder.agents.create(
-      legacySpec({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
-    ),
+    await ctx.builder.agents.create(legacySpec({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] })),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   await ctx.builder.mcpReviews.accept(serverID, "echo_new", {})
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(true)
   expect(
-    await ctx.builder.agents.create(
-      legacySpec({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
-    ),
+    await ctx.builder.agents.create(legacySpec({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] })),
   ).toHaveProperty("spec")
 
   names = ["renamed"]
@@ -2216,9 +2204,7 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   expect(
-    await ctx.builder.agents.create(
-      legacySpec({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] }),
-    ),
+    await ctx.builder.agents.create(legacySpec({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] })),
   ).toMatchObject({ errors: [{ path: ["tools", 0, "tools"], message: expect.stringContaining("has no tool") }] })
   await ctx.builder.mcpReviews.accept(serverID, "echo_renamed", {})
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_renamed")).toBe(true)

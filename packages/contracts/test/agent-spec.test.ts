@@ -53,7 +53,13 @@ describe("AgentSpec.Info", () => {
       memory: {
         scope: "user_agent",
         shared: { access: "none" },
-        extraction: { enabled: false, topics: [], consolidate: true },
+        extraction: {
+          enabled: false,
+          topics: [],
+          consolidate: true,
+          procedural: "personal",
+          proceduralThreshold: 2,
+        },
       },
       limits: {},
       mode: "primary",
@@ -74,7 +80,13 @@ describe("AgentSpec.Info", () => {
       scope: "user_agent",
       shared: { access: "read_write" },
     })
-    expect(AgentSpec.Info.parse(minimal).memory.extraction).toEqual({ enabled: false, topics: [], consolidate: true })
+    expect(AgentSpec.Info.parse(minimal).memory.extraction).toEqual({
+      enabled: false,
+      topics: [],
+      consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
+    })
     expect(AgentSpec.Info.safeParse({ ...minimal, memory: { scope: "world" } }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, memory: { shared: { access: "write" } } }).success).toBe(false)
   })
@@ -99,6 +111,8 @@ describe("AgentSpec.Info", () => {
     expect(memory.extraction).toEqual({
       enabled: true,
       consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
       topics: [
         { label: "budget", instructions: "Amounts the user mentions", kind: "fact", examples: ["Budget is 1,000 USD"] },
       ],
@@ -107,6 +121,8 @@ describe("AgentSpec.Info", () => {
       enabled: true,
       topics: [],
       consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
     })
     expect(
       AgentSpec.Info.safeParse({ ...minimal, memory: { extraction: { topics: [{ label: "", instructions: "x" }] } } })

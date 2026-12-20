@@ -138,10 +138,7 @@ export function preview(
       Object.entries(built.headers).map(([name, value]) => [name, redactText(value, secrets)]),
     )
     for (const credential of built.credentials) {
-      headers[credential.header] = redactText(
-        `${credential.prefix}\${secret:${credential.secret}}`,
-        secrets,
-      )
+      headers[credential.header] = redactText(`${credential.prefix}\${secret:${credential.secret}}`, secrets)
     }
     const queryPlaceholders: string[] = []
     for (const scheme of options.auth ?? []) {

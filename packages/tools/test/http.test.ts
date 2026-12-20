@@ -104,11 +104,9 @@ describe("http_fetch", () => {
     const named = await call(Http.tools(), "http_fetch", { url: `${server.url}page` })
     expect(named.output).toContain("refused")
     // An author/agent allowlist does not approve internal addresses.
-    const allowlisted = await call(
-      Http.tools({ allowHosts: ["127.0.0.1"] }),
-      "http_fetch",
-      { url: `http://127.0.0.1:${server.port}/page` },
-    )
+    const allowlisted = await call(Http.tools({ allowHosts: ["127.0.0.1"] }), "http_fetch", {
+      url: `http://127.0.0.1:${server.port}/page`,
+    })
     expect(allowlisted.isError).toBe(true)
     expect(allowlisted.output).toContain("refused")
     const approved = Http.tools({ approvedInternalHosts: approvedLoopback })
@@ -135,11 +133,7 @@ describe("http_fetch", () => {
     const allowed = Http.tools({ allowHosts: ["localhost"], approvedInternalHosts: approvedLocalhost })
     expect((await call(allowed, "http_fetch", { url: `http://localhost:${server.port}/p` })).output).toBe("hello")
 
-    const other = await call(
-      Http.tools({ allowHosts: ["example.com"] }),
-      "http_fetch",
-      { url: `${server.url}p` },
-    )
+    const other = await call(Http.tools({ allowHosts: ["example.com"] }), "http_fetch", { url: `${server.url}p` })
     expect(other.isError).toBe(true)
     expect(other.output).toContain("is not allowed")
   })
