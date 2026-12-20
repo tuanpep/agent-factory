@@ -1,5 +1,6 @@
-import { Api } from "@xone/contracts/api"
 import { Engine } from "@xone/agent/engine"
+import { Input } from "@xone/agent/input"
+import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
 import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
@@ -33,21 +34,35 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           if (input.data.agentID !== undefined && input.data.agentID !== key.agentID)
             return Http.error("forbidden", "This API key may only start runs of its agent")
         }
-        if (input.data.sessionID !== undefined) {
-          const session = await engine.getSession(input.data.sessionID)
-          if (!session || !Access.canManage(session.userID ?? null, actor))
-            return Http.error("not_found", "No session with that ID")
-        }
+        const session = input.data.sessionID === undefined ? undefined : await engine.getSession(input.data.sessionID)
+        if (input.data.sessionID !== undefined && (!session || !Access.canManage(session.userID ?? null, actor)))
+          return Http.error("not_found", "No session with that ID")
         const start = key
           ? { ...input.data, agentID: key.agentID, userID: actor.id }
           : { ...input.data, userID: actor.id }
+        const files: { filename: string; mediaType: string }[] = []
         if (start.attachments?.length) {
           if (start.sessionID === undefined)
             return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")
           for (const artifactID of start.attachments) {
-            if (!(await artifacts.sessionInfo(start.sessionID, artifactID)))
-              return Http.error("bad_request", `Attachment '${artifactID}' is not in this session workspace`)
+            const info = await artifacts.sessionInfo(start.sessionID, artifactID)
+            if (!info) return Http.error("bad_request", `Attachment '${artifactID}' is not in this session workspace`)
+            files.push({ filename: info.filename, mediaType: info.mediaType })
           }
+        }
+        const targetAgentID = start.agentID ?? session?.agentID ?? engine.agents.default()?.id
+        const agent = targetAgentID === undefined ? undefined : engine.agents.get(targetAgentID)
+        if (agent) {
+          const checked = Input.validate(agent.input, {
+            ...(start.task === undefined ? {} : { task: start.task }),
+            ...(start.inputs === undefined ? {} : { inputs: start.inputs }),
+            files,
+          })
+          if ("errors" in checked)
+            return Http.error(
+              "bad_request",
+              checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
+            )
         }
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.
         try {

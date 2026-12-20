@@ -350,6 +350,58 @@ async function createAgent(ctx: Awaited<ReturnType<typeof setup>>, name: string,
   return saved.spec
 }
 
+test("the server validates declared run inputs and accepted files at the boundary", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const input = {
+    schema: {
+      type: "object",
+      properties: {
+        from: { type: "string", format: "date" },
+        region: { type: "string", enum: ["EU", "US"] },
+      },
+      required: ["from", "region"],
+      additionalProperties: false,
+    },
+    files: { accept: ["text/csv"], min: 1, max: 2 },
+  }
+  const agent = await createAgent(ctx, "analyst", { io: { input } })
+  expect((await ctx.client.agent.list()).find((item) => item.id === agent.id)?.input).toEqual(input)
+  const session = await ctx.client.session.create({ agentID: agent.id })
+  const csv = await ctx.client.session.upload(session.id, new Blob(["a,b\n"], { type: "text/csv" }), "data.csv")
+  const run = await ctx.client.run.create({
+    inputs: { from: "2026-01-01", region: "EU" },
+    sessionID: session.id,
+    attachments: [csv.id],
+  })
+  expect(run.inputs).toEqual({ from: "2026-01-01", region: "EU" })
+  expect(run.task).toContain("Run inputs provided as data")
+  const events = await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
+
+  await expect(
+    ctx.client.run.create({
+      inputs: { from: "2026-01-01", region: "APAC" },
+      sessionID: session.id,
+      attachments: [csv.id],
+    }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("region") })
+  await expect(ctx.client.run.create({ task: "Check", sessionID: session.id })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("inputs"),
+  })
+  await expect(
+    ctx.client.run.create({ inputs: { from: "2026-01-01", region: "EU" }, sessionID: session.id }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("at least 1 file") })
+  const pdf = await ctx.client.session.upload(session.id, new Blob(["%PDF"], { type: "application/pdf" }), "doc.pdf")
+  await expect(
+    ctx.client.run.create({
+      inputs: { from: "2026-01-01", region: "EU" },
+      sessionID: session.id,
+      attachments: [pdf.id],
+    }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not accepted") })
+})
+
 test("a structured output schema offers submit_result and records the validated output on the run", async () => {
   const ctx = await setup([{ text: "Totals ready.", calls: [{ name: "submit_result", arguments: { total: 42 } }] }])
   const agent = await createAgent(ctx, "reporter", {

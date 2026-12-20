@@ -23,6 +23,8 @@ export class SessionActiveError extends Error {
 export interface CreateInput {
   id: string
   task: string
+  /** Validated declared run input values, kept for callers and display. */
+  inputs?: Record<string, unknown>
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -352,6 +354,7 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",

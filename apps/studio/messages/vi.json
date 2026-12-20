@@ -816,7 +816,11 @@
         "revoke": "Thu hồi",
         "revoked": "Đã thu hồi",
         "active": "Đang hoạt động"
-      }
+      },
+      "inputMap": "Ánh xạ đầu vào webhook",
+      "inputMapHint": "Đối tượng JSON ánh xạ tên đầu vào tới JSON Pointer trong thân webhook, ví dụ /order/from.",
+      "inputs": "Đầu vào kích hoạt",
+      "inputsHint": "Giá trị JSON truyền làm đầu vào chạy. Dùng computed now, today hoặc lastRunAt cho giá trị theo lịch."
     },
     "versionMode": "Dải phiên bản",
     "versionModes": {
@@ -842,6 +846,37 @@
       "noSchemes": "Phiên bản bộ công cụ này chưa khai báo lược đồ xác thực nào.",
       "loading": "Đang tải các lược đồ xác thực…",
       "loadFailed": "Không tải được các lược đồ xác thực cho phiên bản bộ công cụ này."
+    },
+    "inputs": {
+      "title": "Đầu vào chạy",
+      "description": "Khai báo các trường và tệp mà một lần chạy trợ lý này chấp nhận.",
+      "fields": "Trường đầu vào",
+      "addField": "Thêm trường",
+      "noFields": "Chưa có trường đầu vào.",
+      "field": "Trường {name}",
+      "removeField": "Xóa trường {name}",
+      "name": "Tên trường",
+      "type": "Loại",
+      "types": {
+        "string": "Văn bản",
+        "date": "Ngày",
+        "number": "Số",
+        "integer": "Số nguyên",
+        "boolean": "Đúng hoặc sai",
+        "enum": "Lựa chọn"
+      },
+      "fieldDescription": "Mô tả",
+      "enumValues": "Lựa chọn",
+      "enumValuesHint": "Các tùy chọn cách nhau bằng dấu phẩy.",
+      "required": "Bắt buộc",
+      "files": "Tệp chấp nhận",
+      "accept": "Loại tệp chấp nhận",
+      "acceptHint": "Các loại media hoặc phần mở rộng cách nhau bằng dấu phẩy, ví dụ text/csv, .pdf.",
+      "minFiles": "Số tệp tối thiểu",
+      "maxFiles": "Số tệp tối đa",
+      "filesDescription": "Hướng dẫn tệp",
+      "preview": "Xem trước biểu mẫu",
+      "previewEmpty": "Thêm một trường để xem trước biểu mẫu cho người gọi."
     }
   },
   "Toolboxes": {

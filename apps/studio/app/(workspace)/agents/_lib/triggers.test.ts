@@ -59,6 +59,57 @@ it("validates webhook template placeholders and exposes the webhook path", () =>
   expect(webhookPath("trg_1")).toBe("/api/triggers/webhook/trg_1");
 });
 
+it("accepts triggers with mapped or computed inputs instead of a task template", () => {
+  expect(
+    toTriggerInput(
+      {
+        ...emptyTriggerDraft(),
+        kind: "webhook",
+        taskTemplate: "",
+        inputMap: '{"from":"/order/from"}',
+      },
+      RUN_AS,
+    ),
+  ).toEqual({
+    input: {
+      kind: "webhook",
+      inputMap: { from: "/order/from" },
+      runAs: RUN_AS,
+      enabled: true,
+    },
+  });
+  expect(
+    toTriggerInput(
+      {
+        ...emptyTriggerDraft(),
+        kind: "cron",
+        taskTemplate: "",
+        inputs: '{"today":{"computed":"today"}}',
+      },
+      RUN_AS,
+    ),
+  ).toEqual({
+    input: {
+      kind: "cron",
+      schedule: "0 9 * * *",
+      inputs: { today: { computed: "today" } },
+      runAs: RUN_AS,
+      enabled: true,
+    },
+  });
+  expect(
+    toTriggerInput(
+      {
+        ...emptyTriggerDraft(),
+        kind: "webhook",
+        taskTemplate: "",
+        inputMap: "{bad",
+      },
+      RUN_AS,
+    ),
+  ).toMatchObject({ issues: { inputMap: expect.any(String) } });
+});
+
 it("validates agent API key names", () => {
   expect(toKeyInput(" ci ")).toEqual({ input: { name: "ci" } });
   expect(toKeyInput(" ")).toMatchObject({

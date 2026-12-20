@@ -148,6 +148,109 @@ describe("Builder triggers", () => {
     })
   })
 
+  test("a webhook maps its body through JSON pointers into validated run inputs", async () => {
+    await using ctx = await setup({ script: [{ text: "Done." }, { text: "Done." }] })
+    const saved = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "orders",
+        io: {
+          input: {
+            schema: {
+              type: "object",
+              properties: {
+                from: { type: "string", format: "date" },
+                region: { type: "string", enum: ["EU", "US"] },
+              },
+              required: ["from", "region"],
+              additionalProperties: false,
+            },
+          },
+        },
+      }),
+    )
+    if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+    const trigger = created(
+      await ctx.builder.triggers.create(
+        saved.spec.id,
+        {
+          kind: "webhook",
+          inputMap: { from: "/order/from", region: "/region" },
+          runAs,
+        },
+        adminActor,
+      ),
+    )
+    const mapped = await ctx.builder.triggers.webhook(trigger.trigger.id, trigger.secret!, {
+      order: { from: "2026-01-01" },
+      region: "EU",
+    })
+    if (!("run" in mapped)) throw new Error(JSON.stringify(mapped))
+    expect(mapped.run.task).toContain("Run inputs provided as data")
+    expect(mapped.run.task).toContain('"region": "EU"')
+    expect(mapped.run).toMatchObject({
+      agentID: saved.spec.id,
+      inputs: { from: "2026-01-01", region: "EU" },
+    })
+    expect(
+      await ctx.builder.triggers.webhook(trigger.trigger.id, trigger.secret!, { order: {}, region: "EU" }),
+    ).toMatchObject({ error: "bad_request", message: expect.stringContaining("/order/from") })
+    expect(
+      await ctx.builder.triggers.webhook(trigger.trigger.id, trigger.secret!, {
+        order: { from: "2026-01-01" },
+        region: "APAC",
+      }),
+    ).toMatchObject({ error: "bad_request", message: expect.stringContaining("region") })
+  })
+
+  test("a cron trigger resolves now, today and the previous lastRunAt as inputs", async () => {
+    await using ctx = await setup({ script: [{ text: "Done." }, { text: "Done." }] })
+    const saved = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "scheduled",
+        io: {
+          input: {
+            schema: {
+              type: "object",
+              properties: { now: { type: "string" }, today: { type: "string" } },
+              required: ["now", "today"],
+            },
+          },
+        },
+      }),
+    )
+    if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+    created(
+      await ctx.builder.triggers.create(
+        saved.spec.id,
+        {
+          kind: "cron",
+          schedule: "* * * * *",
+          inputs: {
+            now: { computed: "now" },
+            today: { computed: "today" },
+            lastRunAt: { computed: "lastRunAt" },
+          },
+          runAs,
+        },
+        adminActor,
+      ),
+    )
+    const first = new Date(Date.now() + 120_000)
+    const due = await ctx.builder.triggers.runDue(first)
+    expect(due.failed).toEqual([])
+    expect(due.started).toHaveLength(1)
+    const second = new Date(first.getTime() + 120_000)
+    const later = await ctx.builder.triggers.runDue(second)
+    expect(later.failed).toEqual([])
+    expect(later.started).toHaveLength(1)
+    const run = (await ctx.runs.list())[0]!
+    expect(run.inputs).toEqual({
+      now: second.toISOString(),
+      today: second.toISOString().slice(0, 10),
+      lastRunAt: first.toISOString(),
+    })
+  })
+
   test("due cron triggers are claimed by compare-and-swap so only one process starts the run", async () => {
     const agents = AgentStore.memory()
     const store = TriggerStore.memory()

@@ -11,6 +11,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import { Input } from "./input"
 import { Loop } from "./loop"
 import type { Model } from "./model"
 import { Output } from "./output"
@@ -89,7 +90,9 @@ export interface Options {
 export type Listener = (event: Event.Streamed) => void
 
 export interface StartInput {
-  task: string
+  task?: string
+  /** Declared input values already validated at the caller boundary, rendered into the first user message. */
+  inputs?: Record<string, unknown>
   /** The agent's ID. Defaults to the registry's default agent, or the session's agent. */
   agentID?: string
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
@@ -467,6 +470,9 @@ export function create(options: Options) {
 
   /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
   async function begin(input: StartInput, inheritedSettings?: Behavior, mode?: { handoff?: boolean }) {
+    if (input.task === undefined && input.inputs === undefined)
+      throw new globalThis.Error("A run needs a task or inputs")
+    const task = Input.render(input.task, input.inputs)
     // Taken now: while the run is being stored its parent can end, and with it what the child must inherit.
     const parent: Parent | undefined =
       input.parentRunID === undefined
@@ -499,7 +505,7 @@ export function create(options: Options) {
       const running = active.get(previous.id)
       if (!running || running.finishing || !running.done) throw stillRunning()
       // A message for a running session waits for the loop to append it before the next step.
-      running.queued.push(input.task)
+      running.queued.push(task)
       return { info: previous, done: running.done }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
@@ -514,18 +520,19 @@ export function create(options: Options) {
     const parts = agent.parts ?? []
     const run = {
       id: Id.create("run"),
-      task: input.task,
+      task,
       agentID: agent.id,
       agent: agent.name,
       parentRunID: input.parentRunID,
       model: settings.model.id,
       owner,
       ...(userID ? { userID } : {}),
+      ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
-    const collapsed = input.task.replace(/\s+/g, " ").trim()
+    const collapsed = task.replace(/\s+/g, " ").trim()
     const fallback =
       session?.title === DEFAULT_TITLE && collapsed !== "" ? collapsed.slice(0, Title.MAX_LENGTH) : undefined
     const info = session
@@ -929,6 +936,7 @@ export function create(options: Options) {
         mode: agent.mode,
         model: snapshot(options, agent).model.id,
         tools: toolsFor(agent).names(),
+        ...(agent.input === undefined ? {} : { input: agent.input }),
       }))
     },
 
