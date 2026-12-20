@@ -251,6 +251,7 @@ async function agentWithAuth(
         },
       ],
     }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   return agent.spec
@@ -430,6 +431,7 @@ test("disabled, unauthorized and mismatched connections fail closed and oauth to
           name: "bad-oauth-reader",
           tools: [{ toolbox: box.id, version: box.version, auth: { orders_oauth: "per-user" } }],
         }),
+        admin,
       ),
     ).toMatchObject({
       errors: [{ path: ["tools", 0, "toolbox"], message: expect.stringContaining("client credentials") }],
@@ -1016,19 +1018,12 @@ test("change requests and checks resolve auth connections per actor and redact t
       scheme: "http",
     }
     const tests = [{ operation: "get_order", arguments: { id: "42" }, assertions: [{ status: "2xx" }] }]
-    const boxInput = (description: string) =>
-      toolboxInput(api.url, scheme, { description, tests })
+    const boxInput = (description: string) => toolboxInput(api.url, scheme, { description, tests })
     const box = await published(ctx.builder, boxInput(`Uses ${sharedSecret}.`))
-    await ctx.builder.toolboxes.maintainers(
-      box.id,
-      { maintainers: [admin.id, alice.id], visibility: "org" },
-      admin,
-    )
+    await ctx.builder.toolboxes.maintainers(box.id, { maintainers: [admin.id, alice.id], visibility: "org" }, admin)
     await ctx.builder.secrets.put(admin.id, "SHARED_CHANGE", sharedSecret)
     await ctx.builder.secrets.put(alice.id, "ALICE_CHANGE", aliceSecret)
-    await ctx.connections.create(
-      connectionRecord(box.id, scheme, { secretOwnerID: admin.id, secret: "SHARED_CHANGE" }),
-    )
+    await ctx.connections.create(connectionRecord(box.id, scheme, { secretOwnerID: admin.id, secret: "SHARED_CHANGE" }))
     await ctx.connections.create(
       connectionRecord(box.id, scheme, {
         scope: "personal",

@@ -3,6 +3,7 @@ import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Builder } from "@xone/builder/builder"
 import { Hono } from "hono"
 
+import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
 export function agentHandlers(app: Builder.Info) {
@@ -11,7 +12,7 @@ export function agentHandlers(app: Builder.Info) {
     .post(Api.routes.agent.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
       if ("response" in input) return input.response
-      return respond(await app.agents.create(input.data), 201)
+      return respond(await app.agents.create(input.data, Middleware.actorOf(c)), 201)
     })
     .get(Api.routes.agent.get.path, (c) => {
       const found = app.agents.get(c.req.param("agentID"))
@@ -20,7 +21,7 @@ export function agentHandlers(app: Builder.Info) {
     .put(Api.routes.agent.update.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.agent.update.body)
       if ("response" in input) return input.response
-      const saved = await app.agents.update(c.req.param("agentID"), input.data)
+      const saved = await app.agents.update(c.req.param("agentID"), input.data, Middleware.actorOf(c))
       return saved ? respond(saved) : missing()
     })
     .get(Api.routes.agent.versions.path, async (c) => {
@@ -43,7 +44,7 @@ export function agentHandlers(app: Builder.Info) {
       return diff ? Http.json(diff) : missing()
     })
     .delete(Api.routes.agent.remove.path, async (c) => {
-      const removed = await app.agents.remove(c.req.param("agentID"))
+      const removed = await app.agents.remove(c.req.param("agentID"), Middleware.actorOf(c))
       if (removed === false) return missing()
       return removed === true ? Http.empty() : invalid(removed.errors)
     })

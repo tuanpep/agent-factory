@@ -182,10 +182,10 @@ export interface Info extends Host.Info {
     ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
     list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
-    create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
+    create(input: AgentSpecContract.Input, actor: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
-    update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
-    remove(id: string): Promise<Removed>
+    update(id: string, input: AgentSpecContract.Input, actor: Auth.Actor): Promise<Saved | undefined>
+    remove(id: string, actor: Auth.Actor): Promise<Removed>
     /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
     versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
     /** One published version. Undefined when the agent or version does not exist. */
@@ -853,7 +853,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () =>
           specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
         ),
-      remove: (id) =>
+      remove: (id, _actor) =>
         serialize(async () => {
           if (!specs.has(id)) return false
           const users = [...specs.values()].filter((spec) => spec.id !== id && spec.subagents.includes(id))
@@ -1807,7 +1807,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function saveAgent(
     input: AgentSpecContract.Input,
     existing: { id: string; expectedRevision: number } | undefined,
-    actor?: Auth.Actor,
+    actor: Auth.Actor,
   ): Promise<Saved> {
     await refreshConnections()
     const { changelog, ...fields } = input
@@ -1838,7 +1838,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (latest?.hash !== Hash.agent(entry.value)) {
       try {
         const published = await options.agents.publish(entry.value.id, {
-          author: actor?.id ?? "system",
+          author: actor.id,
           changelog: changelog ?? null,
           expectedRevision: entry.revision,
         })

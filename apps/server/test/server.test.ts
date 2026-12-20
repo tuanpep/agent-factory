@@ -29,6 +29,7 @@ import { SQL } from "bun"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
+import { adminActor } from "../../../packages/builder/test/lib/native"
 import { Server } from "../src/server"
 import { adminSession, userSession } from "./lib/client"
 
@@ -97,6 +98,7 @@ async function setup(
       name: "assistant",
       tools: [{ toolbox: toolbox.id, version: published.publishedVersion }],
     }),
+    adminActor,
   )
   if (!("spec" in assistant)) throw new Error("The test agent did not compile")
   return {
@@ -722,7 +724,10 @@ test("new agents refuse registry MCP refs, while stored legacy MCP agents still 
     status: 400,
     message: expect.stringContaining("MCP refs are read-only"),
   })
-  const legacy = await ctx.app.agents.create(legacySpec({ name: "legacy-mcp-user", tools: [{ mcp: server.id }] }))
+  const legacy = await ctx.app.agents.create(
+    legacySpec({ name: "legacy-mcp-user", tools: [{ mcp: server.id }] }),
+    adminActor,
+  )
   if (!("spec" in legacy)) throw new Error(JSON.stringify(legacy))
   expect((await ctx.client.agent.get(legacy.spec.id)).effective?.tools).toEqual(
     expect.arrayContaining(["echo_add", "echo_ping"]),
@@ -947,6 +952,7 @@ test("registry items are created once and reused by agents through the API", asy
       skills: [skill.id],
       policies: [policy.id],
     }),
+    adminActor,
   )
   if (!("spec" in savedBooker)) throw new Error(JSON.stringify(savedBooker))
   const booker = savedBooker.spec
@@ -1150,6 +1156,7 @@ test("session list supports search, filters and pagination; search matches sessi
   const ctx = await setup([])
   const researcher = await ctx.app.agents.create(
     AgentSpec.Input.parse({ name: "researcher", description: "Finds notes", tools: [] }),
+    adminActor,
   )
   if (!("spec" in researcher)) throw new Error("The test agent did not compile")
   const first = await ctx.client.session.create({ title: "Fix login bug" })

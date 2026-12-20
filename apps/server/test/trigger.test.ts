@@ -18,6 +18,7 @@ import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
 import { Trigger } from "@xone/contracts/trigger"
 
+import { adminActor } from "../../../packages/builder/test/lib/native"
 import { Server } from "../src/server"
 import { adminSession, userSession } from "./lib/client"
 
@@ -51,7 +52,7 @@ async function setup(replies = 8) {
   )
   const url = server.url.origin
   const admin = await adminSession(url, identity)
-  const first = await app.agents.create(AgentSpec.Input.parse({ name: "assistant" }))
+  const first = await app.agents.create(AgentSpec.Input.parse({ name: "assistant" }), adminActor)
   if (!("spec" in first)) throw new Error(JSON.stringify(first))
   return { application, app, url, admin, identity, agentID: first.spec.id }
 }
@@ -117,7 +118,7 @@ test("cron triggers start runs when due and only once per occurrence", async () 
 
 test("agent API keys only start runs of their agent and stop working when revoked", async () => {
   const ctx = await setup()
-  const other = await ctx.app.agents.create(AgentSpec.Input.parse({ name: "other" }))
+  const other = await ctx.app.agents.create(AgentSpec.Input.parse({ name: "other" }), adminActor)
   if (!("spec" in other)) throw new Error(JSON.stringify(other))
   const created = await ctx.admin.client.agentKey.create(ctx.agentID, { name: "CI" })
   expect(created.key).toStartWith("xak_")
