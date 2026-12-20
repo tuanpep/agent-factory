@@ -14,6 +14,8 @@ import {
   type RuleRow,
 } from "@/app/_lib/rules";
 
+import { partID } from "./part-refs";
+
 export type AuthModeDraft = "shared" | "per-user" | "per-user-shared";
 
 export const authModeToDraft = (
@@ -220,15 +222,6 @@ export type AgentLabelSources = {
   toolboxes?: readonly NamedItem[];
   servers?: readonly NamedItem[];
 };
-
-export const partID = (ref: AgentSpec.PartRef): string =>
-  typeof ref === "string"
-    ? ref
-    : "prompt" in ref
-      ? ref.prompt
-      : "skill" in ref
-        ? ref.skill
-        : ref.policy;
 
 const sourceName = (
   items: readonly NamedItem[] | undefined,
