@@ -164,6 +164,7 @@ export type SavedTrigger =
 export type WebhookOutcome =
   { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
 export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
+export type SavedRegistryVersion = { version: Registry.Version } | { errors: FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -259,6 +260,20 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Promise<Registry.Version | undefined>
     /** Differences between two published versions. Undefined when the item or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Moves a label to a published version and recompiles only the agents that follow it. Undefined when there is no
+     * such item; MCP servers are refused.
+     */
+    promote(id: string, label: string, input: Registry.PromoteInput, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Marks a published version deprecated and refreshes warnings on agents that use the item. */
+    deprecate(
+      id: string,
+      version: number,
+      input?: Registry.DeprecateInput,
+      actor?: Auth.Actor,
+    ): Promise<SavedRegistryVersion | undefined>
+    /** Release audit rows for one item, oldest first. Undefined when there is no such item. */
+    releases(id: string): Promise<Audit.RegistryRelease[] | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -464,16 +479,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
       )
     ).filter((entry): entry is readonly [string, number] => entry !== undefined),
   )
-  const itemVersions = new Map(
+  const itemHistory = new Map(
     (
       await Promise.all(
         itemEntries.map(async (entry) => {
           if (entry.value.kind === "mcp") return undefined
-          const latest = (await options.registry.versions(entry.value.id)).at(-1)
-          return latest ? ([entry.value.id, latest.version] as const) : undefined
+          const versions = await options.registry.versions(entry.value.id)
+          return [entry.value.id, new Map(versions.map((record) => [record.version, record]))] as const
         }),
       )
-    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+    ).filter((entry): entry is readonly [string, Map<number, RegistryStore.VersionRecord>] => entry !== undefined),
+  )
+  const itemVersions = new Map(
+    [...itemHistory].flatMap(([id, versions]) => {
+      const latest = Math.max(0, ...versions.keys())
+      return latest > 0 ? [[id, latest] as const] : []
+    }),
   )
   const configState = await options.registry.state()
   const state: {
@@ -1244,6 +1265,70 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffItem(item.kind, before.spec, after.spec)
       },
+      promote: (id, label, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          const rejected = versionedItemError(item)
+          if (rejected) return rejected
+          const parsedLabel = Registry.Label.safeParse(label)
+          if (!parsedLabel.success)
+            return { errors: [{ path: ["label"], message: parsedLabel.error.issues[0]?.message ?? "Invalid label" }] }
+          const raw: unknown = input
+          const parsed = Registry.PromoteInput.safeParse(typeof raw === "number" ? { version: raw } : raw)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (!itemHistory.get(id)?.has(parsed.data.version))
+            return {
+              errors: [
+                {
+                  path: ["version"],
+                  message: `The ${item.kind} '${item.name}' has no published version ${parsed.data.version}`,
+                },
+              ],
+            }
+          try {
+            const promoted = await options.registry.promote(id, parsedLabel.data, parsed.data.version, {
+              actor: actor?.id ?? "system",
+              ...(parsed.data.expectedVersion === undefined ? {} : { expectedVersion: parsed.data.expectedVersion }),
+              ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+            })
+            items.set(id, promoted)
+            recompileLabelFollowers(id, parsedLabel.data)
+            return { item: promoted }
+          } catch (cause) {
+            if (!(cause instanceof Revision.ConflictError)) throw cause
+            const current = cause.current as Revision.Entry<Registry.Item> | undefined
+            if (current) items.set(id, current.value)
+            recompileLabelFollowers(id, parsedLabel.data)
+            return {
+              conflict: {
+                fields: conflictFields("The label changed in storage; reload and retry."),
+                current: current?.value,
+              },
+            }
+          }
+        }),
+      deprecate: (id, version, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          const rejected = versionedItemError(item)
+          if (rejected) return rejected
+          const raw: unknown = input
+          const directActor = isActor(raw) ? raw : undefined
+          const parsed = Registry.DeprecateInput.safeParse(directActor ? {} : (raw ?? {}))
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const existing = itemHistory.get(id)?.get(version)
+          if (!existing) return undefined
+          const record = await options.registry.deprecate(id, version, {
+            actor: (actor ?? directActor)?.id ?? "system",
+            ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+          })
+          itemHistory.get(id)?.set(version, record)
+          recompileItemConsumers(id)
+          return { version: itemVersion(record) }
+        }),
+      releases: (id) => (items.has(id) ? options.registry.releases(id) : Promise.resolve(undefined)),
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -1261,6 +1346,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           await options.registry.remove(id)
           items.delete(id)
           itemRevisions.delete(id)
+          itemHistory.delete(id)
+          itemVersions.delete(id)
           if (item.kind === "mcp") {
             await mcp.close(id)
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
@@ -1271,13 +1358,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return true
         }),
       usage(id) {
-        if (!items.has(id)) return undefined
+        const item = items.get(id)
+        if (!item) return undefined
         const latest = itemVersions.get(id)
+        const labels = "labels" in item && item.labels ? item.labels : {}
         return {
           agents: usersOf(id).map((spec) => {
             const ref = usageRefOf(spec, id)
-            const resolvedVersion = "version" in ref ? ref.version : (latest ?? null)
-            const versionsBehind = "version" in ref && latest !== undefined ? Math.max(0, latest - ref.version) : 0
+            const resolvedVersion =
+              "version" in ref
+                ? itemHistory.get(id)?.has(ref.version)
+                  ? ref.version
+                  : null
+                : (labels[ref.label] ?? null)
+            const versionsBehind =
+              latest !== undefined && resolvedVersion !== null ? Math.max(0, latest - resolvedVersion) : 0
             return { id: spec.id, name: spec.name, ref, resolvedVersion, versionsBehind }
           }),
           ceiling: state.ceiling === id,
@@ -1905,6 +2000,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       changelog: record.changelog,
       author: record.author,
       createdAt: record.createdAt,
+      ...(record.deprecated || record.deprecatedAt ? { deprecated: true } : {}),
     }
   }
 
@@ -1961,6 +2057,125 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
   }
 
+  type PartKind = "prompt" | "skill" | "policy"
+  interface ResolvedPart {
+    kind: PartKind
+    id: string
+    name: string
+    version: number
+    label?: string
+    hash: string
+    item: Registry.Item
+    deprecated: boolean
+  }
+  type PartResolution =
+    { kind: "ok"; part: ResolvedPart } | { kind: "wrong"; item: Registry.Item } | { kind: "error"; message: string }
+
+  /** Resolves one registry part reference to the item snapshot at its label pointer or exact version. */
+  function resolvePartRef(ref: AgentSpecContract.PartRef, kind: PartKind): PartResolution {
+    const id = AgentSpec.partID(ref)
+    if (typeof ref === "string") return resolvePart(id, kind, { label: Registry.DEFAULT_LABEL })
+    if ("label" in ref) return resolvePart(id, kind, { label: ref.label })
+    return resolvePart(id, kind, { version: ref.version })
+  }
+
+  function resolvePart(id: string, kind: PartKind, target: { label: string } | { version: number }): PartResolution {
+    const live = items.get(id)
+    if (!live) return { kind: "error", message: `Unknown ${kind} '${id}'` }
+    if (live.kind !== kind) return { kind: "wrong", item: live }
+    const labels = "labels" in live && live.labels ? live.labels : {}
+    const version = "version" in target ? target.version : labels[target.label]
+    if (version === undefined)
+      return {
+        kind: "error",
+        message: `The ${kind} '${live.name}' has no label '${"label" in target ? target.label : ""}'`,
+      }
+    const record = itemHistory.get(id)?.get(version)
+    if (!record)
+      return {
+        kind: "error",
+        message:
+          "version" in target
+            ? `The ${kind} '${live.name}' has no published version ${version}`
+            : `The ${kind} '${live.name}' label '${target.label}' points at missing version ${version}`,
+      }
+    const item = versionItem(kind, id, record.spec, live)
+    if (!item) return { kind: "error", message: `The ${kind} '${live.name}' version ${version} cannot be rebuilt` }
+    return {
+      kind: "ok",
+      part: {
+        kind,
+        id,
+        name: live.name,
+        version,
+        ...("label" in target ? { label: target.label } : {}),
+        hash: record.hash,
+        item,
+        deprecated: Boolean(record.deprecated || record.deprecatedAt),
+      },
+    }
+  }
+
+  function resolveSpecParts(spec: AgentSpecContract.Info) {
+    const resolvedItems = new Map<string, Registry.Item>()
+    const failedIds = new Set<string>()
+    const failures = new Map<string, FieldError>()
+    const resolved = new Map<string, ResolvedPart>()
+    const pins: ResolvedPart[] = []
+    const warnings: FieldError[] = []
+    const fail = (path: (string | number)[], message: string, id?: string) => {
+      failures.set(path.join("."), { path, message })
+      if (id !== undefined) failedIds.add(id)
+    }
+    const accept = (part: ResolvedPart, path: (string | number)[]) => {
+      if (!resolvedItems.has(part.id)) resolvedItems.set(part.id, part.item)
+      const existing = resolved.get(part.id)
+      if (existing) {
+        if (existing.version !== part.version)
+          fail(
+            path,
+            `The ${part.kind} '${part.name}' is referenced at conflicting versions ${existing.version} and ${part.version}`,
+            part.id,
+          )
+        else if (part.deprecated)
+          warnings.push({ path, message: `The ${part.kind} '${part.name}' version ${part.version} is deprecated` })
+        return
+      }
+      resolved.set(part.id, part)
+      pins.push(part)
+      if (part.deprecated)
+        warnings.push({ path, message: `The ${part.kind} '${part.name}' version ${part.version} is deprecated` })
+    }
+    const resolveList = (refs: readonly AgentSpecContract.PartRef[], kind: PartKind, field: string) => {
+      refs.forEach((ref, index) => {
+        const path = [field, index]
+        const id = AgentSpec.partID(ref)
+        const result = resolvePartRef(ref, kind)
+        if (result.kind === "error") return fail(path, result.message, id)
+        if (result.kind === "wrong") {
+          if (!resolvedItems.has(id)) resolvedItems.set(id, result.item)
+          return
+        }
+        accept(result.part, path)
+      })
+    }
+    resolveList(spec.prompts, "prompt", "prompts")
+    resolveList(spec.skills, "skill", "skills")
+    resolveList(spec.policies, "policy", "policies")
+    let ceilingItem: Registry.Item | null = null
+    if (state.ceiling) {
+      const result = resolvePart(state.ceiling, "policy", { label: Registry.DEFAULT_LABEL })
+      if (result.kind === "error") fail(["policies"], result.message, state.ceiling)
+      else if (result.kind === "ok") {
+        ceilingItem = result.part.item
+        accept(result.part, ["policies"])
+      }
+    }
+    return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
+  }
+
+  type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
+
   function compile(
     spec: AgentSpecContract.Info,
     candidate?: AgentSpecContract.Info,
@@ -1970,31 +2185,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
       agentVersion?: number
       ceiling?: Registry.Item
     } = {},
-  ) {
+  ): { errors: FieldError[] } | (CompiledAgent & { ceilingSource: AgentContract.Effective["ceiling"] }) {
+    const pinned = overrides.items !== undefined || overrides.versions !== undefined
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
-    const { source: ceilingSource, ...defaults } = ceiling(
-      overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined),
-    )
+    const resolution = pinned ? undefined : resolveSpecParts(spec)
+    const ceilingChosen = pinned
+      ? (overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined))
+      : (resolution?.ceilingItem ?? null)
+    const { source: ceilingSource, ...defaults } = ceiling(ceilingChosen)
+    const catalogItem = (id: string) => {
+      if (pinned) return resolveItem(id)
+      const found = resolution?.items.get(id)
+      if (found) return found
+      if (resolution?.failedIds.has(id)) return undefined
+      return items.get(id)
+    }
     const authModes = new Map<string, Record<string, AgentSpecContract.AuthMode>>()
     for (const ref of spec.tools) {
       if (!("toolbox" in ref) || !ref.auth) continue
       authModes.set(ref.toolbox, { ...(authModes.get(ref.toolbox) ?? {}), ...ref.auth })
     }
+    const readFile = async (skillID: string, fileID: string) => {
+      const file = fileOf(skillID, fileID, resolution?.items.get(skillID) ?? resolveItem(skillID))
+      if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
+      const blob = await options.files.get(SkillFiles.keys(file)[1])
+      if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
+      return blob.text()
+    }
     const result = AgentSpec.compile(
       spec,
       {
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
-        item: resolveItem,
+        item: catalogItem,
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
         toolboxVersions: (id) => toolboxVersionCatalog(id),
-        readFile: async (skillID, fileID) => {
-          const file = fileOf(skillID, fileID, resolveItem(skillID))
-          if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
-          const blob = await options.files.get(SkillFiles.keys(file)[1])
-          if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
-          return blob.text()
-        },
+        readFile,
         provider: (id) => {
           const record = providerRecords.get(id)
           if (!record) return undefined
@@ -2007,17 +2233,51 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       { maxSteps: state.settings.maxSteps, ...defaults },
     )
-    if ("errors" in result) return result
+    const failures = resolution?.failures ?? new Map<string, FieldError>()
+    if ("errors" in result) {
+      const errors = result.errors.map((error) => {
+        const failure = failures.get(error.path.join("."))
+        return failure ? { path: error.path, message: failure.message } : error
+      })
+      const present = new Set(errors.map((error) => error.path.join(".")))
+      for (const [key, failure] of failures) if (!present.has(key)) errors.push(failure)
+      return { errors }
+    }
+    if (failures.size) return { errors: [...failures.values()] }
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
-    const parts = partPins(
-      spec,
-      resolveItem,
-      overrides.versions,
-      overrides.agentVersion,
-      overrides.ceiling?.id ?? state.ceiling,
-    )
-    return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+    const parts = pinned
+      ? partPins(spec, resolveItem, overrides.versions, overrides.agentVersion, overrides.ceiling?.id ?? state.ceiling)
+      : resolvedPartPins(spec, resolution?.pins ?? [], overrides.agentVersion)
+    const warnings = [...result.warnings, ...(resolution?.warnings ?? [])]
+    return {
+      agent: parts.length ? { ...result.agent, parts } : result.agent,
+      sources: result.sources,
+      warnings,
+      ceilingSource,
+    }
+  }
+
+  function resolvedPartPins(
+    spec: AgentSpecContract.Info,
+    parts: readonly ResolvedPart[],
+    agentVersion?: number,
+  ): Run.PartPin[] {
+    const pins: Run.PartPin[] = []
+    const resolvedAgentVersion = agentVersion ?? agentVersions.get(spec.id)
+    if (resolvedAgentVersion !== undefined) {
+      pins.push({ kind: "agent", id: spec.id, version: resolvedAgentVersion, hash: Hash.agent(spec) })
+    }
+    for (const part of parts) {
+      pins.push({
+        kind: part.kind,
+        id: part.id,
+        version: part.version,
+        ...(part.label === undefined ? {} : { label: part.label }),
+        hash: part.hash,
+      })
+    }
+    return pins
   }
 
   /** The exact agent, prompt, skill and policy versions this compilation resolved. */
@@ -2054,12 +2314,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
    * decide calls the ceiling leaves to its `*`.
    */
-  function ceiling(pinned?: Registry.Item): {
+  function ceiling(pinned?: Registry.Item | null): {
     policy: Permission.Ruleset
     noRemember: string[]
     source: AgentContract.Effective["ceiling"]
   } {
-    const chosen = pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined)
+    const chosen = pinned === null ? undefined : (pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined))
     if (chosen?.kind !== "policy")
       return {
         policy: AgentSpec.normalizeRules(state.settings.permission),
@@ -5832,27 +6092,37 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /** Rebuilds a registry item from its published version snapshot. */
-  function pinnedItem(
-    pin: Run.PartPin,
+  function versionItem(
+    kind: PartKind,
+    id: string,
     snapshot: Record<string, unknown>,
     live: Registry.Item | undefined,
   ): Registry.Item | undefined {
     const base = {
-      id: pin.id,
-      name: live?.name ?? pin.id,
+      id,
+      name: live?.name ?? id,
       category: live?.category ?? Registry.DEFAULT_CATEGORY,
       description: live?.description ?? "",
       createdAt: live?.createdAt ?? "1970-01-01T00:00:00.000Z",
       updatedAt: live?.updatedAt ?? "1970-01-01T00:00:00.000Z",
     }
     const spec =
-      pin.kind === "skill"
+      kind === "skill"
         ? { body: typeof snapshot.body === "string" ? snapshot.body : "", files: snapshot.files ?? [] }
         : snapshot
     const description =
-      pin.kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
-    const parsed = Registry.Item.safeParse({ ...base, description, kind: pin.kind, spec })
+      kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
+    const parsed = Registry.Item.safeParse({ ...base, description, kind, spec })
     return parsed.success ? parsed.data : undefined
+  }
+
+  function pinnedItem(
+    pin: Run.PartPin,
+    snapshot: Record<string, unknown>,
+    live: Registry.Item | undefined,
+  ): Registry.Item | undefined {
+    if (pin.kind === "agent") return undefined
+    return versionItem(pin.kind, pin.id, snapshot, live)
   }
 
   /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
@@ -6131,15 +6401,52 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return patterns
   }
 
+  /** Compiles one stored agent and replaces its cached result. */
+  function recompileAgent(spec: AgentSpecContract.Info) {
+    compiled.delete(spec.id)
+    broken.delete(spec.id)
+    const result = compile(spec)
+    if ("errors" in result) broken.set(spec.id, result.errors)
+    else compiled.set(spec.id, result)
+  }
+
   /** Recompiles everything: a rename or an item edit changes what agents see. */
   function refresh() {
     compiled.clear()
     broken.clear()
-    specs.forEach((spec) => {
-      const result = compile(spec)
-      if ("errors" in result) return void broken.set(spec.id, result.errors)
-      compiled.set(spec.id, result)
+    specs.forEach(recompileAgent)
+  }
+
+  function refsFollowLabel(refs: readonly AgentSpecContract.PartRef[], id: string, label: string) {
+    return refs.some((ref) => {
+      if (AgentSpec.partID(ref) !== id) return false
+      if (typeof ref === "string") return label === Registry.DEFAULT_LABEL
+      return "label" in ref && ref.label === label
     })
+  }
+
+  /** Recompiles only the agents that follow one moved label, plus every agent when it is the ceiling policy. */
+  function recompileLabelFollowers(id: string, label: string) {
+    const followers = [...specs.values()].filter(
+      (spec) =>
+        (id === state.ceiling && label === Registry.DEFAULT_LABEL) ||
+        refsFollowLabel(spec.prompts, id, label) ||
+        refsFollowLabel(spec.skills, id, label) ||
+        refsFollowLabel(spec.policies, id, label),
+    )
+    followers.forEach(recompileAgent)
+  }
+
+  /** Recompiles agents whose parts use an item whose version content or lifecycle state changed. */
+  function recompileItemConsumers(id: string) {
+    const consumers = [...specs.values()].filter(
+      (spec) =>
+        id === state.ceiling ||
+        spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.policies.some((ref) => AgentSpec.partID(ref) === id),
+    )
+    consumers.forEach(recompileAgent)
   }
 
   /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
@@ -6173,7 +6480,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     items.set(item.id, entry.value)
     itemRevisions.set(item.id, entry.revision)
     if (entry.value.kind !== "mcp") {
-      const latest = (await options.registry.versions(entry.value.id)).at(-1)
+      const versions = await options.registry.versions(entry.value.id)
+      const latest = versions.at(-1)
       if (latest?.hash !== Hash.item(entry.value)) {
         try {
           const published = await options.registry.publish(entry.value.id, {
@@ -6181,14 +6489,39 @@ export async function create(config: Config.Resolved, options: Options): Promise
             changelog: meta.changelog ?? null,
             expectedRevision: entry.revision,
           })
-          itemVersions.set(entry.value.id, published.version)
+          rememberItemVersion(published)
+          if (state.settings.registry.autoPromote !== false) {
+            const promoted = await options.registry.promote(entry.value.id, Registry.DEFAULT_LABEL, published.version, {
+              actor: meta.author ?? "system",
+            })
+            items.set(entry.value.id, promoted)
+          } else {
+            const current = items.get(entry.value.id)
+            if (current && current.kind !== "mcp")
+              items.set(entry.value.id, {
+                ...current,
+                labels: { ...(current.labels ?? {}), latest: published.version },
+              })
+          }
         } catch (cause) {
           return itemConflict(cause, entry.value.id)
         }
-      } else if (latest) itemVersions.set(entry.value.id, latest.version)
+      } else if (latest) {
+        itemVersions.set(entry.value.id, latest.version)
+        const history = itemHistory.get(entry.value.id) ?? new Map<number, RegistryStore.VersionRecord>()
+        for (const record of versions) history.set(record.version, record)
+        itemHistory.set(entry.value.id, history)
+      }
     }
     refresh()
-    return { ok: true, item: entry.value }
+    return { ok: true, item: items.get(item.id) ?? entry.value }
+  }
+
+  function rememberItemVersion(record: RegistryStore.VersionRecord) {
+    const history = itemHistory.get(record.itemID) ?? new Map<number, RegistryStore.VersionRecord>()
+    history.set(record.version, record)
+    itemHistory.set(record.itemID, history)
+    itemVersions.set(record.itemID, Math.max(0, ...history.keys()))
   }
 
   async function itemConflict(cause: unknown, id: string): Promise<{ ok: false; conflict: Conflict<Registry.Item> }> {
@@ -6201,9 +6534,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       items.delete(id)
       itemRevisions.delete(id)
     }
-    if (current?.value.kind === "mcp") itemVersions.delete(id)
-    else {
-      const latest = (await options.registry.versions(id)).at(-1)
+    if (!current || current.value.kind === "mcp") {
+      itemVersions.delete(id)
+      itemHistory.delete(id)
+    } else {
+      const versions = await options.registry.versions(id)
+      itemHistory.set(id, new Map(versions.map((record) => [record.version, record])))
+      const latest = versions.at(-1)
       if (latest) itemVersions.set(id, latest.version)
       else itemVersions.delete(id)
     }
@@ -6351,6 +6688,16 @@ function sameAllowEnv(a: readonly string[], b: readonly string[]) {
 
 function inUse(path: FieldError["path"], label: string, users: { name: string }[]) {
   return { errors: [{ path, message: `${label}: ${users.map((user) => user.name).join(", ")}` }] }
+}
+
+function versionedItemError(item: Registry.Item): { errors: FieldError[] } | undefined {
+  return item.kind === "mcp"
+    ? { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
+    : undefined
+}
+
+function isActor(value: unknown): value is Auth.Actor {
+  return typeof value === "object" && value !== null && "id" in value && "role" in value && "email" in value
 }
 
 /** One pending OAuth attempt: only the state digest, metadata and a sealed verifier; the opaque state is never stored. */
