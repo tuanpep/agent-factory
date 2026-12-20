@@ -300,7 +300,9 @@ export interface Info extends Host.Info {
   }
   /** Own long-term memories across the user's user and user-agent namespaces. */
   memory: {
-    listOwned(userID: string): Promise<Memory.Info[]>
+    listOwned(userID: string, options?: Memory.ListQuery): Promise<Memory.Info[]>
+    /** Approves one pending entry in an owned namespace; undefined when it is missing or not pending. */
+    approveOwned(userID: string, memoryID: string): Promise<Memory.Info | undefined>
     removeOwned(userID: string, memoryID: string): Promise<boolean>
   }
   /** Per-user write-only secrets. Values are sealed before storage and never returned. */
@@ -809,7 +811,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     ...host,
     usage: usageReport,
     memory: {
-      listOwned: (userID) => memoryStore.listOwned(userID),
+      listOwned: (userID, options) => memoryStore.listOwned(userID, options),
+      approveOwned: async (userID, memoryID) => {
+        const owned = (await memoryStore.listOwned(userID)).find((entry) => entry.id === memoryID)
+        if (!owned || owned.status !== "pending") return undefined
+        return memoryStore.update(owned.namespace, memoryID, { status: "active" })
+      },
       removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
     },
     agents: {

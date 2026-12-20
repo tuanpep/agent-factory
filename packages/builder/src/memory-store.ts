@@ -36,6 +36,8 @@ export interface ListOptions {
   status?: Memory.Status | "all"
   /** Include invalid entries with the default status filter. */
   includeInvalid?: boolean
+  /** With `listOwned`, return every entry revision that this run produced, ignoring the status filter. */
+  runID?: string
 }
 
 /** How many relevant facts and recent episodes a recall adds after preferences and instructions. */
@@ -179,6 +181,16 @@ export function memory(): Store {
       return records.delete(id)
     },
     async listOwned(userID, options = {}) {
+      if (options.runID !== undefined) {
+        const produced = [...records.values()]
+          .filter((record) => Memory.ownedNamespace(record.namespace, userID))
+          .flatMap((record) =>
+            (versions.get(record.id) ?? [record]).filter((entry) => entry.source.runID === options.runID),
+          )
+          .toSorted(order)
+          .map(clone)
+        return limit(produced, options)
+      }
       const found = search(
         [...records.values()].filter(
           (record) =>
@@ -225,18 +237,24 @@ export async function recall(store: Store, namespace: string, options: RecallOpt
     add(await store.list(namespace, { status: "active" }))
     return selected
   }
-  const [preferences, instructions, facts, episodes] = await Promise.all([
+  // A task with no keyword-matched facts falls back to the newest facts so memories are still injected.
+  const facts = (async () => {
+    const task = options.task?.trim()
+    if (!task) return store.list(namespace, { status: "active", kind: "fact", limit: RECALL_FACTS })
+    const matched = await store.list(namespace, { status: "active", kind: "fact", query: task, limit: RECALL_FACTS })
+    if (matched.length) return matched
+    return store.list(namespace, { status: "active", kind: "fact", limit: RECALL_FACTS })
+  })()
+  const [preferences, instructions, recalledFacts, episodes] = await Promise.all([
     store.list(namespace, { status: "active", kind: "preference" }),
     store.list(namespace, { status: "active", kind: "instruction" }),
-    options.task?.trim()
-      ? store.list(namespace, { status: "active", kind: "fact", query: options.task, limit: RECALL_FACTS })
-      : store.list(namespace, { status: "active", kind: "fact", limit: RECALL_FACTS }),
+    facts,
     isUserAgent(namespace)
       ? store.list(namespace, { status: "active", kind: "episode", limit: RECALL_EPISODES })
       : Promise.resolve([]),
   ])
   add([...preferences, ...instructions].toSorted(order))
-  add(facts)
+  add(recalledFacts)
   add(episodes)
   return selected
 }
