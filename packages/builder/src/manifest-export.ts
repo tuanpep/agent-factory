@@ -1,13 +1,14 @@
 export * as ManifestExport from "./manifest-export"
 
-import type { AgentSpec } from "@xone/contracts/agent-spec"
+import { AgentSpec } from "@xone/agent/agent-spec"
+import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Manifest } from "@xone/contracts/manifest"
 import { Registry } from "@xone/contracts/registry"
 
 import type { AgentStore } from "./agent-store"
 import type { RegistryStore } from "./registry-store"
 
-type FieldError = AgentSpec.FieldError
+type FieldError = AgentSpecContract.FieldError
 
 /** A ready-to-send exported file and the metadata a handler needs for its headers. */
 export interface Encoded {
@@ -38,7 +39,7 @@ export interface ItemSource {
 
 /** The agent, provider and toolbox lookups an agent export needs. */
 export interface AgentSource {
-  agent(id: string): AgentSpec.Info | undefined
+  agent(id: string): AgentSpecContract.Info | undefined
   versions(agentID: string): Promise<AgentStore.VersionRecord[]>
   version(agentID: string, version: number): Promise<AgentStore.VersionRecord | undefined>
   providerName(id: string): string | undefined
@@ -96,27 +97,67 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
   const errors: FieldError[] = []
   const lock: Manifest.LockEntry[] = []
 
-  const itemRefs = async (kind: "skill" | "prompt" | "policy", ids: readonly string[], field: string) => {
-    const refs: unknown[] = []
-    for (const [index, itemID] of ids.entries()) {
+  const itemRefs = async (
+    kind: "skill" | "prompt" | "policy",
+    refs: readonly AgentSpecContract.PartRef[],
+    field: string,
+  ) => {
+    const exported: unknown[] = []
+    for (const [index, ref] of refs.entries()) {
+      const itemID = AgentSpec.partID(ref)
       const item = source.item.item(itemID)
       if (!item || item.kind !== kind) {
         errors.push({ path: [field, index], message: `The ${kind} '${itemID}' does not exist` })
         continue
       }
-      refs.push({ [kind]: item.name, label: "production" })
+      const selector: { label: string } | { version: number } =
+        typeof ref === "string"
+          ? { label: "production" }
+          : "label" in ref
+            ? { label: ref.label }
+            : { version: ref.version }
+      exported.push({ [kind]: item.name, ...selector })
       if (!includeLock) continue
-      const latest = (await source.item.versions(item.id)).at(-1)
-      if (!latest) {
-        errors.push({
-          path: [field, index],
-          message: `The ${kind} '${item.name}' has no published version for the lock`,
-        })
-        continue
+      if ("label" in selector) {
+        const labels: Registry.Labels = "labels" in item && item.labels ? item.labels : {}
+        const version = labels[selector.label]
+        if (version === undefined) {
+          const published = (await source.item.versions(item.id)).length > 0
+          if (typeof ref === "string" && selector.label === "production" && !published) {
+            errors.push({
+              path: [field, index],
+              message: `The ${kind} '${item.name}' has no published version for the lock`,
+            })
+            continue
+          }
+          errors.push({
+            path: [field, index, "label"],
+            message: `The ${kind} '${item.name}' has no label '${selector.label}'`,
+          })
+          continue
+        }
+        const record = await source.item.version(item.id, version)
+        if (!record) {
+          errors.push({
+            path: [field, index],
+            message: `The ${kind} '${item.name}' has no published version for the lock`,
+          })
+          continue
+        }
+        lock.push({ kind, name: item.name, label: selector.label, version: record.version, hash: record.hash })
+      } else {
+        const record = await source.item.version(item.id, selector.version)
+        if (!record) {
+          errors.push({
+            path: [field, index, "version"],
+            message: `The ${kind} '${item.name}' has no version ${selector.version}`,
+          })
+          continue
+        }
+        lock.push({ kind, name: item.name, version: record.version, hash: record.hash })
       }
-      lock.push({ kind, name: item.name, label: "production", version: latest.version, hash: latest.hash })
     }
-    return refs
+    return exported
   }
 
   const prompts = await itemRefs("prompt", spec.prompts, "prompts")

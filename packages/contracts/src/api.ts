@@ -643,6 +643,33 @@ export const routes = {
       path: "/api/registry/:itemID/versions/:version",
       response: Registry.Version,
     },
+    /** Publish the saved draft as the next immutable version; `latest` moves to it. */
+    publish: {
+      method: "POST",
+      path: "/api/registry/:itemID/versions",
+      body: Registry.PublishInput,
+      response: Registry.Version,
+    },
+    /** Move a label to a published version; `latest` is reserved. */
+    promote: {
+      method: "PUT",
+      path: "/api/registry/:itemID/labels/:label",
+      body: Registry.PromoteInput,
+      response: Registry.Item,
+    },
+    /** Mark a published version deprecated; it stays readable but warns when referenced. */
+    deprecate: {
+      method: "POST",
+      path: "/api/registry/:itemID/versions/:version/deprecate",
+      body: Registry.DeprecateInput,
+      response: Registry.Version,
+    },
+    /** Release audit for one item, oldest first. */
+    releases: {
+      method: "GET",
+      path: "/api/registry/:itemID/releases",
+      response: z.array(Audit.RegistryRelease),
+    },
     diff: {
       method: "GET",
       path: "/api/registry/:itemID/versions/:from/diff/:to",

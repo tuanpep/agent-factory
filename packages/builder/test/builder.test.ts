@@ -530,8 +530,8 @@ describe("registry", () => {
     ])
     expect(ctx.builder.registry.usage(voice.id)).toEqual({
       agents: [
-        { id: a.id, name: "a" },
-        { id: b.id, name: "b" },
+        { id: a.id, name: "a", ref: { label: "production" }, resolvedVersion: 2, versionsBehind: 0 },
+        { id: b.id, name: "b", ref: { label: "production" }, resolvedVersion: 2, versionsBehind: 0 },
       ],
       ceiling: false,
     })
@@ -977,10 +977,11 @@ test("compiles and records part pins for the agent, prompts, skills and policies
     skills: [skill.id],
     policies: [policy.id],
   })
+  expect(user.policies).toEqual([{ policy: policy.id, version: 1 }])
   const expected: Run.PartPin[] = [
     { kind: "agent", id: user.id, version: 1, hash: Hash.agent(user) },
-    { kind: "prompt", id: prompt.id, version: 1, hash: Hash.item(prompt) },
-    { kind: "skill", id: skill.id, version: 1, hash: Hash.item(skill) },
+    { kind: "prompt", id: prompt.id, version: 1, label: "production", hash: Hash.item(prompt) },
+    { kind: "skill", id: skill.id, version: 1, label: "production", hash: Hash.item(skill) },
     { kind: "policy", id: policy.id, version: 1, hash: Hash.item(policy) },
   ]
   expect(ctx.builder.engine.agents.get(user.id)?.parts).toEqual(expected)
@@ -1301,6 +1302,7 @@ describe("skill files", () => {
     if (skill.kind !== "skill") throw new Error("Expected a skill")
     await registry.create(skill)
     const version = await registry.publish(skill.id, { author: "system", changelog: "Initial" })
+    await registry.promote(skill.id, "production", 1, { actor: "system" })
     const [oldOriginal, oldText] = FileStore.legacyKeys(skill.id, file.id)
     await files.put(oldOriginal, bytes, file.contentType)
     await files.put(oldText, text, "text/plain; charset=utf-8")
@@ -1598,6 +1600,336 @@ describe("version history", () => {
     expect(updated).toMatchObject({ spec: { prompt: "Own prompt" } })
     expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Own prompt")
     expect((await ctx.builder.agents.versions(worker.id))?.map((entry) => entry.version)).toEqual([1, 2])
+  })
+
+  test("part refs resolve through label pointers or exact versions and refuse missing ones", async () => {
+    await using ctx = await setup()
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "First." } })
+    expect(await ctx.builder.agents.create(spec({ name: "bare", prompts: [voice.id] }), adminActor)).toEqual({
+      errors: [{ path: ["prompts", 0], message: expect.stringContaining("label 'production'") }],
+    })
+    expect(
+      await ctx.builder.agents.create(spec({ name: "missing", prompts: [{ prompt: voice.id, version: 9 }] }), adminActor),
+    ).toEqual({
+      errors: [{ path: ["prompts", 0], message: expect.stringContaining("version 9") }],
+    })
+    expect(
+      await ctx.builder.agents.create(spec({ name: "canary", prompts: [{ prompt: voice.id, label: "canary" }] }), adminActor),
+    ).toEqual({
+      errors: [{ path: ["prompts", 0], message: expect.stringContaining("label 'canary'") }],
+    })
+
+    expect(await ctx.builder.registry.promote(voice.id, "production", { version: 1 }, adminActor)).toMatchObject({
+      item: { labels: { latest: 1, production: 1 } },
+    })
+    const follower = await agent(ctx.builder, { name: "follower", prompts: [voice.id] })
+    const pinned = await agent(ctx.builder, {
+      name: "pinned",
+      prompts: [{ prompt: voice.id, version: 1 }],
+    })
+    expect(ctx.builder.engine.agents.get(follower.id)?.parts).toContainEqual({
+      kind: "prompt",
+      id: voice.id,
+      version: 1,
+      label: "production",
+      hash: Hash.sha256({ body: "First." }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts).toContainEqual({
+      kind: "prompt",
+      id: voice.id,
+      version: 1,
+      hash: Hash.sha256({ body: "First." }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts?.find((pin) => pin.kind === "prompt")).not.toHaveProperty(
+      "label",
+    )
+
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Second." }, changelog: "Change" }),
+    )
+    expect(ctx.builder.engine.agents.get(follower.id)?.prompt).toBe("First.")
+    expect(ctx.builder.engine.agents.get(pinned.id)?.prompt).toBe("First.")
+    expect(ctx.builder.registry.usage(voice.id)?.agents).toContainEqual({
+      id: follower.id,
+      name: "follower",
+      ref: { label: "production" },
+      resolvedVersion: 1,
+      versionsBehind: 0,
+    })
+
+    await ctx.builder.registry.promote(voice.id, "production", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(follower.id)?.prompt).toBe("Second.")
+    expect(ctx.builder.engine.agents.get(follower.id)?.parts).toContainEqual({
+      kind: "prompt",
+      id: voice.id,
+      version: 2,
+      label: "production",
+      hash: Hash.sha256({ body: "Second." }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.prompt).toBe("First.")
+    expect(ctx.builder.registry.usage(voice.id)?.agents).toContainEqual({
+      id: follower.id,
+      name: "follower",
+      ref: { label: "production" },
+      resolvedVersion: 2,
+      versionsBehind: 0,
+    })
+    expect((await ctx.builder.registry.releases(voice.id))?.map((release) => release.action)).toEqual([
+      "published",
+      "promoted",
+      "published",
+      "promoted",
+    ])
+  })
+
+  test("a label move recompiles only the agents that follow it, including rollback", async () => {
+    await using ctx = await setup()
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "One." } })
+    await ctx.builder.registry.promote(voice.id, "staging", { version: 1 }, adminActor)
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Two." }, changelog: "Two" }),
+    )
+    const staging = await agent(ctx.builder, {
+      name: "staging",
+      prompts: [{ prompt: voice.id, label: "staging" }],
+    })
+    const production = await agent(ctx.builder, { name: "production", prompts: [voice.id] })
+    expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("One.")
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("Two.")
+    await ctx.builder.registry.promote(voice.id, "production", { version: 1, reason: "Roll back" }, adminActor)
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("One.")
+    expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("One.")
+    await ctx.builder.registry.promote(voice.id, "staging", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("Two.")
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("One.")
+  })
+
+  test("a deprecated resolved version still compiles and warns in agent detail", async () => {
+    await using ctx = await setup()
+    const prompt = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Old." } })
+    const pinned = await agent(ctx.builder, {
+      name: "pinned",
+      prompts: [{ prompt: prompt.id, version: 1 }],
+    })
+    const follower = await agent(ctx.builder, { name: "follower", prompts: [prompt.id] })
+    const deprecated = await ctx.builder.registry.deprecate(prompt.id, 1, { reason: "Superseded" }, adminActor)
+    expect(deprecated).toMatchObject({ version: { itemID: prompt.id, version: 1, deprecated: true } })
+    expect(ctx.builder.agents.get(pinned.id)).toMatchObject({
+      errors: [],
+      warnings: [{ path: ["prompts", 0], message: expect.stringContaining("deprecated") }],
+    })
+    expect(ctx.builder.agents.get(follower.id)).toMatchObject({
+      errors: [],
+      warnings: [{ path: ["prompts", 0], message: expect.stringContaining("deprecated") }],
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.prompt).toBe("Old.")
+    expect((await ctx.builder.registry.versions(prompt.id))?.[0]).toMatchObject({ version: 1, deprecated: true })
+    expect(await ctx.builder.registry.version(prompt.id, 1)).toMatchObject({ version: 1, deprecated: true })
+  })
+
+  test("the policy ceiling follows the production label", async () => {
+    await using ctx = await setup()
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
+    const strict = await created(ctx.builder, {
+      kind: "policy",
+      name: "strict",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    const worker = await agent(ctx.builder, { name: "worker" })
+    await ctx.builder.ceiling.set({ policyID: strict.id })
+    expect(ctx.builder.agents.get(worker.id)?.errors).toEqual([
+      { path: ["policies"], message: expect.stringContaining("label 'production'") },
+    ])
+    await ctx.builder.registry.promote(strict.id, "production", { version: 1 }, adminActor)
+    expect(ctx.builder.agents.get(worker.id)?.errors).toEqual([])
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "ask" })
+    await ctx.builder.registry.update(
+      strict.id,
+      item({ kind: "policy", name: "strict", spec: { rules: { "*": "deny" }, noRemember: [] } }),
+    )
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "ask" })
+    await ctx.builder.registry.promote(strict.id, "production", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "deny" })
+  })
+
+  test("new agents pin policies to the current production version", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "deny" }, noRemember: [] } }),
+    )
+    const pinned = await agent(ctx.builder, { name: "pinned", policies: [policy.id] })
+    expect(pinned.policies).toEqual([{ policy: policy.id, version: 2 }])
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts).toContainEqual({
+      kind: "policy",
+      id: policy.id,
+      version: 2,
+      hash: Hash.sha256({ rules: { "*": "deny" }, noRemember: [] }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.permission).toMatchObject({ "*": "deny" })
+    const explicit = await agent(ctx.builder, {
+      name: "explicit",
+      policies: [{ policy: policy.id, label: "production" }],
+    })
+    expect(explicit.policies).toEqual([{ policy: policy.id, label: "production" }])
+
+    // A later production release reaches label followers without changing the new agent's pin. The default
+    // fail-closed ceiling keeps an allow from loosening, so the later release switches ask to deny to be visible.
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask" }, noRemember: [] } }),
+    )
+    expect(ctx.builder.engine.agents.get(pinned.id)?.permission).toMatchObject({ "*": "deny" })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts).toContainEqual({
+      kind: "policy",
+      id: policy.id,
+      version: 2,
+      hash: Hash.sha256({ rules: { "*": "deny" }, noRemember: [] }),
+    })
+    expect(ctx.builder.engine.agents.get(explicit.id)?.permission).toMatchObject({ "*": "ask" })
+  })
+
+  test("registry usage reports ref form, resolved version and versions behind production", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    const early = await agent(ctx.builder, { name: "early", policies: [policy.id] })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask", write_file: "ask" } } }),
+    )
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask", write_file: "deny" } } }),
+    )
+    const follower = await agent(ctx.builder, {
+      name: "follower",
+      policies: [{ policy: policy.id, label: "production" }],
+    })
+    expect(ctx.builder.registry.usage(policy.id)).toEqual({
+      agents: [
+        { id: early.id, name: "early", ref: { version: 1 }, resolvedVersion: 1, versionsBehind: 2 },
+        {
+          id: follower.id,
+          name: "follower",
+          ref: { label: "production" },
+          resolvedVersion: 3,
+          versionsBehind: 0,
+        },
+      ],
+      ceiling: false,
+    })
+
+    // A newer version that production has not promoted does not count as lag.
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "ask", write_file: "allow" } } }),
+    )
+    expect(ctx.builder.registry.usage(policy.id)?.agents).toEqual([
+      { id: early.id, name: "early", ref: { version: 1 }, resolvedVersion: 1, versionsBehind: 2 },
+      {
+        id: follower.id,
+        name: "follower",
+        ref: { label: "production" },
+        resolvedVersion: 3,
+        versionsBehind: 0,
+      },
+    ])
+  })
+
+  test("update-pin rewrites one agent ref through a normal agent save", async () => {
+    await using ctx = await setup()
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { write_file: "allow" }, noRemember: [] },
+    })
+    const other = await created(ctx.builder, {
+      kind: "policy",
+      name: "other",
+      spec: { rules: { read_file: "allow" }, noRemember: [] },
+    })
+    const worker = await agent(ctx.builder, { name: "worker", policies: [policy.id, other.id] })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { write_file: "ask" }, noRemember: [] } }),
+    )
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { write_file: "deny" }, noRemember: [] } }),
+    )
+
+    const updated = await ctx.builder.agents.updatePin(worker.id, policy.id, 3, adminActor)
+    expect(updated).toMatchObject({
+      spec: {
+        policies: [
+          { policy: policy.id, version: 3 },
+          { policy: other.id, version: 1 },
+        ],
+      },
+    })
+    const versions = await ctx.builder.agents.versions(worker.id)
+    expect(versions?.map((version) => version.version)).toEqual([1, 2])
+    expect(versions?.[1]).toMatchObject({ author: adminActor.id })
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ write_file: "deny" })
+    expect(ctx.builder.registry.usage(policy.id)?.agents).toContainEqual({
+      id: worker.id,
+      name: "worker",
+      ref: { version: 3 },
+      resolvedVersion: 3,
+      versionsBehind: 0,
+    })
+    expect(ctx.builder.registry.usage(other.id)?.agents).toContainEqual({
+      id: worker.id,
+      name: "worker",
+      ref: { version: 1 },
+      resolvedVersion: 1,
+      versionsBehind: 0,
+    })
+
+    expect(await ctx.builder.agents.updatePin("agt_00000000-0000-7000-8000-000000000099", policy.id, 3)).toBeUndefined()
+    expect(await ctx.builder.agents.updatePin(worker.id, policy.id, 3)).toEqual({
+      errors: [{ path: ["version"], message: expect.stringContaining("already at version 3") }],
+    })
+    expect(await ctx.builder.agents.updatePin(worker.id, policy.id, 99)).toEqual({
+      errors: [{ path: ["version"], message: expect.stringContaining("no published version 99") }],
+    })
+    const plain = await agent(ctx.builder, { name: "plain" })
+    expect(await ctx.builder.agents.updatePin(plain.id, policy.id, 3)).toEqual({
+      errors: [{ path: ["policies"], message: expect.stringContaining("does not reference policy 'rules'") }],
+    })
+  })
+
+  test("MCP items stay unversioned and cannot be promoted or deprecated", async () => {
+    await using remote = httpMcp()
+    await using ctx = await setup()
+    const server = await created(ctx.builder, {
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
+    })
+    expect(await ctx.builder.registry.promote(server.id, "production", { version: 1 }, adminActor)).toEqual({
+      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
+    })
+    expect(await ctx.builder.registry.deprecate(server.id, 1, {}, adminActor)).toEqual({
+      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
+    })
+    expect(await ctx.builder.registry.releases(server.id)).toEqual([])
   })
 })
 
@@ -1899,6 +2231,102 @@ registryAdapters.forEach(([name, skip, open]) => {
       await store.create(mcp)
       await expect(store.publish(mcp.id, { author: "usr_author" })).rejects.toThrow("MCP")
       expect(await store.versions(mcp.id)).toEqual([])
+      await expect(store.promote(mcp.id, "production", 1, { actor: "usr_admin" })).rejects.toThrow("MCP")
+      await expect(store.deprecate(mcp.id, 1, { actor: "usr_admin" })).rejects.toThrow("MCP")
+      expect(await store.releases(mcp.id)).toEqual([])
+    })
+
+    test("moves label pointers with compare-and-swap, deprecates versions and records release audit rows", async () => {
+      await using store = await open()
+      const now = new Date().toISOString()
+      const prompt = Registry.Item.parse({
+        id: Id.create("prompt"),
+        kind: "prompt",
+        name: "voice",
+        spec: { body: "First." },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (prompt.kind !== "prompt") throw new Error("Expected a prompt")
+      const created = await store.create(prompt)
+      expect((await store.list()).find((item) => item.id === prompt.id)).toEqual(prompt)
+      const first = await store.publish(prompt.id, { author: "usr_author", changelog: "Initial" })
+      expect((await store.list()).find((item) => item.id === prompt.id)).toMatchObject({
+        labels: { latest: 1 },
+      })
+
+      // Promotion moves the pointer and records who moved it; compare-and-swap refuses a stale pointer.
+      const promoted = await store.promote(prompt.id, "production", 1, {
+        actor: "usr_admin",
+        reason: "Ship",
+      })
+      expect(promoted.kind === "prompt" && promoted.labels).toEqual({ latest: 1, production: 1 })
+      const updated = await store.update({ ...prompt, spec: { body: "Second." } }, created.revision)
+      const second = await store.publish(prompt.id, {
+        author: "usr_author",
+        expectedRevision: updated.revision,
+      })
+      expect((await store.list()).find((item) => item.id === prompt.id)).toMatchObject({
+        labels: { latest: 2, production: 1 },
+      })
+      await expect(
+        store.promote(prompt.id, "production", 2, { actor: "usr_admin", expectedVersion: 0 }),
+      ).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { labels: { latest: 2, production: 1 } } },
+      })
+      const advanced = await store.promote(prompt.id, "production", 2, {
+        actor: "usr_admin",
+        expectedVersion: 1,
+      })
+      expect(advanced.kind === "prompt" && advanced.labels).toEqual({ latest: 2, production: 2 })
+      const rolledBack = await store.promote(prompt.id, "production", 1, {
+        actor: "usr_admin",
+        expectedVersion: 2,
+        reason: "Bad",
+      })
+      expect(rolledBack.kind === "prompt" && rolledBack.labels).toEqual({ latest: 2, production: 1 })
+      await expect(store.promote(prompt.id, "latest", 1, { actor: "usr_admin" })).rejects.toThrow()
+
+      const deprecated = await store.deprecate(prompt.id, 2, { actor: "usr_admin", reason: "Superseded" })
+      expect(deprecated).toMatchObject({
+        itemID: prompt.id,
+        version: 2,
+        hash: Hash.sha256({ body: "Second." }),
+        deprecated: true,
+        deprecatedAt: expect.any(String),
+      })
+      expect(await store.version(prompt.id, 2)).toEqual(deprecated)
+      expect(await store.versions(prompt.id)).toMatchObject([
+        { version: 1, hash: first.hash },
+        { version: 2, hash: second.hash, deprecated: true },
+      ])
+      expect(await store.deprecate(prompt.id, 2, { actor: "usr_admin" })).toEqual(deprecated)
+
+      const releases = (await store.releases(prompt.id)).map(({ time: _time, ...rest }) => rest)
+      expect(releases).toEqual([
+        { actor: "usr_author", itemID: prompt.id, action: "published", to: 1 },
+        { actor: "usr_admin", itemID: prompt.id, action: "promoted", label: "production", to: 1, reason: "Ship" },
+        { actor: "usr_author", itemID: prompt.id, action: "published", from: 1, to: 2 },
+        {
+          actor: "usr_admin",
+          itemID: prompt.id,
+          action: "promoted",
+          label: "production",
+          from: 1,
+          to: 2,
+        },
+        {
+          actor: "usr_admin",
+          itemID: prompt.id,
+          action: "rolled_back",
+          label: "production",
+          from: 2,
+          to: 1,
+          reason: "Bad",
+        },
+        { actor: "usr_admin", itemID: prompt.id, action: "deprecated", to: 2, reason: "Superseded" },
+      ])
     })
   })
 })
@@ -1947,6 +2375,23 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     )
     return { agent, item, ceiling, decisions }
   }
+  const readLegacy = async () => {
+    const [agentRows, itemRows, ceilingRows] = await Promise.all([
+      sql`SELECT spec::text AS spec FROM agent WHERE id = ${spec.id}`,
+      sql`SELECT item::text AS item FROM registry_item WHERE id = ${policy.id}`,
+      sql`SELECT value::text AS value FROM setting WHERE key = 'ceiling_policy_id'`,
+    ])
+    const agent = agentRows[0] ? AgentSpec.Info.parse(JSON.parse(agentRows[0].spec)) : undefined
+    const item = itemRows[0] ? Registry.Item.parse(JSON.parse(itemRows[0].item)) : undefined
+    if (!agent || item?.kind !== "policy") throw new Error("Expected the saved agent and policy")
+    const ceiling = ceilingRows[0]
+      ? ((JSON.parse(ceilingRows[0].value) as { policyID?: string | null }).policyID ?? null)
+      : null
+    const decisions = [agent.permission, item.spec.rules].map((rules) =>
+      PermissionPolicy.evaluate(rules, "write_file", "report.md"),
+    )
+    return { agent, item, ceiling, decisions }
+  }
 
   try {
     await Migrations.applyAll(
@@ -1964,13 +2409,16 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     ])
     expect(await types()).toEqual({ agent: "jsonb", registry: "jsonb", setting: "jsonb" })
     // JSONB has already put the broad match first; upgrading must preserve the decision, not author order.
-    const before = await read()
+    const before = await readLegacy()
     expect(before).toEqual({ agent: spec, item: policy, ceiling: policy.id, decisions: ["deny", "deny"] })
 
     await Migrations.applyAll(sql, plans)
     expect(await versions()).toEqual(plans.map(({ scope, steps }) => ({ scope, version: steps.length })))
     expect(await types()).toEqual({ agent: "json", registry: "json", setting: "json" })
-    expect(await read()).toEqual(before)
+    expect(await read()).toEqual({
+      ...before,
+      item: { ...before.item, labels: { latest: 1, production: 1 } },
+    })
     expect(await agents.versions(spec.id)).toMatchObject([
       { agentID: spec.id, version: 1, hash: Hash.sha256(spec), changelog: null, author: "system" },
     ])
@@ -2130,6 +2578,105 @@ test.skipIf(!url)(
           spec,
         },
       ])
+    } finally {
+      await sql.close()
+    }
+  },
+)
+
+test.skipIf(!url)(
+  "PostgreSQL appends labels, deprecation and release tables and backfills latest and production to the latest version",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    const now = new Date().toISOString()
+    const policy = Registry.Item.parse({
+      id: "pol_00000000-0000-7000-8000-000000000011",
+      kind: "policy",
+      name: "baseline",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const prompt = Registry.Item.parse({
+      id: "prm_00000000-0000-7000-8000-000000000011",
+      kind: "prompt",
+      name: "intro",
+      spec: { body: "Hello." },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const skill = Registry.Item.parse({
+      id: "skl_00000000-0000-7000-8000-000000000011",
+      kind: "skill",
+      name: "guide",
+      spec: { body: "Read." },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const mcp = Registry.Item.parse({
+      id: "mcp_00000000-0000-7000-8000-000000000011",
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
+      createdAt: now,
+      updatedAt: now,
+    })
+    try {
+      // The schema shipped before this migration keeps versions but has no label, deprecation or release tables.
+      await Migrations.applyAll(sql, [
+        {
+          scope: PostgresRegistryStore.migration.scope,
+          steps: PostgresRegistryStore.migration.steps.slice(0, 5),
+        },
+      ])
+      await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
+        (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb),
+        (${prompt.id}, ${prompt.kind}, ${prompt.name}, ${prompt.category}, ${JSON.stringify(prompt)}::text::jsonb),
+        (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb),
+        (${mcp.id}, ${mcp.kind}, ${mcp.name}, ${mcp.category}, ${JSON.stringify(mcp)}::text::jsonb)`
+      await sql`INSERT INTO registry_item_version (item_id, version, spec, hash, changelog, author) VALUES
+        (${policy.id}, 1, ${JSON.stringify(policy.spec)}::text::json, 'policy-1', NULL, 'system'),
+        (${policy.id}, 2, ${JSON.stringify(policy.spec)}::text::json, 'policy-2', NULL, 'system'),
+        (${prompt.id}, 1, ${JSON.stringify(prompt.spec)}::text::json, 'prompt-1', NULL, 'system'),
+        (${skill.id}, 1, ${JSON.stringify(skill.spec)}::text::json, 'skill-1', NULL, 'system')`
+
+      await Migrations.applyAll(sql, [PostgresRegistryStore.migration])
+      const registry = PostgresRegistryStore.connect(sql)
+      const items = await registry.list()
+      expect(items.find((item) => item.id === policy.id)).toMatchObject({
+        labels: { latest: 2, production: 2 },
+      })
+      expect(items.find((item) => item.id === prompt.id)).toMatchObject({
+        labels: { latest: 1, production: 1 },
+      })
+      expect(items.find((item) => item.id === skill.id)).toMatchObject({
+        labels: { latest: 1, production: 1 },
+      })
+      const storedMcp = items.find((item) => item.id === mcp.id)
+      expect(storedMcp).toEqual(mcp)
+      expect(storedMcp).not.toHaveProperty("labels")
+      const labels =
+        await sql`SELECT item_id, label, version, updated_by FROM registry_item_label ORDER BY item_id, label`
+      expect(labels).toEqual([
+        { item_id: policy.id, label: "latest", version: 2, updated_by: "system" },
+        { item_id: policy.id, label: "production", version: 2, updated_by: "system" },
+        { item_id: prompt.id, label: "latest", version: 1, updated_by: "system" },
+        { item_id: prompt.id, label: "production", version: 1, updated_by: "system" },
+        { item_id: skill.id, label: "latest", version: 1, updated_by: "system" },
+        { item_id: skill.id, label: "production", version: 1, updated_by: "system" },
+      ])
+      const [deprecatedColumn] = await sql`SELECT is_nullable FROM information_schema.columns
+        WHERE table_name = 'registry_item_version' AND column_name = 'deprecated_at'`
+      expect(deprecatedColumn).toEqual({ is_nullable: "YES" })
+      expect(await registry.versions(policy.id)).toMatchObject([
+        { version: 1, hash: "policy-1" },
+        { version: 2, hash: "policy-2" },
+      ])
+      expect((await registry.versions(policy.id)).every((version) => version.deprecated === undefined)).toBe(true)
+      expect(await registry.releases(policy.id)).toEqual([])
+      const [releases] = await sql`SELECT count(*)::int AS count FROM registry_release`
+      expect(releases).toEqual({ count: 0 })
     } finally {
       await sql.close()
     }

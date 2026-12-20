@@ -240,12 +240,23 @@ test("skill, prompt, policy and agent validate, push, diff, pull and promote", a
   // Agent YAML file referencing the parts by name.
   await Bun.write(path.join(dir, "travel-planner.yaml"), agentYaml("You are the travel planner.\n"))
   expect((await runCli(factory, dir, ["agent", "validate", "travel-planner.yaml"])).exitCode).toBe(0)
-  const pushedAgent = await json<{ created: boolean; detail: { id: string; prompts: string[]; skills: string[] } }>(
-    await runCli(factory, dir, ["agent", "push", "travel-planner.yaml", "--json"]),
-  )
+  const pushedAgent = await json<{
+    created: boolean
+    detail: {
+      id: string
+      prompts: { prompt: string; label: string }[]
+      skills: { skill: string; label: string }[]
+      policies: { policy: string; label: string }[]
+    }
+  }>(await runCli(factory, dir, ["agent", "push", "travel-planner.yaml", "--json"]))
   expect(pushedAgent).toMatchObject({
     created: true,
-    detail: { name: "travel-planner", prompts: [promptID], skills: [skillID], policies: [policyID] },
+    detail: {
+      name: "travel-planner",
+      prompts: [{ prompt: promptID, label: "production" }],
+      skills: [{ skill: skillID, label: "production" }],
+      policies: [{ policy: policyID, label: "production" }],
+    },
   })
   const agentID = pushedAgent.detail.id
   expect(await factory.client.agent.versions(agentID)).toEqual([])

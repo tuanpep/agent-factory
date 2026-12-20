@@ -3,6 +3,7 @@ export * as Audit from "./audit"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { Registry } from "./registry"
 import { Run } from "./run"
 
 export const Approval = z.enum(["allowed", "denied", "rejected", "none"])
@@ -90,6 +91,19 @@ export const AuthExport = z.object({
   truncated: z.boolean(),
 })
 export type AuthExport = z.infer<typeof AuthExport>
+
+/** One registry release fact: a publish, label move (promotion or rollback) or deprecation. */
+export const RegistryRelease = z.object({
+  time: z.string(),
+  actor: z.string(),
+  itemID: z.string(),
+  action: z.enum(["published", "promoted", "rolled_back", "deprecated"]),
+  label: Registry.Label.optional(),
+  from: z.number().int().positive().optional(),
+  to: z.number().int().positive(),
+  reason: z.string().optional(),
+})
+export type RegistryRelease = z.infer<typeof RegistryRelease>
 
 /** Filters for the auth audit export. `user` matches either the actor or the subject user ID. */
 export const AuthQuery = z.object({

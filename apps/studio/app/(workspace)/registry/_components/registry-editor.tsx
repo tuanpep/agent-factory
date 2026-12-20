@@ -18,6 +18,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -42,7 +43,12 @@ import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
-import { parseRegistryEditorTab } from "../_lib/history";
+import {
+  parseRegistryEditorTab,
+  promoteRegistryLabel,
+  publishRegistryItem,
+} from "../_lib/history";
+import { autoPromoteOff, hasUnpublishedChanges } from "../_lib/labels";
 import {
   emptyDraft,
   isLegacyStdio,
@@ -55,6 +61,7 @@ import {
 import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import { GuardrailTestBench } from "./guardrail-test-bench";
+import { RegistryLabelsPanel } from "./labels-panel";
 import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
@@ -139,6 +146,15 @@ export function RegistryEditor({
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
+  const releaseAction = useAction();
+  const loadSettings = useCallback(
+    () => (versioned ? client.settings.get() : Promise.resolve(undefined)),
+    [versioned],
+  );
+  const settings = useResource(
+    versioned ? "settings.info" : "registry.settings.none",
+    loadSettings,
+  );
   const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
@@ -168,6 +184,57 @@ export function RegistryEditor({
     setChangelog(next);
     setSaved(false);
     setSaveError(undefined);
+  }
+
+  async function release(mode: "publish" | "production") {
+    if (
+      !id ||
+      locked ||
+      legacy ||
+      guard.dirty ||
+      conflict ||
+      pending ||
+      releaseAction.pending
+    ) {
+      return;
+    }
+    setSaveError(undefined);
+    const note = changelog.trim();
+    const result = await releaseAction.runDetailed(async () => {
+      const published = await publishRegistryItem(
+        id,
+        note ? { changelog: note } : {},
+      );
+      if (mode === "production" && autoPromoteOff(settings.data)) {
+        const labels =
+          detail && "labels" in detail ? (detail.labels ?? {}) : {};
+        const expected = labels[Registry.DEFAULT_LABEL];
+        return promoteRegistryLabel(id, Registry.DEFAULT_LABEL, {
+          version: published.version,
+          ...(expected === undefined ? {} : { expectedVersion: expected }),
+        });
+      }
+      return published;
+    });
+    if ("failure" in result) {
+      const foundConflict = conflictOf(result.failure);
+      if (foundConflict) {
+        const parsed = Registry.Item.safeParse(foundConflict.current);
+        setConflict({
+          message: errorMessage(result.failure),
+          ...(parsed.success ? { current: parsed.data } : {}),
+        });
+        return;
+      }
+      setSaveError(mapError(result.failure).message);
+      return;
+    }
+    setChangelog("");
+    setSaved(true);
+    setConflict(undefined);
+    setSaveError(undefined);
+    invalidate(`registry:${id}`);
+    onReload?.();
   }
 
   function changeTab(next: string) {
@@ -453,9 +520,19 @@ export function RegistryEditor({
           </Breadcrumbs>
         }
         meta={
-          <Badge variant="light" color="gray" size="sm">
-            {t(`kindSingular.${draft.kind}`)}
-          </Badge>
+          <Group gap="xs" wrap="wrap">
+            <Badge variant="light" color="gray" size="sm">
+              {t(`kindSingular.${draft.kind}`)}
+            </Badge>
+            {versioned &&
+              detail &&
+              autoPromoteOff(settings.data) &&
+              hasUnpublishedChanges(detail) && (
+                <Badge variant="light" color="yellow" size="sm">
+                  {t("release.unpublishedChanges")}
+                </Badge>
+              )}
+          </Group>
         }
         actions={
           id &&
@@ -555,8 +632,23 @@ export function RegistryEditor({
                           itemID={id}
                           name={detail?.name}
                           kind={detail?.kind}
+                          readOnly={readOnly}
+                          onChanged={onReload}
                         />
                       ) : null,
+                    },
+                    {
+                      value: "labels",
+                      label: t("tabs.labels"),
+                      content:
+                        id && detail ? (
+                          <RegistryLabelsPanel
+                            item={detail}
+                            usage={usage}
+                            readOnly={readOnly}
+                            onChanged={onReload}
+                          />
+                        ) : null,
                     },
                     ...(guardrail
                       ? [
@@ -595,13 +687,49 @@ export function RegistryEditor({
               state={saveState}
               error={conflict ? t("conflictTitle") : saveError}
             />
-            <Button
-              type="submit"
-              loading={pending}
-              disabled={pending || Boolean(conflict)}
-            >
-              {tCommon("save")}
-            </Button>
+            <Group gap="sm" wrap="wrap">
+              <Button
+                type="submit"
+                loading={pending}
+                disabled={pending || releaseAction.pending || Boolean(conflict)}
+              >
+                {tCommon("save")}
+              </Button>
+              {id && versioned && (
+                <>
+                  <Button
+                    type="button"
+                    variant="default"
+                    loading={releaseAction.pending}
+                    disabled={
+                      pending ||
+                      releaseAction.pending ||
+                      Boolean(conflict) ||
+                      guard.dirty
+                    }
+                    title={guard.dirty ? t("release.saveFirst") : undefined}
+                    onClick={() => void release("publish")}
+                  >
+                    {t("release.publish")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    loading={releaseAction.pending}
+                    disabled={
+                      pending ||
+                      releaseAction.pending ||
+                      Boolean(conflict) ||
+                      guard.dirty
+                    }
+                    title={guard.dirty ? t("release.saveFirst") : undefined}
+                    onClick={() => void release("production")}
+                  >
+                    {t("release.publishToProduction")}
+                  </Button>
+                </>
+              )}
+            </Group>
           </StickyActionBar>
         )}
       </EditorPage>

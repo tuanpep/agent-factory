@@ -73,7 +73,8 @@ export async function agentInput(
       return undefined
     }
     if ("label" in selector) {
-      if (selector.label !== "production") {
+      const labels: Registry.Labels = "labels" in item && item.labels ? item.labels : {}
+      if (labels[selector.label] === undefined) {
         errors.push({
           path: [field, index, "label"],
           message: `The ${kind} '${item.name}' has no label '${selector.label}'`,
@@ -146,38 +147,26 @@ export async function agentInput(
     return agent.id
   }
 
-  const prompts: string[] = []
+  const prompts: AgentSpecContract.PromptRef[] = []
   for (const [index, ref] of manifest.prompts.entries()) {
-    const id = await resolveItem(
-      "prompt",
-      "prompts",
-      index,
-      ref.prompt,
-      "label" in ref ? { label: ref.label } : { version: ref.version },
-    )
-    if (id) prompts.push(id)
+    const selector: { label: string } | { version: number } = "label" in ref ? { label: ref.label } : { version: ref.version }
+    const id = await resolveItem("prompt", "prompts", index, ref.prompt, selector)
+    if (id)
+      prompts.push("label" in selector ? { prompt: id, label: selector.label } : { prompt: id, version: selector.version })
   }
-  const skills: string[] = []
+  const skills: AgentSpecContract.SkillRef[] = []
   for (const [index, ref] of manifest.skills.entries()) {
-    const id = await resolveItem(
-      "skill",
-      "skills",
-      index,
-      ref.skill,
-      "label" in ref ? { label: ref.label } : { version: ref.version },
-    )
-    if (id) skills.push(id)
+    const selector: { label: string } | { version: number } = "label" in ref ? { label: ref.label } : { version: ref.version }
+    const id = await resolveItem("skill", "skills", index, ref.skill, selector)
+    if (id)
+      skills.push("label" in selector ? { skill: id, label: selector.label } : { skill: id, version: selector.version })
   }
-  const policies: string[] = []
+  const policies: AgentSpecContract.PolicyRef[] = []
   for (const [index, ref] of manifest.policies.entries()) {
-    const id = await resolveItem(
-      "policy",
-      "policies",
-      index,
-      ref.policy,
-      "label" in ref ? { label: ref.label } : { version: ref.version },
-    )
-    if (id) policies.push(id)
+    const selector: { label: string } | { version: number } = "label" in ref ? { label: ref.label } : { version: ref.version }
+    const id = await resolveItem("policy", "policies", index, ref.policy, selector)
+    if (id)
+      policies.push("label" in selector ? { policy: id, label: selector.label } : { policy: id, version: selector.version })
   }
   const subagents: string[] = []
   for (const [index, ref] of manifest.subagents.entries()) {

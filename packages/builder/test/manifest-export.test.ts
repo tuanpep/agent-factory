@@ -331,7 +331,7 @@ describe("agent manifest export", () => {
       prompt: "You are the travel planner.",
       prompts: [{ prompt: "system-rules", label: "production" }],
       skills: [{ skill: "leave-policy", label: "production" }],
-      policies: [{ policy: "spend-approval", label: "production" }],
+      policies: [{ policy: "spend-approval", version: 1 }],
       subagents: [{ agent: "booking", label: "production" }],
       tools: [{ toolbox: "core-tools", version: "0.1.0", tools: ["get_current_time"] }],
       permission: { "payment_*": "ask" },
@@ -352,7 +352,7 @@ describe("agent manifest export", () => {
     expect((locked.manifest as Manifest.AgentInfo).lock).toEqual([
       { kind: "prompt", name: "system-rules", label: "production", version: 1, hash: hashes.prompt },
       { kind: "skill", name: "leave-policy", label: "production", version: 1, hash: hashes.skill },
-      { kind: "policy", name: "spend-approval", label: "production", version: 1, hash: hashes.policy },
+      { kind: "policy", name: "spend-approval", version: 1, hash: hashes.policy },
       { kind: "agent", name: "booking", label: "production", version: 1, hash: hashes.agent },
     ])
 

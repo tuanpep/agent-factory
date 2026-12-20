@@ -44,6 +44,34 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
+/** A prompt reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const PromptRef = z.union([
+  Id.Prompt,
+  z.strictObject({ prompt: Id.Prompt, label: Registry.Label }),
+  z.strictObject({ prompt: Id.Prompt, version: z.number().int().positive() }),
+])
+export type PromptRef = z.infer<typeof PromptRef>
+
+/** A skill reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const SkillRef = z.union([
+  Id.Skill,
+  z.strictObject({ skill: Id.Skill, label: Registry.Label }),
+  z.strictObject({ skill: Id.Skill, version: z.number().int().positive() }),
+])
+export type SkillRef = z.infer<typeof SkillRef>
+
+/** A policy reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const PolicyRef = z.union([
+  Id.Policy,
+  z.strictObject({ policy: Id.Policy, label: Registry.Label }),
+  z.strictObject({ policy: Id.Policy, version: z.number().int().positive() }),
+])
+export type PolicyRef = z.infer<typeof PolicyRef>
+
+/** Any registry part reference: a bare ID (follows `production`), a label, or an exact version. */
+export const PartRef = z.union([PromptRef, SkillRef, PolicyRef])
+export type PartRef = z.infer<typeof PartRef>
+
 /** Field size limits for new agent specs. Stored specs written before these limits still load and warn. */
 export const Bounds = {
   name: 100,
@@ -122,17 +150,17 @@ export const Info = z.object({
   description: z.string().default(""),
   category: Registry.Category,
   /** Prompt blocks from the registry, put before `prompt` in this order. */
-  prompts: z.array(Id.Prompt).default([]),
+  prompts: z.array(PromptRef).default([]),
   prompt: z.string().default(""),
   tools: z.array(ToolRef).default([]),
   /** Skills from the registry the model may load. */
-  skills: z.array(Id.Skill).default([]),
+  skills: z.array(SkillRef).default([]),
   /** Knowledge bases the agent's knowledge tools may search. */
   knowledgeBases: z.array(Id.KnowledgeBase).optional(),
   /** Agents this one may delegate to. */
   subagents: z.array(Id.Agent).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
-  policies: z.array(Id.Policy).default([]),
+  policies: z.array(PolicyRef).default([]),
   /** Guardrails from the registry, evaluated after the platform set in this order. */
   guardrails: z.array(Id.Guardrail).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */

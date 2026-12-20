@@ -39,6 +39,36 @@ export function registryHandlers(app: Builder.Info) {
       const found = await registry.version(c.req.param("itemID"), version)
       return found ? Http.json(found) : missing()
     })
+    .post(Api.routes.registry.publish.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.publish.body)
+      if ("response" in input) return input.response
+      const saved = await registry.publish(c.req.param("itemID"), input.data, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
+    })
+    .put(Api.routes.registry.promote.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.promote.body)
+      if ("response" in input) return input.response
+      const saved = await registry.promote(
+        c.req.param("itemID"),
+        c.req.param("label"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedItem(saved) : missing()
+    })
+    .post(Api.routes.registry.deprecate.path, async (c) => {
+      const version = Number(c.req.param("version"))
+      if (!Number.isInteger(version) || version < 1)
+        return Http.error("bad_request", "Version must be a positive integer")
+      const input = await Http.body(c.req.raw, Api.routes.registry.deprecate.body)
+      if ("response" in input) return input.response
+      const saved = await registry.deprecate(c.req.param("itemID"), version, input.data, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
+    })
+    .get(Api.routes.registry.releases.path, async (c) => {
+      const releases = await registry.releases(c.req.param("itemID"))
+      return releases ? Http.json(releases) : missing()
+    })
     .get(Api.routes.registry.diff.path, async (c) => {
       const from = Number(c.req.param("from"))
       const to = Number(c.req.param("to"))
@@ -153,6 +183,11 @@ export function registryHandlers(app: Builder.Info) {
 function savedItem(saved: Builder.SavedItem, status = 200) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
   return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.item, status)
+}
+
+function savedVersion(saved: Builder.SavedRegistryVersion, status = 200) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.version, status)
 }
 
 function safeDecode(value: string) {

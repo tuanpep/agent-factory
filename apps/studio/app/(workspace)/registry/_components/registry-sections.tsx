@@ -669,17 +669,43 @@ export function UsageSection({
                     {t("usage.agentsHint", { count: usage.agents.length })}
                   </Text>
                   <List size="sm">
-                    {usage.agents.map((agent) => (
-                      <List.Item key={agent.id}>
-                        <Anchor
-                          component={Link}
-                          href={`/agents/${agent.id}`}
-                          size="sm"
-                        >
-                          {agent.name}
-                        </Anchor>
-                      </List.Item>
-                    ))}
+                    {usage.agents.map((agent) => {
+                      const refText =
+                        "version" in agent.ref
+                          ? t("usage.pinned", { version: agent.ref.version })
+                          : agent.resolvedVersion === null
+                            ? t("usage.followsUnresolved", {
+                                name: agent.ref.label,
+                              })
+                            : t("usage.follows", {
+                                name: agent.ref.label,
+                                version: agent.resolvedVersion,
+                              });
+                      const lagText =
+                        agent.resolvedVersion === null
+                          ? ""
+                          : agent.versionsBehind > 0
+                            ? t("usage.lagAhead", {
+                                count: agent.versionsBehind,
+                              })
+                            : t("usage.upToDate");
+                      return (
+                        <List.Item key={agent.id}>
+                          <Stack gap={0}>
+                            <Anchor
+                              component={Link}
+                              href={`/agents/${agent.id}`}
+                              size="sm"
+                            >
+                              {agent.name}
+                            </Anchor>
+                            <Text size="xs" c="dimmed">
+                              {lagText ? `${refText} · ${lagText}` : refText}
+                            </Text>
+                          </Stack>
+                        </List.Item>
+                      );
+                    })}
                   </List>
                 </Stack>
               )}

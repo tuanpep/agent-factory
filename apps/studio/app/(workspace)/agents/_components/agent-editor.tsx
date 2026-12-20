@@ -21,6 +21,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -46,7 +47,7 @@ import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import { fieldLabel, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
   emptyDraft,
@@ -124,6 +125,33 @@ export function AgentEditor({
   const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
+  const partIDsKey = items
+    .filter((item) => item.kind !== "mcp")
+    .map((item) => item.id)
+    .toSorted()
+    .join(",");
+  const loadPartItems = useCallback(async () => {
+    const ids = partIDsKey ? partIDsKey.split(",") : [];
+    if (ids.length === 0) return [] as Registry.Item[];
+    const registry = client.registry as
+      { get?: (itemID: string) => Promise<Registry.Item> } | undefined;
+    if (!registry || typeof registry.get !== "function") {
+      return [] as Registry.Item[];
+    }
+    const getItem = registry.get;
+    const loaded = await Promise.all(
+      ids.map(async (itemID) => {
+        try {
+          return await getItem(itemID);
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    return loaded.filter((item): item is Registry.Item => item !== undefined);
+  }, [partIDsKey]);
+  const partItems = useResource(`registry.items:${partIDsKey}`, loadPartItems);
+  const partDetails = partItems.data ?? [];
   const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
@@ -313,6 +341,7 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         prompts={ofKind("prompt")}
+        partItems={partDetails}
         disabled={fieldDisabled}
       />
       <InputSection
@@ -334,6 +363,7 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         items={items}
+        partItems={partDetails}
         agents={agents}
         selfID={id}
         disabled={fieldDisabled}

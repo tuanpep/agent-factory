@@ -15,6 +15,8 @@ import {
   type RuleRow,
 } from "@/app/_lib/rules";
 
+import { partID } from "./part-refs";
+
 export type AuthModeDraft = "shared" | "per-user" | "per-user-shared";
 
 export const authModeToDraft = (
@@ -652,17 +654,17 @@ export function agentPathLabels(
         ? `${sourceName(sources.toolboxes, tool.ref)} v${tool.version ?? "?"}`
         : sourceName(sources.servers, tool.ref);
   });
-  draft.prompts.forEach((id, index) => {
-    items[`prompts.${index}`] = sourceName(sources.prompts, id);
+  draft.prompts.forEach((ref, index) => {
+    items[`prompts.${index}`] = sourceName(sources.prompts, partID(ref));
   });
-  draft.skills.forEach((id, index) => {
-    items[`skills.${index}`] = sourceName(sources.skills, id);
+  draft.skills.forEach((ref, index) => {
+    items[`skills.${index}`] = sourceName(sources.skills, partID(ref));
   });
   draft.subagents.forEach((id, index) => {
     items[`subagents.${index}`] = sourceName(sources.subagents, id);
   });
-  draft.policies.forEach((id, index) => {
-    items[`policies.${index}`] = sourceName(sources.policies, id);
+  draft.policies.forEach((ref, index) => {
+    items[`policies.${index}`] = sourceName(sources.policies, partID(ref));
   });
   draft.guardrails.forEach((id, index) => {
     items[`guardrails.${index}`] = sourceName(sources.guardrails, id);

@@ -362,7 +362,18 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   const used = render(
     <RegistryEditor
       detail={policy()}
-      usage={{ agents: [{ id: AGENT_ID, name: "Booker" }], ceiling: false }}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 1,
+            versionsBehind: 0,
+          },
+        ],
+        ceiling: false,
+      }}
     />,
   );
   const deleteButton = screen.getByRole("button", { name: "Delete" });
@@ -380,6 +391,50 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
   expect(
     screen.getByText(/This policy is the permission ceiling/),
+  ).toBeInTheDocument();
+});
+
+it("shows each using agent's ref form and lag behind production", () => {
+  render(
+    <RegistryEditor
+      detail={policy()}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 3,
+            versionsBehind: 0,
+          },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000021",
+            name: "Legacy agent",
+            ref: { version: 1 },
+            resolvedVersion: 1,
+            versionsBehind: 2,
+          },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000022",
+            name: "Staging agent",
+            ref: { label: "staging" },
+            resolvedVersion: 1,
+            versionsBehind: 1,
+          },
+        ],
+        ceiling: false,
+      }}
+    />,
+  );
+
+  expect(
+    screen.getByText("follows production → v3 · up to date with production"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("pinned v1 · 2 versions behind production"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("follows staging → v1 · 1 version behind production"),
   ).toBeInTheDocument();
 });
 
