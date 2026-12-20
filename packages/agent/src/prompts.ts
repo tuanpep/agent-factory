@@ -50,13 +50,20 @@ export const MEMORY_BUDGET_CHARS = Memory.DEFAULT_BUDGET_CHARS
 /** Retained for callers that still refer to the old fixed count; injection is budgeted by characters now. */
 export const MEMORY_ENTRIES = 20
 
+/** One entry for the memory prompt section; pinned entries bypass the character budget. */
+export interface MemoryPromptEntry {
+  text: string
+  pinned?: boolean
+}
+
 /** Saved memories as a system prompt section within `budgetChars`; empty when there are none. The text is data. */
-export function memory(entries: readonly string[], budgetChars: number = MEMORY_BUDGET_CHARS) {
+export function memory(entries: readonly (string | MemoryPromptEntry)[], budgetChars: number = MEMORY_BUDGET_CHARS) {
   const lines: string[] = []
   let used = 0
   for (const entry of entries) {
-    const line = entry.replace(/\s+/g, " ").trim()
-    if (!line || used + line.length > budgetChars) continue
+    const source = typeof entry === "string" ? { text: entry } : entry
+    const line = source.text.replace(/\s+/g, " ").trim()
+    if (!line || (!source.pinned && used + line.length > budgetChars)) continue
     lines.push(line)
     used += line.length
   }

@@ -332,6 +332,22 @@ describe("background memory extraction", () => {
     expect(active.find((entry) => entry.id === existing.id)).toMatchObject({ revision: 1, text: "Budget is 1,000 USD" })
   })
 
+  test("skips background extraction for users who opted out", async () => {
+    const ctx = setup({
+      script: [{ text: JSON.stringify({ candidates: [{ topic: "budget", text: "Budget is 1,000 USD" }] }) }],
+    })
+    const [agent] = ctx.agents
+    await ctx.memories.setPreferences("usr_alice", { optedOut: true })
+    await finishRun(ctx.runs, agent!, {
+      userID: "usr_alice",
+      answer: "Your budget is 1,000 USD.",
+      messages: [{ role: "user", content: "My budget is 1,000 USD." }],
+    })
+    expect(await ctx.extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(ctx.scripted.requests).toHaveLength(0)
+    expect(await ctx.memories.all()).toEqual([])
+  })
+
   test("applies retentionDays and maxEntriesPerNamespace maintenance", async () => {
     const ctx = setup({
       settings: Settings.Info.parse({ memory: { retentionDays: 2, maxEntriesPerNamespace: 2 } }),

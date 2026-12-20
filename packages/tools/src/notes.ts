@@ -30,6 +30,8 @@ export interface Options {
   redact?: (text: string, context: Tool.Context) => string
   /** Known secret values to replace with `***` before storing or emitting memory text. */
   knownSecrets?: readonly string[] | (() => readonly string[])
+  /** Per-user opt-out: when true, every memory tool refuses to run for that user. */
+  isOptedOut?: (userID: string) => Promise<boolean> | boolean
 }
 
 const textInput = z
@@ -76,6 +78,10 @@ export function tools(options: Options = {}) {
     if (!store) throw new Tool.Error("Long-term memory is not configured.")
     return store
   }
+  const requireEnabled = async (context: Tool.Context) => {
+    if (context.userID && options.isOptedOut && (await options.isOptedOut(context.userID)))
+      throw new Tool.Error("Long-term memory is turned off for this user.")
+  }
   const personalNamespaceFor = (context: Tool.Context, write: boolean) => {
     const settings = settingsFor(context)
     const access = accessFor(context)
@@ -102,6 +108,7 @@ export function tools(options: Options = {}) {
         expiresAt: z.string().min(1).nullish().describe("Optional ISO time when this memory stops applying."),
       }),
       async execute(input, context) {
+        await requireEnabled(context)
         const settings = settingsFor(context)
         const sharedNamespace = sharedNamespaceFor(context)
         const text = redact(normalize(input.text), context)
@@ -155,6 +162,7 @@ export function tools(options: Options = {}) {
         limit: z.number().int().min(1).max(20).nullish().describe("At most this many matches, up to 20."),
       }),
       async execute(input, context) {
+        await requireEnabled(context)
         const memory = requireStore()
         const query = input.query?.trim() || undefined
         const sharedNamespace = sharedNamespaceFor(context)
@@ -202,6 +210,7 @@ export function tools(options: Options = {}) {
         expiresAt: z.string().min(1).nullish().describe("New expiry time, or null to clear it."),
       }),
       async execute(input, context) {
+        await requireEnabled(context)
         const memory = requireStore()
         if (!memory.update) throw new Tool.Error("Long-term memory updates are not configured.")
         const personalNamespace = personalNamespaceFor(context, true)
@@ -257,6 +266,7 @@ export function tools(options: Options = {}) {
       description: "Delete one saved memory by its ID when the user asks you to forget it.",
       input: z.object({ id: Id.Memory.describe("The memory ID shown by memory_search.") }),
       async execute(input, context) {
+        await requireEnabled(context)
         const memory = requireStore()
         const personalNamespace = personalNamespaceFor(context, true)
         const sharedNamespace = sharedNamespaceFor(context)

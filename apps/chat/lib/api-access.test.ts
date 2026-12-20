@@ -17,7 +17,12 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("GET", "/api/memory")).toBe(true);
   expect(isAllowed("POST", "/api/memory/mem_1-a/approve")).toBe(true);
   expect(isAllowed("POST", "/api/memory/mem_1-a/discard")).toBe(true);
+  expect(isAllowed("PATCH", "/api/memory/mem_1-a")).toBe(true);
+  expect(isAllowed("GET", "/api/memory/mem_1-a/versions")).toBe(true);
   expect(isAllowed("DELETE", "/api/memory/mem_1-a")).toBe(true);
+  expect(isAllowed("GET", "/api/memory/export")).toBe(true);
+  expect(isAllowed("GET", "/api/memory/preferences")).toBe(true);
+  expect(isAllowed("PATCH", "/api/memory/preferences")).toBe(true);
   expect(isAllowed("GET", "/api/auth/sso/providers")).toBe(true);
   expect(isAllowed("POST", "/api/auth/sso/start")).toBe(true);
   expect(isAllowed("GET", "/api/auth/sso/callback")).toBe(true);

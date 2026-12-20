@@ -420,6 +420,76 @@ test("memory API lists, approves, discards and deletes only the signed-in user's
   expect((await alice.client.memory.list()).map((entry) => entry.id)).toContain(pending[0]!.id)
 })
 
+test("memory API edits, pins, lists versions, exports, forgets, purges and opts out per user", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "memory_save", arguments: { text: "First fact" } }] },
+    { calls: [{ name: "memory_save", arguments: { text: "Second fact" } }] },
+    { text: "Saved." },
+  ])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-memory-edit@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob-memory-edit@example.test" })
+  const run = await alice.client.run.create({ task: "Remember two facts" })
+  await follow(alice.client, run.id, 0, (event) => event.type === "run.finished")
+
+  const memories = await alice.client.memory.list()
+  const first = memories.find((entry) => entry.text === "First fact")!
+  const second = memories.find((entry) => entry.text === "Second fact")!
+  expect(first.pinned).toBe(false)
+
+  await expect(bob.client.memory.update(first.id, { text: "Nope" })).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.memory.versions(first.id)).rejects.toMatchObject({ status: 404 })
+  const updated = await alice.client.memory.update(first.id, {
+    text: "First fact edited",
+    kind: "preference",
+    pinned: true,
+  })
+  expect(updated).toMatchObject({
+    id: first.id,
+    text: "First fact edited",
+    kind: "preference",
+    pinned: true,
+    revision: 2,
+    source: { by: "user", userID: alice.account.id },
+  })
+  const versions = await alice.client.memory.versions(first.id)
+  expect(versions.map((entry) => [entry.revision, entry.text, entry.pinned])).toEqual([
+    [1, "First fact", false],
+    [2, "First fact edited", true],
+  ])
+
+  const exported = await alice.client.memory.export()
+  expect(exported.version).toBe(1)
+  expect(exported.memories.find((entry) => entry.memory.id === first.id)?.versions).toHaveLength(2)
+  expect(exported.memories.find((entry) => entry.memory.id === second.id)?.versions).toHaveLength(1)
+
+  expect(await alice.client.memory.preferences()).toEqual({ optedOut: false })
+  expect(await alice.client.memory.updatePreferences({ optedOut: true })).toEqual({ optedOut: true })
+  expect(await alice.client.memory.preferences()).toEqual({ optedOut: true })
+
+  const shared = await ctx.client.agentMemory.create(ctx.assistantID, { text: "Shared rule" })
+  expect(shared.namespace).toBe(`agent:${ctx.assistantID}`)
+  const stats = await ctx.client.agentMemory.stats(ctx.assistantID)
+  expect(stats.shared).toMatchObject({ entries: 1, active: 1, revisions: 1 })
+  expect(stats.personal).toMatchObject({ entries: 2, active: 2, revisions: 3 })
+  expect(JSON.stringify(stats)).not.toContain("First fact")
+  expect(JSON.stringify(stats)).not.toContain("Second fact")
+  await expect(alice.client.agentMemory.stats(ctx.assistantID)).rejects.toMatchObject({ status: 403 })
+
+  await alice.client.memory.remove(first.id)
+  expect((await alice.client.memory.list()).map((entry) => entry.id)).toEqual([second.id])
+  expect((await alice.client.memory.versions(first.id)).map((entry) => entry.revision)).toEqual([1, 2, 3])
+  await expect(alice.client.memory.remove(first.id)).rejects.toMatchObject({ status: 404 })
+  await alice.client.memory.remove(second.id, { purge: true })
+  expect(await alice.client.memory.list()).toEqual([])
+  await expect(alice.client.memory.versions(second.id)).rejects.toMatchObject({ status: 404 })
+
+  await expect(alice.client.user.remove(bob.account.id)).rejects.toMatchObject({ status: 403 })
+  await ctx.client.user.remove(alice.account.id)
+  expect(await ctx.identity.user(alice.account.id)).toBeUndefined()
+  expect(await ctx.app.memory.listOwned(alice.account.id)).toEqual([])
+  expect(await ctx.app.memory.versionsOwned(alice.account.id, first.id)).toBeUndefined()
+})
+
 test("agent shared memory API is maintainer-only, seeds, edits, promotes and purges", async () => {
   const ctx = await setup([
     { calls: [{ name: "memory_save", arguments: { text: "Personal fact" } }] },

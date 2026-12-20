@@ -74,7 +74,12 @@ const allowed = [
   memory.list,
   memory.approve,
   memory.discard,
+  memory.update,
+  memory.versions,
   memory.remove,
+  memory.export,
+  memory.preferences,
+  memory.updatePreferences,
 ].map((route) => ({
   method: route.method,
   pattern: new RegExp(`^${route.path.replace(/:\w+/g, "[\\w-]+")}$`),

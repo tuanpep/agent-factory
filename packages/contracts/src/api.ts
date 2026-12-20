@@ -196,6 +196,8 @@ export const routes = {
     },
     /** Issues a one-time password-reset link for an existing account. */
     resetLink: { method: "POST", path: "/api/users/:userID/reset-link", response: Auth.IssuedLink },
+    /** Deletes an account, revokes its credentials and purges its personal memory namespaces and versions. */
+    remove: { method: "DELETE", path: "/api/users/:userID" },
   },
   secret: {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
@@ -242,7 +244,36 @@ export const routes = {
     approve: { method: "POST", path: "/api/memory/:memoryID/approve", response: Memory.Info },
     /** Deletes a pending memory without approving it. */
     discard: { method: "POST", path: "/api/memory/:memoryID/discard" },
-    remove: { method: "DELETE", path: "/api/memory/:memoryID" },
+    /** Per-user memory preference: opting out stops recall and memory tools for this account. */
+    preferences: { method: "GET", path: "/api/memory/preferences", response: Memory.Preferences },
+    /** Static paths come before `:memoryID` so matching picks them first. */
+    updatePreferences: {
+      method: "PATCH",
+      path: "/api/memory/preferences",
+      body: Memory.PreferencesInput,
+      response: Memory.Preferences,
+    },
+    /** Every owned memory and its stored revisions as a JSON download. */
+    export: {
+      method: "GET",
+      path: "/api/memory/export",
+      response: Memory.Export,
+    },
+    /** Edits one owned memory's text or kind, or pins it for always-inject recall. */
+    update: {
+      method: "PATCH",
+      path: "/api/memory/:memoryID",
+      body: Memory.OwnUpdateInput,
+      response: Memory.Info,
+    },
+    /** Every stored revision of one owned memory, oldest first. */
+    versions: {
+      method: "GET",
+      path: "/api/memory/:memoryID/versions",
+      response: z.array(Memory.Info),
+    },
+    /** Forgets one memory; with `purge=true`, permanently deletes it and its version history. */
+    remove: { method: "DELETE", path: "/api/memory/:memoryID", query: Memory.RemoveQuery },
   },
   /**
    * An agent's shared memory at `agent:<id>`, maintained by its maintainers. GET lists every active and pending
@@ -263,6 +294,8 @@ export const routes = {
       response: Memory.Info,
     },
     remove: { method: "DELETE", path: "/api/agents/:agentID/memory/:memoryID" },
+    /** Aggregate shared and personal memory counts for this agent without private memory text. */
+    stats: { method: "GET", path: "/api/agents/:agentID/memory/stats", response: Memory.Stats },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },

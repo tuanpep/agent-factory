@@ -85,6 +85,7 @@ export function create(options: Options): Extractor {
     if (ERROR_STATUSES.has(run.status as Run.Status)) return
     const agent = options.agents.get(run.agentID)
     if (!agent) return
+    if (run.userID && (await options.memories.preferences(run.userID)).optedOut) return
     const memory = agent.memory ?? Memory.DEFAULT_SETTINGS
     const extraction = memory.extraction ?? Memory.DEFAULT_EXTRACTION
     if (!extraction.enabled || !extraction.topics.length) return
