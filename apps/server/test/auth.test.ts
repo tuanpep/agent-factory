@@ -254,6 +254,40 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.undeprecate"]).toBe("authenticated")
 })
 
+const ADMIN_ONLY_AGENT_READS = [
+  "agent.get",
+  "agent.specs",
+  "agent.versions",
+  "agent.version",
+  "agent.diff",
+  "trigger.list",
+  "agentKey.list",
+]
+
+test("full agent specs, history, triggers and key metadata are admin-only", async () => {
+  for (const key of ADMIN_ONLY_AGENT_READS) expect(Policy.MATRIX[key], key).toBe("admin")
+  expect(Policy.MATRIX["agent.list"]).toBe("authenticated")
+
+  const ctx = await setup()
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", role: "contributor" })
+  const agent = await ctx.admin.client.agent.create({ name: "assistant" })
+  const routes = Policy.all().filter((route) => ADMIN_ONLY_AGENT_READS.includes(route.key))
+  expect(routes.map((route) => route.key).toSorted()).toEqual(ADMIN_ONLY_AGENT_READS.toSorted())
+
+  for (const route of routes) {
+    const response = await fetch(`${ctx.url}${route.path.replace(/:\w+/g, "sample")}`, {
+      method: route.method,
+      headers: { authorization: `Bearer ${contributor.token}` },
+    })
+    expect(response.status, route.key).toBe(403)
+  }
+  expect((await contributor.client.agent.list()).map((summary) => summary.name)).toEqual(["assistant"])
+  expect((await ctx.admin.client.agent.get(agent.id)).spec.name).toBe("assistant")
+  expect((await ctx.admin.client.agent.specs()).map((detail) => detail.spec.name)).toEqual(["assistant"])
+  expect(await ctx.admin.client.trigger.list(agent.id)).toEqual([])
+  expect(await ctx.admin.client.agentKey.list(agent.id)).toEqual([])
+})
+
 test("HEAD requests take the GET route's policy", async () => {
   const ctx = await setup()
   expect((await fetch(`${ctx.url}/api/health`, { method: "HEAD" })).status).toBe(200)
