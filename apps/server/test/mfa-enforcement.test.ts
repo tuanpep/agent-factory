@@ -95,6 +95,52 @@ test("policy: recent and admin-recent cover the sensitive routes", () => {
   expect(Middleware.RECENT_WINDOW_MS).toBe(10 * 60_000)
 })
 
+const BUILDING_WRITES = [
+  "agent.create",
+  "agent.update",
+  "agent.remove",
+  "trigger.create",
+  "trigger.update",
+  "trigger.rotate",
+  "agentKey.create",
+  "provider.create",
+  "provider.update",
+  "provider.remove",
+  "toolbox.publish",
+  "toolbox.rollback",
+  "toolbox.approve",
+  "registry.create",
+  "registry.update",
+]
+
+test("policy: agent-building writes require recent admin authentication", async () => {
+  for (const key of BUILDING_WRITES) expect(Policy.MATRIX[key], key).toBe("admin-recent")
+  expect(Policy.MATRIX["agent.list"]).toBe("authenticated")
+  expect(Policy.MATRIX["agent.get"]).toBe("authenticated")
+  expect(Policy.MATRIX["trigger.list"]).toBe("authenticated")
+  expect(Policy.MATRIX["provider.list"]).toBe("authenticated")
+  expect(Policy.MATRIX["registry.list"]).toBe("authenticated")
+
+  const ctx = await setup()
+  const admin = await adminSession(ctx.url, ctx.identity)
+  const routes = Policy.all().filter((route) => BUILDING_WRITES.includes(route.key))
+  expect(routes.map((route) => route.key).toSorted()).toEqual(BUILDING_WRITES.toSorted())
+
+  try {
+    setSystemTime(Date.now() + 11 * 60_000)
+    for (const route of routes) {
+      const response = await fetch(`${ctx.url}${route.path.replace(/:\w+/g, "sample")}`, {
+        method: route.method,
+        headers: bearer(admin.token),
+      })
+      expect(response.status, route.key).toBe(401)
+      expect(await response.json(), route.key).toMatchObject({ error: { code: "reauth_required" } })
+    }
+  } finally {
+    setSystemTime()
+  }
+})
+
 test("sensitive routes require a sign-in within 10 minutes and auth.reauth refreshes it", async () => {
   const ctx = await setup()
   const admin = await adminSession(ctx.url, ctx.identity)

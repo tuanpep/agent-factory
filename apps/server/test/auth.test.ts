@@ -240,7 +240,7 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.match("get", "/api/health")).toEqual({ key: "health.get", policy: "public" })
   expect(Policy.match("HEAD", "/api/not-a-route")).toBeUndefined()
   expect(Policy.MATRIX["audit.toolboxCalls"]).toBe("admin")
-  expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
+  expect(Policy.MATRIX["toolbox.publish"]).toBe("admin-recent")
   expect(Policy.MATRIX["toolbox.sync"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
