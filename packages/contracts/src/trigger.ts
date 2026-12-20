@@ -234,14 +234,18 @@ const taskTemplate = z
 export const TaskTemplate = taskTemplate
 
 const fields = {
-  /** Optional agent version pin, stored with the trigger for callers that version agents. */
-  version: z.number().int().positive().optional(),
   kind: Kind,
   schedule: Schedule.optional(),
   taskTemplate,
   /** The user the started runs belong to: their approvals, cancellation and history ownership. */
   runAs: Id.User,
   enabled: z.boolean().default(true),
+}
+
+/** Stored records may still carry a legacy version pin; run starts ignore it until versions reach run start. */
+const storedFields = {
+  ...fields,
+  version: z.number().int().positive().optional(),
 }
 
 function refine(value: { kind: Kind; schedule?: string; taskTemplate: string }, ctx: z.RefinementCtx) {
@@ -260,15 +264,20 @@ export const Info = z
   .object({
     id: Id.Trigger,
     agentID: Id.Agent,
-    ...fields,
+    ...storedFields,
     createdAt: z.string(),
     updatedAt: z.string(),
   })
   .superRefine(refine)
 export type Info = z.infer<typeof Info>
 
-/** Create or replace a trigger's configuration. */
-export const Input = z.object(fields).superRefine(refine)
+/** Create or replace a trigger's configuration. Version pins are refused until run start supports versions. */
+export const Input = z
+  .object({
+    ...fields,
+    version: z.never({ error: "Trigger version pins are not supported yet" }).optional(),
+  })
+  .superRefine(refine)
 export type Input = z.infer<typeof Input>
 export const CreateInput = Input
 export const UpdateInput = Input
