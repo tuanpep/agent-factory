@@ -50,6 +50,18 @@ export type GuardrailDraft = CommonFields & {
   piiTypes: Guardrail.PiiType[];
   formats: Guardrail.SecretFormat[];
   schema: string;
+  classifierProvider: string;
+  classifierModel: string;
+  rubric: string;
+  httpUrl: string;
+  credentialSecret: string;
+  credentialHeader: string;
+  credentialPrefix: string;
+  requestTemplate: string;
+  requestPointer: string;
+  verdictPointer: string;
+  verdictBlock: string;
+  verdictReasonPointer: string;
   stages: Guardrail.Stage[];
   onError: Guardrail.OnError;
   reason: string;
@@ -60,7 +72,7 @@ export type RegistryDraft =
 
 export type HeaderIssue = "emptyKey" | "duplicate";
 
-export type GuardrailIssue = "schema";
+export type GuardrailIssue = "schema" | "template" | "blockValues";
 
 export type ItemFormMessages = {
   rules: Record<RuleError, string>;
@@ -79,6 +91,8 @@ export const DEFAULT_ITEM_FORM_MESSAGES: ItemFormMessages = {
   },
   guardrail: {
     schema: "Enter a JSON object for the schema.",
+    template: "Enter a JSON object for the request body.",
+    blockValues: "Enter a JSON array of values that mean blocked.",
   },
 };
 
@@ -149,6 +163,18 @@ export const emptyDraft = (kind: Registry.Kind): RegistryDraft => {
         piiTypes: [...Guardrail.PiiType.options],
         formats: [...Guardrail.SecretFormat.options],
         schema: '{\n  "type": "object"\n}',
+        classifierProvider: "",
+        classifierModel: "",
+        rubric: "",
+        httpUrl: "",
+        credentialSecret: "",
+        credentialHeader: "Authorization",
+        credentialPrefix: "Bearer ",
+        requestTemplate: '{\n  "content": ""\n}',
+        requestPointer: "/content",
+        verdictPointer: "",
+        verdictBlock: "[true]",
+        verdictReasonPointer: "",
         stages: [...Guardrail.STAGES],
         onError: "block",
         reason: "",
@@ -243,11 +269,17 @@ export function toDraft(item: Registry.Item): RegistryDraft {
     }
     case "guardrail": {
       const spec = item.spec;
+      const action =
+        spec.type === "pattern" ||
+        spec.type === "pii" ||
+        spec.type === "secrets"
+          ? spec.action
+          : "block";
       return {
         ...common,
         kind: "guardrail",
         guardrailType: spec.type,
-        action: spec.type === "schema" ? "block" : spec.action,
+        action,
         regex: spec.type === "pattern" ? [...spec.regex] : [],
         words: spec.type === "pattern" ? [...spec.words] : [],
         caseSensitive: spec.type === "pattern" ? spec.caseSensitive : false,
@@ -263,6 +295,31 @@ export function toDraft(item: Registry.Item): RegistryDraft {
           spec.type === "schema"
             ? JSON.stringify(spec.schema, null, 2)
             : '{\n  "type": "object"\n}',
+        classifierProvider: spec.type === "classifier" ? spec.provider : "",
+        classifierModel: spec.type === "classifier" ? (spec.model ?? "") : "",
+        rubric: spec.type === "classifier" ? spec.rubric : "",
+        httpUrl: spec.type === "http" ? spec.url : "",
+        credentialSecret:
+          spec.type === "http" ? (spec.credential?.secret ?? "") : "",
+        credentialHeader:
+          spec.type === "http"
+            ? (spec.credential?.header ?? "Authorization")
+            : "Authorization",
+        credentialPrefix:
+          spec.type === "http"
+            ? (spec.credential?.prefix ?? "Bearer ")
+            : "Bearer ",
+        requestTemplate:
+          spec.type === "http"
+            ? JSON.stringify(spec.request.template, null, 2)
+            : '{\n  "content": ""\n}',
+        requestPointer:
+          spec.type === "http" ? spec.request.pointer : "/content",
+        verdictPointer: spec.type === "http" ? spec.verdict.pointer : "",
+        verdictBlock:
+          spec.type === "http" ? JSON.stringify(spec.verdict.block) : "[true]",
+        verdictReasonPointer:
+          spec.type === "http" ? (spec.verdict.reasonPointer ?? "") : "",
         stages: spec.type === "schema" ? ["output"] : [...spec.stages],
         onError: spec.onError,
         reason: spec.reason ?? "",
@@ -329,6 +386,91 @@ export function toInput(
             schema,
             onError: draft.onError,
             ...(draft.reason.trim() ? { reason: draft.reason.trim() } : {}),
+          },
+        }),
+        {},
+      );
+    }
+    if (draft.guardrailType === "classifier") {
+      return finish(
+        Registry.Input.safeParse({
+          kind: "guardrail",
+          ...common,
+          ...versionNote,
+          spec: {
+            type: "classifier",
+            provider: draft.classifierProvider.trim(),
+            ...(draft.classifierModel.trim()
+              ? { model: draft.classifierModel.trim() }
+              : {}),
+            rubric: draft.rubric,
+            ...commonSpec,
+          },
+        }),
+        {},
+      );
+    }
+    if (draft.guardrailType === "http") {
+      let template: unknown;
+      try {
+        template = JSON.parse(draft.requestTemplate);
+      } catch {
+        return {
+          issues: { "spec.request.template": messages.guardrail.template },
+        };
+      }
+      if (
+        !template ||
+        typeof template !== "object" ||
+        Array.isArray(template)
+      ) {
+        return {
+          issues: { "spec.request.template": messages.guardrail.template },
+        };
+      }
+      let block: unknown;
+      try {
+        block = JSON.parse(draft.verdictBlock);
+      } catch {
+        return {
+          issues: { "spec.verdict.block": messages.guardrail.blockValues },
+        };
+      }
+      if (!Array.isArray(block)) {
+        return {
+          issues: { "spec.verdict.block": messages.guardrail.blockValues },
+        };
+      }
+      const secret = draft.credentialSecret.trim();
+      return finish(
+        Registry.Input.safeParse({
+          kind: "guardrail",
+          ...common,
+          ...versionNote,
+          spec: {
+            type: "http",
+            url: draft.httpUrl.trim(),
+            ...(secret
+              ? {
+                  credential: {
+                    secret,
+                    header: draft.credentialHeader.trim() || "Authorization",
+                    prefix: draft.credentialPrefix,
+                  },
+                }
+              : {}),
+            request: {
+              template,
+              pointer: draft.requestPointer.trim() || "/content",
+            },
+            verdict: {
+              pointer: draft.verdictPointer.trim(),
+              block,
+              ...(draft.verdictReasonPointer.trim()
+                ? { reasonPointer: draft.verdictReasonPointer.trim() }
+                : {}),
+            },
+            ...commonSpec,
           },
         }),
         {},

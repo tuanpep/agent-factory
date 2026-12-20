@@ -143,3 +143,128 @@ describe("guardrail contracts", () => {
     ).toMatchObject({ action: "redact", content: "***" })
   })
 })
+
+describe("classifier and http guardrail contracts", () => {
+  const base = { kind: "guardrail", name: "model-based" }
+  const provider = "prv_00000000-0000-7000-8000-000000000001"
+
+  test("registry accepts classifier and http specs, filling defaults", () => {
+    const classifier = Registry.Input.parse({
+      ...base,
+      spec: { type: "classifier", provider, rubric: "Reject jailbreaks and denied topics." },
+    })
+    expect(classifier).toMatchObject({
+      spec: {
+        type: "classifier",
+        provider,
+        rubric: "Reject jailbreaks and denied topics.",
+        stages: Guardrail.STAGES,
+        onError: "block",
+      },
+    })
+    const http = Registry.Input.parse({
+      ...base,
+      spec: {
+        type: "http",
+        url: "https://guard.example.test/v1/check?api-version=2026-01-01",
+        verdict: { pointer: "/action", block: ["BLOCKED"] },
+      },
+    })
+    expect(http).toMatchObject({
+      spec: {
+        type: "http",
+        url: "https://guard.example.test/v1/check?api-version=2026-01-01",
+        request: { template: {}, pointer: "/content" },
+        verdict: { pointer: "/action", block: ["BLOCKED"] },
+        stages: Guardrail.STAGES,
+        onError: "block",
+      },
+    })
+    const withCredential = Registry.Input.parse({
+      ...base,
+      spec: {
+        type: "http",
+        url: "https://guard.example.test/check",
+        credential: { secret: "GUARDRAIL_TOKEN" },
+        request: { template: { userPrompt: "" }, pointer: "/userPrompt" },
+        verdict: { pointer: "/blocked", block: [true], reasonPointer: "/reason" },
+        onError: "allow",
+      },
+    })
+    expect(withCredential).toMatchObject({
+      spec: {
+        credential: { secret: "GUARDRAIL_TOKEN", header: "Authorization", prefix: "Bearer " },
+        onError: "allow",
+      },
+    })
+  })
+
+  test("refuses invalid provider, URL, pointer, header and verdict values", () => {
+    expect(
+      Registry.Input.safeParse({
+        ...base,
+        spec: { type: "classifier", provider: "prv_not-an-id", rubric: "Reject x" },
+      }).success,
+    ).toBe(false)
+    expect(Registry.Input.safeParse({ ...base, spec: { type: "classifier", provider, rubric: "   " } }).success).toBe(
+      false,
+    )
+    for (const url of [
+      "ftp://guard.example.test/check",
+      "https://user:pass@guard.example.test/check",
+      "https://guard.example.test/check#fragment",
+      "not a url",
+    ]) {
+      expect(
+        Registry.Input.safeParse({
+          ...base,
+          spec: { type: "http", url, verdict: { pointer: "/blocked", block: [true] } },
+        }).success,
+        url,
+      ).toBe(false)
+    }
+    expect(
+      Registry.Input.safeParse({
+        ...base,
+        spec: {
+          type: "http",
+          url: "https://guard.example.test/check",
+          request: { pointer: "content" },
+          verdict: { pointer: "/blocked", block: [true] },
+        },
+      }).success,
+    ).toBe(false)
+    expect(
+      Registry.Input.safeParse({
+        ...base,
+        spec: {
+          type: "http",
+          url: "https://guard.example.test/check",
+          verdict: { pointer: "/blocked", block: [] },
+        },
+      }).success,
+    ).toBe(false)
+    expect(
+      Registry.Input.safeParse({
+        ...base,
+        spec: {
+          type: "http",
+          url: "https://guard.example.test/check",
+          credential: { secret: "GUARDRAIL_TOKEN", header: "bad header" },
+          verdict: { pointer: "/blocked", block: [true] },
+        },
+      }).success,
+    ).toBe(false)
+    expect(
+      Registry.Input.safeParse({
+        ...base,
+        spec: {
+          type: "http",
+          url: "https://guard.example.test/check",
+          credential: { secret: "not a secret name" },
+          verdict: { pointer: "/blocked", block: [true] },
+        },
+      }).success,
+    ).toBe(false)
+  })
+})
