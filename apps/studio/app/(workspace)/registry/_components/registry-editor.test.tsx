@@ -361,7 +361,18 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   const used = render(
     <RegistryEditor
       detail={policy()}
-      usage={{ agents: [{ id: AGENT_ID, name: "Booker" }], ceiling: false }}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 1,
+            versionsBehind: 0,
+          },
+        ],
+        ceiling: false,
+      }}
     />,
   );
   const deleteButton = screen.getByRole("button", { name: "Delete" });

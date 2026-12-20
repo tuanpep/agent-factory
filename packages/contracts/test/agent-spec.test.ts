@@ -94,6 +94,29 @@ describe("AgentSpec.Info", () => {
     ])
   })
 
+  test("accepts label and exact version refs for prompts, skills and policies", () => {
+    const prompt = "prm_00000000-0000-7000-8000-000000000001"
+    const skill = "skl_00000000-0000-7000-8000-000000000001"
+    const policy = "pol_00000000-0000-7000-8000-000000000001"
+    const spec = AgentSpec.Info.parse({
+      ...minimal,
+      prompts: [prompt, { prompt, label: "staging" }, { prompt, version: 2 }],
+      skills: [skill, { skill, label: "production" }, { skill, version: 3 }],
+      policies: [policy, { policy, label: "production" }, { policy, version: 4 }],
+    })
+    expect(spec.prompts).toEqual([prompt, { prompt, label: "staging" }, { prompt, version: 2 }])
+    expect(spec.skills).toEqual([skill, { skill, label: "production" }, { skill, version: 3 }])
+    expect(spec.policies).toEqual([policy, { policy, label: "production" }, { policy, version: 4 }])
+    expect(AgentSpec.PartRef.safeParse({ policy, version: 1 }).success).toBe(true)
+    expect(AgentSpec.PartRef.safeParse({ prompt, label: "staging" }).success).toBe(true)
+
+    expect(AgentSpec.Info.safeParse({ ...minimal, prompts: [{ prompt, version: 0 }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, prompts: [{ prompt, label: "latest" }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, prompts: [{ prompt, label: "a", version: 1 }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, skills: [{ prompt, label: "production" }] }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, policies: [{ policy, label: "Bad" }] }).success).toBe(false)
+  })
+
   test("rejects registry references by name or of the wrong kind", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, skills: ["travel-policy"] }).success).toBe(false)
     expect(

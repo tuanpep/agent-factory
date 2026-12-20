@@ -42,6 +42,34 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
+/** A prompt reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const PromptRef = z.union([
+  Id.Prompt,
+  z.strictObject({ prompt: Id.Prompt, label: Registry.Label }),
+  z.strictObject({ prompt: Id.Prompt, version: z.number().int().positive() }),
+])
+export type PromptRef = z.infer<typeof PromptRef>
+
+/** A skill reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const SkillRef = z.union([
+  Id.Skill,
+  z.strictObject({ skill: Id.Skill, label: Registry.Label }),
+  z.strictObject({ skill: Id.Skill, version: z.number().int().positive() }),
+])
+export type SkillRef = z.infer<typeof SkillRef>
+
+/** A policy reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const PolicyRef = z.union([
+  Id.Policy,
+  z.strictObject({ policy: Id.Policy, label: Registry.Label }),
+  z.strictObject({ policy: Id.Policy, version: z.number().int().positive() }),
+])
+export type PolicyRef = z.infer<typeof PolicyRef>
+
+/** Any registry part reference: a bare ID (follows `production`), a label, or an exact version. */
+export const PartRef = z.union([PromptRef, SkillRef, PolicyRef])
+export type PartRef = z.infer<typeof PartRef>
+
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
@@ -63,15 +91,15 @@ export const Info = z.object({
   description: z.string().default(""),
   category: Registry.Category,
   /** Prompt blocks from the registry, put before `prompt` in this order. */
-  prompts: z.array(Id.Prompt).default([]),
+  prompts: z.array(PromptRef).default([]),
   prompt: z.string().default(""),
   tools: z.array(ToolRef).default([]),
   /** Skills from the registry the model may load. */
-  skills: z.array(Id.Skill).default([]),
+  skills: z.array(SkillRef).default([]),
   /** Agents this one may delegate to. */
   subagents: z.array(Id.Agent).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
-  policies: z.array(Id.Policy).default([]),
+  policies: z.array(PolicyRef).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
   /** Long-term memory scope for this agent; default per-user and per-agent. */

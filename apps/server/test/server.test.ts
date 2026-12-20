@@ -953,7 +953,7 @@ test("registry items are created once and reused by agents through the API", asy
   const listed = (await ctx.client.agent.list()).find((agent) => agent.id === booker.id)
   expect(listed?.tools).toEqual(["echo_add", "skill"])
   expect(await ctx.client.registry.usage(skill.id)).toEqual({
-    agents: [{ id: booker.id, name: "booker" }],
+    agents: [{ id: booker.id, name: "booker", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 0 }],
     ceiling: false,
   })
   expect(await ctx.client.registry.list({ category: "travel" })).toHaveLength(2)

@@ -26,7 +26,7 @@ import { FormSection } from "@/app/_components/form-section";
 import { OrderedList } from "@/app/_components/ordered-list";
 import { RulesEditor } from "@/app/_components/rules-editor";
 import { choices, issueAt, type Issues } from "@/app/_lib/issues";
-import { moveItem, type AgentDraft } from "../_lib/agent-form";
+import { moveItem, partID, type AgentDraft } from "../_lib/agent-form";
 import { ToolFields } from "./tool-fields";
 
 type Patch = (patch: Partial<AgentDraft>) => void;
@@ -117,7 +117,7 @@ export function PromptSection({
   const names = new Map(prompts.map((item) => [item.id, item.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
   const options = prompts
-    .filter((item) => !draft.prompts.includes(item.id))
+    .filter((item) => !draft.prompts.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
 
   return (
@@ -151,26 +151,28 @@ export function PromptSection({
             <OrderedList
               label={t("prompts")}
               items={draft.prompts}
-              getKey={(id, index) => `${id}:${index}`}
-              getLabel={(id) => nameOf(id)}
+              getKey={(ref, index) => `${partID(ref)}:${index}`}
+              getLabel={(ref) => nameOf(partID(ref))}
               onMove={(from, to) =>
                 onChange({ prompts: moveItem(draft.prompts, from, to) })
               }
               disabled={disabled}
             >
-              {(id, index) => (
+              {(ref, index) => (
                 <Group
                   justify="space-between"
                   gap="xs"
                   wrap="nowrap"
                   align="center"
                 >
-                  <Text size="sm">{nameOf(id)}</Text>
+                  <Text size="sm">{nameOf(partID(ref))}</Text>
                   <ActionIcon
                     variant="subtle"
                     color="red"
                     size="lg"
-                    aria-label={t("removePrompt", { name: nameOf(id) })}
+                    aria-label={t("removePrompt", {
+                      name: nameOf(partID(ref)),
+                    })}
                     onClick={() =>
                       onChange({
                         prompts: draft.prompts.filter((_, at) => at !== index),
@@ -259,7 +261,7 @@ export function ReferencesSection({
   const policyNames = new Map(policyItems.map((item) => [item.id, item.name]));
   const policyName = (id: string) => policyNames.get(id) ?? id;
   const policyOptions = policyItems
-    .filter((item) => !draft.policies.includes(item.id))
+    .filter((item) => !draft.policies.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
   const subagentItems = agents
     .map(({ spec }) => spec)
@@ -271,9 +273,15 @@ export function ReferencesSection({
       <MultiSelect
         id={fieldAnchorId("skills")}
         label={t("skills")}
-        data={choices(skills, draft.skills)}
-        value={draft.skills}
-        onChange={(skills) => onChange({ skills })}
+        data={choices(skills, draft.skills.map(partID))}
+        value={draft.skills.map(partID)}
+        onChange={(ids) =>
+          onChange({
+            skills: ids.map(
+              (id) => draft.skills.find((ref) => partID(ref) === id) ?? id,
+            ),
+          })
+        }
         error={issueAt(issues, "skills")}
         searchable
         disabled={disabled}
@@ -318,26 +326,28 @@ export function ReferencesSection({
             <OrderedList
               label={t("policies")}
               items={draft.policies}
-              getKey={(id, index) => `${id}:${index}`}
-              getLabel={(id) => policyName(id)}
+              getKey={(ref, index) => `${partID(ref)}:${index}`}
+              getLabel={(ref) => policyName(partID(ref))}
               onMove={(from, to) =>
                 onChange({ policies: moveItem(draft.policies, from, to) })
               }
               disabled={disabled}
             >
-              {(id, index) => (
+              {(ref, index) => (
                 <Group
                   justify="space-between"
                   gap="xs"
                   wrap="nowrap"
                   align="center"
                 >
-                  <Text size="sm">{policyName(id)}</Text>
+                  <Text size="sm">{policyName(partID(ref))}</Text>
                   <ActionIcon
                     variant="subtle"
                     color="red"
                     size="lg"
-                    aria-label={t("removePolicy", { name: policyName(id) })}
+                    aria-label={t("removePolicy", {
+                      name: policyName(partID(ref)),
+                    })}
                     onClick={() =>
                       onChange({
                         policies: draft.policies.filter(

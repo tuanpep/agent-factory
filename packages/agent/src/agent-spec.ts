@@ -168,6 +168,14 @@ function compareSemver(left: string, right: string): number {
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 }
 
+/** The registry item ID in a bare or structured part reference. */
+export function partID(ref: AgentSpecContract.PartRef): string {
+  if (typeof ref === "string") return ref
+  if ("prompt" in ref) return ref.prompt
+  if ("skill" in ref) return ref.skill
+  return ref.policy
+}
+
 /** Turns a stored agent definition into an engine agent, or says which fields are wrong. */
 export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults: Defaults): Compiled {
   const errors: AgentSpecContract.FieldError[] = []
@@ -185,9 +193,9 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     errors.push({ path, message: item ? `'${item.name}' is a ${item.kind}, not a ${kind}` : `Unknown ${kind} '${id}'` })
     return []
   }
-  const prompts = spec.prompts.flatMap((id, index) => resolve("prompt", id, ["prompts", index]))
-  const skills = spec.skills.flatMap((id, index) => resolve("skill", id, ["skills", index]))
-  const policies = spec.policies.flatMap((id, index) => resolve("policy", id, ["policies", index]))
+  const prompts = spec.prompts.flatMap((ref, index) => resolve("prompt", partID(ref), ["prompts", index]))
+  const skills = spec.skills.flatMap((ref, index) => resolve("skill", partID(ref), ["skills", index]))
+  const policies = spec.policies.flatMap((ref, index) => resolve("policy", partID(ref), ["policies", index]))
 
   const pinTool = (tool: Tool.Info, fallback: { sourceID: string }): Tool.Info => {
     const pin = tool.pin ?? {
