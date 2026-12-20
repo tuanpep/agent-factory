@@ -2,11 +2,15 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import {
   defaultVersionPair,
+  deprecateRegistryVersion,
   diffValueText,
   fetchRegistryDiff,
+  fetchRegistryReleases,
   fetchRegistryVersions,
   formatHistoryDate,
   parseRegistryEditorTab,
+  promoteRegistryLabel,
+  publishRegistryItem,
 } from "./history";
 
 const ITEM_ID = "pol_01900000-0000-7000-8000-000000000010";
@@ -25,9 +29,11 @@ afterEach(() => {
 
 it("parses editor tabs and falls back for missing, unknown or unversioned items", () => {
   expect(parseRegistryEditorTab("versions", true)).toBe("versions");
+  expect(parseRegistryEditorTab("labels", true)).toBe("labels");
   expect(parseRegistryEditorTab("editor", true)).toBe("editor");
   expect(parseRegistryEditorTab("unknown", true)).toBe("editor");
   expect(parseRegistryEditorTab("versions", false)).toBe("editor");
+  expect(parseRegistryEditorTab("labels", false)).toBe("editor");
   expect(parseRegistryEditorTab(null, true)).toBe("editor");
   expect(parseRegistryEditorTab(undefined, true)).toBe("editor");
 });
@@ -114,4 +120,128 @@ it("accepts server diffs with added and removed fields missing a side", async ()
     { path: "model", before: undefined, after: undefined },
   ]);
   expect(diff.files).toEqual([]);
+});
+
+it("fetches registry release history from the releases route", async () => {
+  const releases = [
+    {
+      time: STAMP,
+      actor: "system",
+      itemID: ITEM_ID,
+      action: "published",
+      to: 1,
+    },
+    {
+      time: STAMP,
+      actor: "usr_admin",
+      itemID: ITEM_ID,
+      action: "promoted",
+      label: "production",
+      from: 1,
+      to: 2,
+      reason: "Ship",
+    },
+  ];
+  const fetchMock = vi.fn().mockResolvedValueOnce(json(releases));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchRegistryReleases(ITEM_ID)).resolves.toEqual(releases);
+  expect(fetchMock).toHaveBeenCalledWith(`/api/registry/${ITEM_ID}/releases`);
+});
+
+it("publishes, promotes and deprecates through JSON routes and preserves server errors", async () => {
+  const version = {
+    itemID: ITEM_ID,
+    version: 2,
+    hash: "b".repeat(64),
+    changelog: "Rewrite",
+    author: "usr_admin",
+    createdAt: STAMP,
+    spec: { body: "Two." },
+  };
+  const item = {
+    id: ITEM_ID,
+    kind: "policy",
+    name: "safety",
+    category: "common",
+    description: "",
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    spec: { rules: {}, noRemember: [] },
+    labels: { latest: 2, production: 1 },
+  };
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(json(version))
+    .mockResolvedValueOnce(json(item))
+    .mockResolvedValueOnce(json({ ...version, version: 2, deprecated: true }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(
+    publishRegistryItem(ITEM_ID, { changelog: "Rewrite" }),
+  ).resolves.toEqual(version);
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    1,
+    `/api/registry/${ITEM_ID}/versions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ changelog: "Rewrite" }),
+    },
+  );
+
+  await expect(
+    promoteRegistryLabel(ITEM_ID, "production", {
+      version: 2,
+      expectedVersion: 1,
+      reason: "Ship",
+    }),
+  ).resolves.toEqual(item);
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    2,
+    `/api/registry/${ITEM_ID}/labels/production`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: 2, expectedVersion: 1, reason: "Ship" }),
+    },
+  );
+
+  await expect(
+    deprecateRegistryVersion(ITEM_ID, 2, { reason: "Replaced" }),
+  ).resolves.toMatchObject({ version: 2, deprecated: true });
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    3,
+    `/api/registry/${ITEM_ID}/versions/2/deprecate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Replaced" }),
+    },
+  );
+
+  fetchMock.mockResolvedValueOnce(
+    json(
+      {
+        error: {
+          code: "conflict",
+          message: "The label changed in storage; reload and retry.",
+          fields: [{ path: ["revision"], message: "Conflict" }],
+          current: item,
+        },
+      },
+      409,
+    ),
+  );
+  await expect(
+    promoteRegistryLabel(ITEM_ID, "production", {
+      version: 3,
+      expectedVersion: 2,
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    message: "The label changed in storage; reload and retry.",
+    fields: [{ path: ["revision"], message: "Conflict" }],
+    current: item,
+  });
 });

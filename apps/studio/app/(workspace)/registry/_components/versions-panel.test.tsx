@@ -25,7 +25,7 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-function policy(): Registry.Item {
+function policy(overrides: Record<string, unknown> = {}): Registry.Item {
   return Registry.Item.parse({
     id: POLICY_ID,
     kind: "policy",
@@ -35,6 +35,7 @@ function policy(): Registry.Item {
     createdAt: STAMP,
     updatedAt: STAMP,
     spec: { rules: { write_file: "deny" }, noRemember: [] },
+    ...overrides,
   });
 }
 
@@ -84,6 +85,12 @@ it("shows history with changelog and author and diffs any two versions side by s
   ];
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.endsWith("/api/settings")) {
+      return json({ registry: { allowEnv: [] } });
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/releases`)) {
+      return json([]);
+    }
     if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
       return json(versions);
     }
@@ -182,6 +189,12 @@ it("shows skill file changes between versions", async () => {
   const fileHash = "c".repeat(64);
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.endsWith("/api/settings")) {
+      return json({ registry: { allowEnv: [] } });
+    }
+    if (url.endsWith(`/api/registry/${SKILL_ID}/releases`)) {
+      return json([]);
+    }
     if (url.endsWith(`/api/registry/${SKILL_ID}/versions`)) {
       return json(versions);
     }
@@ -219,6 +232,12 @@ it("shows no differences for the only version", async () => {
   ];
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.endsWith("/api/settings")) {
+      return json({ registry: { allowEnv: [] } });
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/releases`)) {
+      return json([]);
+    }
     if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
       return json(versions);
     }
@@ -234,4 +253,258 @@ it("shows no differences for the only version", async () => {
   expect(
     await screen.findByText("No differences between the selected versions."),
   ).toBeInTheDocument();
+});
+
+it("shows release history for publishes, label moves and deprecations", async () => {
+  const versions = [
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: "Initial",
+      author: "system",
+      createdAt: STAMP,
+    }),
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 2,
+      hash: "b".repeat(64),
+      changelog: "Rewrite",
+      author: "admin",
+      createdAt: STAMP,
+    }),
+  ];
+  const releases = [
+    {
+      time: STAMP,
+      actor: "system",
+      itemID: POLICY_ID,
+      action: "published",
+      to: 1,
+    },
+    {
+      time: STAMP,
+      actor: "usr_admin",
+      itemID: POLICY_ID,
+      action: "promoted",
+      label: "production",
+      from: 1,
+      to: 2,
+      reason: "Ship it",
+    },
+    {
+      time: STAMP,
+      actor: "usr_admin",
+      itemID: POLICY_ID,
+      action: "rolled_back",
+      label: "production",
+      from: 2,
+      to: 1,
+      reason: "Bad rollout",
+    },
+    {
+      time: STAMP,
+      actor: "usr_admin",
+      itemID: POLICY_ID,
+      action: "deprecated",
+      to: 2,
+      reason: "Old version",
+    },
+  ];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/api/settings")) {
+      return json({ registry: { allowEnv: [] } });
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
+      return json(versions);
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/releases`)) {
+      return json(releases);
+    }
+    if (url.endsWith(`/api/registry/${POLICY_ID}/versions/1/diff/2`)) {
+      return json({ fields: [], files: [] });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+
+  const table = await screen.findByRole("table", {
+    name: "Registry item release history",
+  });
+  expect(within(table).getByText("Published")).toBeInTheDocument();
+  expect(within(table).getByText("Promoted")).toBeInTheDocument();
+  expect(within(table).getByText("Rolled back")).toBeInTheDocument();
+  expect(within(table).getByText("Deprecated")).toBeInTheDocument();
+  expect(within(table).getByText("v1 → v2")).toBeInTheDocument();
+  expect(within(table).getByText("v2 → v1")).toBeInTheDocument();
+  expect(within(table).getByText("Ship it")).toBeInTheDocument();
+  expect(within(table).getByText("Bad rollout")).toBeInTheDocument();
+  expect(within(table).getByText("Old version")).toBeInTheDocument();
+  expect(screen.queryByText("Unpublished changes")).toBeNull();
+});
+
+it("deprecates a version with an optional reason", async () => {
+  const versions = [
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: "Initial",
+      author: "system",
+      createdAt: STAMP,
+    }),
+    Registry.VersionSummary.parse({
+      itemID: POLICY_ID,
+      version: 2,
+      hash: "b".repeat(64),
+      changelog: "Rewrite",
+      author: "admin",
+      createdAt: STAMP,
+    }),
+  ];
+  const deprecated = Registry.Version.parse({
+    itemID: POLICY_ID,
+    version: 2,
+    hash: "b".repeat(64),
+    changelog: "Rewrite",
+    author: "admin",
+    createdAt: STAMP,
+    deprecated: true,
+    spec: { rules: {}, noRemember: [] },
+  });
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" && url.endsWith("/deprecate")) {
+        return json(deprecated);
+      }
+      if (url.endsWith("/api/settings")) {
+        return json({ registry: { allowEnv: [] } });
+      }
+      if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
+        return json(versions);
+      }
+      if (url.endsWith(`/api/registry/${POLICY_ID}/releases`)) {
+        return json([]);
+      }
+      if (url.endsWith(`/api/registry/${POLICY_ID}/versions/1/diff/2`)) {
+        return json({ fields: [], files: [] });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Deprecate version 2" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Reason (optional)"), {
+    target: { value: "Replaced" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Deprecate" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/registry/${POLICY_ID}/versions/2/deprecate`,
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ reason: "Replaced" }),
+      }),
+    ),
+  );
+});
+
+it("shows unpublished changes only with autoPromote off and publishes with or without production", async () => {
+  nav.search = "editor";
+  const detail = policy({ labels: { latest: 2, production: 1 } });
+  const version = Registry.Version.parse({
+    itemID: POLICY_ID,
+    version: 2,
+    hash: "b".repeat(64),
+    changelog: null,
+    author: "usr_admin",
+    createdAt: STAMP,
+    spec: { rules: { write_file: "deny" }, noRemember: [] },
+  });
+  const promoted = policy({ labels: { latest: 2, production: 2 } });
+  const writes: Array<{ url: string; method?: string; body?: string }> = [];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/settings")) {
+        return json({
+          registry: { allowEnv: [], autoPromote: false },
+        });
+      }
+      if (
+        url.endsWith(`/api/registry/${POLICY_ID}/versions`) &&
+        init?.method === "POST"
+      ) {
+        writes.push({
+          url,
+          method: init.method,
+          body: typeof init.body === "string" ? init.body : undefined,
+        });
+        return json(version);
+      }
+      if (
+        url.endsWith(`/api/registry/${POLICY_ID}/labels/production`) &&
+        init?.method === "PUT"
+      ) {
+        writes.push({
+          url,
+          method: init.method,
+          body: typeof init.body === "string" ? init.body : undefined,
+        });
+        return json(promoted);
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const onReload = vi.fn();
+
+  render(<RegistryEditor detail={detail} usage={unused} onReload={onReload} />);
+
+  expect(await screen.findByText("Unpublished changes")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        url: `/api/registry/${POLICY_ID}/versions`,
+        method: "POST",
+        body: "{}",
+      },
+    ]),
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Publish to production" }),
+  );
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        url: `/api/registry/${POLICY_ID}/versions`,
+        method: "POST",
+        body: "{}",
+      },
+      {
+        url: `/api/registry/${POLICY_ID}/versions`,
+        method: "POST",
+        body: "{}",
+      },
+      {
+        url: `/api/registry/${POLICY_ID}/labels/production`,
+        method: "PUT",
+        body: JSON.stringify({ version: 2, expectedVersion: 1 }),
+      },
+    ]),
+  );
+  expect(onReload).toHaveBeenCalledTimes(2);
 });
