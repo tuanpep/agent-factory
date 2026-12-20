@@ -100,6 +100,64 @@ describe("memory store contract", () => {
           await dispose()
         }
       })
+
+      test("records kinds, sources, revisions and history; dedupes, updates and hides invalid entries", async () => {
+        const { store, dispose } = await open()
+        try {
+          const saved = await store.save("user:usr_a", "Budget is 1,000 USD", {
+            kind: "preference",
+            status: "pending",
+            source: { by: "extractor", runID: "run_1", callID: "c1", userID: "usr_a" },
+            topic: "budget",
+            expiresAt: "2027-01-01T00:00:00.000Z",
+          })
+          expect(saved).toMatchObject({
+            kind: "preference",
+            status: "pending",
+            source: { by: "extractor", runID: "run_1", callID: "c1", userID: "usr_a" },
+            revision: 1,
+            topic: "budget",
+            expiresAt: "2027-01-01T00:00:00.000Z",
+          })
+          const duplicate = await store.save("user:usr_a", "budget is 1,000 usd")
+          expect(duplicate.id).toBe(saved.id)
+          expect(duplicate.revision).toBe(1)
+          expect(await store.list("user:usr_a")).toHaveLength(1)
+
+          const updated = await store.update("user:usr_a", saved.id, {
+            text: "Budget is 2,000 USD",
+            kind: "fact",
+            status: "active",
+            source: { by: "agent", runID: "run_2" },
+            topic: null,
+          })
+          expect(updated).toMatchObject({
+            id: saved.id,
+            text: "Budget is 2,000 USD",
+            kind: "fact",
+            status: "active",
+            source: { by: "agent", runID: "run_2" },
+            revision: 2,
+          })
+          expect(updated).not.toHaveProperty("topic")
+          expect(await store.update("user:usr_b", saved.id, { text: "Nope" })).toBeUndefined()
+          const history = await store.versions("user:usr_a", saved.id)
+          expect(history.map((record) => [record.revision, record.text])).toEqual([
+            [1, "Budget is 1,000 USD"],
+            [2, "Budget is 2,000 USD"],
+          ])
+
+          await store.update("user:usr_a", saved.id, { status: "invalid", source: { by: "user", userID: "usr_a" } })
+          expect(await store.list("user:usr_a")).toEqual([])
+          expect((await store.list("user:usr_a", { status: "invalid" })).map((record) => record.id)).toEqual([saved.id])
+          expect(await store.listOwned("usr_a")).toEqual([])
+          expect((await store.all()).map((record) => record.status)).toEqual(["invalid"])
+          expect(await store.remove("user:usr_a", saved.id)).toBe(true)
+          expect(await store.versions("user:usr_a", saved.id)).toEqual([])
+        } finally {
+          await dispose()
+        }
+      })
     })
   }
 })

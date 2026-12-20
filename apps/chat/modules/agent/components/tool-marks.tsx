@@ -30,6 +30,7 @@ const icons: Record<string, typeof IconTool> = {
   memory_save: IconNote,
   memory_search: IconNotes,
   memory_forget: IconTrash,
+  memory_update: IconFilePencil,
   http_fetch: IconWorld,
   get_current_time: IconClock,
   task: IconUsers,

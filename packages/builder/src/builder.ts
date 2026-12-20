@@ -750,7 +750,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         agentID: agent.id,
       })
       if (!namespace) return []
-      return (await memoryStore.list(namespace, { limit })).map((entry) => entry.text)
+      return (await memoryStore.list(namespace, { limit, status: "active" })).map((entry) => entry.text)
     },
     settings: (agent?: Agent.Info): Host.Settings => {
       const base = state.settings
@@ -3946,6 +3946,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return Native.tools({
         ...options.native,
         memory: memoryStore,
+        redactMemory: (text, context) =>
+          redactText(text, [
+            ...(runSecrets.get(context.runID) ?? redactionValues()),
+            ...(context.userID ? secrets.valuesFor(context.userID) : []),
+          ]),
         ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
         ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
         source,

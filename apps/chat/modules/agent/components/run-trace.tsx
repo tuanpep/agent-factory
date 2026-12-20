@@ -97,9 +97,11 @@ export function TraceNote({ item }: { item: Note }) {
           repeats: item.repeats,
         });
       case "memory":
-        return item.action === "saved"
-          ? t("memorySaved", { text: item.text ?? item.id })
-          : t("memoryForgotten");
+        if (item.action === "saved")
+          return t("memorySaved", { text: item.text ?? item.id });
+        if (item.action === "updated")
+          return t("memoryUpdated", { text: item.text ?? item.id });
+        return t("memoryForgotten");
       case "budget":
         return t("budgetExceeded", {
           limit: t(`budgetLimit.${item.limit}`),
