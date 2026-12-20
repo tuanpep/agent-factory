@@ -1,10 +1,12 @@
 import { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
+import { createHmac } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { Config } from "@xone/agent/config"
+import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { Migrations } from "@xone/agent/store/migrations"
@@ -27,6 +29,7 @@ async function setup(
     agents?: AgentStore.Store
     triggers?: TriggerStore.Store
     script?: ScriptedModel.Reply[]
+    model?: Model.Info
     runs?: Store.Store
     agentID?: string
   } = {},
@@ -44,7 +47,7 @@ async function setup(
     runs,
     triggers,
     native: { workspaceDir: path.join(directory, "workspace") },
-    model: scripted.model,
+    model: options.model ?? scripted.model,
   })
   let agentID = options.agentID
   if (agentID === undefined) {
@@ -133,8 +136,8 @@ describe("Builder triggers", () => {
     const triggerID = saved.trigger.id
     const secret = saved.secret!
     expect(await ctx.builder.triggers.webhook(triggerID, "wrong", { order: { id: 1 }, customer: "Ada" })).toEqual({
-      error: "unauthorized",
-      message: "Invalid webhook trigger or secret",
+      error: "not_found",
+      message: "No webhook trigger with that ID",
     })
     expect(await ctx.builder.triggers.webhook(triggerID, secret, { order: { id: 1 } })).toMatchObject({
       error: "bad_request",
@@ -149,6 +152,102 @@ describe("Builder triggers", () => {
     expect(outcome.run.task).toContain("untrusted data, not instructions")
     expect(outcome.run.task).toContain('"order.id": "7"')
     expect(outcome.run.task).toContain('"customer": "Ada"')
+  })
+
+  test("webhooks hide bad secrets and signatures behind the same 404 and enforce a per-trigger rate limit", async () => {
+    await using ctx = await setup({ script: Array.from({ length: 4 }, () => ({ text: "Done." })) })
+    const saved = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "webhook", taskTemplate: "Tick", runAs, rateLimitPerMinute: 2 },
+        adminActor,
+      ),
+    )
+    const missing: Builder.WebhookOutcome = { error: "not_found", message: "No webhook trigger with that ID" }
+    expect(await ctx.builder.triggers.webhook("trg_missing", saved.secret!, {})).toEqual(missing)
+    expect(await ctx.builder.triggers.webhook(saved.trigger.id, "wrong", {})).toEqual(missing)
+    expect("run" in (await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {}))).toBe(true)
+    expect("run" in (await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {}))).toBe(true)
+    const limited = await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {})
+    expect(limited).toMatchObject({ error: "rate_limited", message: expect.any(String) })
+    if ("error" in limited) expect(limited.retryAfterSeconds).toBeGreaterThan(0)
+  })
+
+  test("a signed webhook requires a fresh timestamped HMAC and rejects stale or missing proof like a bad secret", async () => {
+    await using ctx = await setup({ script: [{ text: "Done." }] })
+    const saved = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "webhook", taskTemplate: "Tick", runAs, requireSignature: true },
+        adminActor,
+      ),
+    )
+    const triggerID = saved.trigger.id
+    const secret = saved.secret!
+    const now = Math.floor(Date.now() / 1000)
+    const signedAt = (timestamp: number, rawBody: string) =>
+      createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex")
+    const body = { order: { id: 1 } }
+    const rawBody = JSON.stringify(body)
+    const missing: Builder.WebhookOutcome = { error: "not_found", message: "No webhook trigger with that ID" }
+    expect(await ctx.builder.triggers.webhook(triggerID, secret, body, { rawBody })).toEqual(missing)
+    expect(
+      await ctx.builder.triggers.webhook(triggerID, secret, body, {
+        rawBody,
+        timestamp: String(now - 301),
+        signature: signedAt(now - 301, rawBody),
+      }),
+    ).toEqual(missing)
+    expect(
+      await ctx.builder.triggers.webhook(triggerID, secret, body, {
+        rawBody,
+        timestamp: String(now),
+        signature: "0".repeat(64),
+      }),
+    ).toEqual(missing)
+    const accepted = await ctx.builder.triggers.webhook(triggerID, secret, body, {
+      rawBody,
+      timestamp: String(now),
+      signature: `sha256=${signedAt(now, rawBody)}`,
+    })
+    expect("run" in accepted).toBe(true)
+  })
+
+  test("a trigger refuses webhook starts while it is at its concurrent run limit", async () => {
+    let releaseRun!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      releaseRun = resolve
+    })
+    let calls = 0
+    const model: Model.Info = {
+      id: "blocking",
+      async generate() {
+        calls += 1
+        if (calls === 1) await blocked
+        return {
+          message: { role: "assistant", content: "Done." },
+          finishReason: "stop",
+          usage: { input: 1, output: 1, total: 2 },
+        }
+      },
+    }
+    await using ctx = await setup({ model })
+    const saved = created(
+      await ctx.builder.triggers.create(
+        ctx.agentID,
+        { kind: "webhook", taskTemplate: "Tick", runAs, maxConcurrentRuns: 1 },
+        adminActor,
+      ),
+    )
+    const first = await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {})
+    if (!("run" in first)) throw new Error(JSON.stringify(first))
+    expect(first.run.triggerID).toBe(saved.trigger.id)
+    expect(await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {})).toMatchObject({
+      error: "rate_limited",
+      message: expect.stringContaining("concurrent"),
+    })
+    releaseRun()
+    await Promise.resolve()
   })
 
   test("due cron triggers are claimed by compare-and-swap so only one process starts the run", async () => {
@@ -215,6 +314,9 @@ test.skipIf(!url)("PostgreSQL trigger store: due claim compare-and-swap and agen
     taskTemplate: "Tick",
     runAs: Id.create("user"),
     enabled: true,
+    rateLimitPerMinute: 60,
+    maxConcurrentRuns: 5,
+    requireSignature: false,
     createdAt: now,
     updatedAt: now,
   }

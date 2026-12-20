@@ -52,12 +52,23 @@ export function query<T>(req: Request, schema: z.ZodType<T>): { data: T } | { re
   return { response: error("bad_request", parsed.error.issues.map((issue) => issue.message).join("; ")) }
 }
 
-/** Validates a JSON body once, at the boundary. Returns the data or a 400 response. */
-export async function body<T>(req: Request, schema: z.ZodType<T>): Promise<{ data: T } | { response: Response }> {
+/** Validates a JSON body once, at the boundary. Returns the data and raw text, or a 400 response. */
+export async function body<T>(
+  req: Request,
+  schema: z.ZodType<T>,
+): Promise<{ data: T; raw: string } | { response: Response }> {
   // A page on another site can post `text/plain` without a preflight, so only JSON is accepted.
   if (!req.headers.get("content-type")?.startsWith("application/json"))
     return { response: error("bad_request", "Send the body as application/json") }
-  const parsed = schema.safeParse(await req.json().catch(() => undefined))
-  if (parsed.success) return { data: parsed.data }
+  const raw = await req.text().catch(() => undefined)
+  if (raw === undefined) return { response: error("bad_request", "Could not read the request body") }
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    value = undefined
+  }
+  const parsed = schema.safeParse(value)
+  if (parsed.success) return { data: parsed.data, raw }
   return { response: error("bad_request", parsed.error.issues.map((issue) => issue.message).join("; ")) }
 }

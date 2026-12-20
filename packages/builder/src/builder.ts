@@ -54,6 +54,7 @@ import { OAuth } from "./oauth"
 import { MemoryStore } from "./memory-store"
 import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
+import { RateLimit } from "./rate-limit"
 import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
@@ -63,6 +64,7 @@ import { ToolboxChecks } from "./toolbox-checks"
 import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
+import { TriggerSignature } from "./trigger-signature"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
 
@@ -86,6 +88,8 @@ export interface Options {
   providers?: ProviderStore.Store
   /** Cron and webhook triggers plus agent-scoped API keys. Defaults to memory. */
   triggers?: TriggerStore.Store
+  /** Per-trigger webhook request limiting. Defaults to memory; apps pass their persistent store. */
+  rateLimit?: RateLimit.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
@@ -160,9 +164,21 @@ export type SavedChange =
   | { conflict: { fields: Toolbox.FieldError[]; current: Toolbox.ChangeRequest } }
 export type SavedTrigger =
   { trigger: Trigger.Info; secret?: string } | { errors: Trigger.FieldError[] } | { conflict: Conflict<Trigger.Info> }
+/** Optional signed-mode proof from the HTTP request: timestamp header, signature header and exact raw JSON body. */
+export interface WebhookProof {
+  timestamp?: string
+  signature?: string
+  rawBody?: string
+}
+
 /** Result of an inbound webhook call: the started run, or a typed refusal for the handler to map to HTTP. */
 export type WebhookOutcome =
-  { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
+  | { run: Run.Info }
+  | {
+      error: "not_found" | "bad_request" | "rate_limited"
+      message: string
+      retryAfterSeconds?: number
+    }
 export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
@@ -230,8 +246,8 @@ export interface Info extends Host.Info {
     rotateSecret(agentID: string, triggerID: string, actor: Auth.Actor): Promise<SavedTrigger | undefined>
     /** Claims every due cron trigger by compare-and-swap and starts its run, using `now` as the clock. */
     runDue(now?: Date | string): Promise<{ started: string[]; failed: { triggerID: string; message: string }[] }>
-    /** Verifies the webhook secret, renders the task template from the body and starts the run. */
-    webhook(triggerID: string, secret: string, body: unknown): Promise<WebhookOutcome>
+    /** Verifies secret (and signature when required), limits the trigger, renders the body and starts the run. */
+    webhook(triggerID: string, secret: string, body: unknown, proof?: WebhookProof): Promise<WebhookOutcome>
   }
   /** Agent-scoped API keys: hashed at rest, revocable, and only able to start runs of their agent. */
   agentKeys: {
@@ -566,6 +582,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
+  const rateLimit = options.rateLimit ?? RateLimit.memory()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -1129,10 +1146,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
           // Only the process that wins the compare-and-swap on this due cursor starts the run.
           if (!(await triggerStore.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue
           try {
+            if ((await runs.runningForTrigger(trigger.id)) >= trigger.maxConcurrentRuns) {
+              failed.push({ triggerID: trigger.id, message: "Trigger has too many concurrent runs" })
+              continue
+            }
             const info = await host.engine.start({
               task: trigger.taskTemplate,
               agentID: trigger.agentID,
               userID: trigger.runAs,
+              triggerID: trigger.id,
             })
             started.push(info.id)
           } catch (cause) {
@@ -1141,32 +1163,50 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }
         return { started, failed }
       },
-      webhook: async (triggerID, secret, rawBody) => {
-        const current = await triggerStore.record(triggerID)
-        if (!current) return { error: "not_found", message: "No webhook trigger with that ID" }
-        const { trigger, secretHash } = current.value
-        if (trigger.kind !== "webhook" || !trigger.enabled)
-          return { error: "not_found", message: "No webhook trigger with that ID" }
-        if (!secretHash || secret.length === 0 || !Tokens.equal(Tokens.digest(secret), secretHash))
-          return { error: "unauthorized", message: "Invalid webhook trigger or secret" }
-        const body = Trigger.WebhookBody.safeParse(rawBody)
-        if (!body.success)
-          return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
-        const rendered = Trigger.render(trigger.taskTemplate, body.data)
-        if ("error" in rendered) return { error: "bad_request", message: rendered.error }
-        try {
-          const run = await host.engine.start({
-            task: rendered.text,
-            agentID: trigger.agentID,
-            userID: trigger.runAs,
+      webhook: (triggerID, secret, rawBody, proof) =>
+        serialize(async () => {
+          const missing: WebhookOutcome = { error: "not_found", message: "No webhook trigger with that ID" }
+          const current = await triggerStore.record(triggerID)
+          if (!current) return missing
+          const { trigger, secretHash } = current.value
+          if (trigger.kind !== "webhook" || !trigger.enabled) return missing
+          if (!secretHash || secret.length === 0 || !Tokens.equal(Tokens.digest(secret), secretHash)) return missing
+          if (trigger.requireSignature) {
+            const { timestamp, signature, rawBody: signedBody } = proof ?? {}
+            if (timestamp === undefined || signature === undefined || signedBody === undefined) return missing
+            if (!TriggerSignature.verify(secret, timestamp, signedBody, signature)) return missing
+          }
+          const limit = await rateLimit.hit(RateLimit.key("webhook", "trigger", triggerID), {
+            maxRequests: trigger.rateLimitPerMinute,
+            windowMs: 60_000,
           })
-          return { run }
-        } catch (cause) {
-          if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError)
-            return { error: "bad_request", message: message(cause) }
-          throw cause
-        }
-      },
+          if (limit.blocked)
+            return {
+              error: "rate_limited",
+              message: "Webhook trigger is rate limited; try again later.",
+              retryAfterSeconds: limit.retryAfterSeconds,
+            }
+          const body = Trigger.WebhookBody.safeParse(rawBody)
+          if (!body.success)
+            return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
+          const rendered = Trigger.render(trigger.taskTemplate, body.data)
+          if ("error" in rendered) return { error: "bad_request", message: rendered.error }
+          if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
+            return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
+          try {
+            const run = await host.engine.start({
+              task: rendered.text,
+              agentID: trigger.agentID,
+              userID: trigger.runAs,
+              triggerID,
+            })
+            return { run }
+          } catch (cause) {
+            if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError)
+              return { error: "bad_request", message: message(cause) }
+            throw cause
+          }
+        }),
     },
     agentKeys: {
       list: (agentID) => triggerStore.listKeys(agentID),

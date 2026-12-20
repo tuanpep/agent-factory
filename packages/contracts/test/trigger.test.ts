@@ -35,6 +35,15 @@ describe("Trigger contracts", () => {
   test("kind-specific fields are enforced", () => {
     expect(Trigger.Input.safeParse(cronInput).success).toBe(true)
     expect(Trigger.Input.safeParse(webhookInput).success).toBe(true)
+    expect(Trigger.Input.safeParse(webhookInput).data).toMatchObject({
+      rateLimitPerMinute: Trigger.DEFAULT_WEBHOOK_RATE_LIMIT_PER_MINUTE,
+      maxConcurrentRuns: Trigger.DEFAULT_WEBHOOK_MAX_CONCURRENT_RUNS,
+      requireSignature: false,
+    })
+    expect(Trigger.Input.safeParse({ ...webhookInput, rateLimitPerMinute: 0 }).success).toBe(false)
+    expect(Trigger.Input.safeParse({ ...webhookInput, maxConcurrentRuns: 0 }).success).toBe(false)
+    expect(Trigger.Input.safeParse({ ...cronInput, requireSignature: true }).success).toBe(false)
+    expect(Trigger.WEBHOOK_MAX_BODY_BYTES).toBe(64 * 1024)
     expect(Trigger.Input.safeParse({ ...cronInput, schedule: undefined }).success).toBe(false)
     expect(Trigger.Input.safeParse({ ...webhookInput, schedule: "0 9 * * *" }).success).toBe(false)
     expect(Trigger.Input.safeParse({ ...webhookInput, taskTemplate: "Hi {{ user-id }}" }).success).toBe(false)

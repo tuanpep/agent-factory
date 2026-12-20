@@ -6,6 +6,19 @@ import { Id } from "./id"
 
 /** Header a webhook caller sends with the trigger's one-time webhook secret. */
 export const WEBHOOK_SECRET_HEADER = "X-Trigger-Secret"
+/** Header a signed webhook sends with the Unix timestamp in seconds that the signature covers. */
+export const WEBHOOK_TIMESTAMP_HEADER = "X-Trigger-Timestamp"
+/**
+ * Header a signed webhook sends with the HMAC-SHA256 of `${timestamp}.${rawBody}` keyed by the trigger secret.
+ * Lowercase or uppercase hex is accepted, with an optional `sha256=` prefix.
+ */
+export const WEBHOOK_SIGNATURE_HEADER = "X-Trigger-Signature"
+/** Largest webhook request body accepted, in bytes. */
+export const WEBHOOK_MAX_BODY_BYTES = 64 * 1024
+/** How far a signed webhook timestamp may be from the server clock, in seconds. */
+export const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60
+export const DEFAULT_WEBHOOK_RATE_LIMIT_PER_MINUTE = 60
+export const DEFAULT_WEBHOOK_MAX_CONCURRENT_RUNS = 5
 
 export const Kind = z.enum(["cron", "webhook"])
 export type Kind = z.infer<typeof Kind>
@@ -256,6 +269,22 @@ const fields = {
   /** The user the started runs belong to: their approvals, cancellation and history ownership. */
   runAs: Id.User,
   enabled: z.boolean().default(true),
+  /** Requests per minute allowed for this trigger before it answers 429 until the window resets. */
+  rateLimitPerMinute: z
+    .number()
+    .int()
+    .positive()
+    .max(10_000, "Use a rate limit of at most 10000 requests per minute")
+    .default(DEFAULT_WEBHOOK_RATE_LIMIT_PER_MINUTE),
+  /** Runs this trigger may have starting at once; further starts are refused until one finishes. */
+  maxConcurrentRuns: z
+    .number()
+    .int()
+    .positive()
+    .max(1000, "Use at most 1000 concurrent runs")
+    .default(DEFAULT_WEBHOOK_MAX_CONCURRENT_RUNS),
+  /** Require a timestamped HMAC-SHA256 signature in addition to the trigger secret. */
+  requireSignature: z.boolean().default(false),
 }
 
 /** Stored records may still carry a legacy version pin; run starts ignore it until versions reach run start. */
@@ -264,11 +293,20 @@ const storedFields = {
   version: z.number().int().positive().optional(),
 }
 
-function refine(value: { kind: Kind; schedule?: string; taskTemplate: string }, ctx: z.RefinementCtx) {
+function refine(
+  value: { kind: Kind; schedule?: string; taskTemplate: string; requireSignature?: boolean },
+  ctx: z.RefinementCtx,
+) {
   if (value.kind === "cron" && value.schedule === undefined)
     ctx.addIssue({ code: "custom", path: ["schedule"], message: "A cron trigger needs a schedule" })
   if (value.kind === "webhook" && value.schedule !== undefined)
     ctx.addIssue({ code: "custom", path: ["schedule"], message: "A webhook trigger does not take a schedule" })
+  if (value.kind === "cron" && value.requireSignature)
+    ctx.addIssue({
+      code: "custom",
+      path: ["requireSignature"],
+      message: "Only webhook triggers can require a signature",
+    })
   if (value.kind === "webhook") {
     const error = templateError(value.taskTemplate)
     if (error) ctx.addIssue({ code: "custom", path: ["taskTemplate"], message: error })
