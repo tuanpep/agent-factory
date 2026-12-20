@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { Api } from "../src/api"
 import { Event } from "../src/event"
 import { Memory } from "../src/memory"
 
@@ -63,6 +64,41 @@ describe("Memory.Info", () => {
     expect(redacted).not.toContain("known-secret")
     expect(redacted).not.toContain("pass@")
     expect(redacted).toContain("***")
+  })
+})
+
+describe("shared memory contracts", () => {
+  test("shared access defaults to none and names the agent:<id> namespace", () => {
+    expect(Memory.Settings.parse({})).toMatchObject({ scope: "user_agent", shared: { access: "none" } })
+    expect(Memory.Settings.parse({ shared: { access: "read" } }).shared.access).toBe("read")
+    expect(Memory.Settings.safeParse({ shared: { access: "write" } }).success).toBe(false)
+    expect(Memory.sharedNamespace("agt_1")).toBe("agent:agt_1")
+  })
+
+  test("seed or promote inputs exclude each other and update input carries no source", () => {
+    expect(Memory.SharedCreateInput.parse({ text: "Shared fact" })).toMatchObject({ text: "Shared fact" })
+    expect(Memory.SharedCreateInput.parse({ memoryID: id })).toMatchObject({ memoryID: id })
+    expect(Memory.SharedCreateInput.safeParse({}).success).toBe(false)
+    expect(Memory.SharedCreateInput.safeParse({ text: "Fact", memoryID: id }).success).toBe(false)
+    expect(Memory.SharedCreateInput.safeParse({ memoryID: id, kind: "fact" }).success).toBe(false)
+    expect(Memory.SharedUpdateInput.parse({ text: "Edited", status: "active" })).toEqual({
+      text: "Edited",
+      status: "active",
+    })
+    expect(Memory.SharedUpdateInput.parse({ source: { by: "maintainer" } })).toEqual({})
+  })
+
+  test("agent shared memory routes are wired under the agent ID", () => {
+    expect(Api.routes.agentMemory.list).toMatchObject({ method: "GET", path: "/api/agents/:agentID/memory" })
+    expect(Api.routes.agentMemory.create).toMatchObject({ method: "POST", path: "/api/agents/:agentID/memory" })
+    expect(Api.routes.agentMemory.update).toMatchObject({
+      method: "PATCH",
+      path: "/api/agents/:agentID/memory/:memoryID",
+    })
+    expect(Api.routes.agentMemory.remove).toMatchObject({
+      method: "DELETE",
+      path: "/api/agents/:agentID/memory/:memoryID",
+    })
   })
 })
 

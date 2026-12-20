@@ -420,6 +420,53 @@ test("memory API lists, approves, discards and deletes only the signed-in user's
   expect((await alice.client.memory.list()).map((entry) => entry.id)).toContain(pending[0]!.id)
 })
 
+test("agent shared memory API is maintainer-only, seeds, edits, promotes and purges", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "memory_save", arguments: { text: "Personal fact" } }] },
+    { text: "Saved." },
+  ])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-shared@example.test" })
+  const run = await alice.client.run.create({ task: "Remember my fact" })
+  await follow(alice.client, run.id, 0, (event) => event.type === "run.finished")
+  const [personal] = await alice.client.memory.list()
+  expect(personal?.text).toBe("Personal fact")
+
+  const seeded = await ctx.client.agentMemory.create(ctx.assistantID, { text: "Shared seed" })
+  expect(seeded).toMatchObject({
+    namespace: `agent:${ctx.assistantID}`,
+    text: "Shared seed",
+    status: "active",
+    source: { by: "maintainer", userID: expect.any(String) },
+  })
+  expect(await ctx.client.agentMemory.list(ctx.assistantID)).toMatchObject([{ id: seeded.id }])
+  await expect(alice.client.agentMemory.list(ctx.assistantID)).rejects.toMatchObject({ status: 403 })
+  await expect(alice.client.agentMemory.create(ctx.assistantID, { text: "Nope" })).rejects.toMatchObject({
+    status: 403,
+  })
+  await expect(alice.client.agentMemory.update(ctx.assistantID, seeded.id, { text: "Nope" })).rejects.toMatchObject({
+    status: 403,
+  })
+  await expect(alice.client.agentMemory.remove(ctx.assistantID, seeded.id)).rejects.toMatchObject({ status: 403 })
+
+  const edited = await ctx.client.agentMemory.update(ctx.assistantID, seeded.id, {
+    text: "Shared edit",
+    kind: "instruction",
+  })
+  expect(edited).toMatchObject({ id: seeded.id, text: "Shared edit", kind: "instruction", revision: 2 })
+
+  const promoted = await ctx.client.agentMemory.create(ctx.assistantID, { memoryID: personal!.id })
+  expect(promoted).toMatchObject({
+    namespace: `agent:${ctx.assistantID}`,
+    text: "Personal fact",
+    status: "active",
+  })
+  await ctx.client.agentMemory.remove(ctx.assistantID, promoted.id)
+  await expect(ctx.client.agentMemory.remove(ctx.assistantID, promoted.id)).rejects.toMatchObject({ status: 404 })
+  await expect(ctx.client.agentMemory.create(ctx.assistantID, { memoryID: edited.id })).rejects.toMatchObject({
+    status: 404,
+  })
+})
+
 test("only the run's user or an admin may see, answer or cancel its approvals and saved rules", async () => {
   const ctx = await setup([...writeScript(), ...writeScript()])
   const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })

@@ -304,6 +304,18 @@ export interface Info extends Host.Info {
     /** Approves one pending entry in an owned namespace; undefined when it is missing or not pending. */
     approveOwned(userID: string, memoryID: string): Promise<Memory.Info | undefined>
     removeOwned(userID: string, memoryID: string): Promise<boolean>
+    /** Shared memory at `agent:<id>`, readable and writable only by the agent's maintainers. */
+    listShared(agentID: string, actor: Auth.Actor): Promise<Memory.Info[]>
+    /** Seeds shared memory or promotes a personal entry; undefined when the promoted entry is missing or not personal. */
+    createShared(agentID: string, input: Memory.SharedCreateInput, actor: Auth.Actor): Promise<Memory.Info | undefined>
+    /** Edits or reviews one shared entry; undefined when it is missing from this agent's shared namespace. */
+    updateShared(
+      agentID: string,
+      memoryID: string,
+      input: Memory.SharedUpdateInput,
+      actor: Auth.Actor,
+    ): Promise<Memory.Info | undefined>
+    removeShared(agentID: string, memoryID: string, actor: Auth.Actor): Promise<boolean>
   }
   /** Per-user write-only secrets. Values are sealed before storage and never returned. */
   secrets: {
@@ -747,12 +759,25 @@ export async function create(config: Config.Resolved, options: Options): Promise
     store: runs,
     model: options.model,
     memory: async ({ agent, userID, limit }) => {
-      const namespace = Memory.namespace(agent.memory ?? Memory.DEFAULT_SETTINGS, {
+      const settings = agent.memory ?? Memory.DEFAULT_SETTINGS
+      const sharedNamespace = Memory.sharedNamespace(agent.id)
+      const shared =
+        (settings.shared?.access ?? "none") === "none"
+          ? []
+          : await memoryStore.list(sharedNamespace, { limit, status: "active" })
+      const personalNamespace = Memory.namespace(settings, {
         ...(userID === undefined ? {} : { userID }),
         agentID: agent.id,
       })
-      if (!namespace) return []
-      return (await memoryStore.list(namespace, { limit, status: "active" })).map((entry) => entry.text)
+      const remaining = Math.max(0, limit - shared.length)
+      const personal =
+        personalNamespace && personalNamespace !== sharedNamespace && remaining > 0
+          ? await memoryStore.list(personalNamespace, { limit: remaining, status: "active" })
+          : []
+      return [
+        ...shared.map((entry) => ({ text: entry.text, shared: true as const })),
+        ...personal.map((entry) => ({ text: entry.text })),
+      ]
     },
     settings: (agent?: Agent.Info): Host.Settings => {
       const base = state.settings
@@ -818,6 +843,46 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return memoryStore.update(owned.namespace, memoryID, { status: "active" })
       },
       removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
+      listShared: async (agentID, actor) => {
+        Access.requireSharedMemoryMaintainer(actor)
+        return memoryStore.list(Memory.sharedNamespace(agentID))
+      },
+      createShared: async (agentID, input, actor) => {
+        Access.requireSharedMemoryMaintainer(actor)
+        const namespace = Memory.sharedNamespace(agentID)
+        const source: Memory.Source = { by: "maintainer", userID: actor.id }
+        if (input.memoryID !== undefined) {
+          const personal = await memoryStore.get(input.memoryID)
+          if (!personal || !personal.namespace.startsWith("user:")) return undefined
+          return memoryStore.save(namespace, personal.text, {
+            kind: personal.kind,
+            status: "active",
+            source,
+            ...(personal.topic === undefined ? {} : { topic: personal.topic }),
+            ...(personal.expiresAt === undefined ? {} : { expiresAt: personal.expiresAt }),
+          })
+        }
+        if (input.text === undefined) return undefined
+        return memoryStore.save(namespace, input.text, {
+          kind: input.kind ?? "fact",
+          status: input.status ?? "active",
+          source,
+          ...(input.topic === undefined ? {} : { topic: Memory.redact(input.topic) }),
+          ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+        })
+      },
+      updateShared: async (agentID, memoryID, input, actor) => {
+        Access.requireSharedMemoryMaintainer(actor)
+        return memoryStore.update(Memory.sharedNamespace(agentID), memoryID, {
+          ...input,
+          ...(input.topic === undefined || input.topic === null ? {} : { topic: Memory.redact(input.topic) }),
+          source: { by: "maintainer", userID: actor.id },
+        })
+      },
+      removeShared: async (agentID, memoryID, actor) => {
+        Access.requireSharedMemoryMaintainer(actor)
+        return memoryStore.remove(Memory.sharedNamespace(agentID), memoryID)
+      },
     },
     agents: {
       get(id) {

@@ -67,6 +67,11 @@ export const MATRIX: Record<string, Policy> = {
   "connection.oauthStart": "authenticated",
   "connection.oauthCallback": "public",
 
+  "agentMemory.list": "authenticated",
+  "agentMemory.create": "authenticated",
+  "agentMemory.update": "authenticated",
+  "agentMemory.remove": "authenticated",
+
   "agent.list": "authenticated",
   "agent.create": "admin",
   "agent.get": "authenticated",

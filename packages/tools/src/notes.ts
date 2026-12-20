@@ -40,11 +40,13 @@ const textInput = z
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim()
 
-/** A memory write after the run read untrusted content waits for a person instead of taking effect. */
-const pendingResult = (action: "Saved" | "Updated", status: Memory.Status, tainted: boolean) =>
-  tainted && status === "pending"
-    ? `${action} as pending review: the run has read untrusted outside content, so a person must approve it before it is used.`
-    : "ok"
+/** A memory write after untrusted output or to shared memory waits for review instead of taking effect. */
+const pendingResult = (action: "Saved" | "Updated", status: Memory.Status, tainted: boolean, shared = false) =>
+  status === "pending" && shared
+    ? `${action} as pending review: a maintainer must approve it before shared memory uses it.`
+    : tainted && status === "pending"
+      ? `${action} as pending review: the run has read untrusted outside content, so a person must approve it before it is used.`
+      : "ok"
 
 /**
  * Long-term memory tools scoped by the run's user and agent; no shared workspace file.
@@ -64,13 +66,26 @@ export function tools(options: Options = {}) {
     callID: context.callID,
     ...(context.userID ? { userID: context.userID } : {}),
   })
-  const namespaceFor = (context: Tool.Context, write: boolean) => {
-    const settings = context.memory ?? Memory.DEFAULT_SETTINGS
-    if (settings.scope === "none") throw new Tool.Error("Long-term memory is turned off for this agent.")
+  const settingsFor = (context: Tool.Context) => context.memory ?? Memory.DEFAULT_SETTINGS
+  const accessFor = (context: Tool.Context) => settingsFor(context).shared?.access ?? "none"
+  const sharedNamespaceFor = (context: Tool.Context) => {
+    const access = accessFor(context)
+    return access !== "none" && context.agentID ? Memory.sharedNamespace(context.agentID) : undefined
+  }
+  const requireStore = () => {
+    if (!store) throw new Tool.Error("Long-term memory is not configured.")
+    return store
+  }
+  const personalNamespaceFor = (context: Tool.Context, write: boolean) => {
+    const settings = settingsFor(context)
+    const access = accessFor(context)
+    const sharedNamespace = sharedNamespaceFor(context)
+    if (settings.scope === "none" && access === "none")
+      throw new Tool.Error("Long-term memory is turned off for this agent.")
     if (write && settings.readOnly) throw new Tool.Error("Long-term memory is read-only for this agent.")
     const namespace = Memory.namespace(settings, { userID: context.userID, agentID: context.agentID })
-    if (!namespace) throw new Tool.Error("Long-term memory is not available for this run.")
-    if (!store) throw new Tool.Error("Long-term memory is not configured.")
+    if (namespace && namespace === sharedNamespace && write && access === "read")
+      throw new Tool.Error("Shared memory is read-only for this agent.")
     return namespace
   }
   return [
@@ -87,9 +102,31 @@ export function tools(options: Options = {}) {
         expiresAt: z.string().min(1).nullish().describe("Optional ISO time when this memory stops applying."),
       }),
       async execute(input, context) {
-        const namespace = namespaceFor(context, true)
+        const settings = settingsFor(context)
+        const sharedNamespace = sharedNamespaceFor(context)
         const text = redact(normalize(input.text), context)
-        const record = await store!.save(namespace, text, {
+        if (accessFor(context) === "read_write" && sharedNamespace) {
+          if (settings.readOnly) throw new Tool.Error("Long-term memory is read-only for this agent.")
+          const record = await requireStore().save(sharedNamespace, text, {
+            kind: input.kind ?? "fact",
+            status: "pending",
+            source: sourceFor(context),
+            ...(input.topic ? { topic: redact(input.topic, context) } : {}),
+            ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+          })
+          await context.publish?.({
+            type: "memory.saved",
+            id: record.id,
+            namespace: record.namespace,
+            text: record.text,
+            kind: record.kind,
+            status: record.status,
+          })
+          return pendingResult("Saved", record.status, context.tainted === true, true)
+        }
+        const namespace = personalNamespaceFor(context, true)
+        if (!namespace) throw new Tool.Error("Long-term memory is not available for this run.")
+        const record = await requireStore().save(namespace, text, {
           kind: input.kind ?? "fact",
           ...(context.tainted ? { status: "pending" as const } : {}),
           source: sourceFor(context),
@@ -118,17 +155,37 @@ export function tools(options: Options = {}) {
         limit: z.number().int().min(1).max(20).nullish().describe("At most this many matches, up to 20."),
       }),
       async execute(input, context) {
-        const namespace = namespaceFor(context, false)
+        const memory = requireStore()
         const query = input.query?.trim() || undefined
-        const entries = (
-          await store!.list(namespace, {
-            ...(query ? { query } : {}),
-            limit: input.limit ?? 5,
-            status: "active",
-          })
-        ).filter((entry) => entry.status === undefined || entry.status === "active")
-        if (!entries.length) return "No matching memories."
-        return entries.map((entry) => `${entry.id}: ${entry.text}`).join("\n")
+        const sharedNamespace = sharedNamespaceFor(context)
+        const personalNamespace = personalNamespaceFor(context, false)
+        if (!sharedNamespace && !personalNamespace)
+          throw new Tool.Error("Long-term memory is not available for this run.")
+        const limit = input.limit ?? 5
+        const lines: string[] = []
+        if (sharedNamespace) {
+          const sharedEntries = (
+            await memory.list(sharedNamespace, {
+              ...(query ? { query } : {}),
+              limit,
+              status: "active",
+            })
+          ).filter((entry) => entry.status === undefined || entry.status === "active")
+          lines.push(...sharedEntries.map((entry) => `[shared] ${entry.id}: ${entry.text}`))
+        }
+        const remaining = Math.max(0, limit - lines.length)
+        if (personalNamespace && personalNamespace !== sharedNamespace && remaining > 0) {
+          const personalEntries = (
+            await memory.list(personalNamespace, {
+              ...(query ? { query } : {}),
+              limit: remaining,
+              status: "active",
+            })
+          ).filter((entry) => entry.status === undefined || entry.status === "active")
+          lines.push(...personalEntries.map((entry) => `${entry.id}: ${entry.text}`))
+        }
+        if (!lines.length) return "No matching memories."
+        return lines.join("\n")
       },
     }),
     Tool.define({
@@ -145,8 +202,10 @@ export function tools(options: Options = {}) {
         expiresAt: z.string().min(1).nullish().describe("New expiry time, or null to clear it."),
       }),
       async execute(input, context) {
-        const namespace = namespaceFor(context, true)
-        if (!store!.update) throw new Tool.Error("Long-term memory updates are not configured.")
+        const memory = requireStore()
+        if (!memory.update) throw new Tool.Error("Long-term memory updates are not configured.")
+        const personalNamespace = personalNamespaceFor(context, true)
+        const sharedNamespace = sharedNamespaceFor(context)
         const changes: Memory.UpdateInput = {}
         if (input.text !== undefined && input.text !== null) changes.text = redact(normalize(input.text), context)
         if (input.kind !== undefined && input.kind !== null) changes.kind = input.kind
@@ -162,20 +221,35 @@ export function tools(options: Options = {}) {
         )
           throw new Tool.Error("Provide at least one field to update.")
         if (context.tainted) changes.status = "pending"
-        const record = await store!.update(namespace, input.id, { ...changes, source: sourceFor(context) })
-        if (!record) throw new Tool.Error(`No memory with ID '${input.id}' in this scope.`)
-        await context.publish?.({
-          type: "memory.updated",
-          id: record.id,
-          namespace: record.namespace,
-          text: record.text,
-          kind: record.kind,
-          status: record.status,
-          revision: record.revision,
-          ...(record.topic === undefined ? {} : { topic: record.topic }),
-          ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
-        })
-        return pendingResult("Updated", record.status, context.tainted === true)
+        const publish = async (record: Memory.Info, shared: boolean) => {
+          await context.publish?.({
+            type: "memory.updated",
+            id: record.id,
+            namespace: record.namespace,
+            text: record.text,
+            kind: record.kind,
+            status: record.status,
+            revision: record.revision,
+            ...(record.topic === undefined ? {} : { topic: record.topic }),
+            ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
+          })
+          return pendingResult("Updated", record.status, context.tainted === true, shared)
+        }
+        if (personalNamespace && personalNamespace !== sharedNamespace) {
+          const record = await memory.update(personalNamespace, input.id, { ...changes, source: sourceFor(context) })
+          if (record) return publish(record, false)
+        }
+        if (sharedNamespace) {
+          if (accessFor(context) !== "read_write")
+            throw new Tool.Error("Shared memories can only be changed by maintainers.")
+          const record = await memory.update(sharedNamespace, input.id, {
+            ...changes,
+            status: "pending",
+            source: sourceFor(context),
+          })
+          if (record) return publish(record, true)
+        }
+        throw new Tool.Error(`No memory with ID '${input.id}' in this scope.`)
       },
     }),
     Tool.define({
@@ -183,20 +257,34 @@ export function tools(options: Options = {}) {
       description: "Delete one saved memory by its ID when the user asks you to forget it.",
       input: z.object({ id: Id.Memory.describe("The memory ID shown by memory_search.") }),
       async execute(input, context) {
-        const namespace = namespaceFor(context, true)
-        if (store!.update) {
-          const invalidated = await store!.update(namespace, input.id, {
-            status: "invalid",
-            source: sourceFor(context),
-          })
-          if (!invalidated) throw new Tool.Error(`No memory with ID '${input.id}' in this scope.`)
-          await context.publish?.({ type: "memory.forgotten", id: input.id, namespace })
-          return "ok"
+        const memory = requireStore()
+        const personalNamespace = personalNamespaceFor(context, true)
+        const sharedNamespace = sharedNamespaceFor(context)
+        if (personalNamespace && personalNamespace !== sharedNamespace) {
+          if (memory.update) {
+            const invalidated = await memory.update(personalNamespace, input.id, {
+              status: "invalid",
+              source: sourceFor(context),
+            })
+            if (invalidated) {
+              await context.publish?.({ type: "memory.forgotten", id: input.id, namespace: personalNamespace })
+              return "ok"
+            }
+          } else {
+            const removed = await memory.remove(personalNamespace, input.id)
+            if (removed) {
+              await context.publish?.({ type: "memory.forgotten", id: input.id, namespace: personalNamespace })
+              return "ok"
+            }
+          }
         }
-        const removed = await store!.remove(namespace, input.id)
-        if (!removed) throw new Tool.Error(`No memory with ID '${input.id}' in this scope.`)
-        await context.publish?.({ type: "memory.forgotten", id: input.id, namespace })
-        return "ok"
+        if (sharedNamespace)
+          throw new Tool.Error(
+            accessFor(context) === "read_write"
+              ? "Shared memories can only be purged by maintainers."
+              : "Shared memory is read-only for this agent.",
+          )
+        throw new Tool.Error(`No memory with ID '${input.id}' in this scope.`)
       },
     }),
   ]

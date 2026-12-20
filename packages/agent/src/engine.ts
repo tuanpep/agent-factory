@@ -37,8 +37,18 @@ export interface Behavior {
   titles?: boolean
 }
 
-/** Returns up to `limit` remembered texts for an agent run, newest first. */
-export type MemorySource = (input: { agent: Agent.Info; userID?: string; limit: number }) => Promise<readonly string[]>
+/** One remembered text; shared entries are agent-wide and injected before personal ones with a label. */
+export interface MemoryEntry {
+  text: string
+  shared?: boolean
+}
+
+/** Returns up to `limit` remembered entries for an agent run, newest first within each scope. */
+export type MemorySource = (input: {
+  agent: Agent.Info
+  userID?: string
+  limit: number
+}) => Promise<readonly (string | MemoryEntry)[]>
 
 export interface Options {
   /** Static snapshot when `settings` is absent (mostly tests). */
@@ -622,14 +632,17 @@ export function create(options: Options) {
       { once: true },
     )
     const systemPrompt = async () => {
-      if (!options.memory || agent.memory?.scope === "none") return agent.prompt
-      const entries = await options
+      const sharedAccess = agent.memory?.shared?.access ?? "none"
+      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return agent.prompt
+      const loaded = await options
         .memory({ agent, ...(info.userID === undefined ? {} : { userID: info.userID }), limit: Prompts.MEMORY_ENTRIES })
         .catch((cause: unknown) => {
           console.error(`Could not load memories for agent '${agent.id}':`, cause)
           return []
         })
-      const section = Prompts.memory(entries)
+      const entries = loaded.map((entry) => (typeof entry === "string" ? { text: entry } : entry))
+      const ordered = [...entries.filter((entry) => entry.shared), ...entries.filter((entry) => !entry.shared)]
+      const section = Prompts.memory(ordered.map((entry) => (entry.shared ? `[shared] ${entry.text}` : entry.text)))
       return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt
     }
     const done = systemPrompt()
