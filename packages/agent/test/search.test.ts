@@ -127,6 +127,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     subagents: [],
     policies: [],
     permission: {},
+    memory: { scope: "user_agent" },
     limits: {},
     mode: "primary",
   }

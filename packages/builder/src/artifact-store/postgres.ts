@@ -26,6 +26,18 @@ const STEPS = [
   CREATE INDEX run_artifact_ready ON run_artifact (run_id, created_at, id) WHERE status = 'ready';
   CREATE INDEX run_artifact_pending ON run_artifact (write_deadline) WHERE status = 'pending';
   CREATE INDEX run_artifact_recheck ON run_artifact (recheck_at) WHERE status = 'abandoned';`,
+  `ALTER TABLE run_artifact ADD COLUMN session_id TEXT;
+  CREATE INDEX run_artifact_session ON run_artifact (session_id, created_at, id) WHERE status = 'ready';
+  CREATE TABLE session_file (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+  );
+  CREATE INDEX session_file_session ON session_file (session_id, created_at, id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run_artifact", steps: STEPS }
@@ -40,6 +52,13 @@ function info(row: InfoRow): Artifact.Info {
 
 export function connect(sql: SQL): ArtifactStore.Store {
   const columns = sql`id, filename, media_type AS "mediaType", size_bytes AS "sizeBytes", created_at AS "createdAt"`
+  let runTable: boolean | undefined
+  async function hasRunTable() {
+    if (runTable !== undefined) return runTable
+    const [row]: { present: boolean }[] = await sql`SELECT to_regclass('run') IS NOT NULL AS present`
+    runTable = row?.present === true
+    return runTable
+  }
   function bounded<T>(work: (tx: SQL) => Promise<T>) {
     return Database.transaction(sql, work, {
       statementTimeout: "3s",
@@ -51,9 +70,9 @@ export function connect(sql: SQL): ArtifactStore.Store {
     async reserve(input, expiresAt) {
       const { id, runID, step, filename, mediaType, sizeBytes, digest } = input
       const callID = JSON.stringify(input.callID)
-      await sql`INSERT INTO run_artifact (id, run_id, step, call_id, filename, media_type, size_bytes, digest, write_deadline)
+      await sql`INSERT INTO run_artifact (id, run_id, step, call_id, filename, media_type, size_bytes, digest, write_deadline, session_id)
         VALUES (${id}, ${runID}, ${step}, ${callID}, ${filename}, ${mediaType}, ${sizeBytes}, ${digest},
-          ${new Date(expiresAt).toISOString()}::timestamptz)
+          ${new Date(expiresAt).toISOString()}::timestamptz, ${input.sessionID ?? null})
         ON CONFLICT (run_id, step, call_id) DO NOTHING`
       const [row]: ReservationRow[] = await sql`SELECT ${columns}, digest, status,
           write_deadline > clock_timestamp() AS writable FROM run_artifact
@@ -83,6 +102,18 @@ export function connect(sql: SQL): ArtifactStore.Store {
         WHERE run_id = ${runID} AND id = ${id} AND status = 'ready'`
       return row && info(row)
     },
+    async sessionOf(runID) {
+      // An artifact-only database (store contract tests) has no run table to resolve sessions from.
+      if (!(await hasRunTable())) return null
+      const rows: { sessionID: string | null }[] = await sql`SELECT session_id AS "sessionID" FROM run
+        WHERE id = ${runID}`
+      return rows[0]?.sessionID ?? null
+    },
+    async listSessionArtifacts(sessionID) {
+      const rows: (InfoRow & { runID: string })[] = await sql`SELECT ${columns}, run_id AS "runID"
+        FROM run_artifact WHERE session_id = ${sessionID} AND status = 'ready' ORDER BY created_at, id`
+      return rows.map((row) => ({ runID: row.runID, artifact: info(row) }))
+    },
     async search(query = {}) {
       const term = query.q?.trim().toLowerCase() ?? ""
       const offset = query.offset ?? 0
@@ -90,10 +121,14 @@ export function connect(sql: SQL): ArtifactStore.Store {
       const match = term ? sql`strpos(lower(filename), ${term}) > 0` : sql`TRUE`
       const since =
         query.since === undefined ? sql`TRUE` : sql`created_at >= ${new Date(query.since).toISOString()}::timestamptz`
+      const ownerRuns =
+        query.runIDs === undefined
+          ? sql`TRUE`
+          : sql`run_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(query.runIDs)}::text::jsonb))`
       const [count]: { total: number }[] = await sql`SELECT count(*)::int AS total FROM run_artifact
-        WHERE status = 'ready' AND ${match} AND ${since}`
+        WHERE status = 'ready' AND ${match} AND ${since} AND ${ownerRuns}`
       const rows: (InfoRow & { runID: string })[] = await sql`SELECT ${columns}, run_id AS "runID"
-        FROM run_artifact WHERE status = 'ready' AND ${match} AND ${since}
+        FROM run_artifact WHERE status = 'ready' AND ${match} AND ${since} AND ${ownerRuns}
         ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`
       return {
         items: rows.map((row) => ({ runID: row.runID, artifact: info(row) })),
@@ -121,12 +156,41 @@ export function connect(sql: SQL): ArtifactStore.Store {
       if (!runIDs.length) return []
       return await sql`UPDATE run_artifact SET status = 'abandoned', recheck_at = now()
         WHERE run_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))
-        RETURNING run_id AS "runID", id`
+        RETURNING run_id AS "runID", id, session_id AS "sessionID"`
     },
     async remove(scopes) {
       if (!scopes.length) return
       const ids = scopes.map((scope) => scope.id)
       await sql`DELETE FROM run_artifact
+        WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb))`
+    },
+    async saveSessionFile(input) {
+      const [row]: InfoRow[] =
+        await sql`INSERT INTO session_file (id, session_id, filename, media_type, size_bytes, digest)
+        VALUES (${input.id}, ${input.sessionID}, ${input.filename}, ${input.mediaType}, ${input.sizeBytes}, ${input.digest})
+        RETURNING ${columns}`
+      if (!row) throw new Error("Session file was not stored")
+      return info(row)
+    },
+    async listSessionFiles(sessionID) {
+      const rows: InfoRow[] = await sql`SELECT ${columns} FROM session_file
+        WHERE session_id = ${sessionID} ORDER BY created_at, id`
+      return rows.map(info)
+    },
+    async getSessionFile(sessionID, id) {
+      const [row]: InfoRow[] = await sql`SELECT ${columns} FROM session_file
+        WHERE session_id = ${sessionID} AND id = ${id}`
+      return row && info(row)
+    },
+    async sessionFileScopes(sessionIDs) {
+      if (!sessionIDs.length) return []
+      return await sql`SELECT session_id AS "sessionID", id FROM session_file
+        WHERE session_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(sessionIDs)}::text::jsonb))`
+    },
+    async removeSessionFiles(scopes) {
+      if (!scopes.length) return
+      const ids = scopes.map((scope) => scope.id)
+      await sql`DELETE FROM session_file
         WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb))`
     },
   }

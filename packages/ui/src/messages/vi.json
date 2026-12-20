@@ -24,6 +24,14 @@
     "general": {
       "title": "Chung"
     },
+    "account": {
+      "title": "Tài khoản",
+      "loading": "Đang tải phương thức đăng nhập",
+      "empty": "Chưa liên kết phương thức đăng nhập nào.",
+      "unlink": "Ngắt liên kết",
+      "unlinkLabel": "Ngắt liên kết {name}",
+      "retry": "Thử lại"
+    },
     "appearance": {
       "title": "Giao diện",
       "colorScheme": "Chế độ màu",

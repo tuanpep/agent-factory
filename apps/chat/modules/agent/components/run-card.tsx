@@ -10,7 +10,7 @@ import {
 } from "@mantine/core";
 import { useTranslations } from "next-intl";
 
-import type { OnReply } from "../lib/reply";
+import type { OnAnswer, OnReply } from "../lib/reply";
 import { currentPlan, type RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
@@ -28,6 +28,7 @@ export function RunCard({
   delegated,
   latest,
   onReply,
+  onAnswer,
   stop,
   onOpenActivity,
   onRetryArtifacts,
@@ -37,6 +38,7 @@ export function RunCard({
   delegated: RunView[];
   latest: boolean;
   onReply: OnReply;
+  onAnswer: OnAnswer;
   stop: RunStop;
   onOpenActivity: () => void;
   onRetryArtifacts: () => Promise<void>;
@@ -75,7 +77,12 @@ export function RunCard({
         <RunSteps run={run} />
         {plan && <AgentAnswer answer={plan.text} />}
         {[run, ...delegated].map((item) => (
-          <RunApprovals key={item.runID} run={item} onReply={onReply} />
+          <RunApprovals
+            key={item.runID}
+            run={item}
+            onReply={onReply}
+            onAnswer={onAnswer}
+          />
         ))}
         {delegated.map((child) => (
           <DelegatedDecisions key={child.runID} run={child} />

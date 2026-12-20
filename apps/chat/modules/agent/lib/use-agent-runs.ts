@@ -624,6 +624,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       task: string,
       agentID: string | null,
       onSessionCreated: (id: string) => void,
+      files: File[] = [],
     ) => {
       const session =
         sessionID ??
@@ -645,7 +646,20 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         void refreshSessions().catch(() => undefined);
       }
       try {
-        const info = await client.run.create({ task, sessionID: session });
+        const attachments: string[] = [];
+        for (const file of files) {
+          const uploaded = await client.session.upload(
+            session,
+            file,
+            file.name,
+          );
+          attachments.push(uploaded.id);
+        }
+        const info = await client.run.create({
+          task,
+          sessionID: session,
+          ...(attachments.length ? { attachments } : {}),
+        });
         show([info]);
         void refreshSessions().catch(() => undefined);
       } catch (cause) {
@@ -675,7 +689,13 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       value: Permission.Reply,
       message?: string,
       remember?: boolean,
-    ) => client.permission.reply(requestID, value, message, remember),
+      edit?: Permission.Edit,
+    ) => client.permission.reply(requestID, value, message, remember, edit),
+    [],
+  );
+  const answer = useCallback(
+    (runID: string, requestID: string, text: string) =>
+      client.run.input(runID, { requestID, answer: text }),
     [],
   );
   const loadRules = useCallback(async () => {
@@ -748,6 +768,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     start,
     cancel,
     reply,
+    answer,
     rules,
     loadRules,
     forget,

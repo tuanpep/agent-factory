@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Id } from "./id"
 import { Permission } from "./permission"
+import { Toolbox } from "./toolbox"
 
 /**
  * Parts that agents reuse instead of defining their own: permission policies, skills, MCP servers and prompt blocks.
@@ -85,11 +86,8 @@ export type Stdio = z.infer<typeof Stdio>
 /** `${env:NAME}` in a header value is filled from the server's environment when settings `registry.allowEnv` allows NAME. */
 export const ENV_REFERENCE = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
 
-export const Http = z.object({
-  type: z.literal("http"),
-  url: z.url().refine((url) => !url.includes("${env:"), "The URL cannot use ${env:NAME}; put secrets in headers"),
-  headers: z.record(z.string(), z.string()).default({}),
-})
+/** The HTTP MCP transport, shared with the toolbox `mcp` source. */
+export const Http = Toolbox.Http
 export type Http = z.infer<typeof Http>
 
 /** What the API takes: a stdio server is refused with a message instead of "invalid input". */
@@ -127,8 +125,18 @@ const inputs = {
   prompt: z.object({ kind: z.literal("prompt"), ...fields, spec: PromptSpec }),
 }
 
-/** Create or replace an item. On replace, `kind` and an MCP server's `prefix` must stay the same. */
-export const Input = z.discriminatedUnion("kind", [inputs.policy, inputs.skill, inputs.mcp, inputs.prompt])
+const changelog = z.string().trim().max(500).optional()
+
+/**
+ * Create or replace an item. On replace, `kind` and an MCP server's `prefix` must stay the same. An optional
+ * `changelog` describes the version this save publishes; it is not stored on the item.
+ */
+export const Input = z.discriminatedUnion("kind", [
+  inputs.policy.extend({ changelog }),
+  inputs.skill.extend({ changelog }),
+  inputs.mcp.extend({ changelog }),
+  inputs.prompt.extend({ changelog }),
+])
 export type Input = z.infer<typeof Input>
 
 export const Item = z.discriminatedUnion("kind", [
@@ -150,6 +158,49 @@ export const Summary = z.object({
   updatedAt: z.string(),
 })
 export type Summary = z.infer<typeof Summary>
+
+const versionFields = {
+  itemID: z.string(),
+  version: z.number().int().positive(),
+  hash: z.string(),
+  changelog: z.string().nullable(),
+  author: z.string(),
+  createdAt: z.string(),
+}
+
+/** One published version of a registry item in a history list, without its spec snapshot. */
+export const VersionSummary = z.object(versionFields)
+export type VersionSummary = z.infer<typeof VersionSummary>
+
+/** An immutable published version: the item's spec snapshot and its content hash. */
+export const Version = VersionSummary.extend({
+  spec: z.record(z.string(), z.unknown()),
+})
+export type Version = z.infer<typeof Version>
+
+/** One leaf field that differs between two versions, at a dotted/bracketed path such as `body`. */
+export const FieldChange = z.object({
+  path: z.string(),
+  before: z.unknown(),
+  after: z.unknown(),
+})
+export type FieldChange = z.infer<typeof FieldChange>
+
+/** One skill file that was added, removed or changed, with its content hash on each side. */
+export const FileChange = z.object({
+  name: z.string(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+})
+export type FileChange = z.infer<typeof FileChange>
+
+/** Field-level differences between two versions, plus skill file changes by name and hash. */
+export const Diff = z.object({
+  fields: z.array(FieldChange),
+  /** Skills only; empty for other kinds and for agents. */
+  files: z.array(FileChange).default([]),
+})
+export type Diff = z.infer<typeof Diff>
 
 /** Filters for the list. Both optional. */
 export const ListQuery = z.object({ kind: Kind.optional(), category: z.string().optional() })

@@ -87,6 +87,13 @@ export function ToolCallItem({
           {permission.message}
         </Text>
       )}
+      {permission?.state !== "pending" &&
+        permission?.state !== "unanswered" &&
+        permission?.edit && (
+          <Text size="xs" c="dimmed" px="sm" pb="xs">
+            {t("argumentsEdited")}: {prettyJson(permission.edit.edited)}
+          </Text>
+        )}
 
       <Collapse expanded={open} id={detailsID}>
         <Stack gap="xs" px="sm" pb="sm">

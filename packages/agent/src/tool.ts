@@ -2,19 +2,43 @@ export * as Tool from "./tool"
 
 import type { z } from "zod"
 
+import type { Event } from "@xone/contracts/event"
+import type { Memory } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
+import type { Connection } from "./connection"
 import type { Model } from "./model"
 import { Parameters } from "./tool/parameters"
+
+/**
+ * What repeating a call means: `read` changes nothing and may run beside other reads; `idempotent` changes things
+ * but running it again has the same effect; `unsafe` may already have had its side effect after a crash.
+ */
+export type Effect = "read" | "idempotent" | "unsafe"
 
 /** What the engine passes to every call. Product state (folders, clients) is closed over when the tool is made. */
 export interface Context {
   runID: string
   callID: string
+  /** Stable across retries and resumes: `runID:callID`. The registry fills it when a direct caller omits it. */
+  idempotencyKey?: string
   /** Model reply number; a provider can reuse a call ID in a later reply. */
   step: number
+  /** Signed-in user who started the run, when there is one. */
+  userID?: string
+  /** ID of the agent running the call. */
+  agentID?: string
+  /** Effective long-term memory settings for this run. */
+  memory?: Memory.Settings
+  /** Stores an event on this run and resolves once it is recorded. */
+  publish?: (input: Event.Input) => unknown
   signal?: AbortSignal
+  /**
+   * Pauses the call until the run's user connects a missing auth scheme. Present when the engine has a connection
+   * gate; the signal is the call's own, so a tool timeout also ends the wait.
+   */
+  connection?: (need: Connection.Need, signal?: AbortSignal) => Promise<Connection.Decision>
 }
 
 export interface Info<Input = unknown> {
@@ -28,7 +52,12 @@ export interface Info<Input = unknown> {
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
   execute: (input: Input, context: Context) => Promise<Result>
-  /** Never changes anything, so calls to it in one reply may run at the same time. */
+  /** Drives parallel scheduling, retry safety and whether a resumed call needs permission. */
+  effect: Effect
+  /**
+   * @deprecated Use `effect: "read"`. Kept while older tool definitions migrate; `Tool.define` derives it from
+   * `effect`, and `Tool.effectOf` still understands a `readOnly` set on a copied tool.
+   */
   readOnly?: boolean
   /** The call fails with a timeout error if it has not settled by then. */
   timeoutMs?: number
@@ -56,13 +85,21 @@ export class Error extends globalThis.Error {
 }
 
 /** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
-export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict"> &
-  ({ parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false })
+export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect"> & { effect?: Effect } & (
+    { parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false }
+  )
 
 /** Keeps the tool's input type while it is checked, then erases it for the registry. */
 export function define<Input>(definition: Definition<Input>): Info {
   const parameters = definition.parameters ?? Parameters.strict(definition.name, definition.input)
-  return { ...definition, parameters } as Info
+  const effect = definition.effect ?? (definition.readOnly === true ? "read" : "unsafe")
+  return { ...definition, effect, readOnly: effect === "read", parameters } as Info
+}
+
+/** The tool's effect, including `readOnly` on tools copied after `define` before effects existed. */
+export function effectOf(tool: Pick<Info, "effect" | "readOnly">): Effect {
+  if (tool.readOnly === true) return "read"
+  return tool.effect ?? "unsafe"
 }
 
 export type Prepared = { tool: Info; input: unknown; resources: string[] }
@@ -116,7 +153,8 @@ export function registry(tools: Info[]): Registry {
     /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
     prepare(name: string, raw: string): Prepared | { error: string } {
       const tool = byName.get(name)
-      if (!tool) return { error: `Unknown tool '${name}'. Available tools: ${ordered.map((entry) => entry.name).join(", ")}.` }
+      if (!tool)
+        return { error: `Unknown tool '${name}'. Available tools: ${ordered.map((entry) => entry.name).join(", ")}.` }
       const json = parseJson(raw)
       if (json === undefined) return { error: `Arguments for '${name}' are not valid JSON.` }
       const parsed = tool.input.safeParse(json)
@@ -134,7 +172,13 @@ export function registry(tools: Info[]): Registry {
       const signal = timer
         ? AbortSignal.any([...(context.signal ? [context.signal] : []), timer.signal])
         : context.signal
-      const run = tool.execute(prepared.input, { ...context, signal }).then(
+      const executeContext: Context = {
+        ...context,
+        idempotencyKey: context.idempotencyKey ?? `${context.runID}:${context.callID}`,
+        signal,
+        ...(context.connection ? { connection: (need) => context.connection!(need, signal) } : {}),
+      }
+      const run = tool.execute(prepared.input, executeContext).then(
         (result): Outcome => {
           if (typeof result === "string") return { output: result, isError: false }
           const presentation = Presentation.Optional.parse(result.presentation)

@@ -4,6 +4,7 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { SQL } from "bun"
 
+import { ConnectionMigration } from "../connection-store/migration"
 import type { SecretBox } from "../secret-box"
 import type { Record, Store } from "../secret-store"
 import { Revision } from "../revision"
@@ -21,6 +22,8 @@ const STEPS = [
       PRIMARY KEY (owner_id, name)
     );`,
   `ALTER TABLE user_secret ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
+  ConnectionMigration.schema,
+  ConnectionMigration.migrateLegacyCredentials,
 ]
 
 export const migration: Migrations.Plan = { scope: "secret", steps: STEPS }

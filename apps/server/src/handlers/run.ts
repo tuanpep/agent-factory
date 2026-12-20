@@ -11,18 +11,46 @@ import { Http } from "../http"
 
 export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
+  const visible = (run: { userID?: string }, actor: ReturnType<typeof Middleware.actorOf>) =>
+    Access.canManage(run.userID ?? null, actor)
   return (
     new Hono()
-      .get(Api.routes.run.list.path, async () => Http.json(await engine.store.list()))
+      .get(Api.routes.run.list.path, async (c) => {
+        const actor = Middleware.actorOf(c)
+        const runs = Access.isAdmin(actor) ? await engine.store.list() : await engine.store.listByUser(actor.id)
+        return Http.json(runs.filter((run) => visible(run, actor)))
+      })
       /** Starts a run that lives on the server, and answers at once. */
       .post(Api.routes.run.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.run.create.body)
         if ("response" in input) return input.response
-        if (input.data.sessionID !== undefined && !(await engine.getSession(input.data.sessionID)))
-          return Http.error("not_found", "No session with that ID")
+        const actor = Middleware.actorOf(c)
+        const key = Middleware.agentKeyOf(c)
+        if (key) {
+          if (input.data.sessionID !== undefined)
+            return Http.error("forbidden", "Agent API keys may only start new runs")
+          if (input.data.agentID !== undefined && input.data.agentID !== key.agentID)
+            return Http.error("forbidden", "This API key may only start runs of its agent")
+        }
+        if (input.data.sessionID !== undefined) {
+          const session = await engine.getSession(input.data.sessionID)
+          if (!session || !Access.canManage(session.userID ?? null, actor))
+            return Http.error("not_found", "No session with that ID")
+        }
+        const start = key
+          ? { ...input.data, agentID: key.agentID, userID: actor.id }
+          : { ...input.data, userID: actor.id }
+        if (start.attachments?.length) {
+          if (start.sessionID === undefined)
+            return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")
+          for (const artifactID of start.attachments) {
+            if (!(await artifacts.sessionInfo(start.sessionID, artifactID)))
+              return Http.error("bad_request", `Attachment '${artifactID}' is not in this session workspace`)
+          }
+        }
         // A session's agent mismatch, or a previous run still going, is the caller's to fix.
         try {
-          return Http.json(await engine.start({ ...input.data, userID: Middleware.actorOf(c).id }), 201)
+          return Http.json(await engine.start(start), 201)
         } catch (cause) {
           if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError) {
             return Http.error("bad_request", cause.message)
@@ -32,11 +60,14 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       })
       .get(Api.routes.run.get.path, async (c) => {
         const info = await engine.store.get(c.req.param("runID"))
-        return info ? Http.json(info) : Http.error("not_found", "No run with that ID")
+        return info && visible(info, Middleware.actorOf(c))
+          ? Http.json(info)
+          : Http.error("not_found", "No run with that ID")
       })
       .get(Api.routes.run.artifacts.path, async (c) => {
         const runID = c.req.param("runID")
-        if (!(await engine.store.get(runID))) return Http.error("not_found", "No run with that ID")
+        const run = await engine.store.get(runID)
+        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
         return artifactResponse(async () => {
           const response = Http.json(await artifacts.list(runID, c.req.raw.signal))
           response.headers.set("Cache-Control", "no-store")
@@ -46,6 +77,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       .get(Api.routes.run.download.path, (c) =>
         artifactResponse(async () => {
           const { runID, artifactID } = c.req.param()
+          const run = await engine.store.get(runID)
+          if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
           const file = await artifacts.download(runID, artifactID, c.req.raw.signal)
           if (!file) return Http.error("not_found", "No ready artifact with that ID in this run")
           const filename = encodeURIComponent(file.info.filename).replace(
@@ -65,7 +98,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       /** Replays stored events after `after` (or Last-Event-ID), follows live ones, and ends with run.finished. */
       .get(Api.routes.run.events.path, async (c) => {
         const runID = c.req.param("runID")
-        if (!(await engine.store.get(runID))) return Http.error("not_found", "No run with that ID")
+        const run = await engine.store.get(runID)
+        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
         const after = parseAfter(c.req.query("after") ?? c.req.header("Last-Event-ID"))
         if (after === undefined)
           return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")
@@ -76,6 +110,22 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const run = await engine.store.get(c.req.param("runID"))
         if (!run || !Access.canManage(run.userID ?? null, Middleware.actorOf(c)) || !engine.cancel(run.id))
           return Http.error("not_found", "No running run with that ID")
+        return Http.empty()
+      })
+      /** Answers a pending `ask_user` question, or queues a message for the run's next step. */
+      .post(Api.routes.run.input.path, async (c) => {
+        const run = await engine.store.get(c.req.param("runID"))
+        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        const input = await Http.body(c.req.raw, Api.routes.run.input.body)
+        if ("response" in input) return input.response
+        const data = input.data
+        if ("message" in data)
+          return engine.send(run.id, data.message)
+            ? Http.empty()
+            : Http.error("not_found", "No running run with that ID")
+        const request = engine.permission.questions(run.id).find((candidate) => candidate.id === data.requestID)
+        if (!request || !engine.permission.answerQuestion(request.id, data.answer))
+          return Http.error("not_found", "No pending question with that ID in this run")
         return Http.empty()
       })
   )

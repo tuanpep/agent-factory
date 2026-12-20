@@ -6,7 +6,7 @@ import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { AgentEditor, type AgentDetail } from "./agent-editor";
@@ -19,10 +19,13 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   get: vi.fn(),
+  toolboxVersion: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/agents",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -32,6 +35,9 @@ vi.mock("@/app/_lib/client", () => ({
       update: (...args: unknown[]) => mocks.update(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
       get: (...args: unknown[]) => mocks.get(...args),
+    },
+    toolbox: {
+      version: (...args: unknown[]) => mocks.toolboxVersion(...args),
     },
   },
 }));
@@ -117,7 +123,7 @@ function spec(name = "orders-agent") {
     category: "travel",
     prompts: [PROMPT_ID],
     prompt: "Help with orders.",
-    tools: [{ mcp: MCP_ID, tools: ["read_file"] }],
+    tools: [{ toolbox: TOOLBOX_ID, version: 2, tools: ["get_order"] }],
     skills: [SKILL_ID],
     policies: [POLICY_ID],
     permission: { "*": "ask", write_file: { "*.md": "allow" } },
@@ -174,6 +180,70 @@ beforeEach(() => {
   mocks.update.mockReset();
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.get.mockReset();
+  mocks.toolboxVersion.mockReset().mockResolvedValue(
+    Toolbox.VersionDetail.parse({
+      id: TOOLBOX_ID,
+      version: 2,
+      semver: "1.1.0",
+      build: 2,
+      status: "published",
+      hash: "a".repeat(64),
+      note: null,
+      revertedFrom: null,
+      deprecatedAt: null,
+      yankedAt: null,
+      createdAt: STAMP,
+      publishedAt: STAMP,
+      tools: [],
+      tests: [],
+      references: [],
+      spec: {
+        name: "orders",
+        prefix: "orders",
+        auth: [
+          {
+            id: "orders_key",
+            type: "apiKey",
+            in: "header",
+            name: "X-Api-Key",
+            hosts: ["api.orders.example.com"],
+            scheme: "https",
+          },
+        ],
+        sources: [{ type: "api", baseUrl: "https://orders.example/api" }],
+      },
+    }),
+  );
+});
+
+it("saves per-scheme auth modes chosen for a pinned toolbox", async () => {
+  const base = spec();
+  const withToolbox = AgentSpec.Info.parse({
+    ...base,
+    tools: [{ toolbox: TOOLBOX_ID, version: 2, tools: [] }],
+  });
+  mocks.update.mockResolvedValue(withToolbox);
+  renderEditor({
+    detail: detail({ spec: withToolbox }),
+    onReload: vi.fn(),
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
+  const mode = await screen.findByRole("combobox", { name: "orders_key" });
+  fireEvent.click(mode);
+  fireEvent.click(screen.getByText("Per user"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+    tools: [
+      { toolbox: TOOLBOX_ID, version: 2, auth: { orders_key: "per-user" } },
+    ],
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 it("validates first, focuses the first issue and redirects after create", async () => {
@@ -218,6 +288,38 @@ it("saves an admin edit, updates the baseline and reports Saved", async () => {
   await screen.findByText("Saved");
   expect(screen.queryByText("Unsaved changes")).toBeNull();
   expect(nameField()).toHaveValue("renamed-agent");
+});
+
+it("shows version tabs for saved agents and sends a trimmed changelog on save", async () => {
+  mocks.update.mockResolvedValue(spec("renamed-agent"));
+  renderEditor({ detail: detail(), onReload: vi.fn() });
+
+  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Versions" })).toBeInTheDocument();
+  const changelog = screen.getByLabelText("Changelog (optional)");
+  fireEvent.change(changelog, { target: { value: "  Better prompt  " } });
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      AGENT_ID,
+      expect.objectContaining({ changelog: "Better prompt" }),
+    ),
+  );
+  await waitFor(() => expect(changelog).toHaveValue(""));
+});
+
+it("keeps the changelog field on a new agent without version tabs", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor();
+
+  expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
+  expect(screen.getByLabelText("Changelog (optional)")).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("renders read-only contributor view without save or delete actions", () => {

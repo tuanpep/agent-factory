@@ -13,8 +13,7 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   and service tools are Studio toolboxes (HTTP API operations or registry MCP servers).
 - Each provider SDK is imported by exactly one adapter file: `openai` by `packages/agent/src/model/openai.ts`,
   `@modelcontextprotocol/sdk` by `tool/mcp.ts`, `oauth4webapi` by `apps/server/src/auth/oidc.ts`, and
-  `@simplewebauthn/server` by `apps/server/src/auth/webauthn.ts`. Everything else uses
-  the `Model` and `Tool` ports.
+  `@simplewebauthn/server` by `apps/server/src/auth/webauthn.ts`. Everything else uses the `Model` and `Tool` ports.
 - Passkeys are WebAuthn credentials with single-use server-side challenges (5 minutes). RP ID and expected origins
   come from `XONE_ALLOWED_HOSTS` through app config, never from the request; passkeys count as a phishing-resistant
   factor for second-factor and passwordless sign-in.

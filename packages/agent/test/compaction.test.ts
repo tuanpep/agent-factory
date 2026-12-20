@@ -103,3 +103,50 @@ describe("Compaction", () => {
     expect(requests).toHaveLength(0)
   })
 })
+
+describe("Compaction tool result clearing", () => {
+  const toolHistory = (tail = big): Model.Message[] => [
+    { role: "system", content: "system" },
+    { role: "user", content: "task" },
+    {
+      role: "assistant",
+      content: null,
+      toolCalls: [{ id: "c1", name: "t", arguments: "{}" }],
+    },
+    { role: "tool", callID: "c1", content: "r".repeat(4000) },
+    { role: "assistant", content: tail },
+    { role: "user", content: "recent" },
+  ]
+
+  test("clears old tool results without summarizing when that is enough", async () => {
+    const { model, requests } = ScriptedModel.create([{ text: GOOD }])
+    const result = await Compaction.compact(toolHistory("recent 2"), model, {
+      triggerTokens: 500,
+      keepRecent: 2,
+    })
+    expect(requests).toHaveLength(0)
+    expect(result?.removed).toBe(0)
+    expect(result?.messages).toEqual([
+      { role: "system", content: "system" },
+      { role: "user", content: "task" },
+      {
+        role: "assistant",
+        content: null,
+        toolCalls: [{ id: "c1", name: "t", arguments: "{}" }],
+      },
+      { role: "tool", callID: "c1", content: "[Tool result cleared]" },
+      { role: "assistant", content: "recent 2" },
+      { role: "user", content: "recent" },
+    ])
+  })
+
+  test("summarizes only after clearing old tool results when still over the trigger", async () => {
+    const { model, requests } = ScriptedModel.create([{ text: GOOD }])
+    const result = await Compaction.compact(toolHistory(), model, { triggerTokens: 100, keepRecent: 2 })
+    expect(result?.removed).toBe(2)
+    const sent = String(requests[0]?.messages[1]?.content)
+    expect(sent).toContain("[Tool result cleared]")
+    expect(sent).not.toContain("r".repeat(4000))
+    expect(result?.messages.map((m) => m.role)).toEqual(["system", "user", "user", "assistant", "user"])
+  })
+})
