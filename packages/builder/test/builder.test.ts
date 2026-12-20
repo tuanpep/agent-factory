@@ -67,6 +67,7 @@ async function setup(
       current.settings.revision,
     )
   }
+  const scripted = ScriptedModel.create(options.script ?? [])
   const builder = await Builder.create(config, {
     agents: options.agents ?? AgentStore.memory(),
     registry,
@@ -76,12 +77,13 @@ async function setup(
     env: options.env,
     native: { workspaceDir: path.join(directory, "workspace") },
     runs: Store.memory(),
-    model: options.configuredModel ? undefined : ScriptedModel.create(options.script ?? []).model,
+    model: options.configuredModel ? undefined : scripted.model,
   })
   return {
     builder,
     config,
     registry,
+    scripted,
     async [Symbol.asyncDispose]() {
       await builder.close()
       await rm(directory, { recursive: true, force: true })
@@ -1498,6 +1500,166 @@ describe("version history", () => {
       label: "staging",
       version: 2,
     })
+  })
+
+  test("sessions pin the agent version and policies while other parts follow labels", async () => {
+    await using ctx = await setup({
+      script: [{ text: "One." }, { text: "Two." }, { text: "By version." }, { text: "By label." }, { text: "Fresh." }],
+    })
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Voice one." } })
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { "*": "allow" } },
+    })
+    const writer = await agent(ctx.builder, {
+      name: "writer",
+      prompt: "Own one.",
+      prompts: [voice.id],
+      policies: [policy.id],
+    })
+    const session = await ctx.builder.engine.createSession()
+    expect(session).toMatchObject({
+      agentID: writer.id,
+      agentVersion: 1,
+      policyPins: [{ kind: "policy", id: policy.id, version: 1, hash: Hash.item(policy) }],
+    })
+
+    const first = await ctx.builder.engine.run({ task: "first", sessionID: session.id })
+    expect(first.status).toBe("completed")
+    expect(ctx.scripted.requests[0]!.messages[0]!.content).toContain("Own one.")
+    expect(ctx.scripted.requests[0]!.messages[0]!.content).toContain("Voice one.")
+    expect((await ctx.builder.engine.store.get(first.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual([
+      ["agent", 1],
+      ["prompt", 1],
+      ["policy", 1],
+    ])
+
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Voice two." }, changelog: "Second voice" }),
+    )
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { "*": "deny" } }, changelog: "Deny by default" }),
+    )
+    expect(
+      await ctx.builder.agents.update(
+        writer.id,
+        spec({
+          name: "writer",
+          prompt: "Own two.",
+          prompts: [voice.id],
+          policies: [policy.id],
+          changelog: "Second agent",
+        }),
+      ),
+    ).toHaveProperty("spec")
+    expect(await ctx.builder.agents.promote(writer.id, "staging", { version: 1 })).toEqual({
+      label: "staging",
+      version: 1,
+    })
+
+    const second = await ctx.builder.engine.run({ task: "second", sessionID: session.id })
+    expect(second.status).toBe("completed")
+    expect(ctx.scripted.requests[1]!.messages[0]!.content).toContain("Own one.")
+    expect(ctx.scripted.requests[1]!.messages[0]!.content).toContain("Voice two.")
+    expect(ctx.scripted.requests[1]!.messages[0]!.content).not.toContain("Own two.")
+    expect((await ctx.builder.engine.store.get(second.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual([
+      ["agent", 1],
+      ["prompt", 2],
+      ["policy", 1],
+    ])
+
+    const byVersion = await ctx.builder.engine.run({ task: "version", agentID: writer.id, version: 1 })
+    expect(byVersion.status).toBe("completed")
+    expect(ctx.scripted.requests[2]!.messages[0]!.content).toContain("Own one.")
+    expect((await ctx.builder.engine.store.get(byVersion.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual(
+      [
+        ["agent", 1],
+        ["prompt", 2],
+        ["policy", 2],
+      ],
+    )
+
+    const byLabel = await ctx.builder.engine.run({ task: "label", agentID: writer.id, label: "staging" })
+    expect(byLabel.status).toBe("completed")
+    expect(ctx.scripted.requests[3]!.messages[0]!.content).toContain("Own one.")
+    expect((await ctx.builder.engine.store.get(byLabel.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual([
+      ["agent", 1],
+      ["prompt", 2],
+      ["policy", 2],
+    ])
+
+    const fresh = await ctx.builder.engine.createSession({ agentID: writer.id })
+    expect(fresh).toMatchObject({ agentVersion: 2, policyPins: [{ kind: "policy", version: 2 }] })
+    const freshRun = await ctx.builder.engine.run({ task: "fresh", sessionID: fresh.id })
+    expect(freshRun.status).toBe("completed")
+    expect(ctx.scripted.requests[4]!.messages[0]!.content).toContain("Own two.")
+    expect(ctx.scripted.requests[4]!.messages[0]!.content).toContain("Voice two.")
+    expect((await ctx.builder.engine.store.get(freshRun.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual([
+      ["agent", 2],
+      ["prompt", 2],
+      ["policy", 2],
+    ])
+  })
+
+  test("a session keeps its pinned policy rules after a policy promotion", async () => {
+    await using ctx = await setup({
+      script: [
+        { calls: [{ name: "get_current_time", arguments: {} }] },
+        { text: "Old allowed." },
+        { calls: [{ name: "get_current_time", arguments: {} }] },
+        { text: "New denied." },
+      ],
+    })
+    const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
+    const policy = await created(ctx.builder, {
+      kind: "policy",
+      name: "rules",
+      spec: { rules: { get_current_time: "allow" } },
+    })
+    const worker = await agent(ctx.builder, {
+      name: "worker",
+      prompt: "Clock.",
+      tools: [{ toolbox: clock.id, version: clock.version }],
+      policies: [policy.id],
+    })
+    const session = await ctx.builder.engine.createSession({ agentID: worker.id })
+    await ctx.builder.registry.update(
+      policy.id,
+      item({ kind: "policy", name: "rules", spec: { rules: { get_current_time: "deny" } }, changelog: "Deny" }),
+    )
+    const oldRun = await ctx.builder.engine.run({ task: "old", sessionID: session.id })
+    expect(oldRun.status).toBe("completed")
+    const oldEvents = await ctx.builder.engine.store.events(oldRun.runID)
+    expect(
+      oldEvents.find((event) => event.type === "tool.finished" && event.tool === "get_current_time"),
+    ).toMatchObject({ isError: false, approval: "allowed" })
+    const newRun = await ctx.builder.engine.run({ task: "new", agentID: worker.id })
+    expect(newRun.status).toBe("completed")
+    const newEvents = await ctx.builder.engine.store.events(newRun.runID)
+    expect(
+      newEvents.find((event) => event.type === "tool.finished" && event.tool === "get_current_time"),
+    ).toMatchObject({ isError: true, approval: "denied" })
+  })
+
+  test("Studio Test runs the draft while live runs keep production", async () => {
+    await using ctx = await setup({ script: [{ text: "Draft run." }, { text: "Live run." }] })
+    const writer = await agent(ctx.builder, { name: "writer", prompt: "Published." })
+    expect(
+      await ctx.builder.agents.saveDraft(
+        writer.id,
+        AgentSpec.SaveDraftInput.parse({ name: "writer", prompt: "Draft." }),
+      ),
+    ).toHaveProperty("draft")
+    const draft = await ctx.builder.engine.run({ task: "test", agentID: writer.id, draft: true })
+    expect(draft.status).toBe("completed")
+    expect(ctx.scripted.requests[0]!.messages[0]!.content).toBe("Draft.")
+    expect(ctx.builder.engine.agents.get(writer.id)?.prompt).toBe("Published.")
+    const live = await ctx.builder.engine.run({ task: "live", agentID: writer.id })
+    expect(live.status).toBe("completed")
+    expect(ctx.scripted.requests[1]!.messages[0]!.content).toBe("Published.")
   })
 })
 

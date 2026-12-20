@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import type { Run } from "@xone/contracts/run"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
@@ -246,6 +247,113 @@ describe("sessions", () => {
     expect((await ctx.engine.start({ task: "t", sessionID: session.id, agentID: "other" })).agent).toBe("other")
     await expect(ctx.engine.createSession({ agentID: "nope" })).rejects.toThrow(Engine.UnknownError)
     await expect(ctx.engine.start({ task: "t", sessionID: "session_missing" })).rejects.toThrow(Engine.UnknownError)
+  })
+
+  test("a session pins its agent version and policies; later runs use them and run start selects label or version", async () => {
+    const policyV1: Run.PartPin = {
+      kind: "policy",
+      id: "pol_00000000-0000-7000-8000-000000000001",
+      version: 1,
+      hash: "a".repeat(64),
+    }
+    const policyV2: Run.PartPin = { ...policyV1, version: 2, hash: "b".repeat(64) }
+    const version = (number: number, prompt: string, policies: Run.PartPin[]) =>
+      Agent.define({
+        name: "assistant",
+        description: "Does tasks.",
+        prompt,
+        tools: testTools().list,
+        maxSteps: 5,
+        parts: [{ kind: "agent", id: "assistant", version: number, hash: String(number).repeat(64) }, ...policies],
+      })
+    const v1 = version(1, "You help v1.", [policyV1])
+    const v2 = version(2, "You help v2.", [policyV2])
+    const draft = Agent.define({
+      name: "assistant",
+      description: "Does tasks.",
+      prompt: "You help draft.",
+      tools: [],
+      maxSteps: 5,
+    })
+    const scripted = ScriptedModel.create([
+      { text: "old one" },
+      { text: "old two" },
+      { text: "by version" },
+      { text: "by label" },
+      { text: "from draft" },
+      { text: "default by label" },
+      { text: "default by version" },
+    ])
+    let current = v1
+    const selectors: (Engine.AgentSelector | undefined)[] = []
+    const registry: Agent.Registry = {
+      get(id: string, selector?: Engine.AgentSelector) {
+        selectors.push(selector)
+        if (id !== "assistant") return undefined
+        if (selector === "draft" || (typeof selector === "object" && selector !== null && selector.draft)) return draft
+        const chosen =
+          typeof selector === "number"
+            ? selector
+            : typeof selector === "object" && selector !== null
+              ? (selector.version ??
+                (selector.label === "staging" ? 1 : selector.label === "production" ? 2 : undefined))
+              : undefined
+        if (typeof selector === "object" && selector !== null && selector.draft) return draft
+        if (chosen !== undefined) return chosen === 1 ? v1 : chosen === 2 ? v2 : undefined
+        if (typeof selector === "object" && selector !== null && selector.label === "staging") return v1
+        if (typeof selector === "object" && selector !== null && selector.label === "production") return v2
+        return current
+      },
+      list: () => [current],
+      default: () => current,
+    }
+    const engine = Engine.create({
+      model: scripted.model,
+      agents: registry,
+      store: Store.memory(),
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+    })
+
+    const session = await engine.createSession()
+    expect(session).toMatchObject({ agentID: "assistant", agentVersion: 1, policyPins: [policyV1] })
+
+    const first = await engine.run({ task: "first", sessionID: session.id })
+    expect(first.status).toBe("completed")
+    expect(scripted.requests[0]!.messages[0]!.content).toBe("You help v1.")
+
+    current = v2
+    const second = await engine.run({ task: "second", sessionID: session.id })
+    expect(second.status).toBe("completed")
+    expect(scripted.requests[1]!.messages[0]!.content).toBe("You help v1.")
+    expect(selectors.at(-1)).toEqual({ version: 1, policyPins: [policyV1] })
+
+    const byVersion = await engine.run({ task: "version", agentID: "assistant", version: 2 })
+    expect(byVersion.status).toBe("completed")
+    expect(scripted.requests[2]!.messages[0]!.content).toBe("You help v2.")
+
+    const byLabel = await engine.run({ task: "label", agentID: "assistant", label: "staging" })
+    expect(byLabel.status).toBe("completed")
+    expect(scripted.requests[3]!.messages[0]!.content).toBe("You help v1.")
+
+    const byDraft = await engine.run({ task: "draft", agentID: "assistant", draft: true })
+    expect(byDraft.status).toBe("completed")
+    expect(scripted.requests[4]!.messages[0]!.content).toBe("You help draft.")
+
+    // Selecting by label or version also works when agentID is omitted and there is no session.
+    const defaultByLabel = await engine.run({ task: "default label", label: "staging" })
+    expect(defaultByLabel.status).toBe("completed")
+    expect(scripted.requests[5]!.messages[0]!.content).toBe("You help v1.")
+
+    const defaultByVersion = await engine.run({ task: "default version", version: 2 })
+    expect(defaultByVersion.status).toBe("completed")
+    expect(scripted.requests[6]!.messages[0]!.content).toBe("You help v2.")
+
+    const stagedSession = await engine.createSession({ agentID: "assistant", label: "staging" })
+    expect(stagedSession).toMatchObject({ agentVersion: 1, policyPins: [policyV1] })
+    await expect(engine.start({ task: "missing", agentID: "assistant", version: 9 })).rejects.toThrow(
+      Engine.UnknownError,
+    )
   })
 
   test("a session's next run starts after the previous one finished", async () => {

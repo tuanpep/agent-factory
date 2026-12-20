@@ -70,6 +70,17 @@ type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
   ceilingSource: AgentContract.Effective["ceiling"]
 }
 
+type AgentSelector =
+  | number
+  | "draft"
+  | {
+      label?: string
+      version?: number
+      draft?: boolean
+      /** Policy versions to keep while prompts, skills and other parts follow their live labels. */
+      policyPins?: Run.PartPin[]
+    }
+
 export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
   runs: Store.Store
@@ -704,6 +715,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   await reconnectMcp((item) => !trackedMcpServers.has(item.id))
   await reconnectToolboxMcp()
   const compiled = new Map<string, CompiledInfo>()
+  const pinnedCompiled = new Map<string, CompiledInfo | null>()
   const broken = new Map<string, FieldError[]>()
   const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
@@ -711,11 +723,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
   await migrateSkillFiles()
   refresh()
 
-  const registry: Agent.Registry = {
-    get(id: string, selector?: number | { label?: string; version?: number }) {
-      return compiledFor(id, selector)?.agent
+  type RegistryWithResolve = Agent.Registry & {
+    get(id: string, selector?: AgentSelector): Agent.Info | undefined
+    resolveAgent(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined>
+  }
+  const registry: RegistryWithResolve = {
+    get(id: string, selector?: AgentSelector) {
+      const found = compiledFor(id, selector)
+      return found && agentWithCurrentName(id, found.agent)
     },
-    list: () => [...specs.keys()].flatMap((id) => compiledFor(id)?.agent ?? []),
+    resolveAgent: (id, selector) => resolveAgentFor(id, selector),
+    list: () =>
+      [...specs.keys()].flatMap((id) => {
+        const found = compiledFor(id)
+        return found ? [agentWithCurrentName(id, found.agent)] : []
+      }),
     default() {
       const primary = registry.list().filter((agent) => agent.mode !== "subagent")
       return primary.find((agent) => agent.name === state.settings.defaultAgent) ?? primary[0]
@@ -2364,19 +2386,111 @@ export async function create(config: Config.Resolved, options: Options): Promise
     })
   }
 
-  function compiledFor(id: string, selector?: number | { label?: string; version?: number }): CompiledInfo | undefined {
-    if (typeof selector === "number") return compiled.get(compileKey(id, selector))
-    if (selector !== undefined) {
-      if (selector.version !== undefined) return compiled.get(compileKey(id, selector.version))
-      if (selector.label !== undefined) {
-        const version = agentLabels.get(id)?.[selector.label]
-        return version === undefined ? undefined : compiled.get(compileKey(id, version))
-      }
+  function selectorTarget(id: string, selector?: AgentSelector): number | "draft" | undefined {
+    if (selector === undefined) {
+      const versions = agentVersionRecords.get(id) ?? []
+      if (!versions.length) return "draft"
+      return agentLabels.get(id)?.production
     }
+    if (typeof selector === "number") return selector
+    if (selector === "draft" || selector.draft) return "draft"
+    if (selector.version !== undefined) return selector.version
+    if (selector.label !== undefined) return agentLabels.get(id)?.[selector.label]
     const versions = agentVersionRecords.get(id) ?? []
-    if (!versions.length) return compiled.get(compileKey(id, "draft"))
-    const production = agentLabels.get(id)?.production
-    return production === undefined ? undefined : compiled.get(compileKey(id, production))
+    if (!versions.length) return "draft"
+    return agentLabels.get(id)?.production
+  }
+
+  function pinnedPolicies(selector: AgentSelector | undefined): Run.PartPin[] | undefined {
+    if (typeof selector !== "object" || selector === null) return undefined
+    const pins = selector.policyPins?.filter((pin) => pin.kind === "policy")
+    return pins?.length ? pins : undefined
+  }
+
+  function pinnedKey(id: string, target: number | "draft", pins: readonly Run.PartPin[]): string {
+    return JSON.stringify([id, target, pins.map((pin) => [pin.kind, pin.id, pin.version, pin.hash])])
+  }
+
+  function compiledFor(id: string, selector?: AgentSelector): CompiledInfo | undefined {
+    const target = selectorTarget(id, selector)
+    if (target === undefined) return undefined
+    const pins = pinnedPolicies(selector)
+    if (pins) return pinnedCompiled.get(pinnedKey(id, target, pins)) ?? undefined
+    return compiled.get(compileKey(id, target))
+  }
+
+  /** A rename changes the display name, not the pinned version's behavior. */
+  function agentWithCurrentName(id: string, agent: Agent.Info): Agent.Info {
+    const name = specs.get(id)?.name
+    return name === undefined || name === agent.name ? agent : { ...agent, name }
+  }
+
+  /**
+   * Resolves an agent for a run selector. Live parts follow the registry's current version; pinned policies compile
+   * from their exact published versions instead, so a promotion cannot change a session's permissions mid-conversation.
+   */
+  async function resolveAgentFor(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined> {
+    const target = selectorTarget(id, selector)
+    const pins = pinnedPolicies(selector)
+    if (target === undefined) return undefined
+    if (!pins) {
+      const found = compiledFor(id, selector)
+      return found && agentWithCurrentName(id, found.agent)
+    }
+    const key = pinnedKey(id, target, pins)
+    if (pinnedCompiled.has(key)) {
+      const cached = pinnedCompiled.get(key)
+      return cached ? agentWithCurrentName(id, cached.agent) : undefined
+    }
+    const spec =
+      target === "draft"
+        ? specs.get(id)
+        : (versionRecordOfAgent(id, target) ?? (await options.agents.version(id, target)))?.spec
+    if (!spec) {
+      pinnedCompiled.set(key, null)
+      return undefined
+    }
+    const pinnedItems = new Map<string, Registry.Item>()
+    const pinnedVersions = new Map<string, number>()
+    for (const pin of pins) {
+      const existing = pinnedVersions.get(pin.id)
+      if (existing !== undefined) {
+        if (existing !== pin.version) {
+          pinnedCompiled.set(key, null)
+          return undefined
+        }
+        continue
+      }
+      const record = await options.registry.version(pin.id, pin.version)
+      if (!record || record.hash !== pin.hash) {
+        pinnedCompiled.set(key, null)
+        return undefined
+      }
+      const live = items.get(pin.id)
+      if (live && live.kind !== "policy") {
+        pinnedCompiled.set(key, null)
+        return undefined
+      }
+      const item = pinnedItem(pin, record.spec, live)
+      if (!item) {
+        pinnedCompiled.set(key, null)
+        return undefined
+      }
+      pinnedItems.set(pin.id, item)
+      pinnedVersions.set(pin.id, pin.version)
+    }
+    // A pinned policy the agent does not list is the ceiling policy it ran under.
+    const ceilingPin = pins.find((pin) => !spec.policies.includes(pin.id))
+    const ceilingItem = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    const result = compile(spec, {
+      items: pinnedItems,
+      versions: pinnedVersions,
+      ...(target === "draft" ? {} : { agentVersion: target }),
+      ...(ceilingItem ? { ceiling: ceilingItem } : {}),
+    })
+    const resolved = "errors" in result ? null : result
+    pinnedCompiled.set(key, resolved)
+    return resolved ? agentWithCurrentName(id, resolved.agent) : undefined
   }
 
   /** The exact agent, prompt, skill and policy versions this compilation resolved. */
@@ -6490,6 +6604,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Recompiles everything: a rename or an item edit changes what agents see. */
   function refresh() {
     compiled.clear()
+    pinnedCompiled.clear()
     broken.clear()
     specs.forEach((spec, id) => {
       const draftKey = compileKey(id, "draft")
