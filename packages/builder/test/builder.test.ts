@@ -745,9 +745,9 @@ test("compiles and records part pins for the agent, prompts, skills and policies
   })
   const expected: Run.PartPin[] = [
     { kind: "agent", id: user.id, version: 1, hash: Hash.agent(user) },
-    { kind: "prompt", id: prompt.id, version: 1, hash: Hash.item(prompt) },
-    { kind: "skill", id: skill.id, version: 1, hash: Hash.item(skill) },
-    { kind: "policy", id: policy.id, version: 1, hash: Hash.item(policy) },
+    { kind: "prompt", id: prompt.id, version: 1, label: "production", hash: Hash.item(prompt) },
+    { kind: "skill", id: skill.id, version: 1, label: "production", hash: Hash.item(skill) },
+    { kind: "policy", id: policy.id, version: 1, label: "production", hash: Hash.item(policy) },
   ]
   expect(ctx.builder.engine.agents.get(user.id)?.parts).toEqual(expected)
 
@@ -1066,6 +1066,7 @@ describe("skill files", () => {
     if (skill.kind !== "skill") throw new Error("Expected a skill")
     await registry.create(skill)
     const version = await registry.publish(skill.id, { author: "system", changelog: "Initial" })
+    await registry.promote(skill.id, "production", 1, { actor: "system" })
     const [oldOriginal, oldText] = FileStore.legacyKeys(skill.id, file.id)
     await files.put(oldOriginal, bytes, file.contentType)
     await files.put(oldText, text, "text/plain; charset=utf-8")
@@ -1359,6 +1360,178 @@ describe("version history", () => {
     expect(updated).toMatchObject({ spec: { prompt: "Own prompt" } })
     expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Own prompt")
     expect((await ctx.builder.agents.versions(worker.id))?.map((entry) => entry.version)).toEqual([1, 2])
+  })
+
+  test("part refs resolve through label pointers or exact versions and refuse missing ones", async () => {
+    await using ctx = await setup()
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "First." } })
+    expect(await ctx.builder.agents.create(spec({ name: "bare", prompts: [voice.id] }))).toEqual({
+      errors: [{ path: ["prompts", 0], message: expect.stringContaining("label 'production'") }],
+    })
+    expect(
+      await ctx.builder.agents.create(spec({ name: "missing", prompts: [{ prompt: voice.id, version: 9 }] })),
+    ).toEqual({
+      errors: [{ path: ["prompts", 0], message: expect.stringContaining("version 9") }],
+    })
+    expect(
+      await ctx.builder.agents.create(spec({ name: "canary", prompts: [{ prompt: voice.id, label: "canary" }] })),
+    ).toEqual({
+      errors: [{ path: ["prompts", 0], message: expect.stringContaining("label 'canary'") }],
+    })
+
+    expect(await ctx.builder.registry.promote(voice.id, "production", { version: 1 }, adminActor)).toMatchObject({
+      item: { labels: { latest: 1, production: 1 } },
+    })
+    const follower = await agent(ctx.builder, { name: "follower", prompts: [voice.id] })
+    const pinned = await agent(ctx.builder, {
+      name: "pinned",
+      prompts: [{ prompt: voice.id, version: 1 }],
+    })
+    expect(ctx.builder.engine.agents.get(follower.id)?.parts).toContainEqual({
+      kind: "prompt",
+      id: voice.id,
+      version: 1,
+      label: "production",
+      hash: Hash.sha256({ body: "First." }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts).toContainEqual({
+      kind: "prompt",
+      id: voice.id,
+      version: 1,
+      hash: Hash.sha256({ body: "First." }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.parts?.find((pin) => pin.kind === "prompt")).not.toHaveProperty(
+      "label",
+    )
+
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Second." }, changelog: "Change" }),
+    )
+    expect(ctx.builder.engine.agents.get(follower.id)?.prompt).toBe("First.")
+    expect(ctx.builder.engine.agents.get(pinned.id)?.prompt).toBe("First.")
+    expect(ctx.builder.registry.usage(voice.id)?.agents).toContainEqual({
+      id: follower.id,
+      name: "follower",
+      ref: { label: "production" },
+      resolvedVersion: 1,
+      versionsBehind: 1,
+    })
+
+    await ctx.builder.registry.promote(voice.id, "production", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(follower.id)?.prompt).toBe("Second.")
+    expect(ctx.builder.engine.agents.get(follower.id)?.parts).toContainEqual({
+      kind: "prompt",
+      id: voice.id,
+      version: 2,
+      label: "production",
+      hash: Hash.sha256({ body: "Second." }),
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.prompt).toBe("First.")
+    expect(ctx.builder.registry.usage(voice.id)?.agents).toContainEqual({
+      id: follower.id,
+      name: "follower",
+      ref: { label: "production" },
+      resolvedVersion: 2,
+      versionsBehind: 0,
+    })
+    expect((await ctx.builder.registry.releases(voice.id))?.map((release) => release.action)).toEqual([
+      "published",
+      "promoted",
+      "published",
+      "promoted",
+    ])
+  })
+
+  test("a label move recompiles only the agents that follow it, including rollback", async () => {
+    await using ctx = await setup()
+    const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "One." } })
+    await ctx.builder.registry.promote(voice.id, "staging", { version: 1 }, adminActor)
+    await ctx.builder.registry.update(
+      voice.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Two." }, changelog: "Two" }),
+    )
+    const staging = await agent(ctx.builder, {
+      name: "staging",
+      prompts: [{ prompt: voice.id, label: "staging" }],
+    })
+    const production = await agent(ctx.builder, { name: "production", prompts: [voice.id] })
+    expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("One.")
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("Two.")
+    await ctx.builder.registry.promote(voice.id, "production", { version: 1, reason: "Roll back" }, adminActor)
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("One.")
+    expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("One.")
+    await ctx.builder.registry.promote(voice.id, "staging", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("Two.")
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("One.")
+  })
+
+  test("a deprecated resolved version still compiles and warns in agent detail", async () => {
+    await using ctx = await setup()
+    const prompt = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Old." } })
+    const pinned = await agent(ctx.builder, {
+      name: "pinned",
+      prompts: [{ prompt: prompt.id, version: 1 }],
+    })
+    const follower = await agent(ctx.builder, { name: "follower", prompts: [prompt.id] })
+    const deprecated = await ctx.builder.registry.deprecate(prompt.id, 1, { reason: "Superseded" }, adminActor)
+    expect(deprecated).toMatchObject({ version: { itemID: prompt.id, version: 1, deprecated: true } })
+    expect(ctx.builder.agents.get(pinned.id)).toMatchObject({
+      errors: [],
+      warnings: [{ path: ["prompts", 0], message: expect.stringContaining("deprecated") }],
+    })
+    expect(ctx.builder.agents.get(follower.id)).toMatchObject({
+      errors: [],
+      warnings: [{ path: ["prompts", 0], message: expect.stringContaining("deprecated") }],
+    })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.prompt).toBe("Old.")
+    expect((await ctx.builder.registry.versions(prompt.id))?.[0]).toMatchObject({ version: 1, deprecated: true })
+    expect(await ctx.builder.registry.version(prompt.id, 1)).toMatchObject({ version: 1, deprecated: true })
+  })
+
+  test("the policy ceiling follows the production label", async () => {
+    await using ctx = await setup()
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
+    const strict = await created(ctx.builder, {
+      kind: "policy",
+      name: "strict",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+    })
+    const worker = await agent(ctx.builder, { name: "worker" })
+    await ctx.builder.ceiling.set({ policyID: strict.id })
+    expect(ctx.builder.agents.get(worker.id)?.errors).toEqual([
+      { path: ["policies"], message: expect.stringContaining("label 'production'") },
+    ])
+    await ctx.builder.registry.promote(strict.id, "production", { version: 1 }, adminActor)
+    expect(ctx.builder.agents.get(worker.id)?.errors).toEqual([])
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "ask" })
+    await ctx.builder.registry.update(
+      strict.id,
+      item({ kind: "policy", name: "strict", spec: { rules: { "*": "deny" }, noRemember: [] } }),
+    )
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "ask" })
+    await ctx.builder.registry.promote(strict.id, "production", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(worker.id)?.permission).toMatchObject({ "*": "deny" })
+  })
+
+  test("MCP items stay unversioned and cannot be promoted or deprecated", async () => {
+    await using remote = httpMcp()
+    await using ctx = await setup()
+    const server = await created(ctx.builder, {
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
+    })
+    expect(await ctx.builder.registry.promote(server.id, "production", { version: 1 }, adminActor)).toEqual({
+      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
+    })
+    expect(await ctx.builder.registry.deprecate(server.id, 1, {}, adminActor)).toEqual({
+      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
+    })
+    expect(await ctx.builder.registry.releases(server.id)).toEqual([])
   })
 })
 
