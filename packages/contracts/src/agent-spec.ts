@@ -74,7 +74,7 @@ export const Info = z.object({
   policies: z.array(Id.Policy).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
-  /** Long-term memory scope for this agent; default per-user and per-agent, with no shared memory. */
+  /** Long-term memory scope for this agent; default per-user and per-agent, with extraction off and no shared memory. */
   memory: Memory.Settings.default(Memory.DEFAULT_SETTINGS),
   limits: Limits.default({}),
   mode: Agent.Mode.default("primary"),

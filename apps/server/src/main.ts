@@ -12,6 +12,7 @@ import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { Mailer } from "@xone/builder/mailer"
+import { MemoryExtraction } from "@xone/builder/memory-extraction"
 import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
@@ -76,6 +77,7 @@ const providers = providerAdapter.connect(sql)
 const audit = auditAdapter.connect(sql)
 const rateLimit = rateLimitAdapter.connect(sql)
 const memoryStore = memoryAdapter.connect(sql)
+const memoryJobs = memoryAdapter.connectJobs(sql)
 const triggers = triggerAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
@@ -119,6 +121,24 @@ const application = await Server.compose(config, {
 const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env))
 const app = application.builder
 activeApp = app
+const memoryExtraction = MemoryExtraction.create({
+  runs: app.engine.store,
+  memories: memoryStore,
+  agents: app.engine.agents,
+  jobs: memoryJobs,
+  settings: () => app.settings.current(),
+  modelFor: ({ agent }) => {
+    const configured = app.settings.current().memory.extractionModel
+    if (!configured) return app.engine.modelFor(agent)
+    const providers = app.providers.list()
+    const provider =
+      providers.find((candidate) => candidate.models.includes(configured)) ??
+      (agent.provider === undefined ? undefined : app.providers.get(agent.provider)) ??
+      providers[0]
+    if (!provider) return app.engine.modelFor(agent)
+    return app.engine.modelFor({ ...agent, provider: provider.id, model: configured })
+  },
+})
 void artifacts.sweep()
 const artifactSweep = setInterval(() => void artifacts.sweep(), Artifacts.SWEEP_MS)
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
@@ -140,6 +160,13 @@ const runCron = async () => {
     console.error(`Cron trigger ${failure.triggerID} could not start a run: ${failure.message}`)
 }
 await runCron()
+const runMemoryExtraction = async () => {
+  const extracted = await memoryExtraction.runDue().catch((cause: unknown) => {
+    console.error("Could not process background memory extraction; trying again at the next sweep.", cause)
+    return undefined
+  })
+  if (extracted?.processed) console.log(`Extracted memories from ${extracted.processed} run(s).`)
+}
 const sweep = async () => {
   const recovery = app.settings.current().recovery
   const later = await app.engine.recover({ resume: recovery.resume }).catch((cause: unknown) => {
@@ -152,6 +179,7 @@ const sweep = async () => {
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
   }
   await runCron()
+  await runMemoryExtraction()
   if (stopped) return
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
@@ -174,6 +202,8 @@ if (recovered.interrupted.length) {
   console.log(`Marked ${recovered.interrupted.length} run(s) from a previous process as interrupted.`)
 }
 if (recovered.resumed.length) console.log(`Resumed ${recovered.resumed.length} run(s) from a previous process.`)
+// Extraction can make model calls for many finished runs, so it starts after the server is listening.
+void runMemoryExtraction()
 
 let shuttingDown = false
 const shutdown = () => {
@@ -187,6 +217,7 @@ const shutdown = () => {
     server,
     close: async () => {
       await telemetry.close()
+      await memoryExtraction.close()
       await app.close()
       await sql.close()
     },
