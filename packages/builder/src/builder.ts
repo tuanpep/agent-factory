@@ -164,7 +164,8 @@ export type SavedTrigger =
 export type WebhookOutcome =
   { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
 export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
-export type SavedRegistryVersion = { version: Registry.Version } | { errors: FieldError[] }
+export type SavedRegistryVersion =
+  { version: Registry.Version } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -261,11 +262,17 @@ export interface Info extends Host.Info {
     /** Differences between two published versions. Undefined when the item or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
     /**
-     * Moves a label to a published version and recompiles only the agents that follow it. Undefined when there is no
-     * such item; MCP servers are refused.
+     * Publishes the current draft as the next immutable version and moves `latest`. With `registry.autoPromote` on,
+     * `production` moves to it too. Undefined when there is no such item; MCP servers are refused.
+     */
+    publish(id: string, input?: Registry.PublishInput, actor?: Auth.Actor): Promise<SavedRegistryVersion | undefined>
+    /**
+     * Moves a label to a published version with compare-and-swap and an audit record, recompiling only the agents that
+     * follow it. A promotion to an older version is recorded as `rolled_back`. Undefined when there is no such item;
+     * MCP servers are refused.
      */
     promote(id: string, label: string, input: Registry.PromoteInput, actor?: Auth.Actor): Promise<SavedItem | undefined>
-    /** Marks a published version deprecated and refreshes warnings on agents that use the item. */
+    /** Marks a published version deprecated; it stays readable. Undefined when the item or version does not exist. */
     deprecate(
       id: string,
       version: number,
@@ -1240,9 +1247,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt,
           })),
       get: (id) => items.get(id),
-      create: (input, actor) => serialize(() => saveItem(input, undefined, actor)),
+      create: (input, actor) =>
+        serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
+          return saveItem(input, undefined, actor)
+        }),
       update: (id, input, actor) =>
-        serialize(async () => (items.has(id) ? saveItem(input, items.get(id), actor) : undefined)),
+        serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
+          return items.has(id) ? saveItem(input, items.get(id), actor) : undefined
+        }),
       versions: async (id) => {
         const item = items.get(id)
         if (!item) return undefined
@@ -1265,16 +1279,53 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffItem(item.kind, before.spec, after.spec)
       },
+      publish: (id, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          const rejected = versionedItemError(item)
+          if (rejected) return rejected
+          const raw: unknown = input
+          const directActor = isActor(raw) ? raw : undefined
+          const actualActor = actor ?? directActor
+          if (actualActor) Access.requireRegistryAdmin(actualActor)
+          const parsed = Registry.PublishInput.safeParse(directActor || raw === undefined ? {} : raw)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (
+            parsed.data.expectedDraftRevision !== undefined &&
+            parsed.data.expectedDraftRevision !== itemRevisions.get(id)
+          ) {
+            return {
+              conflict: {
+                fields: conflictFields("The registry item changed in storage; reload and retry."),
+                current: items.get(id),
+              },
+            }
+          }
+          const published = await publishCurrent(item, {
+            author: actualActor?.id ?? "system",
+            changelog: parsed.data.changelog ?? null,
+            forcePromote: true,
+          })
+          if (!published.ok) return { conflict: published.conflict }
+          refresh()
+          return { version: itemVersion(published.record) }
+        }),
       promote: (id, label, input, actor) =>
         serialize(async () => {
           const item = items.get(id)
           if (!item) return undefined
           const rejected = versionedItemError(item)
           if (rejected) return rejected
+          const raw: unknown = input
+          const directActor = isActor(raw) ? raw : undefined
+          const actualActor = actor ?? directActor
+          if (actualActor) Access.requireRegistryAdmin(actualActor)
           const parsedLabel = Registry.Label.safeParse(label)
           if (!parsedLabel.success)
-            return { errors: [{ path: ["label"], message: parsedLabel.error.issues[0]?.message ?? "Invalid label" }] }
-          const raw: unknown = input
+            return {
+              errors: [{ path: ["label"], message: parsedLabel.error.issues[0]?.message ?? "Invalid label" }],
+            }
           const parsed = Registry.PromoteInput.safeParse(typeof raw === "number" ? { version: raw } : raw)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!itemHistory.get(id)?.has(parsed.data.version))
@@ -1288,7 +1339,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             }
           try {
             const promoted = await options.registry.promote(id, parsedLabel.data, parsed.data.version, {
-              actor: actor?.id ?? "system",
+              actor: actualActor?.id ?? "system",
               ...(parsed.data.expectedVersion === undefined ? {} : { expectedVersion: parsed.data.expectedVersion }),
               ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
             })
@@ -1316,12 +1367,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (rejected) return rejected
           const raw: unknown = input
           const directActor = isActor(raw) ? raw : undefined
+          const actualActor = actor ?? directActor
+          if (actualActor) Access.requireRegistryAdmin(actualActor)
           const parsed = Registry.DeprecateInput.safeParse(directActor ? {} : (raw ?? {}))
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const existing = itemHistory.get(id)?.get(version)
           if (!existing) return undefined
           const record = await options.registry.deprecate(id, version, {
-            actor: (actor ?? directActor)?.id ?? "system",
+            actor: actualActor?.id ?? "system",
             ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
           })
           itemHistory.get(id)?.set(version, record)
@@ -1361,7 +1414,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const item = items.get(id)
         if (!item) return undefined
         const latest = itemVersions.get(id)
-        const labels = "labels" in item && item.labels ? item.labels : {}
+        const labels = item.kind !== "mcp" ? (item.labels ?? {}) : {}
         return {
           agents: usersOf(id).map((spec) => {
             const ref = usageRefOf(spec, id)
@@ -1399,6 +1452,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       upload: (id, upload, actor) =>
         serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
           const skill = items.get(id)
           if (skill?.kind !== "skill") return undefined
           if (skill.spec.files.some((file) => file.name.toLowerCase() === upload.name.toLowerCase()))
@@ -1436,6 +1490,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       removeFile: (id, fileID, actor) =>
         serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
           const skill = items.get(id)
           const file = fileOf(id, fileID)
           if (skill?.kind !== "skill" || !file) return false
@@ -6480,38 +6535,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
     items.set(item.id, entry.value)
     itemRevisions.set(item.id, entry.revision)
     if (entry.value.kind !== "mcp") {
-      const versions = await options.registry.versions(entry.value.id)
-      const latest = versions.at(-1)
-      if (latest?.hash !== Hash.item(entry.value)) {
-        try {
-          const published = await options.registry.publish(entry.value.id, {
-            author: meta.author ?? "system",
-            changelog: meta.changelog ?? null,
-            expectedRevision: entry.revision,
-          })
-          rememberItemVersion(published)
-          if (state.settings.registry.autoPromote !== false) {
-            const promoted = await options.registry.promote(entry.value.id, Registry.DEFAULT_LABEL, published.version, {
-              actor: meta.author ?? "system",
-            })
-            items.set(entry.value.id, promoted)
-          } else {
-            const current = items.get(entry.value.id)
-            if (current && current.kind !== "mcp")
-              items.set(entry.value.id, {
-                ...current,
-                labels: { ...(current.labels ?? {}), latest: published.version },
-              })
-          }
-        } catch (cause) {
-          return itemConflict(cause, entry.value.id)
-        }
-      } else if (latest) {
-        itemVersions.set(entry.value.id, latest.version)
-        const history = itemHistory.get(entry.value.id) ?? new Map<number, RegistryStore.VersionRecord>()
-        for (const record of versions) history.set(record.version, record)
-        itemHistory.set(entry.value.id, history)
-      }
+      const published = await publishCurrent(entry.value, {
+        author: meta.author ?? "system",
+        changelog: meta.changelog ?? null,
+      })
+      if (!published.ok) return published
     }
     refresh()
     return { ok: true, item: items.get(item.id) ?? entry.value }
@@ -6522,6 +6550,56 @@ export async function create(config: Config.Resolved, options: Options): Promise
     history.set(record.version, record)
     itemHistory.set(record.itemID, history)
     itemVersions.set(record.itemID, Math.max(0, ...history.keys()))
+  }
+
+  type PublishedCurrent =
+    | { ok: true; record: RegistryStore.VersionRecord; published: boolean }
+    | { ok: false; conflict: Conflict<Registry.Item> }
+
+  /**
+   * Publishes the current draft when its content hash differs from the latest version, moving `latest`. With
+   * `registry.autoPromote` on, `production` also moves when a version was published (or `forcePromote` is set).
+   */
+  async function publishCurrent(
+    item: Registry.Item,
+    meta: { author: string; changelog?: string | null; forcePromote?: boolean },
+  ): Promise<PublishedCurrent> {
+    if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
+    const latest = (await options.registry.versions(item.id)).at(-1)
+    let record: RegistryStore.VersionRecord
+    let published = false
+    if (latest && latest.hash === Hash.item(item)) {
+      record = latest
+    } else {
+      try {
+        record = await options.registry.publish(item.id, {
+          author: meta.author,
+          changelog: meta.changelog ?? null,
+          expectedRevision: itemRevisions.get(item.id) ?? 0,
+        })
+        published = true
+      } catch (cause) {
+        return itemConflict(cause, item.id)
+      }
+    }
+    rememberItemVersion(record)
+    const current = items.get(item.id) ?? item
+    if (state.settings.registry.autoPromote !== false && (published || meta.forcePromote)) {
+      try {
+        const promoted = await options.registry.promote(item.id, Registry.DEFAULT_LABEL, record.version, {
+          actor: meta.author,
+        })
+        items.set(item.id, promoted)
+      } catch (cause) {
+        return itemConflict(cause, item.id)
+      }
+    } else if (current.kind !== "mcp") {
+      items.set(item.id, {
+        ...current,
+        labels: { ...(current.labels ?? {}), latest: record.version },
+      })
+    }
+    return { ok: true, record, published }
   }
 
   async function itemConflict(cause: unknown, id: string): Promise<{ ok: false; conflict: Conflict<Registry.Item> }> {
@@ -6690,16 +6768,6 @@ function inUse(path: FieldError["path"], label: string, users: { name: string }[
   return { errors: [{ path, message: `${label}: ${users.map((user) => user.name).join(", ")}` }] }
 }
 
-function versionedItemError(item: Registry.Item): { errors: FieldError[] } | undefined {
-  return item.kind === "mcp"
-    ? { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
-    : undefined
-}
-
-function isActor(value: unknown): value is Auth.Actor {
-  return typeof value === "object" && value !== null && "id" in value && "role" in value && "email" in value
-}
-
 /** One pending OAuth attempt: only the state digest, metadata and a sealed verifier; the opaque state is never stored. */
 interface PendingOAuth {
   stateHash: string
@@ -6745,6 +6813,24 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 
 function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+function versionedItemError(item: Registry.Item): { errors: FieldError[] } | undefined {
+  return item.kind === "mcp"
+    ? { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
+    : undefined
+}
+
+function isActor(value: unknown): value is Auth.Actor {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "role" in value &&
+    "email" in value &&
+    typeof value.id === "string" &&
+    typeof value.role === "string"
+  )
 }
 
 function conflictFields(message: string): FieldError[] {
