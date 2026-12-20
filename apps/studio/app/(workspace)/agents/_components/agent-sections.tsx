@@ -3,6 +3,7 @@
 import {
   ActionIcon,
   Box,
+  Card,
   Group,
   MultiSelect,
   NumberInput,
@@ -26,7 +27,16 @@ import { FormSection } from "@/app/_components/form-section";
 import { OrderedList } from "@/app/_components/ordered-list";
 import { RulesEditor } from "@/app/_components/rules-editor";
 import { choices, issueAt, type Issues } from "@/app/_lib/issues";
-import { moveItem, type AgentDraft } from "../_lib/agent-form";
+import {
+  moveItem,
+  subagentAgentID,
+  subagentLabel,
+  subagentMode,
+  subagentRef,
+  subagentVersion,
+  type AgentDraft,
+  type SubagentMode,
+} from "../_lib/agent-form";
 import { ToolFields } from "./tool-fields";
 
 type Patch = (patch: Partial<AgentDraft>) => void;
@@ -264,6 +274,16 @@ export function ReferencesSection({
   const subagentItems = agents
     .map(({ spec }) => spec)
     .filter((spec) => spec.id !== selfID);
+  const subagentName = (id: string) =>
+    subagentItems.find((spec) => spec.id === id)?.name ?? id;
+  const availableSubagents = choices(
+    subagentItems,
+    draft.subagents.map(subagentAgentID),
+  ).filter(
+    (choice) =>
+      !draft.subagents.some((ref) => subagentAgentID(ref) === choice.value),
+  );
+  const subagentsIssue = issueAt(issues, "subagents");
   const policiesIssue = issueAt(issues, "policies");
 
   return (
@@ -278,23 +298,152 @@ export function ReferencesSection({
         searchable
         disabled={disabled}
       />
-      <MultiSelect
-        id={fieldAnchorId("subagents")}
-        label={t("subagents")}
-        data={choices(
-          subagentItems,
-          draft.subagents.map((ref) =>
-            typeof ref === "string" ? ref : ref.agent,
-          ),
-        )}
-        value={draft.subagents.map((ref) =>
-          typeof ref === "string" ? ref : ref.agent,
-        )}
-        onChange={(subagents) => onChange({ subagents })}
-        error={issueAt(issues, "subagents")}
-        searchable
-        disabled={disabled}
-      />
+      <Box id={fieldAnchorId("subagents")}>
+        <Stack gap="xs">
+          <Stack gap={2}>
+            <Text size="sm" fw={500}>
+              {t("subagents")}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {t("subagentsHint")}
+            </Text>
+          </Stack>
+          <Select
+            aria-label={t("addSubagent")}
+            placeholder={t("selectSubagent")}
+            data={availableSubagents}
+            value={null}
+            onChange={(value) => {
+              if (value) onChange({ subagents: [...draft.subagents, value] });
+            }}
+            searchable
+            clearable={false}
+            disabled={disabled || availableSubagents.length === 0}
+            comboboxProps={{ withinPortal: false }}
+          />
+          {draft.subagents.length === 0 ? (
+            <Text size="sm" c="dimmed">
+              {t("noSubagents")}
+            </Text>
+          ) : (
+            <Stack gap="sm">
+              {draft.subagents.map((ref, index) => {
+                const agentID = subagentAgentID(ref);
+                const name = subagentName(agentID);
+                const mode = subagentMode(ref);
+                const updateRef = (next: (typeof draft.subagents)[number]) =>
+                  onChange({
+                    subagents: draft.subagents.map((item, at) =>
+                      at === index ? next : item,
+                    ),
+                  });
+                return (
+                  <Card
+                    key={`${agentID}:${index}`}
+                    withBorder
+                    padding="sm"
+                    radius="sm"
+                  >
+                    <Stack gap="xs">
+                      <Group justify="space-between" gap="xs" wrap="nowrap">
+                        <Text size="sm" fw={500}>
+                          {name}
+                        </Text>
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          size="lg"
+                          aria-label={t("removeSubagent", { name })}
+                          onClick={() =>
+                            onChange({
+                              subagents: draft.subagents.filter(
+                                (_, at) => at !== index,
+                              ),
+                            })
+                          }
+                          disabled={disabled}
+                        >
+                          <IconTrash size={16} aria-hidden />
+                        </ActionIcon>
+                      </Group>
+                      <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                        <Select
+                          label={t("subagentModeFor", { name })}
+                          data={[
+                            {
+                              value: "label",
+                              label: t("subagentModes.label"),
+                            },
+                            {
+                              value: "version",
+                              label: t("subagentModes.version"),
+                            },
+                          ]}
+                          value={mode}
+                          onChange={(value) => {
+                            if (!value) return;
+                            const nextMode = value as SubagentMode;
+                            const target =
+                              nextMode === "version"
+                                ? (subagentVersion(ref) ?? 1)
+                                : subagentLabel(ref);
+                            updateRef(subagentRef(agentID, nextMode, target));
+                          }}
+                          allowDeselect={false}
+                          clearable={false}
+                          disabled={disabled}
+                          comboboxProps={{ withinPortal: false }}
+                        />
+                        {mode === "version" ? (
+                          <NumberInput
+                            label={t("subagentVersionFor", { name })}
+                            value={subagentVersion(ref) ?? ""}
+                            onChange={(value) =>
+                              updateRef(
+                                subagentRef(
+                                  agentID,
+                                  "version",
+                                  typeof value === "number"
+                                    ? value
+                                    : Number(value) || 1,
+                                ),
+                              )
+                            }
+                            min={1}
+                            step={1}
+                            allowDecimal={false}
+                            disabled={disabled}
+                          />
+                        ) : (
+                          <TextInput
+                            label={t("subagentLabelFor", { name })}
+                            value={subagentLabel(ref)}
+                            onChange={(event) =>
+                              updateRef(
+                                subagentRef(
+                                  agentID,
+                                  "label",
+                                  event.currentTarget.value,
+                                ),
+                              )
+                            }
+                            disabled={disabled}
+                          />
+                        )}
+                      </SimpleGrid>
+                    </Stack>
+                  </Card>
+                );
+              })}
+            </Stack>
+          )}
+          {subagentsIssue && (
+            <Text size="xs" c="red">
+              {subagentsIssue}
+            </Text>
+          )}
+        </Stack>
+      </Box>
       <Box id={fieldAnchorId("policies")}>
         <Stack gap="xs">
           <Stack gap={2}>

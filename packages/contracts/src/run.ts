@@ -31,6 +31,8 @@ export const CreateInput = z
     label: AgentSpec.Label.optional(),
     /** Run this exact agent version instead of following a label. */
     version: z.number().int().positive().optional(),
+    /** Run the stored agent draft instead of a published version (Studio Test). */
+    draft: z.boolean().optional(),
     /** Continue this session: the run starts from the session's history and uses the session's agent. */
     sessionID: z.string().min(1).optional(),
     /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
@@ -39,6 +41,10 @@ export const CreateInput = z
   .superRefine((input, ctx) => {
     if (input.label !== undefined && input.version !== undefined)
       ctx.addIssue({ code: "custom", path: ["version"], message: "Use a label or a version, not both" })
+    if (input.draft === true && input.label !== undefined)
+      ctx.addIssue({ code: "custom", path: ["draft"], message: "Use a draft or a label, not both" })
+    if (input.draft === true && input.version !== undefined)
+      ctx.addIssue({ code: "custom", path: ["draft"], message: "Use a draft or a version, not both" })
   })
 export type CreateInput = z.infer<typeof CreateInput>
 

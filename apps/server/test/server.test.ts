@@ -1363,6 +1363,40 @@ test("sessions and runs start the agent at a label or exact version", async () =
   })
 })
 
+test("a run with draft: true executes the saved draft while live runs keep production", async () => {
+  const scripted = ScriptedModel.create([{ text: "Draft reply." }, { text: "Live reply." }])
+  const ctx = await setup([], scripted.model)
+  const post = (route: { method: string; path: string }, params: Record<string, string>, body: unknown) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, {
+      method: route.method,
+      headers: { authorization: `Bearer ${ctx.token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+
+  const writer = await ctx.client.agent.create({ name: "writer", prompt: "Published." })
+  const saved = await post(
+    Api.routes.agent.saveDraft,
+    { agentID: writer.id },
+    { ...writer, prompt: "Draft.", expectedRevision: 1 },
+  )
+  expect(saved.status).toBe(200)
+
+  const draftRun = await ctx.client.run.create({ task: "test draft", agentID: writer.id, draft: true })
+  await follow(ctx.client, draftRun.id, 0, (event) => event.type === "run.finished")
+  expect(scripted.requests[0]!.messages[0]!.content).toBe("Draft.")
+
+  const liveRun = await ctx.client.run.create({ task: "live", agentID: writer.id })
+  await follow(ctx.client, liveRun.id, 0, (event) => event.type === "run.finished")
+  expect(scripted.requests[1]!.messages[0]!.content).toBe("Published.")
+
+  await expect(
+    ctx.client.run.create({ task: "both", agentID: writer.id, draft: true, label: "production" }),
+  ).rejects.toMatchObject({ status: 400 })
+  await expect(
+    ctx.client.run.create({ task: "both", agentID: writer.id, draft: true, version: 1 }),
+  ).rejects.toMatchObject({ status: 400 })
+})
+
 test("run detail responses include part pins", async () => {
   const ctx = await setup([{ text: "Done." }])
   const prompt = await ctx.client.registry.create({ kind: "prompt", name: "voice", spec: { body: "Be brief." } })

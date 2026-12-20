@@ -184,4 +184,12 @@ describe("Session and Run version selection", () => {
     expect(Run.CreateInput.safeParse({ task: "read", agentID, label: "Staging" }).success).toBe(false)
     expect(Run.CreateInput.safeParse({ task: "read", agentID, version: 0 }).success).toBe(false)
   })
+
+  test("Run.CreateInput accepts a draft selector only on its own", () => {
+    expect(Run.CreateInput.parse({ task: "read", agentID, draft: true }).draft).toBe(true)
+    expect(Run.CreateInput.parse({ task: "read", agentID, draft: false }).draft).toBe(false)
+    expect(Run.CreateInput.safeParse({ task: "read", agentID, draft: true, label: "staging" }).success).toBe(false)
+    expect(Run.CreateInput.safeParse({ task: "read", agentID, draft: true, version: 4 }).success).toBe(false)
+    expect(Run.CreateInput.safeParse({ task: "read", agentID, draft: "yes" }).success).toBe(false)
+  })
 })
