@@ -135,6 +135,22 @@ export interface Conflict<T> {
 export type Saved =
   { spec: AgentSpecContract.Info } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Info> }
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
+
+/**
+ * One registry label move recorded by the builder. `override` is true when an admin bypassed a failed requireTests
+ * gate; the override reason is stored in `reason`.
+ */
+export interface ReleaseAuditEntry {
+  time: string
+  actor: string
+  itemID: string
+  action: "promoted" | "rolled_back"
+  label: string
+  from?: number
+  to: number
+  reason?: string
+  override: boolean
+}
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 /** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
@@ -316,6 +332,28 @@ export interface Info extends Host.Info {
      * block publish; warnings are informational. Labels pointing at a deprecated version are reported when present.
      */
     checks(id: string): Registry.Check[] | undefined
+    /**
+     * Move a label to a published version. When the label gate has `requireTests`, every test case of agents that
+     * follow the item must pass for the candidate, unless an admin supplies `override.reason` (recorded on the release
+     * audit). `latest` is reserved. Undefined when there is no such item.
+     */
+    promote(
+      id: string,
+      label: string,
+      input: Registry.PromoteInput,
+      actor?: Auth.Actor,
+    ): Promise<SavedItem | undefined>
+    /** Read the promotion gate for one label. Defaults to `{ requireTests: false }`. Undefined when no such item. */
+    getLabelGate(id: string, label: string): Promise<Registry.LabelGate | undefined>
+    /** Set whether promote requires follower agent test cases to pass. Undefined when no such item. */
+    labelGate(
+      id: string,
+      label: string,
+      input: Registry.LabelGate,
+      actor?: Auth.Actor,
+    ): Promise<Registry.LabelGate | { errors: FieldError[] } | undefined>
+    /** Release audit rows for label moves on this item, oldest first. Undefined when no such item. */
+    releases(id: string): Promise<ReleaseAuditEntry[] | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -544,6 +582,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     }),
   )
+  /**
+   * Movable label pointers kept on the builder until the registry store owns them (phase 2). Keys are item IDs;
+   * values map label name → published version. MCP items never carry labels.
+   */
+  const itemLabels = new Map<string, Record<string, number>>()
+  /** Promotion gates keyed by `${itemID}\0${label}`. Missing means `{ requireTests: false }`. */
+  const labelGates = new Map<string, Registry.LabelGate>()
+  /** Append-only release audit for label moves (including admin gate overrides). */
+  const releaseAudit: ReleaseAuditEntry[] = []
   const configState = await options.registry.state()
   const state: {
     ceiling: string | null
@@ -1341,7 +1388,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
             description,
             updatedAt,
           })),
-      get: (id) => items.get(id),
+      get: (id) => {
+        const item = items.get(id)
+        return item ? itemWithLabels(item) : undefined
+      },
       create: (input, actor) => serialize(() => saveItem(input, undefined, actor)),
       update: (id, input, actor) =>
         serialize(async () => (items.has(id) ? saveItem(input, items.get(id), actor) : undefined)),
@@ -1370,8 +1420,32 @@ export async function create(config: Config.Resolved, options: Options): Promise
       checks: (id) => {
         const item = items.get(id)
         if (!item) return undefined
-        return itemStaticChecks(item).map(toRegistryCheck)
+        return itemStaticChecks(itemWithLabels(item)).map(toRegistryCheck)
       },
+      promote: (id, label, input, actor) => serialize(() => promoteLabel(id, label, input, actor)),
+      getLabelGate: async (id, label) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const parsed = parseMovableLabel(label)
+        if (!parsed.ok) return Registry.LabelGate.parse({})
+        return labelGates.get(gateKey(id, parsed.label)) ?? Registry.LabelGate.parse({})
+      },
+      labelGate: (id, label, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          if (item.kind === "mcp")
+            return { errors: [{ path: ["id"], message: "MCP items are not labelled or gated" }] }
+          if (actor) Access.requireAdmin(actor)
+          const parsedLabel = parseMovableLabel(label)
+          if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
+          const parsed = Registry.LabelGate.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          labelGates.set(gateKey(id, parsedLabel.label), parsed.data)
+          return parsed.data
+        }),
+      releases: async (id) =>
+        items.has(id) ? releaseAudit.filter((entry) => entry.itemID === id).map((entry) => structuredClone(entry)) : undefined,
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -1389,6 +1463,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           await options.registry.remove(id)
           items.delete(id)
           itemRevisions.delete(id)
+          itemLabels.delete(id)
+          for (const key of [...labelGates.keys()]) if (key.startsWith(`${id}\0`)) labelGates.delete(key)
           if (item.kind === "mcp") {
             await mcp.close(id)
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
@@ -2130,6 +2206,164 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  function gateKey(itemID: string, label: string) {
+    return `${itemID}\0${label}`
+  }
+
+  /** Attach in-memory labels onto a registry item for API readers and static checks. */
+  function itemWithLabels(item: Registry.Item): Registry.Item {
+    if (item.kind === "mcp") return item
+    const labels = itemLabels.get(item.id)
+    if (!labels || Object.keys(labels).length === 0) return item
+    // Labels live on the builder until the store schema carries them; callers duck-type `labels`.
+    return { ...item, labels } as unknown as Registry.Item
+  }
+
+  /**
+   * Movable labels reject the reserved `latest` name (auto-moved on publish in phase 2) and empty/invalid slugs.
+   */
+  function parseMovableLabel(label: string): { ok: true; label: string } | { ok: false; message: string } {
+    const name = label.trim()
+    if (!name) return { ok: false, message: "Label is required" }
+    if (name === "latest") return { ok: false, message: "The latest label is reserved" }
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || name.length > 40)
+      return { ok: false, message: "Use letters, digits, - and _, up to 40 characters" }
+    return { ok: true, label: name }
+  }
+
+  /**
+   * Move a label to a published version. When `requireTests` is on, runs every saved test case of agents that use the
+   * item against the candidate version; failures refuse the move unless an admin override reason is supplied and
+   * recorded on the release audit.
+   */
+  async function promoteLabel(
+    id: string,
+    label: string,
+    input: Registry.PromoteInput,
+    actor?: Auth.Actor,
+  ): Promise<SavedItem | undefined> {
+    const item = items.get(id)
+    if (!item) return undefined
+    if (item.kind === "mcp")
+      return { errors: [{ path: ["id"], message: "MCP items are not versioned or labelled" }] }
+    if (actor) Access.requireAdmin(actor)
+    const parsedLabel = parseMovableLabel(label)
+    if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
+    const parsed = Registry.PromoteInput.safeParse(input)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const target = parsed.data
+    const history = await options.registry.versions(id)
+    if (!history.some((version) => version.version === target.version))
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' has no published version ${target.version}`,
+          },
+        ],
+      }
+
+    const labels = { ...(itemLabels.get(id) ?? {}) }
+    const previous = labels[parsedLabel.label]
+    if (target.expectedVersion !== undefined && previous !== target.expectedVersion) {
+      return {
+        conflict: {
+          fields: conflictFields("The label changed; reload and retry."),
+          current: itemWithLabels(item),
+        },
+      }
+    }
+
+    const gate = labelGates.get(gateKey(id, parsedLabel.label)) ?? Registry.LabelGate.parse({})
+    let usedOverride = false
+    if (gate.requireTests) {
+      const failures = await evaluatePromotionGate(item, target.version, parsedLabel.label)
+      if (failures.length) {
+        if (!target.override) {
+          return {
+            errors: [
+              {
+                path: ["gate"],
+                message: `Label '${parsedLabel.label}' requires passing agent tests; ${failures.length} case(s) failed`,
+              },
+              ...failures.map((failure) => ({
+                path: ["gate", "tests"] as FieldError["path"],
+                message: failure,
+              })),
+            ],
+          }
+        }
+        usedOverride = true
+      }
+    }
+
+    labels[parsedLabel.label] = target.version
+    itemLabels.set(id, labels)
+    const reason = target.override?.reason ?? target.reason
+    const action: ReleaseAuditEntry["action"] =
+      previous !== undefined && target.version < previous ? "rolled_back" : "promoted"
+    releaseAudit.push({
+      time: new Date().toISOString(),
+      actor: actor?.id ?? "system",
+      itemID: id,
+      action,
+      label: parsedLabel.label,
+      ...(previous === undefined ? {} : { from: previous }),
+      to: target.version,
+      ...(reason === undefined ? {} : { reason }),
+      override: usedOverride,
+    })
+    return { item: itemWithLabels(items.get(id)!) }
+  }
+
+  /**
+   * Runs every saved test case of agents that reference the item, compiling each agent draft with the candidate part
+   * version pinned. Returns human-readable failure lines (empty when all pass or no cases exist).
+   */
+  async function evaluatePromotionGate(
+    item: Registry.Item,
+    version: number,
+    label: string,
+  ): Promise<string[]> {
+    if (item.kind === "mcp") return []
+    const kind = item.kind
+    const failures: string[] = []
+    for (const agent of usersOf(item.id)) {
+      const cases = await agentTestStore.listCases(agent.id)
+      for (const testCase of cases) {
+        const run = await runAgentTestCase(agent.id, {
+          caseID: testCase.id,
+          candidate: {
+            agent: { draft: true },
+            overrides: [{ kind, id: item.id, version, label }],
+          },
+          model: "scripted",
+        })
+        if (!run || "errors" in run) {
+          failures.push(
+            `Agent '${agent.name}' case '${testCase.name}': ${
+              run && "errors" in run
+                ? run.errors.map((error) => error.message).join("; ")
+                : "case could not run"
+            }`,
+          )
+          continue
+        }
+        if (run.status !== "passed") {
+          const detail =
+            run.status === "error"
+              ? run.error ?? "error"
+              : run.results
+                  .filter((result) => !result.passed)
+                  .map((result) => result.message ?? `assertion ${result.index} failed`)
+                  .join("; ") || run.status
+          failures.push(`Agent '${agent.name}' case '${testCase.name}': ${detail}`)
+        }
+      }
+    }
+    return failures
+  }
+
   /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
   function itemAtVersion(
     live: Registry.Item,
@@ -2389,7 +2623,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * returned by the registry store when those fields exist.
    */
   function labelDeprecatedFindings(item: Registry.Item): StaticFinding[] {
-    const labels = (item as { labels?: Record<string, number> }).labels
+    const labels =
+      (item as { labels?: Record<string, number> }).labels ??
+      (item.kind === "mcp" ? undefined : itemLabels.get(item.id))
     if (!labels || typeof labels !== "object") return []
     const findings: StaticFinding[] = []
     for (const [label, version] of Object.entries(labels)) {
