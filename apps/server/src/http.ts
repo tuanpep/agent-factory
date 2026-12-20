@@ -24,13 +24,18 @@ export function error(code: ErrorBody.Code, message: string, status = STATUS[cod
   return json({ error: { code, message } } satisfies ErrorBody.Info, status, headers)
 }
 
+/** A typed 400 with field errors, like the 409 conflict envelope without the latest state. */
+export function invalid(fields: ErrorBody.Field[], message = summarize(fields)) {
+  return json({ error: { code: "bad_request", message, fields } } satisfies ErrorBody.Info, 400)
+}
+
 /** A typed 409 with field errors and the latest stored state for the client to reconcile. */
 export function conflict(fields: NonNullable<ErrorBody.Info["error"]["fields"]>, current: unknown) {
   return json(
     {
       error: {
         code: "conflict",
-        message: fields.map((field) => `${field.path.join(".")}: ${field.message}`).join("; "),
+        message: summarize(fields),
         fields,
         current,
       },
@@ -70,5 +75,16 @@ export async function body<T>(
   }
   const parsed = schema.safeParse(value)
   if (parsed.success) return { data: parsed.data, raw }
-  return { response: error("bad_request", parsed.error.issues.map((issue) => issue.message).join("; ")) }
+  return { response: invalid(fieldErrors(parsed.error.issues)) }
+}
+
+function summarize(fields: readonly ErrorBody.Field[]) {
+  return fields.map((field) => `${field.path.join(".")}: ${field.message}`).join("; ")
+}
+
+function fieldErrors(issues: readonly { path: PropertyKey[]; message: string }[]): ErrorBody.Field[] {
+  return issues.map((issue) => ({
+    path: issue.path.map((part) => (typeof part === "number" ? part : String(part))),
+    message: issue.message,
+  }))
 }

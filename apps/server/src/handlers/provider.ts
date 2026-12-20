@@ -27,7 +27,7 @@ export function providerHandlers(app: Builder.Info) {
     .delete(Api.routes.provider.remove.path, async (c) => {
       const removed = await providers.remove(c.req.param("providerID"))
       if (removed === false) return missing()
-      return removed === true ? Http.empty() : invalid(removed.errors)
+      return removed === true ? Http.empty() : Http.invalid(removed.errors)
     })
 }
 
@@ -41,9 +41,5 @@ function respond(
   status = 200,
 ) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-  return "errors" in saved ? invalid(saved.errors) : Http.json(saved.provider, status)
-}
-
-function invalid(errors: Provider.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.provider, status)
 }

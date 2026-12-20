@@ -2,7 +2,6 @@ import type { Builder } from "@xone/builder/builder"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
 import type { Connection } from "@xone/contracts/connection"
-import type { Toolbox } from "@xone/contracts/toolbox"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -39,7 +38,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
       const input = await Http.body(c.req.raw, Api.routes.connection.create.body)
       if ("response" in input) return input.response
       const saved = await connections.create(input.data, Middleware.actorOf(c))
-      if ("errors" in saved) return invalid(saved.errors)
+      if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return Http.json(named(saved.connection, await names()), 201)
     })
@@ -52,7 +51,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
       if ("response" in input) return input.response
       const saved = await connections.update(c.req.param("connectionID"), input.data, Middleware.actorOf(c))
       if (!saved) return missing()
-      if ("errors" in saved) return invalid(saved.errors)
+      if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return Http.json(named(saved.connection, await names()))
     })
@@ -64,7 +63,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
       const input = await Http.body(c.req.raw, Api.routes.connection.oauthStart.body)
       if ("response" in input) return input.response
       const started = await connections.oauthStart(input.data, Middleware.actorOf(c))
-      return "errors" in started ? invalid(started.errors) : Http.json(started)
+      return "errors" in started ? Http.invalid(started.errors) : Http.json(started)
     })
     .get(Api.routes.connection.oauthCallback.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.connection.oauthCallback.query)
@@ -76,8 +75,4 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
 
 function missing() {
   return Http.error("not_found", "No connection with that ID")
-}
-
-function invalid(errors: Toolbox.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
 }
