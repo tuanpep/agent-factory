@@ -1114,6 +1114,255 @@ test("agent history routes expose versions, snapshots and diffs", async () => {
   expect((await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "99" })).status).toBe(404)
 })
 
+test("agent draft, publish and promote routes manage versions and labels, and writes are admin-only", async () => {
+  const ctx = await setup([])
+  const call = (
+    route: { method: string; path: string },
+    params: Record<string, string>,
+    options: { body?: unknown; token?: string } = {},
+  ) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, {
+      method: route.method,
+      headers: {
+        authorization: `Bearer ${options.token ?? ctx.token}`,
+        ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+
+  const created = await ctx.client.agent.create({ name: "writer", prompt: "Version one." })
+  const draftResponse = await call(Api.routes.agent.draft, { agentID: created.id })
+  expect(draftResponse.status).toBe(200)
+  const firstDraft = Api.routes.agent.draft.response.parse(await draftResponse.json())
+  expect(firstDraft).toMatchObject({
+    agentID: created.id,
+    revision: 1,
+    spec: { id: created.id, name: "writer", prompt: "Version one." },
+    labels: { latest: 1, production: 1 },
+    errors: [],
+  })
+  expect(firstDraft.hash.length).toBeGreaterThan(0)
+
+  const savedResponse = await call(
+    Api.routes.agent.saveDraft,
+    { agentID: created.id },
+    { body: { ...created, prompt: "Version two.", expectedRevision: 1 } },
+  )
+  expect(savedResponse.status).toBe(200)
+  const saved = Api.routes.agent.saveDraft.response.parse(await savedResponse.json())
+  expect(saved).toMatchObject({
+    revision: 2,
+    spec: { prompt: "Version two." },
+    labels: { latest: 1, production: 1 },
+  })
+  expect(saved.hash).not.toBe(firstDraft.hash)
+
+  const staleSave = await call(
+    Api.routes.agent.saveDraft,
+    { agentID: created.id },
+    { body: { ...created, prompt: "Stale.", expectedRevision: 1 } },
+  )
+  expect(staleSave.status).toBe(409)
+  expect(await staleSave.json()).toMatchObject({
+    error: { code: "conflict", current: { agentID: created.id, revision: 2 } },
+  })
+
+  const me = await ctx.client.auth.me()
+  const publishResponse = await call(
+    Api.routes.agent.publish,
+    { agentID: created.id },
+    { body: { changelog: "Second", expectedDraftRevision: 2 } },
+  )
+  expect(publishResponse.status).toBe(200)
+  const published = Api.routes.agent.publish.response.parse(await publishResponse.json())
+  expect(published).toMatchObject({
+    agentID: created.id,
+    version: 2,
+    changelog: "Second",
+    author: me.id,
+    hash: saved.hash,
+  })
+  const afterPublish = Api.routes.agent.draft.response.parse(
+    await (await call(Api.routes.agent.draft, { agentID: created.id })).json(),
+  )
+  expect(afterPublish.labels).toEqual({ latest: 2, production: 2 })
+
+  // Publishing an unchanged draft is a no-op.
+  const noopResponse = await call(Api.routes.agent.publish, { agentID: created.id }, { body: {} })
+  expect(noopResponse.status).toBe(200)
+  expect(Api.routes.agent.publish.response.parse(await noopResponse.json()).version).toBe(2)
+
+  const promoteResponse = await call(
+    Api.routes.agent.promote,
+    { agentID: created.id, label: "staging" },
+    { body: { version: 1, reason: "Stage version 1" } },
+  )
+  expect(promoteResponse.status).toBe(200)
+  expect(Api.routes.agent.promote.response.parse(await promoteResponse.json())).toEqual({
+    label: "staging",
+    version: 1,
+  })
+
+  const rollbackResponse = await call(
+    Api.routes.agent.promote,
+    { agentID: created.id, label: "production" },
+    { body: { version: 1, expectedVersion: 2, reason: "Rollback" } },
+  )
+  expect(rollbackResponse.status).toBe(200)
+  expect(Api.routes.agent.promote.response.parse(await rollbackResponse.json())).toEqual({
+    label: "production",
+    version: 1,
+  })
+  const afterPromote = Api.routes.agent.draft.response.parse(
+    await (await call(Api.routes.agent.draft, { agentID: created.id })).json(),
+  )
+  expect(afterPromote.labels).toEqual({ latest: 2, production: 1, staging: 1 })
+
+  const stalePromote = await call(
+    Api.routes.agent.promote,
+    { agentID: created.id, label: "production" },
+    { body: { version: 2, expectedVersion: 2 } },
+  )
+  expect(stalePromote.status).toBe(409)
+  expect(await stalePromote.json()).toMatchObject({
+    error: { code: "conflict", current: { label: "production", version: 1 } },
+  })
+
+  const unknownVersion = await call(
+    Api.routes.agent.promote,
+    { agentID: created.id, label: "staging" },
+    { body: { version: 99 } },
+  )
+  expect(unknownVersion.status).toBe(400)
+  expect(await unknownVersion.json()).toMatchObject({
+    error: { code: "bad_request", message: expect.stringContaining("no published version 99") },
+  })
+
+  const badLabel = await call(
+    Api.routes.agent.promote,
+    { agentID: created.id, label: "Bad_Label" },
+    { body: { version: 1 } },
+  )
+  expect(badLabel.status).toBe(400)
+  expect(await badLabel.json()).toMatchObject({
+    error: { code: "bad_request", message: expect.stringContaining("Use lowercase letters") },
+  })
+
+  const draftAgain = await call(
+    Api.routes.agent.saveDraft,
+    { agentID: created.id },
+    { body: { ...created, prompt: "Version three.", expectedRevision: 2 } },
+  )
+  expect(draftAgain.status).toBe(200)
+  const stalePublish = await call(
+    Api.routes.agent.publish,
+    { agentID: created.id },
+    { body: { expectedDraftRevision: 2 } },
+  )
+  expect(stalePublish.status).toBe(409)
+  expect(await stalePublish.json()).toMatchObject({
+    error: { code: "conflict", current: { revision: 3, spec: { prompt: "Version three." } } },
+  })
+
+  const missingID = "agt_00000000-0000-7000-8000-000000000099"
+  expect((await call(Api.routes.agent.draft, { agentID: missingID })).status).toBe(404)
+  expect(
+    (await call(Api.routes.agent.saveDraft, { agentID: missingID }, { body: { ...created, name: "missing" } })).status,
+  ).toBe(404)
+  expect((await call(Api.routes.agent.publish, { agentID: missingID }, { body: {} })).status).toBe(404)
+  expect(
+    (await call(Api.routes.agent.promote, { agentID: missingID, label: "staging" }, { body: { version: 1 } })).status,
+  ).toBe(404)
+
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "agent-release@example.test" })
+  expect((await call(Api.routes.agent.draft, { agentID: created.id }, { token: contributor.token })).status).toBe(200)
+  expect(
+    (
+      await call(
+        Api.routes.agent.saveDraft,
+        { agentID: created.id },
+        { body: { ...created, prompt: "Not allowed." }, token: contributor.token },
+      )
+    ).status,
+  ).toBe(403)
+  expect(
+    (
+      await call(
+        Api.routes.agent.publish,
+        { agentID: created.id },
+        { body: { changelog: "Not allowed" }, token: contributor.token },
+      )
+    ).status,
+  ).toBe(403)
+  expect(
+    (
+      await call(
+        Api.routes.agent.promote,
+        { agentID: created.id, label: "staging" },
+        { body: { version: 2 }, token: contributor.token },
+      )
+    ).status,
+  ).toBe(403)
+})
+
+test("sessions and runs start the agent at a label or exact version", async () => {
+  const ctx = await setup([{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }])
+  const post = (route: { method: string; path: string }, params: Record<string, string>, body: unknown) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, {
+      method: route.method,
+      headers: { authorization: `Bearer ${ctx.token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+
+  const writer = await ctx.client.agent.create({ name: "writer", prompt: "Version one." })
+  const saved = await post(Api.routes.agent.saveDraft, { agentID: writer.id }, { ...writer, prompt: "Version two." })
+  expect(saved.status).toBe(200)
+  const published = await post(Api.routes.agent.publish, { agentID: writer.id }, {})
+  expect(published.status).toBe(200)
+  expect(Api.routes.agent.publish.response.parse(await published.json()).version).toBe(2)
+  const staged = await post(Api.routes.agent.promote, { agentID: writer.id, label: "staging" }, { version: 1 })
+  expect(staged.status).toBe(200)
+
+  const session = await ctx.client.session.create({ agentID: writer.id, label: "staging" })
+  expect(session).toMatchObject({ agentID: writer.id, agentVersion: 1 })
+  const inSession = await ctx.client.run.create({ task: "in session", sessionID: session.id })
+  await follow(ctx.client, inSession.id, 0, (event) => event.type === "run.finished")
+  const agentVersionOf = async (runID: string) =>
+    (await ctx.client.run.get(runID)).parts?.find((pin) => pin.kind === "agent")?.version
+
+  expect(await agentVersionOf(inSession.id)).toBe(1)
+
+  const exactSession = await ctx.client.session.create({ agentID: writer.id, version: 2 })
+  expect(exactSession).toMatchObject({ agentID: writer.id, agentVersion: 2 })
+
+  const byVersion = await ctx.client.run.create({ task: "by version", agentID: writer.id, version: 1 })
+  await follow(ctx.client, byVersion.id, 0, (event) => event.type === "run.finished")
+  expect(await agentVersionOf(byVersion.id)).toBe(1)
+
+  const byLabel = await ctx.client.run.create({ task: "by label", agentID: writer.id, label: "staging" })
+  await follow(ctx.client, byLabel.id, 0, (event) => event.type === "run.finished")
+  expect(await agentVersionOf(byLabel.id)).toBe(1)
+
+  const byProduction = await ctx.client.run.create({ task: "by production", agentID: writer.id })
+  await follow(ctx.client, byProduction.id, 0, (event) => event.type === "run.finished")
+  expect(await agentVersionOf(byProduction.id)).toBe(2)
+
+  await expect(ctx.client.session.create({ agentID: writer.id, label: "missing" })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("label 'missing'"),
+  })
+  await expect(ctx.client.run.create({ task: "missing", agentID: writer.id, version: 9 })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("version 9"),
+  })
+  await expect(
+    ctx.client.run.create({ task: "both", agentID: writer.id, label: "staging", version: 1 }),
+  ).rejects.toMatchObject({ status: 400 })
+  await expect(ctx.client.session.create({ agentID: writer.id, label: "staging", version: 1 })).rejects.toMatchObject({
+    status: 400,
+  })
+})
+
 test("run detail responses include part pins", async () => {
   const ctx = await setup([{ text: "Done." }])
   const prompt = await ctx.client.registry.create({ kind: "prompt", name: "voice", spec: { body: "Be brief." } })
