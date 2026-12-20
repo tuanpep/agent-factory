@@ -38,6 +38,7 @@ it.each([
       current: "x",
       tool: "x",
       date: "x",
+      action: "redact",
     }),
   );
   expect(failed).toEqual([]);

@@ -48,6 +48,7 @@ describe("AgentSpec.Info", () => {
       skills: [],
       subagents: [],
       policies: [],
+      guardrails: [],
       permission: {},
       memory: { scope: "user_agent" },
       limits: {},

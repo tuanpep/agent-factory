@@ -4,15 +4,18 @@ import { ErrorBody } from "@xone/contracts/error";
 import type { Registry } from "@xone/contracts/registry";
 import type { z } from "zod";
 
-export const REGISTRY_EDITOR_TABS = ["editor", "versions"] as const;
+export const REGISTRY_EDITOR_TABS = ["editor", "versions", "test"] as const;
 export type RegistryEditorTab = (typeof REGISTRY_EDITOR_TABS)[number];
 
 /** Unknown or missing `?tab=` values fall back to the editor; only versioned items expose versions. */
 export function parseRegistryEditorTab(
   value: string | null | undefined,
   versioned: boolean,
+  guardrail = false,
 ): RegistryEditorTab {
-  return versioned && value === "versions" ? "versions" : "editor";
+  if (versioned && value === "versions") return "versions";
+  if (guardrail && value === "test") return "test";
+  return "editor";
 }
 
 /** The latest two versions, or the only version twice when there is just one. */

@@ -980,6 +980,31 @@ test("registry items are created once and reused by agents through the API", asy
   })
 })
 
+test("guardrail registry items are versioned and have a test bench route", async () => {
+  const ctx = await setup([])
+  const guard = await ctx.client.registry.create({
+    kind: "guardrail",
+    name: "no-secrets",
+    spec: { type: "pattern", action: "redact", regex: ["sk-[A-Za-z0-9]+"] },
+  })
+  expect(guard.id).toStartWith("grd_")
+  expect(
+    await ctx.client.registry.testGuardrail(guard.id, { content: "key sk-abcdef", stage: "output" }),
+  ).toMatchObject({ action: "redact", content: "key ***" })
+  await ctx.client.registry.update(guard.id, {
+    kind: "guardrail",
+    name: "no-secrets",
+    spec: { type: "pattern", action: "block", regex: ["sk-[A-Za-z0-9]+"] },
+  })
+  const versions = await fetch(`${ctx.url}/api/registry/${guard.id}/versions`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect((await versions.json()).length).toBe(2)
+  await expect(
+    ctx.client.registry.testGuardrail("grd_00000000-0000-7000-8000-000000000099", { content: "x" }),
+  ).rejects.toMatchObject({ status: 404 })
+})
+
 test("registry history routes expose versions, snapshots and diffs, and keep MCP unversioned", async () => {
   const ctx = await setup([])
   const get = (route: { path: string }, params: Record<string, string>) =>

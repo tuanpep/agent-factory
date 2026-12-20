@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Group,
+  MultiSelect,
   Paper,
   PasswordInput,
   Select,
@@ -13,6 +14,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import type { Registry } from "@xone/contracts/registry";
 import type { Settings } from "@xone/contracts/settings";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { PageHeader } from "@xone/ui/components/page-header";
@@ -43,15 +45,20 @@ const loadSettings = () => client.settings.get();
 
 function SsoSettingsForm({
   settings,
+  guardrails,
   onReload,
 }: {
   settings: Settings.Info;
+  guardrails: readonly Registry.Summary[];
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
+  const [platformGuardrails, setPlatformGuardrails] = useState<string[]>(() => [
+    ...settings.guardrails,
+  ]);
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
   const [saveState, setSaveState] = useState<SaveState>("clean");
@@ -94,6 +101,7 @@ function SsoSettingsForm({
       }
       return client.settings.update({
         ...settings,
+        guardrails: platformGuardrails,
         sso: { providers: parsed.providers },
       });
     });
@@ -310,6 +318,28 @@ function SsoSettingsForm({
             );
           })}
         </FormSection>
+        <FormSection
+          id="platform-guardrails"
+          title={t("guardrails.title")}
+          description={t("guardrails.description")}
+        >
+          <MultiSelect
+            id={fieldAnchorId("guardrails")}
+            label={t("guardrails.label")}
+            data={guardrails.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            value={platformGuardrails}
+            onChange={(value) => {
+              setSaveState("dirty");
+              setPlatformGuardrails(value);
+            }}
+            placeholder={t("guardrails.placeholder")}
+            searchable
+            disabled={pending}
+          />
+        </FormSection>
         <Group gap="sm">
           <Button type="submit" loading={pending}>
             {t("save")}
@@ -325,6 +355,9 @@ function SsoSettingsForm({
 export function SettingsPage() {
   const t = useTranslations("Settings");
   const resource = useResource<Settings.Info>("settings.info", loadSettings);
+  const guardrails = useResource("registry.list:guardrail", () =>
+    client.registry.list({ kind: "guardrail" }),
+  );
 
   return (
     <PageContainer variant="form">
@@ -342,6 +375,7 @@ export function SettingsPage() {
         ) : (
           <SsoSettingsForm
             settings={resource.data}
+            guardrails={guardrails.data ?? []}
             onReload={resource.reload}
           />
         )}

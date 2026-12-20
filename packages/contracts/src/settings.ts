@@ -3,6 +3,7 @@ export * as Settings from "./settings"
 import { z } from "zod"
 
 import { Auth } from "./auth"
+import { Id } from "./id"
 import { Permission } from "./permission"
 import { Secret } from "./secret"
 
@@ -72,6 +73,10 @@ export const Info = z.object({
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
   permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
+  /**
+   * Guardrails applied to every run in this order, before any agent's own guardrails. Agents cannot remove them.
+   */
+  guardrails: z.array(Id.Guardrail).default([]),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.

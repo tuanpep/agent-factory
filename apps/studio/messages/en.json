@@ -739,6 +739,8 @@
     "subagentsHint": "Agents this agent may delegate tasks to.",
     "policies": "Policies",
     "policiesHint": "Policies are merged in this order before this agent’s own rules.",
+    "guardrails": "Guardrails",
+    "guardrailsHint": "Registry guardrails checked after the platform set. Agents cannot remove platform guardrails.",
     "addPolicy": "Add policy",
     "selectPolicy": "Select a policy",
     "noPolicies": "No policies selected.",
@@ -1860,12 +1862,14 @@
     "kinds": {
       "all": "All kinds",
       "policy": "Policies",
+      "guardrail": "Guardrails",
       "skill": "Skills",
       "mcp": "MCP servers",
       "prompt": "Prompt blocks"
     },
     "kindSingular": {
       "policy": "Policy",
+      "guardrail": "Guardrail",
       "skill": "Skill",
       "mcp": "MCP server",
       "prompt": "Prompt block"
@@ -1873,7 +1877,8 @@
     "tabs": {
       "label": "Registry item sections",
       "editor": "Editor",
-      "versions": "Versions"
+      "versions": "Versions",
+      "test": "Test bench"
     },
     "changelog": {
       "title": "Version changelog",
@@ -1943,6 +1948,7 @@
       "unused": "No agent uses this item and it is not the ceiling.",
       "blockedTitle": "Delete unavailable",
       "ceilingHint": "This policy is the permission ceiling. Choose another ceiling before deleting it.",
+      "platformHint": "This guardrail is in the platform set applied to every run. Remove it from Settings before deleting it.",
       "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use."
     },
     "delete": {
@@ -1953,6 +1959,7 @@
     "sections": {
       "basics": "Basics",
       "policy": "Rules",
+      "guardrail": "Guardrail",
       "instructions": "Instructions",
       "files": "Files",
       "prompt": "Prompt text",
@@ -1971,6 +1978,77 @@
       "noRemember": "Never remembered tools",
       "noRememberHint": "A tool named here never saves an always approval, such as one that spends money.",
       "noRememberPlaceholder": "Tool name, then Enter"
+    },
+    "guardrail": {
+      "type": "Type",
+      "types": {
+        "pattern": "Pattern",
+        "pii": "PII",
+        "secrets": "Secrets",
+        "schema": "JSON Schema"
+      },
+      "action": "Action",
+      "actions": {
+        "block": "Block",
+        "redact": "Redact",
+        "mask": "Mask"
+      },
+      "regex": "Regular expressions",
+      "regexHint": "Each entry is a JavaScript regular expression.",
+      "regexPlaceholder": "Pattern, then Enter",
+      "words": "Words",
+      "wordsHint": "Whole words to match.",
+      "wordsPlaceholder": "Word, then Enter",
+      "caseSensitive": "Match case sensitively",
+      "piiTypes": "Personal data types",
+      "pii": {
+        "email": "Email",
+        "phone": "Phone",
+        "card": "Card number",
+        "iban": "IBAN",
+        "national_id": "National ID"
+      },
+      "secretFormats": "Key formats",
+      "secretFormatsHint": "Known secret values are always detected too.",
+      "secrets": {
+        "sk": "sk- keys",
+        "aws": "AWS access keys",
+        "jwt": "JWTs",
+        "private_key": "Private key blocks"
+      },
+      "schema": "JSON Schema",
+      "schemaHint": "Final output must be JSON matching this schema.",
+      "schemaInvalid": "Enter a JSON object for the schema.",
+      "stages": "Stages",
+      "stagesHint": "Where this guardrail checks content.",
+      "stage": {
+        "input": "Input",
+        "tool_input": "Tool input",
+        "tool_output": "Tool output",
+        "output": "Output",
+        "memory_write": "Memory write"
+      },
+      "onError": "On error",
+      "onErrorHint": "Verdict when the guardrail check fails unexpectedly.",
+      "errors": {
+        "allow": "Allow",
+        "block": "Block",
+        "trip": "Trip run"
+      },
+      "reason": "Reason",
+      "reasonHint": "Optional message recorded on the guardrail event.",
+      "test": {
+        "title": "Test bench",
+        "description": "Run this saved guardrail against sample content.",
+        "content": "Sample content",
+        "placeholder": "Paste the text or JSON to check",
+        "stage": "Stage",
+        "run": "Run test",
+        "result": "Result: {action}",
+        "noFindings": "Allowed.",
+        "failed": "Test failed",
+        "saveFirst": "Save the guardrail before testing it."
+      }
     },
     "skill": {
       "instructions": "Instructions",
@@ -2055,6 +2133,12 @@
   },
   "Settings": {
     "title": "Settings",
+    "guardrails": {
+      "title": "Platform guardrails",
+      "description": "Guardrails applied to every run in this order, before any agent's own guardrails.",
+      "label": "Guardrails",
+      "placeholder": "Select guardrails"
+    },
     "sso": {
       "title": "OIDC providers",
       "empty": "No SSO providers configured.",

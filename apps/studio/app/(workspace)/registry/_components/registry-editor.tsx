@@ -50,10 +50,12 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import { GuardrailTestBench } from "./guardrail-test-bench";
 import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
+  GuardrailSection,
   PolicySection,
   PromptFields,
   SkillFields,
@@ -94,7 +96,12 @@ export function RegistryEditor({
   const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
   const locked = readOnly || mcpReadOnly;
   const versioned = detail !== undefined && detail.kind !== "mcp";
-  const tab = parseRegistryEditorTab(searchParams.get("tab"), versioned);
+  const guardrail = kind === "guardrail" || detail?.kind === "guardrail";
+  const tab = parseRegistryEditorTab(
+    searchParams.get("tab"),
+    versioned,
+    guardrail,
+  );
   const [draft, setDraft] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
@@ -162,6 +169,9 @@ export function RegistryEditor({
     header: {
       emptyKey: t("mcp.headerIssues.emptyKey"),
       duplicate: t("mcp.headerIssues.duplicate"),
+    },
+    guardrail: {
+      schema: t("guardrail.schemaInvalid"),
     },
   };
 
@@ -268,7 +278,7 @@ export function RegistryEditor({
   }
 
   const canDelete = Boolean(
-    usage && usage.agents.length === 0 && !usage.ceiling,
+    usage && usage.agents.length === 0 && !usage.ceiling && !usage.platform,
   );
   const deleteDisabledReason = !usage
     ? usageError
@@ -276,9 +286,11 @@ export function RegistryEditor({
       : t("usage.loading")
     : usage.ceiling
       ? t("usage.ceilingHint")
-      : usage.agents.length > 0
-        ? t("usage.agentsHint", { count: usage.agents.length })
-        : undefined;
+      : usage.platform
+        ? t("usage.platformHint")
+        : usage.agents.length > 0
+          ? t("usage.agentsHint", { count: usage.agents.length })
+          : undefined;
 
   const fieldDisabled = locked || pending || legacy;
   const saveState: SaveState = pending
@@ -328,6 +340,14 @@ export function RegistryEditor({
       )}
       {draft.kind === "prompt" && (
         <PromptFields
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          disabled={fieldDisabled}
+        />
+      )}
+      {draft.kind === "guardrail" && (
+        <GuardrailSection
           draft={draft}
           onChange={updateDraft}
           issues={issues}
@@ -459,6 +479,21 @@ export function RegistryEditor({
                         <RegistryVersionsPanel itemID={id} />
                       ) : null,
                     },
+                    ...(guardrail
+                      ? [
+                          {
+                            value: "test",
+                            label: t("tabs.test"),
+                            content: id ? (
+                              <GuardrailTestBench itemID={id} />
+                            ) : (
+                              <Text size="sm" c="dimmed">
+                                {t("guardrail.test.saveFirst")}
+                              </Text>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]}
                 />
               ) : (

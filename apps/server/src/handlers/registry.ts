@@ -61,6 +61,12 @@ export function registryHandlers(app: Builder.Info) {
       if (!result) return Http.error("not_found", "No MCP server with that ID")
       return "error" in result ? Http.error("upstream", result.error) : Http.json(result)
     })
+    .post(Api.routes.registry.testGuardrail.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.testGuardrail.body)
+      if ("response" in input) return input.response
+      const result = await registry.testGuardrail(c.req.param("itemID"), input.data)
+      return result ? Http.json(result) : Http.error("not_found", "No guardrail with that ID")
+    })
     .get(Api.routes.registry.reviews.path, (c) => {
       const records = app.mcpReviews.list(c.req.param("itemID"))
       return records ? Http.json(records) : Http.error("not_found", "No MCP server with that ID")

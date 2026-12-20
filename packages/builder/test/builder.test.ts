@@ -192,7 +192,7 @@ test("settings updates persist and recompile agent defaults and permissions", as
   const initial = ctx.builder.settings.get()
   expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: initial.maxSteps, source: "server" })
   const updated = await ctx.builder.settings.update({ ...initial, maxSteps: 4, permission: { "*": "ask" } })
-  if ("conflict" in updated) throw new Error(JSON.stringify(updated))
+  if ("conflict" in updated || "errors" in updated) throw new Error(JSON.stringify(updated))
   expect(updated).toMatchObject({ maxSteps: 4, permission: { "*": "ask" } })
   expect(await registry.settings()).toEqual(updated)
   expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: 4, source: "server" })

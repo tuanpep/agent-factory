@@ -8,6 +8,7 @@ import { Identifier } from "./identifier"
 export const prefixes = {
   agent: "agt",
   policy: "pol",
+  guardrail: "grd",
   skill: "skl",
   mcp: "mcp",
   prompt: "prm",
@@ -43,6 +44,7 @@ function schema(prefix: string) {
 
 export const Agent = schema(prefixes.agent)
 export const Policy = schema(prefixes.policy)
+export const Guardrail = schema(prefixes.guardrail)
 export const Skill = schema(prefixes.skill)
 export const McpServer = schema(prefixes.mcp)
 export const Prompt = schema(prefixes.prompt)

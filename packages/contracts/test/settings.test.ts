@@ -12,6 +12,7 @@ describe("Settings contracts", () => {
       workspace: "workspace",
       artifactWrites: false,
       permission: { "*": "allow", write_file: "ask" },
+      guardrails: [],
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
