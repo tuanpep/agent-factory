@@ -14,6 +14,7 @@ import { Event } from "./event"
 import { Guardrail } from "./guardrail"
 import { Health } from "./health"
 import { Knowledge } from "./knowledge"
+import { Manifest } from "./manifest"
 import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
@@ -324,6 +325,20 @@ export const routes = {
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+    /** Export an agent manifest; `version` omitted exports the current draft, and `lock=true` includes resolved pins. */
+    export: {
+      method: "GET",
+      path: "/api/agents/:agentID/export",
+      query: Manifest.AgentExportQuery,
+      response: Manifest.AgentInfo,
+    },
+    /** Import an agent manifest as a draft; never publishes or moves a label. */
+    import: {
+      method: "POST",
+      path: "/api/agents/import",
+      body: Manifest.AgentImportInput,
+      response: AgentSpec.Info,
+    },
   },
   trigger: {
     list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
@@ -669,6 +684,20 @@ export const routes = {
     download: { method: "GET", path: "/api/registry/:itemID/files/:fileID" },
     fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
+    /** Export a skill, prompt or policy manifest; omitted `version` exports the current draft. `mcp` is refused. */
+    export: {
+      method: "GET",
+      path: "/api/registry/:itemID/export",
+      query: Manifest.RegistryExportQuery,
+      response: Manifest.RegistryManifest,
+    },
+    /** Import a skill, prompt or policy manifest as a draft; never publishes or moves a label. `mcp` is refused. */
+    import: {
+      method: "POST",
+      path: "/api/registry/import",
+      body: Manifest.RegistryImportInput,
+      response: Registry.Item,
+    },
   },
   usage: {
     get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },

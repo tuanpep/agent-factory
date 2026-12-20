@@ -48,6 +48,31 @@ export function agentHandlers(app: Builder.Info) {
       return removed === true ? Http.empty() : Http.invalid(removed.errors)
     })
     .get(Api.routes.agent.specs.path, () => Http.json(app.agents.list()))
+    .get(Api.routes.agent.export.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.agent.export.query)
+      if ("response" in query) return query.response
+      const exported = await app.agents.export(c.req.param("agentID"), query.data)
+      if (!exported) return missing()
+      if ("errors" in exported) return Http.invalid(exported.errors)
+      return new Response(exported.content.slice().buffer, {
+        headers: {
+          "Content-Type": exported.contentType,
+          "Content-Disposition": `attachment; filename="${exported.filename}"`,
+        },
+      })
+    })
+    .post(Api.routes.agent.import.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agent.import.body)
+      if ("response" in input) return input.response
+      const manifest = input.data.manifest
+      const existing =
+        input.data.agentID !== undefined
+          ? app.agents.get(input.data.agentID)
+          : app.agents.list().find((entry) => entry.spec.name.toLowerCase() === manifest.name.toLowerCase())
+      const saved = await app.agents.import(input.data, Middleware.actorOf(c))
+      if (!saved) return missing()
+      return respond(saved, existing ? 200 : 201)
+    })
 }
 
 function missing() {

@@ -261,6 +261,7 @@ const ADMIN_ONLY_AGENT_READS = [
   "agent.versions",
   "agent.version",
   "agent.diff",
+  "agent.export",
   "trigger.list",
   "agentKey.list",
 ]

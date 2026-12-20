@@ -54,8 +54,9 @@ import { Unique } from "./unique"
 const MAX_BODY_BYTES = 1024 * 1024
 /** Expired sessions are swept from the server app once an hour. */
 export const SESSION_CLEANUP_MS = 60 * 60 * 1000
-/** File uploads, the routes whose body is not JSON. */
-const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
+/** File uploads and manifest imports, which may carry files as large as a skill upload. */
+const UPLOAD =
+  /^\/api\/(registry\/(?:[^/]+\/files|import)|agents\/import|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
 /** Inbound webhook calls get a much smaller JSON body cap than the rest of the API. */
 const WEBHOOK = /^\/api\/triggers\/webhook\/[^/]+$/
 

@@ -93,6 +93,8 @@ export const MATRIX: Record<string, Policy> = {
   "agent.diff": "admin",
   "agent.remove": "admin-recent",
   "agent.specs": "admin",
+  "agent.export": "admin",
+  "agent.import": "admin-recent",
 
   "trigger.list": "admin",
   "trigger.create": "admin-recent",
@@ -174,6 +176,8 @@ export const MATRIX: Record<string, Policy> = {
   "registry.download": "authenticated",
   "registry.fileText": "authenticated",
   "registry.removeFile": "admin",
+  "registry.export": "authenticated",
+  "registry.import": "admin-recent",
 
   "usage.get": "authenticated",
 

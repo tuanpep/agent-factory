@@ -758,7 +758,8 @@
         "hash": "Mã băm",
         "changelog": "Nhật ký thay đổi",
         "author": "Tác giả",
-        "createdAt": "Tạo lúc"
+        "createdAt": "Tạo lúc",
+        "actions": "Hành động"
       },
       "diff": {
         "title": "So sánh phiên bản",
@@ -771,7 +772,9 @@
         "after": "Phiên bản {version}",
         "missing": "Chưa đặt",
         "noChanges": "Không có khác biệt giữa các phiên bản đã chọn."
-      }
+      },
+      "export": "Xuất",
+      "exportVersion": "Xuất phiên bản {version}"
     },
     "sections": {
       "basics": "Thông tin cơ bản",
@@ -934,6 +937,25 @@
       "noSchemes": "Phiên bản bộ công cụ này chưa khai báo lược đồ xác thực nào.",
       "loading": "Đang tải các lược đồ xác thực…",
       "loadFailed": "Không tải được các lược đồ xác thực cho phiên bản bộ công cụ này."
+    },
+    "manifest": {
+      "open": "Nhập manifest",
+      "export": "Xuất manifest",
+      "exportFailed": "Không thể xuất manifest",
+      "importTitle": "Nhập manifest tác tử",
+      "importHint": "Dán manifest YAML hoặc JSON của tác tử hoặc chọn tệp của nó. Nhập sẽ tạo hoặc cập nhật bản nháp và không bao giờ xuất bản.",
+      "manifestLabel": "Manifest YAML hoặc JSON",
+      "manifestDescription": "Dùng định dạng manifest xone.dev/agent/v1.",
+      "chooseFile": "Chọn tệp YAML hoặc JSON",
+      "import": "Nhập",
+      "cancel": "Hủy",
+      "failed": "Không thể nhập manifest",
+      "errors": {
+        "empty": "Hãy dán manifest hoặc chọn tệp trước.",
+        "invalidJson": "Nhập JSON hợp lệ.",
+        "invalidYaml": "Nhập YAML hợp lệ.",
+        "readFile": "Không thể đọc tệp đã chọn."
+      }
     },
     "inputs": {
       "title": "Đầu vào chạy",
@@ -2021,7 +2043,8 @@
         "hash": "Mã băm",
         "changelog": "Nhật ký thay đổi",
         "author": "Tác giả",
-        "createdAt": "Tạo lúc"
+        "createdAt": "Tạo lúc",
+        "actions": "Hành động"
       },
       "diff": {
         "title": "So sánh phiên bản",
@@ -2037,7 +2060,9 @@
         "filesTitle": "Thay đổi tệp kỹ năng",
         "filesCaption": "Thay đổi tệp kỹ năng giữa các phiên bản",
         "fileName": "Tệp"
-      }
+      },
+      "export": "Xuất",
+      "exportVersion": "Xuất phiên bản {version}"
     },
     "searchLabel": "Tìm trong kho đăng ký",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",
@@ -2291,6 +2316,35 @@
       "migrationTitle": "Máy chủ MCP đã chuyển sang bộ công cụ",
       "migrationHint": "Máy chủ MCP trong kho đăng ký chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
       "migrationLink": "Tạo nguồn MCP trong bộ công cụ"
+    },
+    "manifest": {
+      "open": "Nhập manifest",
+      "export": "Xuất manifest",
+      "exportFailed": "Không thể xuất manifest",
+      "importTitle": "Nhập manifest mục đăng ký",
+      "importHint": "Dán manifest kỹ năng, lời nhắc hoặc chính sách hoặc chọn tệp của nó. Nhập sẽ tạo hoặc cập nhật bản nháp và không bao giờ xuất bản.",
+      "kindLabel": "Loại manifest",
+      "manifestLabel": "Manifest",
+      "manifestDescription": "SKILL.md, Markdown lời nhắc, YAML hoặc JSON chính sách, hoặc tệp zip kỹ năng.",
+      "chooseFile": "Chọn tệp",
+      "import": "Nhập",
+      "cancel": "Hủy",
+      "failed": "Không thể nhập manifest",
+      "kinds": {
+        "skill": "Kỹ năng",
+        "prompt": "Khối lời nhắc",
+        "policy": "Chính sách"
+      },
+      "errors": {
+        "empty": "Hãy dán manifest hoặc chọn tệp trước.",
+        "invalidJson": "Nhập JSON hợp lệ.",
+        "invalidYaml": "Nhập YAML hợp lệ.",
+        "missingFrontmatter": "Bắt đầu tệp Markdown bằng khối frontmatter YAML giữa các dòng ---.",
+        "invalidZip": "Tệp zip đã chọn không phải kho lưu trữ kỹ năng hợp lệ.",
+        "missingSkillFile": "Tệp zip phải chứa một tệp SKILL.md.",
+        "unsupportedZip": "Tệp zip này dùng cách nén không được hỗ trợ; hãy xuất lại từ Studio hoặc CLI.",
+        "readFile": "Không thể đọc tệp đã chọn."
+      }
     }
   },
   "Settings": {

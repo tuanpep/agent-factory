@@ -115,6 +115,31 @@ export function registryHandlers(app: Builder.Info) {
       if (typeof removed === "object") return Http.conflict(removed.conflict.fields, removed.conflict.current)
       return removed ? Http.empty() : Http.error("not_found", "No file with that ID")
     })
+    .get(Api.routes.registry.export.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.registry.export.query)
+      if ("response" in query) return query.response
+      const exported = await registry.export(c.req.param("itemID"), query.data)
+      if (!exported) return missing()
+      if ("errors" in exported) return Http.invalid(exported.errors)
+      return new Response(exported.content.slice().buffer, {
+        headers: {
+          "Content-Type": exported.contentType,
+          "Content-Disposition": `attachment; filename="${exported.filename}"`,
+        },
+      })
+    })
+    .post(Api.routes.registry.import.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.import.body)
+      if ("response" in input) return input.response
+      const { kind, manifest, itemID } = input.data
+      const existing =
+        itemID !== undefined
+          ? registry.get(itemID)
+          : registry.list({ kind }).find((item) => item.name.toLowerCase() === manifest.name.toLowerCase())
+      const saved = await registry.import(input.data, Middleware.actorOf(c))
+      if (!saved) return missing()
+      return savedItem(saved, existing ? 200 : 201)
+    })
     .get(Api.routes.settings.ceiling.path, () => Http.json(app.ceiling.get()))
     .put(Api.routes.settings.setCeiling.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.settings.setCeiling.body)

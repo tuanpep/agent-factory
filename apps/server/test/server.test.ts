@@ -1397,6 +1397,288 @@ test("registry history routes expose versions, snapshots and diffs, and keep MCP
   )
 })
 
+test("registry manifest routes export attachments, import drafts and enforce access and upload limits", async () => {
+  const ctx = await setup([])
+  const auth = { authorization: `Bearer ${ctx.token}` }
+  const post = (path: string, token: string, body: unknown) =>
+    fetch(`${ctx.url}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  const exportPath = (itemID: string) => Api.path(Api.routes.registry.export.path, { itemID })
+  const importPath = Api.routes.registry.import.path
+
+  const prompt = await ctx.client.registry.create({
+    kind: "prompt",
+    name: "voice",
+    description: "Voice",
+    category: "common",
+    spec: { body: "Be brief." },
+  })
+  const promptExport = await fetch(`${ctx.url}${exportPath(prompt.id)}`, { headers: auth })
+  expect(promptExport.status).toBe(200)
+  expect(promptExport.headers.get("content-type")).toStartWith("text/markdown")
+  expect(promptExport.headers.get("content-disposition")).toBe('attachment; filename="voice.md"')
+  const promptText = await promptExport.text()
+  expect(promptText).toContain("name: voice")
+  expect(promptText).toEndWith("Be brief.")
+
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "rules",
+    description: "Rules",
+    category: "travel",
+    spec: { rules: { echo_add: "ask" }, noRemember: ["echo_add"] },
+  })
+  const policyExport = await fetch(`${ctx.url}${exportPath(policy.id)}?version=1`, { headers: auth })
+  expect(policyExport.status).toBe(200)
+  expect(policyExport.headers.get("content-type")).toBe("application/yaml")
+  expect(policyExport.headers.get("content-disposition")).toBe('attachment; filename="rules.yaml"')
+  const policyYaml = Bun.YAML.parse(await policyExport.text()) as Record<string, unknown>
+  expect(policyYaml).toMatchObject({
+    apiVersion: "xone.dev/policy/v1",
+    name: "rules",
+    version: 1,
+    category: "travel",
+    rules: { echo_add: "ask" },
+    noRemember: ["echo_add"],
+  })
+
+  const created = await post(importPath, ctx.token, {
+    kind: "prompt",
+    manifest: { name: "brief", description: "Brief.", metadata: { category: "common" }, body: "Short." },
+  })
+  expect(created.status).toBe(201)
+  const brief = (await created.json()) as { id: string; name: string; spec: { body: string } }
+  expect(brief).toMatchObject({ name: "brief", spec: { body: "Short." } })
+  const briefVersions = await fetch(`${ctx.url}${Api.path(Api.routes.registry.versions.path, { itemID: brief.id })}`, {
+    headers: auth,
+  })
+  expect(await briefVersions.json()).toEqual([])
+
+  const updated = await post(importPath, ctx.token, {
+    kind: "prompt",
+    manifest: { name: "voice", description: "Voice", metadata: { category: "common" }, body: "Be terse." },
+  })
+  expect(updated.status).toBe(200)
+  expect(await updated.json()).toMatchObject({ id: prompt.id, spec: { body: "Be terse." } })
+  const stale = await post(importPath, ctx.token, {
+    kind: "prompt",
+    itemID: prompt.id,
+    expectedDraftRevision: 99,
+    manifest: { name: "voice", description: "Voice", metadata: { category: "common" }, body: "Stale." },
+  })
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toMatchObject({ error: { fields: [{ path: ["expectedDraftRevision"] }] } })
+  const promptVersions = await fetch(
+    `${ctx.url}${Api.path(Api.routes.registry.versions.path, { itemID: prompt.id })}`,
+    { headers: auth },
+  )
+  expect(((await promptVersions.json()) as { version: number }[]).map((entry) => entry.version)).toEqual([1])
+
+  const policyImport = await post(importPath, ctx.token, {
+    kind: "policy",
+    manifest: { ...policyYaml, name: "imported-rules" },
+  })
+  expect(policyImport.status).toBe(201)
+  expect(await policyImport.json()).toMatchObject({
+    kind: "policy",
+    name: "imported-rules",
+    spec: { rules: { echo_add: "ask" }, noRemember: ["echo_add"] },
+  })
+
+  // A skill file is larger than the 1 MiB JSON limit; manifest imports use the upload limit like skill files.
+  const big = `Notes\n${"x".repeat(1024 * 1024 + 10)}`
+  const skillImport = await post(importPath, ctx.token, {
+    kind: "skill",
+    manifest: {
+      name: "big-skill",
+      description: "Big skill",
+      metadata: { category: "travel" },
+      body: "Read me.",
+      files: [
+        { name: "notes.txt", content: Buffer.from("Hello").toString("base64") },
+        { name: "big.txt", content: Buffer.from(big).toString("base64") },
+      ],
+    },
+  })
+  expect(skillImport.status).toBe(201)
+  const importedSkill = (await skillImport.json()) as { spec: { files: { name: string; size: number }[] } }
+  expect(importedSkill.spec.files.map((file) => [file.name, file.size])).toEqual([
+    ["notes.txt", 5],
+    ["big.txt", big.length],
+  ])
+
+  const invalid = await post(importPath, ctx.token, {
+    kind: "skill",
+    manifest: { name: "bad", description: "Bad", metadata: { category: "common" }, body: "x" },
+  })
+  expect(invalid.status).toBe(400)
+  expect((await fetch(`${ctx.url}${exportPath(prompt.id)}?version=abc`, { headers: auth })).status).toBe(400)
+  expect(
+    (await fetch(`${ctx.url}${exportPath("prm_00000000-0000-7000-8000-000000000099")}`, { headers: auth })).status,
+  ).toBe(404)
+
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-registry@example.test", name: "Alice" })
+  expect(
+    (await fetch(`${ctx.url}${exportPath(prompt.id)}`, { headers: { authorization: `Bearer ${alice.token}` } })).status,
+  ).toBe(200)
+  expect(
+    (
+      await post(importPath, alice.token, {
+        kind: "prompt",
+        manifest: { name: "alice", description: "A", metadata: { category: "common" }, body: "A." },
+      })
+    ).status,
+  ).toBe(403)
+  expect(
+    (
+      await fetch(`${ctx.url}${importPath}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+    ).status,
+  ).toBe(401)
+  expect((await fetch(`${ctx.url}${exportPath(prompt.id)}`)).status).toBe(401)
+})
+
+test("agent manifest routes export YAML with a lock, import drafts and enforce access", async () => {
+  const ctx = await setup([])
+  const auth = { authorization: `Bearer ${ctx.token}` }
+  const post = (path: string, token: string, body: unknown) =>
+    fetch(`${ctx.url}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  const prompt = await ctx.client.registry.create({
+    kind: "prompt",
+    name: "voice",
+    description: "Voice",
+    category: "common",
+    spec: { body: "Be brief." },
+  })
+  const skill = await ctx.client.registry.create({
+    kind: "skill",
+    name: "guide",
+    description: "Guide",
+    category: "common",
+    spec: { body: "Read it." },
+  })
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "rules",
+    description: "Rules",
+    category: "common",
+    spec: { rules: { echo_add: "ask" } },
+  })
+  const agent = await ctx.client.agent.create({
+    name: "writer",
+    description: "Writes.",
+    category: "common",
+    prompt: "Write.",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+
+  const exportPath = Api.path(Api.routes.agent.export.path, { agentID: agent.id })
+  const plain = await fetch(`${ctx.url}${exportPath}`, { headers: auth })
+  expect(plain.status).toBe(200)
+  expect(plain.headers.get("content-type")).toBe("application/yaml")
+  expect(plain.headers.get("content-disposition")).toBe('attachment; filename="writer.yaml"')
+  const manifest = Bun.YAML.parse(await plain.text()) as Record<string, unknown>
+  expect(manifest).toMatchObject({
+    apiVersion: "xone.dev/agent/v1",
+    name: "writer",
+    description: "Writes.",
+    category: "common",
+    prompt: "Write.",
+    prompts: [{ prompt: "voice", label: "production" }],
+    skills: [{ skill: "guide", label: "production" }],
+    policies: [{ policy: "rules", label: "production" }],
+  })
+  expect(manifest).not.toHaveProperty("lock")
+
+  const locked = await fetch(`${ctx.url}${exportPath}?lock=true`, { headers: auth })
+  expect(locked.status).toBe(200)
+  const lockedManifest = Bun.YAML.parse(await locked.text()) as {
+    lock: { kind: string; name: string; label?: string; version: number; hash: string }[]
+  }
+  expect(lockedManifest.lock.map((entry) => [entry.kind, entry.name, entry.version])).toEqual([
+    ["prompt", "voice", 1],
+    ["skill", "guide", 1],
+    ["policy", "rules", 1],
+  ])
+  expect(lockedManifest.lock.every((entry) => entry.label === "production" && /^[0-9a-f]{64}$/.test(entry.hash))).toBe(
+    true,
+  )
+
+  const importPath = Api.routes.agent.import.path
+  const copy = await post(importPath, ctx.token, { manifest: { ...manifest, name: "copywriter" } })
+  expect(copy.status).toBe(201)
+  const copyAgent = (await copy.json()) as {
+    id: string
+    name: string
+    prompts: string[]
+    skills: string[]
+    policies: string[]
+  }
+  expect(copyAgent).toMatchObject({
+    name: "copywriter",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+  const copyVersions = await fetch(`${ctx.url}${Api.path(Api.routes.agent.versions.path, { agentID: copyAgent.id })}`, {
+    headers: auth,
+  })
+  expect(await copyVersions.json()).toEqual([])
+
+  const stale = await post(importPath, ctx.token, {
+    manifest: { ...manifest, name: "writer" },
+    agentID: agent.id,
+    expectedDraftRevision: 99,
+  })
+  expect(stale.status).toBe(409)
+  const updated = await post(importPath, ctx.token, {
+    manifest: { ...manifest, name: "writer", prompt: "Updated." },
+    agentID: agent.id,
+  })
+  expect(updated.status).toBe(200)
+  expect(await updated.json()).toMatchObject({ id: agent.id, prompt: "Updated." })
+  const versions = await fetch(`${ctx.url}${Api.path(Api.routes.agent.versions.path, { agentID: agent.id })}`, {
+    headers: auth,
+  })
+  expect(((await versions.json()) as { version: number }[]).map((entry) => entry.version)).toEqual([1])
+
+  const missing = await post(importPath, ctx.token, {
+    manifest: { ...manifest, name: "ghost" },
+    agentID: "agt_00000000-0000-7000-8000-000000000099",
+  })
+  expect(missing.status).toBe(404)
+  const invalid = await post(importPath, ctx.token, { manifest: { ...manifest, name: "bad", secret: "nope" } })
+  expect(invalid.status).toBe(400)
+
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-agent@example.test", name: "Alice" })
+  expect((await fetch(`${ctx.url}${exportPath}`, { headers: { authorization: `Bearer ${alice.token}` } })).status).toBe(
+    403,
+  )
+  expect((await post(importPath, alice.token, { manifest: { ...manifest, name: "alice-writer" } })).status).toBe(403)
+  expect(
+    (
+      await fetch(`${ctx.url}${importPath}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+    ).status,
+  ).toBe(401)
+  expect((await fetch(`${ctx.url}${exportPath}`)).status).toBe(401)
+})
+
 test("agent history routes expose versions, snapshots and diffs", async () => {
   const ctx = await setup([])
   const get = (route: { path: string }, params: Record<string, string>) =>

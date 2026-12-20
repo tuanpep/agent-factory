@@ -99,6 +99,7 @@ const BUILDING_WRITES = [
   "agent.create",
   "agent.update",
   "agent.remove",
+  "agent.import",
   "trigger.create",
   "trigger.update",
   "trigger.rotate",
@@ -111,6 +112,7 @@ const BUILDING_WRITES = [
   "toolbox.approve",
   "registry.create",
   "registry.update",
+  "registry.import",
 ]
 
 test("policy: agent-building writes require recent admin authentication", async () => {

@@ -758,7 +758,8 @@
         "hash": "Hash",
         "changelog": "Changelog",
         "author": "Author",
-        "createdAt": "Created"
+        "createdAt": "Created",
+        "actions": "Actions"
       },
       "diff": {
         "title": "Compare versions",
@@ -771,7 +772,9 @@
         "after": "Version {version}",
         "missing": "Not set",
         "noChanges": "No differences between the selected versions."
-      }
+      },
+      "export": "Export",
+      "exportVersion": "Export version {version}"
     },
     "sections": {
       "basics": "Basics",
@@ -934,6 +937,25 @@
       "noSchemes": "No auth schemes declared for this toolbox version.",
       "loading": "Loading auth schemes…",
       "loadFailed": "Could not load auth schemes for this toolbox version."
+    },
+    "manifest": {
+      "open": "Import manifest",
+      "export": "Export manifest",
+      "exportFailed": "Could not export the manifest",
+      "importTitle": "Import agent manifest",
+      "importHint": "Paste an agent YAML or JSON manifest or choose its file. Import creates or updates a draft and never publishes.",
+      "manifestLabel": "Manifest YAML or JSON",
+      "manifestDescription": "Use the xone.dev/agent/v1 manifest format.",
+      "chooseFile": "Choose YAML or JSON file",
+      "import": "Import",
+      "cancel": "Cancel",
+      "failed": "Could not import the manifest",
+      "errors": {
+        "empty": "Paste a manifest or choose a file first.",
+        "invalidJson": "Enter valid JSON.",
+        "invalidYaml": "Enter valid YAML.",
+        "readFile": "Could not read the selected file."
+      }
     },
     "inputs": {
       "title": "Run inputs",
@@ -2021,7 +2043,8 @@
         "hash": "Hash",
         "changelog": "Changelog",
         "author": "Author",
-        "createdAt": "Created"
+        "createdAt": "Created",
+        "actions": "Actions"
       },
       "diff": {
         "title": "Compare versions",
@@ -2037,7 +2060,9 @@
         "filesTitle": "Skill file changes",
         "filesCaption": "Skill file changes between versions",
         "fileName": "File"
-      }
+      },
+      "export": "Export",
+      "exportVersion": "Export version {version}"
     },
     "searchLabel": "Search registry",
     "searchPlaceholder": "Search by name or description",
@@ -2291,6 +2316,35 @@
       "migrationTitle": "MCP servers moved to toolboxes",
       "migrationHint": "Registry MCP servers are read-only. Define the server as an MCP source in a toolbox to edit it and sync its tools.",
       "migrationLink": "Create an MCP source in a toolbox"
+    },
+    "manifest": {
+      "open": "Import manifest",
+      "export": "Export manifest",
+      "exportFailed": "Could not export the manifest",
+      "importTitle": "Import registry manifest",
+      "importHint": "Paste a skill, prompt or policy manifest or choose its file. Import creates or updates a draft and never publishes.",
+      "kindLabel": "Manifest kind",
+      "manifestLabel": "Manifest",
+      "manifestDescription": "SKILL.md, prompt Markdown, policy YAML or JSON, or a skill zip.",
+      "chooseFile": "Choose file",
+      "import": "Import",
+      "cancel": "Cancel",
+      "failed": "Could not import the manifest",
+      "kinds": {
+        "skill": "Skill",
+        "prompt": "Prompt block",
+        "policy": "Policy"
+      },
+      "errors": {
+        "empty": "Paste a manifest or choose a file first.",
+        "invalidJson": "Enter valid JSON.",
+        "invalidYaml": "Enter valid YAML.",
+        "missingFrontmatter": "Start the Markdown file with a YAML frontmatter block between --- lines.",
+        "invalidZip": "The selected zip file is not a valid skill archive.",
+        "missingSkillFile": "The zip must contain a SKILL.md file.",
+        "unsupportedZip": "This zip uses unsupported compression; re-export it from Studio or the CLI.",
+        "readFile": "Could not read the selected file."
+      }
     }
   },
   "Settings": {

@@ -6,13 +6,14 @@ import {
   Badge,
   Breadcrumbs,
   Button,
+  Group,
   Stack,
   Text,
   Textarea,
 } from "@mantine/core";
 import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
-import { IconTrash } from "@tabler/icons-react";
+import { IconDownload, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -51,6 +52,8 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import { GuardrailTestBench } from "./guardrail-test-bench";
 import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
@@ -132,9 +135,11 @@ export function RegistryEditor({
   const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
+  const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
+  const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
     { draft: baseline, changelog: "" },
@@ -251,6 +256,31 @@ export function RegistryEditor({
       event.preventDefault();
       if (!conflict) void submit();
     }
+  }
+
+  async function exportManifest() {
+    if (
+      !id ||
+      !detail ||
+      (detail.kind !== "skill" &&
+        detail.kind !== "prompt" &&
+        detail.kind !== "policy") ||
+      exportAction.pending
+    )
+      return;
+    setExportError(undefined);
+    const result = await exportAction.runDetailed(() =>
+      manifestApi.export(
+        id,
+        undefined,
+        manifestFileName(detail.name, detail.kind),
+      ),
+    );
+    if ("failure" in result) {
+      setExportError(errorMessage(result.failure));
+      return;
+    }
+    downloadManifest(result.value.blob, result.value.filename);
   }
 
   async function remove(): Promise<boolean> {
@@ -428,21 +458,39 @@ export function RegistryEditor({
           </Badge>
         }
         actions={
-          id && detail && !locked ? (
-            <Button
-              type="button"
-              variant="subtle"
-              color="red"
-              leftSection={<IconTrash size={16} aria-hidden />}
-              onClick={() => {
-                setDeleteError(undefined);
-                setDeleteOpen(true);
-              }}
-              disabled={!canDelete || pending || deleteAction.pending}
-              title={deleteDisabledReason}
-            >
-              {tCommon("delete")}
-            </Button>
+          id &&
+          detail &&
+          (detail.kind === "skill" ||
+            detail.kind === "prompt" ||
+            detail.kind === "policy") ? (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconDownload size={16} aria-hidden />}
+                loading={exportAction.pending}
+                disabled={pending || deleteAction.pending}
+                onClick={() => void exportManifest()}
+              >
+                {t("manifest.export")}
+              </Button>
+              {!locked && (
+                <Button
+                  type="button"
+                  variant="subtle"
+                  color="red"
+                  leftSection={<IconTrash size={16} aria-hidden />}
+                  onClick={() => {
+                    setDeleteError(undefined);
+                    setDeleteOpen(true);
+                  }}
+                  disabled={!canDelete || pending || deleteAction.pending}
+                  title={deleteDisabledReason}
+                >
+                  {tCommon("delete")}
+                </Button>
+              )}
+            </Group>
           ) : undefined
         }
       >
@@ -458,6 +506,15 @@ export function RegistryEditor({
               {legacy && (
                 <Alert color="yellow" title={t("mcp.legacyTitle")}>
                   {t("mcp.legacyHint")}
+                </Alert>
+              )}
+              {exportError && (
+                <Alert
+                  color="red"
+                  title={t("manifest.exportFailed")}
+                  role="alert"
+                >
+                  <Text size="sm">{exportError}</Text>
                 </Alert>
               )}
               {conflict && (
@@ -494,7 +551,11 @@ export function RegistryEditor({
                       value: "versions",
                       label: t("tabs.versions"),
                       content: id ? (
-                        <RegistryVersionsPanel itemID={id} />
+                        <RegistryVersionsPanel
+                          itemID={id}
+                          name={detail?.name}
+                          kind={detail?.kind}
+                        />
                       ) : null,
                     },
                     ...(guardrail

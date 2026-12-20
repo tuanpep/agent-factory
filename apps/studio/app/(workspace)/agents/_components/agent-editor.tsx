@@ -5,6 +5,7 @@ import {
   Anchor,
   Breadcrumbs,
   Button,
+  Group,
   List,
   Stack,
   Text,
@@ -15,6 +16,7 @@ import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
+import { IconDownload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -53,6 +55,8 @@ import {
   type AgentDraft,
 } from "../_lib/agent-form";
 import { parseAgentEditorTab } from "../_lib/history";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest } from "../_lib/manifest";
 import {
   BasicsSection,
   ModelSection,
@@ -117,8 +121,10 @@ export function AgentEditor({
   }>();
   const [reloadOpen, setReloadOpen] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
+  const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
     { draft: baseline, changelog: "" },
@@ -219,6 +225,19 @@ export function AgentEditor({
       event.preventDefault();
       if (!conflict) void submit();
     }
+  }
+
+  async function exportManifest() {
+    if (!id || !detail || exportAction.pending) return;
+    setExportError(undefined);
+    const result = await exportAction.runDetailed(() =>
+      manifestApi.export(id, undefined, `${detail.spec.name}.yaml`),
+    );
+    if ("failure" in result) {
+      setExportError(errorMessage(result.failure));
+      return;
+    }
+    downloadManifest(result.value.blob, result.value.filename);
   }
 
   async function remove() {
@@ -380,12 +399,26 @@ export function AgentEditor({
           ) : undefined
         }
         actions={
-          id && !readOnly && detail ? (
-            <DeleteButton
-              name={detail.spec.name}
-              pending={pending}
-              onConfirm={remove}
-            />
+          id && detail ? (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconDownload size={16} aria-hidden />}
+                loading={exportAction.pending}
+                disabled={pending}
+                onClick={() => void exportManifest()}
+              >
+                {t("manifest.export")}
+              </Button>
+              {!readOnly && (
+                <DeleteButton
+                  name={detail.spec.name}
+                  pending={pending}
+                  onConfirm={remove}
+                />
+              )}
+            </Group>
           ) : undefined
         }
       >
@@ -395,6 +428,15 @@ export function AgentEditor({
               {readOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
+                </Alert>
+              )}
+              {exportError && (
+                <Alert
+                  color="red"
+                  title={t("manifest.exportFailed")}
+                  role="alert"
+                >
+                  <Text size="sm">{exportError}</Text>
                 </Alert>
               )}
               {conflict && (
@@ -428,7 +470,12 @@ export function AgentEditor({
                     {
                       value: "versions",
                       label: t("tabs.versions"),
-                      content: id ? <AgentVersionsPanel agentID={id} /> : null,
+                      content: id ? (
+                        <AgentVersionsPanel
+                          agentID={id}
+                          name={detail?.spec.name}
+                        />
+                      ) : null,
                     },
                     {
                       value: "triggers",
