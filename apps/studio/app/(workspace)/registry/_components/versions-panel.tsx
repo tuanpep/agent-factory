@@ -1,6 +1,6 @@
 "use client";
 
-import { Group, NativeSelect, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, NativeSelect, Stack, Text } from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
@@ -9,6 +9,8 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { errorMessage } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import {
   defaultVersionPair,
   diffValueText,
@@ -182,15 +184,44 @@ function VersionComparison({
 }
 
 /** Published history, changelog and side-by-side diff for one versioned registry item. */
-export function RegistryVersionsPanel({ itemID }: { itemID: string }) {
+export function RegistryVersionsPanel({
+  itemID,
+  name,
+  kind,
+}: {
+  itemID: string;
+  name?: string;
+  kind?: Registry.Kind;
+}) {
   const t = useTranslations("Registry.versions");
+  const tManifest = useTranslations("Registry.manifest");
   const locale = useLocale();
   const loadVersions = useCallback(
     () => fetchRegistryVersions(itemID),
     [itemID],
   );
   const versions = useResource(`registry:${itemID}:versions`, loadVersions);
+  const [exportingVersion, setExportingVersion] = useState<number>();
+  const [exportError, setExportError] = useState<string>();
   const rows = versions.data ?? [];
+
+  async function handleExport(version: number) {
+    setExportError(undefined);
+    setExportingVersion(version);
+    try {
+      const fallback =
+        name !== undefined &&
+        (kind === "skill" || kind === "prompt" || kind === "policy")
+          ? manifestFileName(name, kind)
+          : `${name ?? itemID}.yaml`;
+      const exported = await manifestApi.export(itemID, version, fallback);
+      downloadManifest(exported.blob, exported.filename);
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setExportingVersion(undefined);
+    }
+  }
 
   const columns: DataTableColumn<Registry.VersionSummary>[] = [
     {
@@ -239,10 +270,34 @@ export function RegistryVersionsPanel({ itemID }: { itemID: string }) {
         </Text>
       ),
     },
+    {
+      key: "actions",
+      header: t("columns.actions"),
+      render: (row) => (
+        <Button
+          type="button"
+          size="xs"
+          variant="subtle"
+          aria-label={t("exportVersion", { version: row.version })}
+          loading={exportingVersion === row.version}
+          disabled={
+            exportingVersion !== undefined && exportingVersion !== row.version
+          }
+          onClick={() => void handleExport(row.version)}
+        >
+          {t("export")}
+        </Button>
+      ),
+    },
   ];
 
   return (
     <Stack gap="xl">
+      {exportError && (
+        <Alert color="red" title={tManifest("exportFailed")} role="alert">
+          <Text size="sm">{exportError}</Text>
+        </Alert>
+      )}
       <FormSection
         id="versions-history"
         title={t("title")}
