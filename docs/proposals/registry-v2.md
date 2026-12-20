@@ -103,6 +103,11 @@ policy ceiling, the rule that agents and their parts are data created through th
 
 ### 4.1 Versioned resource (shared shape)
 
+Applies to registry kinds `skill`, `prompt` and `policy`, and to agents. `mcp` items stay outside the version model
+(see 4.8): they are never versioned, hashed, labelled or exported; their save path, routes and review baselines stay
+as they are, until Toolbox v2 phase 6 (`agent_playground-j9g.6`) moves MCP servers into toolboxes and removes the
+kind.
+
 ```
 Item head (id, kind, name, category, description, maintainers[], labels{name → version})
  ├─ Draft (spec, revision for compare-and-swap, basedOn: version)
@@ -225,19 +230,183 @@ staging and have test cases.
 
 ### 4.8 Manifest, export and CLI
 
-Formats chosen to be readable in a pull request and portable:
+The formats are fixed here so export and import can be built against one shape. They follow the same conventions as
+`toolbox-v2.md` §4.7: human-readable YAML and Markdown for pull-request review and diffs, every object strict (unknown
+keys are refused), `version`/`xone-id` are round-trip metadata that import ignores, and import only creates or updates a
+draft: it never publishes, moves a label or edits another item. Manifests carry no credentials or secret values.
 
-- **Skill**: an Agent Skills folder. `SKILL.md` with frontmatter `name`, `description`, `metadata: { version, category,
-xone-id }`, body as Markdown, attached files beside it. Import accepts any spec-valid skill folder, so skills written
-  for other agent products can be brought in.
-- **Prompt**: one Markdown file with the same frontmatter.
-- **Policy**: YAML with `apiVersion: xone.dev/policy/v1`, `rules`, `noRemember`.
-- **Agent**: YAML with `apiVersion: xone.dev/agent/v1`, refs by name + label/version, and an optional lock section of
-  resolved pins for reproducible export.
+**Scope.** Only registry kinds `skill`, `prompt` and `policy`, plus agents, have manifests. `mcp` items are never
+versioned, hashed, labelled or exported; their save path, routes and review baselines stay as they are, because
+Toolbox v2 phase 6 (`agent_playground-j9g.6`) moves MCP servers into toolboxes and removes the kind. Export and import
+refuse `mcp` items.
 
-Routes `GET /api/registry/:id/export?version=` and `POST /api/registry/import` (creates or updates a draft, never
-publishes). The CLI proposed in `toolbox-v2.md` §4.7 grows `xone skill|prompt|policy|agent validate|diff|push|pull`,
-so a team can keep parts in git and push drafts from CI with a bearer token. Promotion stays in Studio or an explicit
+#### Identity on export and import
+
+- Manifests key every item and every reference by `name`, never by registry ID. Names are unique per kind ignoring
+  case for registry items and unique ignoring case for agents; that uniqueness is the import key.
+- In the target install, an import with an explicit target item ID (and expected draft revision) updates that item.
+  Otherwise it looks up an item of the same kind with the same `name` (case-insensitive): found, it replaces that
+  item's draft and keeps its local ID; not found, it creates the item with a new `Id.create(kind)` prefixed UUIDv7. An
+  incoming `xone-id` is provenance only and is never used to match, overwrite or choose an ID.
+- Every reference in an agent manifest (`skill`, `prompt`, `policy`, subagent `agent`, toolbox `toolbox`, `provider`)
+  resolves by name in the target install at import time to that install's ID. A missing name is a validation error at
+  the ref's path; import never creates or renames referenced items.
+- Importing a skill preserves attached file names and bytes, while server-owned metadata (`Id.File`, size, extracted
+  text and `uploadedAt`) is regenerated locally through the same extraction check as an upload.
+
+#### Skill: Agent Skills folder with `SKILL.md`
+
+A skill is one folder named after the item, with `SKILL.md` at its root and attached files beside it:
+
+```markdown
+---
+name: leave-policy
+description: Answers questions about employee leave and time off.
+metadata:
+  version: "3"
+  category: hr
+  xone-id: skl_0195a0f2-7c00-7000-8000-000000000001
+---
+# Leave policy
+
+...
+```
+
+| Manifest field / location  | Stored field                            | Mapping                                                                                                                               |
+| -------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                     | head `name`                             | Required; matches the registry name regex; the import key.                                                                            |
+| `description`              | head `description`, version snapshot    | Required by Agent Skills; snapshotted in the version because the model reads it to decide when to load the skill (4.1).                |
+| `metadata.version`         | exported version number                 | Decimal string (`"3"`) because Agent Skills metadata values are strings; omitted when exporting the draft; ignored on import.          |
+| `metadata.category`        | head `category`                         | Defaults to `common` when absent on import, so external Agent Skills folders need no Xone metadata.                                   |
+| `metadata.xone-id`         | head `id`                               | Export provenance only; never an import key (see Identity).                                                                           |
+| Markdown body              | version `spec.body`                     | Everything after the closing frontmatter `---`, preserved byte-for-byte.                                                               |
+| files beside `SKILL.md`    | version `spec.files`                    | Original file `name` and bytes, flat beside `SKILL.md`; duplicate names case-insensitively refused; `SKILL.md` itself is reserved.    |
+
+Import accepts any spec-valid Agent Skills folder (or zip of one): standard frontmatter keys outside this mapping are
+ignored rather than stored, and `metadata.version`/`metadata.xone-id` are optional. Export emits a folder/zip
+`<name>/SKILL.md` plus the attached files, with `metadata.version` present for a published version export.
+
+#### Prompt: one Markdown file
+
+A prompt is one `.md` file whose YAML frontmatter uses the same keys and mapping as `SKILL.md` (`name`, `description`,
+`metadata.version`, `metadata.category`, `metadata.xone-id`) and whose body maps to `PromptSpec.body` (non-empty). It
+has no attached files. Export writes the body byte-for-byte after the closing `---`; import requires a non-empty body
+and ignores `metadata.version`, defaulting `metadata.category` to `common`.
+
+```markdown
+---
+name: system-rules
+description: Shared instructions for all support agents.
+metadata:
+  version: "5"
+  category: support
+  xone-id: prm_0195a0f2-7c00-7000-8000-000000000002
+---
+You are a helpful support agent. ...
+```
+
+#### Policy: YAML with `apiVersion: xone.dev/policy/v1`
+
+```yaml
+apiVersion: xone.dev/policy/v1
+name: spend-approval
+description: Ask before spending money.
+category: finance
+version: 3 # exported version; omitted for a draft, ignored on import
+xone-id: pol_0195a0f2-7c00-7000-8000-000000000003 # provenance only
+rules:
+  payment_*:
+    "*": ask
+    "receipt*.md": allow
+  read_file: allow
+noRemember:
+  - payment_create
+```
+
+| Field                             | Stored field / rule                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------- |
+| `apiVersion`                      | Literal `xone.dev/policy/v1`; any other value is refused.                         |
+| `name`, `description`, `category` | Head fields; same name rules and `common` category default as a registry item.   |
+| `version` (optional)              | Exported integer version; omitted for a draft, ignored on import.                 |
+| `xone-id` (optional)              | Head `id`; provenance only, ignored for identity.                                 |
+| `rules`                           | `spec.rules` (`Permission.Ruleset`), required; keyed by tool name or `*`.         |
+| `noRemember`                      | `spec.noRemember`, default `[]`; tools whose `always` reply is never saved.       |
+
+#### Agent: YAML with `apiVersion: xone.dev/agent/v1`
+
+Every skill, prompt, policy and subagent reference is written by name plus exactly one selector, `label` or `version`.
+An exported bare-ID reference (old form) becomes `{ <kind>: <name>, label: production }`. Toolbox references keep the
+`ToolboxRef` shape except `toolbox` is the toolbox `name` and its version selector stays a semver/range/channel from
+`toolbox-v2.md`; `McpRef`s are refused, matching `AgentSpec.Input`. `provider`, when set, is the Studio-managed
+provider `name` rather than its ID.
+
+```yaml
+apiVersion: xone.dev/agent/v1
+name: travel-planner
+description: Plans trips and books within policy.
+category: travel
+version: 4 # exported version; omitted for a draft, ignored on import
+xone-id: agt_0195a0f2-7c00-7000-8000-000000000004 # provenance only
+mode: primary
+provider: openai-default
+model: gpt-5
+prompt: |
+  You are the travel planner.
+prompts:
+  - { prompt: system-rules, label: production }
+skills:
+  - { skill: leave-policy, label: production }
+policies:
+  - { policy: spend-approval, version: 7 }
+subagents:
+  - { agent: booking, label: production }
+tools:
+  - toolbox: orders
+    version: ^1.4
+    tools: [get_order]
+    discover: false
+    auth: { orders_key: shared }
+permission:
+  payment_*: ask
+memory:
+  scope: user_agent
+limits:
+  maxSteps: 12
+lock:
+  - { kind: skill, name: leave-policy, label: production, version: 3, hash: 9f2c... }
+  - { kind: prompt, name: system-rules, label: production, version: 2, hash: 1a7b... }
+  - { kind: policy, name: spend-approval, version: 7, hash: c4d8... }
+  - { kind: agent, name: booking, label: production, version: 2, hash: 7e01... }
+```
+
+Rules:
+
+- `apiVersion` is the literal `xone.dev/agent/v1`; `name`, `description`, `category`, optional `version` and `xone-id`
+  follow the Policy mapping. All other `AgentSpec.Info` fields keep their stored shapes and defaults (`mode`, `prompt`,
+  `permission`, `memory`, `limits`, `model`), except the references above.
+- `prompts`, `skills`, `policies`, `subagents` and `tools` keep their order. A ref carries exactly one of `label`
+  (matching the `Category` regex) or `version` (integer >= 1). On import every ref must resolve in the target install:
+  the named item exists for its kind, a named label exists on it, and a pinned version exists. Otherwise import refuses
+  with an error at the ref's path. A labelled ref exported from a bare ID is written with `label: production`.
+- `lock` is optional and is never stored in the draft. It holds one resolved pin per reference above, matched by
+  `kind` + `name`: `kind` is `skill`, `prompt`, `policy` or `agent` (for a subagent); `name` is the target item name;
+  `label` is present only when the ref resolved through a label; `version` is the resolved integer version; and `hash`
+  is the lowercase hex SHA-256 content hash of that version (`builder/src/hash.ts`), the same shape as `PartPin` (4.4)
+  with `name` in place of the untransportable `id`. Export adds `lock` only when requested, resolving each ref against
+  the source install's labels/versions as of the export; if any ref cannot resolve, export fails listing it. Import
+  ignores `lock` by default; a locked import (`locked=true`, mirrored by the CLI) requires every ref to resolve to the
+  locked version with matching hash and refuses on missing versions, hash mismatch or label drift, so a reproducible
+  export cannot silently pick up different text.
+
+Routes: `GET /api/registry/:id/export?version=` returns the manifest (or skill folder/zip) for a `skill`, `prompt` or
+`policy`; `version` omitted exports the current draft, and `version=<n>` exports that published version. Its agent
+equivalent `GET /api/agents/:id/export?version=` accepts `lock=true` to include the lock. `POST
+/api/registry/import` and `POST /api/agents/import` accept their format and create or update a draft, never publish or
+move labels; an optional explicit target ID overrides the name lookup, the expected draft revision guards the write, and
+`locked=true` asks for lock verification on an agent import. `mcp` items have no export or import route.
+
+The CLI proposed in `toolbox-v2.md` §4.7 grows `xone skill|prompt|policy|agent validate|diff|push|pull`, so a team
+can keep parts in git and push drafts from CI with a bearer token. Promotion stays in Studio or an explicit
 `xone promote` call that requires the same rights.
 
 ## 5. API sketch
@@ -255,7 +424,8 @@ Shapes start in `packages/contracts` (`registry.ts`, `agent-spec.ts`, `run.ts`);
 | `GET /api/registry/:id/usage`                                                                         | Agents with the ref form (label or pin) and what it resolves to                                       |
 | `GET/PUT /api/agents/:id/draft`, `POST /api/agents/:id/versions`, `PUT /api/agents/:id/labels/:label` | Same for agents                                                                                       |
 | `POST /api/agents/:id/tests`, `POST /api/agents/:id/tests/run`                                        | Saved test cases and running them against a candidate                                                 |
-| `GET /api/registry/:id/export`, `POST /api/registry/import`                                           | Manifest in and out                                                                                   |
+| `GET /api/registry/:id/export`, `POST /api/registry/import`                                           | Manifest in and out for skill, prompt, policy (`mcp` excluded)                                        |
+| `GET /api/agents/:id/export`, `POST /api/agents/import`                                               | Agent manifest in and out, with optional lock                                                         |
 
 Existing `PUT /api/registry/:id` keeps working for one release as "save draft, publish, promote to production", so
 current clients and Studio behave as today until they move.
