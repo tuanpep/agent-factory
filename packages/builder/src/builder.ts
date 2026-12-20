@@ -12,6 +12,8 @@ import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
+import { OpenAIModel } from "@xone/agent/model/openai"
+import { RetryModel } from "@xone/agent/model/retry"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -41,6 +43,7 @@ import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
 import { Egress } from "@xone/tools/egress"
 import { HttpOperation } from "@xone/tools/http-operation"
+import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
@@ -91,6 +94,8 @@ export interface Options {
   triggers?: TriggerStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
+  /** Server-level secret references (admin-owned sealed secrets), such as guardrail HTTP credentials. */
+  resolveSecret?: (name: string) => Promise<string | undefined> | string | undefined
   /** Encrypted per-user secret storage. Defaults to memory. */
   secretStore?: SecretStore.Store
   /** Shared org and per-user auth connections. Defaults to memory. */
@@ -580,6 +585,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
   const providerKeyErrors = new Map<string, string>()
+  const classifierModels = new Map<string, Model.Info>()
+  /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
+  const guardrailSecrets = new Map<string, string>()
   const rememberProvider = async (record: ProviderStore.Record) => {
     providerRecords.set(record.info.id, record)
     providerKeys.delete(record.info.id)
@@ -676,7 +684,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   })
   const redactionValues = () =>
-    [...new Set([...secrets.values(), ...providerKeys.values()])]
+    [...new Set([...secrets.values(), ...providerKeys.values(), ...guardrailSecrets.values()])]
       .filter((value) => value.length > 0)
       .toSorted((a, b) => b.length - a.length)
   const mcp = McpServers.pool(
@@ -1012,6 +1020,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!providerRecords.has(id)) return false
           const users = [...specs.values()].filter((spec) => spec.provider === id)
           if (users.length) return inUse(["id"], "Used by agents", users)
+          const guardrails = [...items.values()].filter(
+            (item): item is Registry.Of<"guardrail"> =>
+              item.kind === "guardrail" && item.spec.type === "classifier" && item.spec.provider === id,
+          )
+          if (guardrails.length) return inUse(["id"], "Used by guardrails", guardrails)
           await providerStore.remove(id)
           providerRecords.delete(id)
           providerRevisions.delete(id)
@@ -1302,16 +1315,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
       async testGuardrail(id, input) {
         const item = items.get(id)
         if (item?.kind !== "guardrail") return undefined
-        const guard = Guardrail.compile(item.spec, {
-          id: item.id,
-          version: itemVersions.get(item.id) ?? 1,
-          knownSecrets: () => redactionValues(),
-        })
-        return Guard.evaluate([guard], {
+        const guard = compileGuardrail(item, itemVersions.get(item.id) ?? 1)
+        const outcome = await Guard.evaluate([guard], {
           stage: input.stage ?? "output",
           content: input.content,
           runID: "test",
         })
+        const values = redactionValues()
+        return values.length ? (Redact.value(outcome, values) as typeof outcome) : outcome
       },
       categories() {
         const grouped = Map.groupBy(items.values(), (item) => item.category)
@@ -1948,6 +1959,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
     if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
       return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    if (fields.kind === "guardrail") {
+      const errors = guardrailReferenceErrors(fields.spec)
+      if (errors.length) return { errors }
+    }
     if (fields.kind === "mcp") {
       if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
@@ -1983,6 +1998,108 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
+  }
+
+  /** Resolves a classifier guardrail's Studio provider and model through the Model port. */
+  function classifierModel(target: Guardrail.ClassifierTarget): Model.Info {
+    if (options.model) return options.model
+    const record = providerRecords.get(target.provider)
+    if (!record) throw new Error(`Unknown model provider '${target.provider}'.`)
+    const apiKey = providerKeys.get(target.provider)
+    if (apiKey === undefined)
+      throw new Error(
+        providerKeyErrors.get(target.provider) ??
+          `The API key for model provider '${record.info.name}' is unavailable.`,
+      )
+    const modelName = target.model ?? record.info.models[0]
+    if (modelName === undefined) throw new Error(`Model provider '${record.info.name}' has no models.`)
+    if (!record.info.models.includes(modelName))
+      throw new Error(`Model '${modelName}' is not available in provider '${record.info.name}'.`)
+    const key = JSON.stringify([
+      target.provider,
+      apiKey,
+      modelName,
+      record.info.baseUrl,
+      state.settings.maxTokens,
+      state.settings.retry,
+    ])
+    const cached = classifierModels.get(key)
+    if (cached) return cached
+    const base = OpenAIModel.create({
+      apiKey,
+      model: modelName,
+      maxTokens: state.settings.maxTokens,
+      ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+    })
+    const built = RetryModel.wrap(base, state.settings.retry)
+    classifierModels.set(key, built)
+    return built
+  }
+
+  /** Posts a guardrail subject through the shared transport, which inspects and pins every hop with Egress. */
+  async function guardrailHttp(request: Guardrail.HttpRequest): Promise<Guardrail.HttpResponse> {
+    const url = new URL(request.url)
+    const response = await HttpRequest.send({
+      url,
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: request.body,
+      auth: request.credential
+        ? [
+            {
+              hosts: [url.host],
+              scheme: url.protocol === "https:" ? "https" : "http",
+              in: "header",
+              name: request.credential.header,
+              value: request.credential.value,
+            },
+          ]
+        : [],
+      policy: {
+        allowHosts: [url.hostname],
+        approvedInternalHosts: state.settings.egress.approvedInternalHosts,
+      },
+      timeoutMs: 10_000,
+      maxBytes: 64 * 1024,
+      maxRedirects: 2,
+      overflow: "error",
+    })
+    return { status: response.status, body: response.body }
+  }
+
+  async function resolveGuardrailSecret(name: string): Promise<string | undefined> {
+    if (!options.resolveSecret) return undefined
+    const value = await options.resolveSecret(name)
+    if (value === undefined || value.length === 0) guardrailSecrets.delete(name)
+    else guardrailSecrets.set(name, value)
+    return value
+  }
+
+  function compileGuardrail(item: Registry.Of<"guardrail">, version: number): Guard.Guard {
+    return Guardrail.compile(item.spec, {
+      id: item.id,
+      version,
+      knownSecrets: () => redactionValues(),
+      model: (target) => classifierModel(target),
+      http: (request) => guardrailHttp(request),
+      ...(options.resolveSecret ? { resolveSecret: resolveGuardrailSecret } : {}),
+    })
+  }
+
+  function guardrailReferenceErrors(spec: Registry.Of<"guardrail">["spec"]): FieldError[] {
+    if (spec.type !== "classifier") return []
+    const record = providerRecords.get(spec.provider)
+    if (!record) return [{ path: ["spec", "provider"], message: `Unknown model provider '${spec.provider}'` }]
+    const keyError = providerKeyErrors.get(spec.provider)
+    if (keyError) return [{ path: ["spec", "provider"], message: keyError }]
+    if (spec.model !== undefined && !record.info.models.includes(spec.model))
+      return [
+        {
+          path: ["spec", "model"],
+          message: `Model '${spec.model}' is not available in provider '${record.info.name}'`,
+        },
+      ]
+    return []
   }
 
   function compile(
@@ -2049,9 +2166,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       guardrailEntries.push({ item, version: overrides.versions?.get(id) ?? itemVersions.get(id) ?? 1 })
     }
     guardrailIDs.forEach(addGuardrail)
-    const guards = guardrailEntries.map(({ item, version }) =>
-      Guardrail.compile(item.spec, { id: item.id, version, knownSecrets: () => redactionValues() }),
-    )
+    const guards = guardrailEntries.map(({ item, version }) => compileGuardrail(item, version))
     const parts = partPins(
       spec,
       resolveItem,
@@ -2749,7 +2864,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   async function runSecretValues(runID: string): Promise<string[]> {
     const cached = runSecrets.get(runID)
-    if (cached) return cached
+    if (cached) {
+      return [...new Set([...cached, ...guardrailSecrets.values()])]
+        .filter((value) => value.length > 0)
+        .toSorted((a, b) => b.length - a.length)
+    }
     const run = await options.runs.get(runID)
     const values = await secretValuesForPins(run?.pins, run?.userID ?? null)
     runSecrets.set(runID, values)

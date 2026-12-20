@@ -2,7 +2,9 @@ export * as Guardrail from "./guardrail"
 
 import { z } from "zod"
 
+import { Id } from "./id"
 import { JsonSchema } from "./json-schema"
+import { Secret } from "./secret"
 
 /** Where a guardrail sees content: the task, a tool's arguments or output, the final reply, or a memory write. */
 export const Stage = z.enum(["input", "tool.input", "tool.output", "output", "memory.write"])
@@ -106,8 +108,104 @@ export const SchemaSpec = z.object({
 })
 export type SchemaSpec = z.infer<typeof SchemaSpec>
 
+/**
+ * An LLM judge called through the Model port using a Studio model provider. The rubric prompt describes what to
+ * reject, such as jailbreak and injection attempts, denied topics or failure to follow the task.
+ */
+export const ClassifierSpec = z.object({
+  type: z.literal("classifier"),
+  /** Studio-managed model provider that runs the judge. */
+  provider: Id.Provider,
+  /** Model from the provider; unset uses the provider's first model. */
+  model: z.string().trim().min(1).max(200, "Use a model name of at most 200 characters").optional(),
+  rubric: z
+    .string()
+    .trim()
+    .min(1, "Write the rubric the judge applies")
+    .max(8000, "Use a rubric of at most 8000 characters"),
+  stages,
+  onError,
+  reason,
+})
+export type ClassifierSpec = z.infer<typeof ClassifierSpec>
+
+/** An endpoint URL: http or https with a host, no embedded credentials and no fragment. Query parameters are allowed. */
+const httpUrl = z
+  .string()
+  .trim()
+  .max(2048, "Use an endpoint URL of at most 2048 characters")
+  .refine((value) => {
+    if (value.includes("#")) return false
+    try {
+      const url = new URL(value)
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.host.length > 0 &&
+        url.username === "" &&
+        url.password === ""
+      )
+    } catch {
+      return false
+    }
+  }, "Use an http or https URL with a host and no credentials or fragment")
+
+/** A JSON pointer, such as `/content` or `/userPromptAnalysis/attackDetected`. */
+const jsonPointer = z.string().min(1).max(500).regex(/^\//, "Use a JSON pointer such as /content")
+
+/** Secret reference and header placement for an HTTP guardrail; the value is resolved at request time. */
+export const HttpCredential = z.object({
+  secret: Secret.Name,
+  header: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9-]+$/, "Use an HTTP header name such as Authorization")
+    .default("Authorization"),
+  prefix: z.string().max(100).default("Bearer "),
+})
+export type HttpCredential = z.infer<typeof HttpCredential>
+
+/** How the subject is placed in the JSON request body: a pointer into a cloned template receives the text. */
+export const HttpBody = z.object({
+  template: z.record(z.string(), z.unknown()).default({}),
+  pointer: jsonPointer.default("/content"),
+})
+export type HttpBody = z.infer<typeof HttpBody>
+
+/** How an HTTP reply's JSON body maps to a verdict: a blocked value fails, any other value allows. */
+export const HttpVerdict = z.object({
+  pointer: jsonPointer,
+  block: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1, "List at least one blocked value"),
+  /** Optional JSON pointer to a reason string in the reply. */
+  reasonPointer: jsonPointer.optional(),
+})
+export type HttpVerdict = z.infer<typeof HttpVerdict>
+
+/**
+ * Posts the subject to an operator-configured HTTP endpoint (for example Bedrock ApplyGuardrail, Azure Prompt
+ * Shields, Model Armor or a Llama Guard proxy) through the shared egress-inspecting transport and maps the JSON reply
+ * to a verdict. Credentials are secret references, never stored in the spec.
+ */
+export const HttpSpec = z.object({
+  type: z.literal("http"),
+  url: httpUrl,
+  credential: HttpCredential.optional(),
+  request: HttpBody.prefault({}),
+  verdict: HttpVerdict,
+  stages,
+  onError,
+  reason,
+})
+export type HttpSpec = z.infer<typeof HttpSpec>
+
 /** A guardrail as registry data, discriminated by `type`. */
-export const Spec = z.discriminatedUnion("type", [PatternSpec, PiiSpec, SecretsSpec, SchemaSpec])
+export const Spec = z.discriminatedUnion("type", [
+  PatternSpec,
+  PiiSpec,
+  SecretsSpec,
+  SchemaSpec,
+  ClassifierSpec,
+  HttpSpec,
+])
 export type Spec = z.infer<typeof Spec>
 
 /** One non-allow result the test bench reports, matching the guardrail event shape. */

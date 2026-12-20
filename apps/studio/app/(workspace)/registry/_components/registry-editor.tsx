@@ -10,6 +10,7 @@ import {
   Text,
   Textarea,
 } from "@mantine/core";
+import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -39,7 +40,7 @@ import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import { parseRegistryEditorTab } from "../_lib/history";
 import {
   emptyDraft,
@@ -88,6 +89,12 @@ export function RegistryEditor({
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
+  const providers = useResource("provider.list", () => {
+    const provider = client.provider;
+    if (!provider || typeof provider.list !== "function")
+      return Promise.resolve([] as Provider.Info[]);
+    return provider.list();
+  });
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
@@ -172,6 +179,8 @@ export function RegistryEditor({
     },
     guardrail: {
       schema: t("guardrail.schemaInvalid"),
+      template: t("guardrail.templateInvalid"),
+      blockValues: t("guardrail.blockValuesInvalid"),
     },
   };
 
@@ -352,6 +361,7 @@ export function RegistryEditor({
           onChange={updateDraft}
           issues={issues}
           disabled={fieldDisabled}
+          providers={providers.data ?? []}
         />
       )}
       {draft.kind === "mcp" && (
