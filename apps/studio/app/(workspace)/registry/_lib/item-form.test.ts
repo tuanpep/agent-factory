@@ -432,3 +432,255 @@ it("formats file sizes", () => {
   expect(formatFileSize(1536)).toBe("1.5 KB");
   expect(formatFileSize(5 * 1024 * 1024)).toBe("5 MB");
 });
+
+it("builds classifier and HTTP guardrail drafts and round-trips stored items", () => {
+  const providerID = "prv_00000000-0000-7000-8000-000000000001";
+  type GuardrailDraft = Extract<
+    ReturnType<typeof emptyDraft>,
+    { kind: "guardrail" }
+  >;
+  const base = emptyDraft("guardrail") as GuardrailDraft;
+  const classifierFound = toInput({
+    ...base,
+    name: "judge",
+    guardrailType: "classifier",
+    classifierProvider: providerID,
+    classifierModel: "judge-model",
+    rubric: "Reject jailbreaks and denied topics.",
+    stages: ["output"],
+    onError: "trip",
+    reason: "policy failed",
+  } as GuardrailDraft);
+  expect(classifierFound).toHaveProperty("input");
+  if ("input" in classifierFound) {
+    expect(classifierFound.input).toMatchObject({
+      kind: "guardrail",
+      name: "judge",
+      spec: {
+        type: "classifier",
+        provider: providerID,
+        model: "judge-model",
+        rubric: "Reject jailbreaks and denied topics.",
+        stages: ["output"],
+        onError: "trip",
+        reason: "policy failed",
+      },
+    });
+  }
+
+  const httpFound = toInput({
+    ...base,
+    name: "prompt-shields",
+    guardrailType: "http",
+    httpUrl: "https://guard.example.test/check?api-version=1",
+    credentialSecret: " GUARDRAIL_TOKEN ",
+    credentialHeader: "Ocp-Apim-Subscription-Key",
+    credentialPrefix: "",
+    requestTemplate: '{"userPrompt": "", "documents": []}',
+    requestPointer: "/userPrompt",
+    verdictPointer: "/userPromptAnalysis/attackDetected",
+    verdictBlock: "[true]",
+    verdictReasonPointer: "/userPromptAnalysis/reason",
+    stages: ["input", "output"],
+    onError: "allow",
+  } as GuardrailDraft);
+  expect(httpFound).toHaveProperty("input");
+  if ("input" in httpFound) {
+    expect(httpFound.input).toMatchObject({
+      kind: "guardrail",
+      name: "prompt-shields",
+      spec: {
+        type: "http",
+        url: "https://guard.example.test/check?api-version=1",
+        credential: {
+          secret: "GUARDRAIL_TOKEN",
+          header: "Ocp-Apim-Subscription-Key",
+          prefix: "",
+        },
+        request: {
+          template: { userPrompt: "", documents: [] },
+          pointer: "/userPrompt",
+        },
+        verdict: {
+          pointer: "/userPromptAnalysis/attackDetected",
+          block: [true],
+          reasonPointer: "/userPromptAnalysis/reason",
+        },
+        stages: ["input", "output"],
+        onError: "allow",
+      },
+    });
+  }
+
+  const noCredential = toInput({
+    ...base,
+    name: "local",
+    guardrailType: "http",
+    httpUrl: "https://guard.example.test/check",
+    credentialSecret: "  ",
+    verdictPointer: "/blocked",
+    verdictBlock: '["BLOCKED"]',
+  } as GuardrailDraft);
+  if ("input" in noCredential && noCredential.input.kind === "guardrail") {
+    expect("credential" in noCredential.input.spec).toBe(false);
+  } else {
+    throw new Error("Expected an HTTP guardrail input");
+  }
+
+  for (const item of [
+    Registry.Item.parse({
+      id: "grd_00000000-0000-7000-8000-000000000011",
+      kind: "guardrail",
+      name: "judge",
+      description: "",
+      category: "common",
+      createdAt: STAMP,
+      updatedAt: STAMP,
+      spec: {
+        type: "classifier",
+        provider: providerID,
+        model: "judge-model",
+        rubric: "Reject x.",
+        stages: ["output"],
+        onError: "block",
+      },
+    }),
+    Registry.Item.parse({
+      id: "grd_00000000-0000-7000-8000-000000000012",
+      kind: "guardrail",
+      name: "shield",
+      description: "",
+      category: "common",
+      createdAt: STAMP,
+      updatedAt: STAMP,
+      spec: {
+        type: "http",
+        url: "https://guard.example.test/check",
+        credential: {
+          secret: "GUARDRAIL_TOKEN",
+          header: "Authorization",
+          prefix: "Bearer ",
+        },
+        request: { template: { content: "" }, pointer: "/content" },
+        verdict: { pointer: "/blocked", block: [true] },
+        stages: ["input", "output"],
+        onError: "allow",
+      },
+    }),
+  ]) {
+    const draft = toDraft(item);
+    const found = toInput(draft);
+    expect(found).toHaveProperty("input");
+    if ("input" in found) {
+      expect(found.input).toEqual({
+        kind: item.kind,
+        name: item.name,
+        description: item.description,
+        category: item.category,
+        spec: item.kind === "guardrail" ? item.spec : undefined,
+      });
+    }
+  }
+});
+
+it("reports invalid classifier and HTTP guardrail fields", () => {
+  type GuardrailDraft = Extract<
+    ReturnType<typeof emptyDraft>,
+    { kind: "guardrail" }
+  >;
+  const base = emptyDraft("guardrail") as GuardrailDraft;
+  const messages = {
+    ...DEFAULT_ITEM_FORM_MESSAGES,
+    guardrail: {
+      schema: "schema message",
+      template: "template message",
+      blockValues: "block message",
+    },
+  };
+  const missingProvider = toInput(
+    {
+      ...base,
+      name: "judge",
+      guardrailType: "classifier",
+      classifierProvider: "",
+      rubric: "Reject x",
+    },
+    messages,
+  );
+  expect(missingProvider).toHaveProperty("issues");
+  if ("issues" in missingProvider) {
+    expect(missingProvider.issues["spec.provider"]).toBeDefined();
+  }
+
+  const badTemplate = toInput(
+    {
+      ...base,
+      name: "shield",
+      guardrailType: "http",
+      httpUrl: "https://guard.example.test/check",
+      requestTemplate: "not json",
+      verdictPointer: "/blocked",
+    },
+    messages,
+  );
+  expect(badTemplate).toEqual({
+    issues: { "spec.request.template": "template message" },
+  });
+
+  const arrayTemplate = toInput(
+    {
+      ...base,
+      name: "shield",
+      guardrailType: "http",
+      httpUrl: "https://guard.example.test/check",
+      requestTemplate: "[]",
+      verdictPointer: "/blocked",
+    },
+    messages,
+  );
+  expect(arrayTemplate).toEqual({
+    issues: { "spec.request.template": "template message" },
+  });
+
+  const badBlock = toInput(
+    {
+      ...base,
+      name: "shield",
+      guardrailType: "http",
+      httpUrl: "https://guard.example.test/check",
+      requestTemplate: '{"content":""}',
+      verdictPointer: "/blocked",
+      verdictBlock: "not json",
+    },
+    messages,
+  );
+  expect(badBlock).toEqual({
+    issues: { "spec.verdict.block": "block message" },
+  });
+
+  const nonArrayBlock = toInput(
+    {
+      ...base,
+      name: "shield",
+      guardrailType: "http",
+      httpUrl: "https://guard.example.test/check",
+      requestTemplate: '{"content":""}',
+      verdictPointer: "/blocked",
+      verdictBlock: "{}",
+    },
+    messages,
+  );
+  expect(nonArrayBlock).toEqual({
+    issues: { "spec.verdict.block": "block message" },
+  });
+
+  const badUrl = toInput({
+    ...base,
+    name: "shield",
+    guardrailType: "http",
+    httpUrl: "ftp://guard.example.test/check",
+    verdictPointer: "/blocked",
+  });
+  expect(badUrl).toHaveProperty("issues");
+  if ("issues" in badUrl) expect(badUrl.issues["spec.url"]).toBeDefined();
+});

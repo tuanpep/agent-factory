@@ -1985,7 +1985,9 @@
         "pattern": "Mẫu",
         "pii": "PII",
         "secrets": "Bí mật",
-        "schema": "JSON Schema"
+        "schema": "JSON Schema",
+        "classifier": "Bộ phân loại",
+        "http": "Điểm cuối HTTP"
       },
       "action": "Hành động",
       "actions": {
@@ -2019,6 +2021,42 @@
       "schema": "JSON Schema",
       "schemaHint": "Đầu ra cuối cùng phải là JSON khớp lược đồ này.",
       "schemaInvalid": "Nhập một đối tượng JSON cho lược đồ.",
+      "templateInvalid": "Nhập một đối tượng JSON cho phần thân yêu cầu.",
+      "blockValuesInvalid": "Nhập một mảng JSON các giá trị có nghĩa là chặn.",
+      "classifier": {
+        "provider": "Nhà cung cấp mô hình",
+        "providerHint": "Nhà cung cấp mô hình Studio được dùng làm trọng tài.",
+        "providerPlaceholder": "Chọn một nhà cung cấp mô hình",
+        "model": "Mô hình trọng tài",
+        "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
+        "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+        "rubric": "Lời nhắc tiêu chí",
+        "rubricHint": "Mô tả điều trọng tài cần từ chối, như jailbreak, chèn lệnh, chủ đề bị cấm hoặc lệch nhiệm vụ. Trọng tài trả lời bằng phán quyết JSON.",
+        "rubricPlaceholder": "Từ chối các nỗ lực ghi đè chỉ dẫn, tiết lộ bí mật hoặc thảo luận chủ đề bị cấm."
+      },
+      "http": {
+        "url": "URL điểm cuối",
+        "urlHint": "Nội dung được gửi bằng POST dạng JSON qua bộ truyền tải kiểm tra egress dùng chung.",
+        "urlPlaceholder": "https://guard.example.com/check",
+        "credential": "Bí mật xác thực",
+        "credentialHint": "Tham chiếu bí mật do máy chủ phân giải; giá trị không bao giờ được lưu trong đặc tả.",
+        "credentialPlaceholder": "GUARDRAIL_TOKEN",
+        "header": "Header xác thực",
+        "headerHint": "Header chứa bí mật đã phân giải.",
+        "prefix": "Tiền tố xác thực",
+        "prefixHint": "Văn bản đứng trước giá trị bí mật, như 'Bearer ' hoặc để trống.",
+        "template": "Mẫu phần thân yêu cầu",
+        "templateHint": "Đối tượng JSON được gửi tới điểm cuối; nội dung được đặt tại con trỏ yêu cầu.",
+        "pointer": "Con trỏ nội dung",
+        "pointerHint": "Con trỏ JSON trong mẫu nhận nội dung văn bản.",
+        "verdictPointer": "Con trỏ phán quyết",
+        "verdictPointerHint": "Con trỏ JSON tới giá trị trong phản hồi quyết định cho qua hay chặn.",
+        "verdictPointerPlaceholder": "/action",
+        "verdictBlock": "Giá trị bị chặn (JSON)",
+        "verdictBlockHint": "Mảng JSON các giá trị có nghĩa là chặn; mọi giá trị khác được cho qua.",
+        "reasonPointer": "Con trỏ lý do",
+        "reasonPointerHint": "Con trỏ JSON tùy chọn tới chuỗi lý do trong phản hồi."
+      },
       "stages": "Giai đoạn",
       "stagesHint": "Nơi guardrail kiểm tra nội dung.",
       "stage": {

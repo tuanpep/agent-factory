@@ -180,6 +180,7 @@ export async function compose(
     audit,
     secretStore,
     secretKeyring,
+    resolveSecret,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
     attachments,
