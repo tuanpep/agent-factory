@@ -48,10 +48,57 @@ export function agentHandlers(app: Builder.Info) {
       return removed === true ? Http.empty() : invalid(removed.errors)
     })
     .get(Api.routes.agent.specs.path, () => Http.json(app.agents.list()))
+    // Saved agent test cases and runs (registry v2 phase 4). `tests/run` is registered before `:testID`.
+    .get(Api.routes.agentTest.list.path, async (c) => {
+      const cases = await app.agentTests.list(c.req.param("agentID"))
+      return cases ? Http.json(cases) : missing()
+    })
+    .post(Api.routes.agentTest.create.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agentTest.create.body)
+      if ("response" in input) return input.response
+      const saved = await app.agentTests.create(c.req.param("agentID"), input.data)
+      if (!saved) return missing()
+      return "errors" in saved ? invalid(saved.errors) : Http.json(saved, 201)
+    })
+    .post(Api.routes.agentTest.run.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agentTest.run.body)
+      if ("response" in input) return input.response
+      // Builder awaits the candidate run; the response is a finished (or error) record clients can also poll by id.
+      const run = await app.agentTests.run(c.req.param("agentID"), input.data)
+      if (!run) return missingTest()
+      return "errors" in run ? invalid(run.errors) : Http.json(run, 201)
+    })
+    .get(Api.routes.agentTest.runs.path, async (c) => {
+      const runs = await app.agentTests.runs(c.req.param("agentID"), c.req.param("testID"))
+      return runs ? Http.json(runs) : missingTest()
+    })
+    .get(Api.routes.agentTest.get.path, async (c) => {
+      const found = await app.agentTests.get(c.req.param("agentID"), c.req.param("testID"))
+      return found ? Http.json(found) : missingTest()
+    })
+    .put(Api.routes.agentTest.update.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agentTest.update.body)
+      if ("response" in input) return input.response
+      const saved = await app.agentTests.update(c.req.param("agentID"), c.req.param("testID"), input.data)
+      if (!saved) return missingTest()
+      return "errors" in saved ? invalid(saved.errors) : Http.json(saved)
+    })
+    .delete(Api.routes.agentTest.remove.path, async (c) => {
+      const removed = await app.agentTests.remove(c.req.param("agentID"), c.req.param("testID"))
+      return removed ? Http.empty() : missingTest()
+    })
+    .get(Api.routes.agentTest.getRun.path, async (c) => {
+      const found = await app.agentTests.getRun(c.req.param("agentID"), c.req.param("runID"))
+      return found ? Http.json(found) : Http.error("not_found", "No test run with that ID")
+    })
 }
 
 function missing() {
   return Http.error("not_found", "No agent with that ID")
+}
+
+function missingTest() {
+  return Http.error("not_found", "No test case with that ID")
 }
 
 function respond(saved: Builder.Saved, status = 200) {
