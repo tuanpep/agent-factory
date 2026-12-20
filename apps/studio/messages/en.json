@@ -658,8 +658,53 @@
     "tabs": {
       "label": "Agent sections",
       "editor": "Editor",
+      "tests": "Tests",
       "versions": "Versions",
       "triggers": "Triggers"
+    },
+    "tests": {
+      "title": "Test cases",
+      "description": "Saved tasks and assertions. Run them against the current draft or a published version without publishing.",
+      "empty": "No test cases yet.",
+      "add": "Add test case",
+      "newTitle": "New test case",
+      "create": "Create",
+      "edit": "Edit",
+      "save": "Save",
+      "cancelEdit": "Cancel",
+      "remove": "Delete",
+      "run": "Run",
+      "name": "Name",
+      "task": "Task",
+      "taskHint": "The prompt the agent receives for this case.",
+      "assertions": "Assertions (JSON)",
+      "assertionsHint": "Array of '{'type, …'}' checks: answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok.",
+      "assertionsCount": "{count, plural, one {# assertion} other {# assertions}}",
+      "candidate": {
+        "label": "Run against",
+        "draft": "Current draft",
+        "version": "Version {version}"
+      },
+      "model": {
+        "label": "Model",
+        "scripted": "Scripted (deterministic)",
+        "agent": "Agent model"
+      },
+      "status": {
+        "pending": "Pending",
+        "running": "Running",
+        "passed": "Passed",
+        "failed": "Failed",
+        "error": "Error"
+      },
+      "passed": "Passed",
+      "failed": "Failed",
+      "assertionIndex": "Assertion {count}",
+      "issues": {
+        "nameRequired": "Enter a name.",
+        "taskRequired": "Enter a task.",
+        "assertionsInvalid": "Enter a JSON array of valid assertions."
+      }
     },
     "changelog": {
       "title": "Version changelog",
@@ -1909,6 +1954,53 @@
         "filesCaption": "Skill file changes between versions",
         "fileName": "File"
       }
+    },
+    "labels": {
+      "title": "Labels",
+      "description": "Move a label to a published version. Protected labels can require agent tests before they move.",
+      "caption": "Registry labels",
+      "empty": "No labels yet.",
+      "unset": "Not set",
+      "promote": "Promote…",
+      "columns": {
+        "label": "Label",
+        "version": "Version",
+        "actions": "Actions"
+      }
+    },
+    "promote": {
+      "title": "Promote {name}",
+      "description": "Point the {name} label at a published version. Static checks and the test gate run before the move.",
+      "version": "Target version",
+      "versionLabel": "v{version}",
+      "current": "Currently points at v{version}.",
+      "reason": "Reason (optional)",
+      "reasonHint": "Stored on the release audit for this move.",
+      "requireTests": "Require agent tests",
+      "requireTestsHint": "When on, every test case of agents that use this item must pass for the candidate before the label moves.",
+      "checks": {
+        "title": "Static checks",
+        "loading": "Running checks…",
+        "none": "No check findings.",
+        "hasErrors": "Error-level findings are shown; promote may still be refused by the server.",
+        "level": {
+          "error": "Error",
+          "warning": "Warning"
+        }
+      },
+      "impact": {
+        "title": "Agents that use this item",
+        "none": "No agents reference this item."
+      },
+      "tests": {
+        "title": "Test gate results"
+      },
+      "override": "Override reason",
+      "overrideHint": "Admin-only. Required to move the label when required tests failed. Recorded on the audit.",
+      "overrideRequired": "Enter a reason to override the test gate.",
+      "overrideConfirm": "Promote with override",
+      "confirm": "Promote",
+      "cancel": "Cancel"
     },
     "searchLabel": "Search registry",
     "searchPlaceholder": "Search by name or description",

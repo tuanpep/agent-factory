@@ -61,6 +61,7 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { AgentTestsPanel } from "./tests-panel";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
@@ -408,6 +409,13 @@ export function AgentEditor({
                       value: "editor",
                       label: t("tabs.editor"),
                       content: <Stack gap="xl">{editorFields}</Stack>,
+                    },
+                    {
+                      value: "tests",
+                      label: t("tabs.tests"),
+                      content: id ? (
+                        <AgentTestsPanel agentID={id} readOnly={readOnly} />
+                      ) : null,
                     },
                     {
                       value: "versions",

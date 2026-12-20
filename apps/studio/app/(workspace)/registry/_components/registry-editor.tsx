@@ -456,7 +456,11 @@ export function RegistryEditor({
                       value: "versions",
                       label: t("tabs.versions"),
                       content: id ? (
-                        <RegistryVersionsPanel itemID={id} />
+                        <RegistryVersionsPanel
+                          itemID={id}
+                          usageAgents={usage?.agents ?? []}
+                          readOnly={locked}
+                        />
                       ) : null,
                     },
                   ]}
