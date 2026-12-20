@@ -3,6 +3,10 @@ export * as Redact from "./redact"
 import type { Event } from "@xone/contracts/event"
 
 /** Every known secret value and the encoded forms it can take in text, longest first so no shorter match masks one. */
+export function variants(secrets: readonly string[]): string[] {
+  return ordered(secrets)
+}
+
 function ordered(secrets: readonly string[]): string[] {
   const variants = new Set<string>()
   for (const secret of secrets) {

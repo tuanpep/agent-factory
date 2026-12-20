@@ -20,6 +20,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   permission, at `memory.write` before a memory save, at `tool.output` before a tool result reaches the model,
   and at `output` before a final answer is recorded. `block` stops the guarded operation (and ends the run at
   `input`/`output`); `trip` always ends the run as `blocked`. Each non-allow verdict publishes `guardrail.tripped`.
+- Leading deterministic redacting `output` guards stream with hold-back, so a split match is never published;
+  classifier and other full-answer guards see the complete final answer, and list order is preserved. Memory saves
+  always run the built-in secrets and PII redaction defaults after configured `memory.write` guards, including an
+  optional classifier; a blocked write is returned to the model as a tool failure.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.
 - A trusted tool can supply a presentation and text fallback. The loop attaches it only when a single usable result
@@ -61,8 +65,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `store/migrations.ts`  | `Migrations.applyAll(sql, plans)`: applies pending PostgreSQL schema steps for all supplied store scopes in one transaction.                                                                                                                    |
 | `title.ts`             | `Title.generate(model, task)`: one model call that names a session from its first task. `Title.clean` trims the reply.                                                                                                                          |
 | `queue.ts`             | `Queue.create`: one task at a time per key. Keeps a run's events in order.                                                                                                                                                                      |
-| `guard.ts`             | `Guard.evaluate`: content-guard stages (`input`, `tool.input`, `tool.output`, `output`, `memory.write`) in order; redaction chains, `block`/`trip` stop, errors follow `onError`.                                                               |
-| `guardrail.ts`         | `Guardrail.compile`: pattern, PII (Luhn cards, IBAN, national IDs), secret-format/known-value, JSON Schema, classifier (Model port, Studio provider, rubric) and HTTP-endpoint guardrails compiled to `Guard.Guard`; failures follow `onError`. |
+| `guard.ts`             | `Guard.evaluate`: content-guard stages (`input`, `tool.input`, `tool.output`, `output`, `memory.write`) in order; redaction chains, `block`/`trip` stop, errors follow `onError`; optional output streaming adapter. |
+| `guardrail.ts`         | `Guardrail.compile`: deterministic pattern, PII (Luhn cards, IBAN, national IDs), secret-format/known-value, JSON Schema, classifier (Model port, Studio provider, rubric) and HTTP-endpoint guardrails compiled to `Guard.Guard`; failures follow `onError`; streamed hold-back redaction and default memory-write guards. |
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`. `tool.finished` carries audit pin/resources/approval, including parse failures and cancellations via registry lookup.                                                                 |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                             |
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                                     |

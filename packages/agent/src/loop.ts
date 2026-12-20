@@ -12,6 +12,7 @@ import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
 import type { Connection } from "./connection"
 import { Guard } from "./guard"
+import { Guardrail } from "./guardrail"
 import { Model } from "./model"
 import type { Permission } from "./permission"
 import { Prompts } from "./prompts"
@@ -85,6 +86,8 @@ export interface Options {
   handoff?: (callID: string) => Handoff | undefined
   /** Content guards for each stage. Evaluated in list order; see `Guard.evaluate` for the documented order. */
   guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** Start already tainted, for input from an untrusted source such as a webhook body. */
   tainted?: boolean
   signal?: AbortSignal
@@ -149,14 +152,15 @@ const askUserDefinition = Tool.definition(
  * Runs the guards for one stage and returns the resulting content. The loop publishes each non-allow verdict as
  * `guardrail.tripped` through `announce`.
  */
-async function check(
+async function evaluateGuards(
   options: Options,
+  guards: readonly Guard.Guard[],
   stage: Guard.Stage,
   content: string,
   meta: { callID?: string; tool?: string } = {},
 ): Promise<Guard.Outcome> {
-  if (!options.guards?.length) return { action: "allow", content, findings: [] }
-  return Guard.evaluate(options.guards, {
+  if (!guards.length) return { action: "allow", content, findings: [] }
+  return Guard.evaluate(guards, {
     stage,
     content,
     runID: options.runID,
@@ -167,8 +171,21 @@ async function check(
   })
 }
 
-async function announce(options: Options, outcome: Guard.Outcome, callID?: string) {
-  for (const finding of outcome.findings) {
+async function check(
+  options: Options,
+  stage: Guard.Stage,
+  content: string,
+  meta: { callID?: string; tool?: string } = {},
+): Promise<Guard.Outcome> {
+  const guards =
+    stage === "memory.write"
+      ? [...(options.guards ?? []), ...Guardrail.memoryDefaults(options.knownSecrets)]
+      : (options.guards ?? [])
+  return evaluateGuards(options, guards, stage, content, meta)
+}
+
+async function announceFindings(options: Options, findings: readonly Guard.Finding[], callID?: string) {
+  for (const finding of findings) {
     await options.publish({
       type: "guardrail.tripped",
       stage: finding.stage,
@@ -179,6 +196,10 @@ async function announce(options: Options, outcome: Guard.Outcome, callID?: strin
       ...(callID === undefined ? {} : { callID }),
     })
   }
+}
+
+async function announce(options: Options, outcome: Guard.Outcome, callID?: string) {
+  await announceFindings(options, outcome.findings, callID)
 }
 
 function stopped(action: Guard.Outcome["action"]): boolean {
@@ -422,11 +443,7 @@ async function retryUnsafe(
   await announce(options, input, call.id)
   if (stopped(input.action)) {
     const trip = input.action === "trip" ? blockedMessage(input) : undefined
-    await finish(
-      options,
-      state,
-      refused(Tool.failure(blockedMessage(input)), lookedUpAudit(options, call, false)),
-    )
+    await finish(options, state, refused(Tool.failure(blockedMessage(input)), lookedUpAudit(options, call, false)))
     return trip === undefined ? { retried: true } : { retried: true, blocked: trip }
   }
   const guarded = input.content
@@ -510,10 +527,7 @@ async function retryUnsafe(
         return trip === undefined ? { retried: true } : { retried: true, blocked: trip }
       }
       if (write.action === "redact") {
-        const rewritten = options.tools.prepare(
-          tool.tool.name,
-          JSON.stringify({ ...memoryInput, text: write.content }),
-        )
+        const rewritten = options.tools.prepare(tool.tool.name, JSON.stringify({ ...memoryInput, text: write.content }))
         if ("error" in rewritten) {
           await finish(
             options,
@@ -735,13 +749,86 @@ async function generate(
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
   }
   const model = options.model
-  // Buffer only the possible control reply. Ordinary text streams as soon as it differs, unless an `output`
-  // guard must see the whole final answer before any of it reaches clients.
+  const outputGuards = (options.guards ?? []).filter((guard) => guard.stages.includes("output"))
+  // Only the leading deterministic guards can process deltas as they arrive: a classifier or full-answer guard
+  // must see the whole answer before any later guard changes it, preserving the documented list order.
+  const firstFull = outputGuards.findIndex((guard) => guard.stream === undefined)
+  const streamedGuards =
+    firstFull === -1
+      ? outputGuards.filter(
+          (guard): guard is Guard.Guard & { stream: () => Guard.Stream } => guard.stream !== undefined,
+        )
+      : outputGuards
+          .slice(0, firstFull)
+          .filter((guard): guard is Guard.Guard & { stream: () => Guard.Stream } => guard.stream !== undefined)
+  const remainingOutputGuards = outputGuards.slice(streamedGuards.length)
+  const streamActive = Boolean(options.publishEphemeral) && model.stream !== undefined && streamedGuards.length > 0
+  const buffering =
+    Boolean(options.publishEphemeral) && (streamActive ? remainingOutputGuards.length > 0 : outputGuards.length > 0)
+  // Buffer only the possible control reply. Ordinary text streams as soon as it differs. Deterministic output
+  // guards redact deltas as they arrive; classifier and other full-answer guards hold the stream back until they
+  // see the whole final answer.
   let prefix: string | undefined = ""
   const publishDelta = (delta: string) => options.publishEphemeral?.({ type: "text.delta", step: state.steps, delta })
-  const buffering = Boolean(options.publishEphemeral) && guardsStage(options, "output")
   const buffered: string[] = []
-  const emit = (delta: string) => (buffering ? buffered.push(delta) : publishDelta(delta))
+  const openStreams = streamActive ? streamedGuards.map((guard) => ({ guard, stream: guard.stream() })) : []
+  const parts: string[] = []
+  const streamFindings: Guard.Finding[] = []
+  const streamReported = new Set<string>()
+  let streamTerminal: { action: "block" | "trip" } | undefined
+  const recordChunk = (guard: Guard.Guard, chunk: Guard.Chunk): string => {
+    if (chunk.verdict && chunk.verdict.action !== "allow") {
+      if (chunk.verdict.action === "redact" && streamReported.has(guard.id)) return chunk.content
+      const finding = Guard.finding(guard, "output", chunk.verdict)
+      if (finding) streamFindings.push(finding)
+      if (chunk.verdict.action === "redact") streamReported.add(guard.id)
+      else if (!streamTerminal) streamTerminal = { action: chunk.verdict.action }
+    }
+    return chunk.content
+  }
+  const output = (text: string) => {
+    if (!text) return
+    parts.push(text)
+    if (buffering) buffered.push(text)
+    else publishDelta(text)
+  }
+  const processDelta = (delta: string): string => {
+    if (!streamActive || streamTerminal) return streamTerminal ? "" : delta
+    let content = delta
+    for (const { guard, stream } of openStreams) {
+      if (!content) break
+      content = recordChunk(guard, stream.push(content))
+      if (streamTerminal) return ""
+    }
+    return content
+  }
+  const emit = (delta: string) => {
+    if (!streamActive) {
+      if (buffering) buffered.push(delta)
+      else publishDelta(delta)
+      return
+    }
+    const processed = processDelta(delta)
+    if (processed) output(processed)
+  }
+  const flushStreams = () => {
+    if (!streamActive) return
+    for (let index = 0; index < openStreams.length; index += 1) {
+      if (streamTerminal) break
+      const current = openStreams[index]!
+      let content = recordChunk(current.guard, current.stream.end())
+      if (streamTerminal) break
+      for (let next = index + 1; next < openStreams.length && content; next += 1) {
+        const downstream = openStreams[next]!
+        content = recordChunk(downstream.guard, downstream.stream.push(content))
+        if (streamTerminal) {
+          content = ""
+          break
+        }
+      }
+      if (content) output(content)
+    }
+  }
   const response =
     options.publishEphemeral && model.stream
       ? await model.stream(request, (delta) => {
@@ -767,10 +854,53 @@ async function generate(
       : null
     : message.content
   if (prefix && !control) emit(prefix)
+  const streamed = streamActive && !control
+  if (streamed) flushStreams()
+  const streamedText = parts.join("")
+  if (streamed && streamTerminal) {
+    await announceFindings(options, streamFindings)
+    state.messages.push({ ...message, content: null })
+    await options.publish({
+      type: "step.finished",
+      step: state.steps,
+      text: null,
+      finishReason: response.finishReason,
+      usage,
+    })
+    return {
+      response,
+      presentation: undefined,
+      blocked: blockedMessage({
+        action: streamTerminal.action,
+        content: streamedText,
+        findings: streamFindings,
+      }),
+    }
+  }
   if (final && content !== null) {
-    const output = await check(options, "output", content)
-    await announce(options, output)
-    if (stopped(output.action)) {
+    let outputOutcome: Guard.Outcome
+    if (streamed) {
+      if (remainingOutputGuards.length > 0) {
+        const fullOutcome = await evaluateGuards(options, remainingOutputGuards, "output", streamedText)
+        const action =
+          fullOutcome.action === "block" || fullOutcome.action === "trip"
+            ? fullOutcome.action
+            : streamFindings.length > 0 || fullOutcome.action === "redact"
+              ? "redact"
+              : "allow"
+        outputOutcome = { action, content: fullOutcome.content, findings: [...streamFindings, ...fullOutcome.findings] }
+      } else {
+        outputOutcome = {
+          action: streamFindings.length > 0 ? "redact" : "allow",
+          content: streamedText,
+          findings: streamFindings,
+        }
+      }
+    } else {
+      outputOutcome = await check(options, "output", content)
+    }
+    await announce(options, outputOutcome)
+    if (stopped(outputOutcome.action)) {
       state.messages.push({ ...message, content: null })
       await options.publish({
         type: "step.finished",
@@ -779,38 +909,43 @@ async function generate(
         finishReason: response.finishReason,
         usage,
       })
-      return { response, presentation: undefined, blocked: blockedMessage(output) }
+      return { response, presentation: undefined, blocked: blockedMessage(outputOutcome) }
     }
     if (buffering && !control) {
-      if (output.action === "allow" && output.content === content) for (const delta of buffered) publishDelta(delta)
-      else publishDelta(output.content)
+      if (!streamed) {
+        if (outputOutcome.action === "allow" && outputOutcome.content === content) {
+          for (const delta of buffered) publishDelta(delta)
+        } else publishDelta(outputOutcome.content)
+      } else if (outputOutcome.action === "redact" && outputOutcome.content !== streamedText) {
+        publishDelta(outputOutcome.content)
+      } else {
+        for (const delta of buffered) publishDelta(delta)
+      }
     }
     // Keep toolCalls intact, but never store the control reply as conversational text.
-    state.messages.push({ ...message, content: output.content })
+    state.messages.push({ ...message, content: outputOutcome.content })
     await options.publish({
       type: "step.finished",
       step: state.steps,
-      text: output.content,
+      text: outputOutcome.content,
       finishReason: response.finishReason,
       usage,
     })
-    return { response, presentation: output.action === "allow" ? selected?.presentation : undefined }
+    return { response, presentation: outputOutcome.action === "allow" ? selected?.presentation : undefined }
   }
+  if (streamed) await announceFindings(options, streamFindings)
   if (buffering && !control) for (const delta of buffered) publishDelta(delta)
+  const remaining = streamed && content !== null ? streamedText : content
   // Keep toolCalls intact, but never store the control reply as conversational text.
-  state.messages.push({ ...message, content })
+  state.messages.push({ ...message, content: remaining })
   await options.publish({
     type: "step.finished",
     step: state.steps,
-    text: content,
+    text: remaining,
     finishReason: response.finishReason,
     usage,
   })
   return { response, presentation: selected?.presentation }
-}
-
-function guardsStage(options: Options, stage: Guard.Stage): boolean {
-  return options.guards?.some((guard) => guard.stages.includes(stage)) ?? false
 }
 
 /**

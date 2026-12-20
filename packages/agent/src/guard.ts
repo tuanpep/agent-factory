@@ -28,6 +28,21 @@ export interface Input {
   tool?: string
 }
 
+/** One chunk emitted by a streaming output guard. `verdict` records a non-allow decision once. */
+export interface Chunk {
+  content: string
+  verdict?: Verdict
+}
+
+/**
+ * Incremental adapter for a deterministic output guard. It receives model deltas in order and holds back text that
+ * may still become a match, so a split secret or pattern is never published and a redaction verdict is recorded.
+ */
+export interface Stream {
+  push(delta: string): Chunk
+  end(): Chunk
+}
+
 /** One content guard in the pipeline. */
 export interface Guard {
   id: string
@@ -36,6 +51,11 @@ export interface Guard {
   stages: readonly Stage[]
   onError: OnError
   check: (input: Input) => Verdict | Promise<Verdict>
+  /**
+   * Present when the guard can redact streamed output as it arrives. Guards without it (classifiers and other
+   * full-answer checks) evaluate the complete final answer.
+   */
+  stream?: () => Stream
 }
 
 /** One non-allow verdict, ready to be published as `guardrail.tripped`. */
@@ -70,19 +90,11 @@ export async function evaluate(guards: readonly Guard[], input: Input): Promise<
   const findings: Finding[] = []
   for (const guard of guards) {
     if (!guard.stages.includes(input.stage)) continue
-    const version = guard.version ?? 1
     const verdict = await Promise.resolve()
       .then(() => guard.check({ ...input, content }))
       .catch((cause: unknown): Verdict => failure(guard, cause))
     if (verdict.action === "allow") continue
-    const reason = verdict.reason?.trim() ? verdict.reason : defaultReason(guard, verdict.action)
-    findings.push({
-      stage: input.stage,
-      guardrailID: guard.id,
-      version,
-      action: verdict.action,
-      reason,
-    })
+    findings.push(finding(guard, input.stage, verdict)!)
     if (verdict.action === "redact") {
       content = verdict.content
       action = "redact"
@@ -92,6 +104,18 @@ export async function evaluate(guards: readonly Guard[], input: Input): Promise<
     break
   }
   return { action, content, findings }
+}
+
+/** Turns a non-allow verdict into the finding recorded on `guardrail.tripped`. */
+export function finding(guard: Guard, stage: Stage, verdict: Verdict): Finding | undefined {
+  if (verdict.action === "allow") return undefined
+  return {
+    stage,
+    guardrailID: guard.id,
+    version: guard.version ?? 1,
+    action: verdict.action,
+    reason: verdict.reason?.trim() ? verdict.reason : defaultReason(guard, verdict.action),
+  }
 }
 
 function failure(guard: Guard, cause: unknown): Verdict {

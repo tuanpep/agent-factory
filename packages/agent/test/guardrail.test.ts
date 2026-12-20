@@ -133,6 +133,134 @@ describe("deterministic guardrails", () => {
     expect(malformed.findings[0]?.reason).toContain("not valid JSON")
   })
 
+  test("redacting guardrails stream deltas with hold-back and report one verdict", () => {
+    const secrets = Guardrail.compile(
+      {
+        type: "secrets",
+        action: "redact",
+        formats: ["sk", "aws", "jwt", "private_key"],
+        stages: ["output"],
+        onError: "block",
+      },
+      { id: "secrets", version: 3, knownSecrets: () => ["abcdef"] },
+    )
+    const stream = secrets.stream!()
+    const first = stream.push("before ab")
+    expect(first.content).not.toContain("abc")
+    expect(first.verdict).toBeUndefined()
+    const second = stream.push("cdef after padding enough chars")
+    expect(second.verdict).toMatchObject({ action: "redact" })
+    const last = stream.end()
+    const text = first.content + second.content + last.content
+    expect(text).toBe("before *** after padding enough chars")
+    expect(text).not.toContain("abcdef")
+    expect(last.verdict).toBeUndefined()
+
+    const pattern = Guardrail.compile(
+      {
+        type: "pattern",
+        action: "redact",
+        regex: [],
+        words: ["project-x"],
+        caseSensitive: false,
+        stages: ["output"],
+        onError: "block",
+      },
+      { id: "pattern" },
+    )
+    const patternStream = pattern.stream!()
+    const chunks = [patternStream.push("say project-"), patternStream.push("x now"), patternStream.end()]
+    expect(chunks.map((chunk) => chunk.content).join("")).toBe("say *** now")
+    expect(chunks.filter((chunk) => chunk.verdict?.action === "redact")).toHaveLength(1)
+  })
+
+  test("pattern streaming matches full-answer boundaries and lookaround context across delta splits", () => {
+    const streamAll = (spec: Contract.PatternSpec, content: string, splits: number[]) => {
+      const guard = Guardrail.compile(spec, { id: "pattern" })
+      const stream = guard.stream!()
+      let text = ""
+      let verdicts = 0
+      let offset = 0
+      for (const size of splits) {
+        const chunk = stream.push(content.slice(offset, offset + size))
+        offset += size
+        text += chunk.content
+        if (chunk.verdict?.action === "redact") verdicts += 1
+      }
+      const last = stream.end()
+      text += last.content
+      if (last.verdict?.action === "redact") verdicts += 1
+      return { text, verdicts }
+    }
+    const pattern = (regex: string[], words: string[]): Contract.PatternSpec => ({
+      type: "pattern",
+      action: "redact",
+      regex,
+      words,
+      caseSensitive: false,
+      stages: ["output"],
+      onError: "block",
+    })
+
+    expect(streamAll(pattern([], ["secret"]), "secretx", [6, 1])).toEqual({ text: "secretx", verdicts: 0 })
+    expect(streamAll(pattern([], ["secret"]), "secret x", [6, 2])).toEqual({ text: "*** x", verdicts: 1 })
+    expect(streamAll(pattern(["(?<=aaaaaa)secret"], []), "aaaaaasecret!", [6, 6, 1])).toEqual({
+      text: "aaaaaa***!",
+      verdicts: 1,
+    })
+    expect(streamAll(pattern(["secret(?!x)"], []), "secretx", [6, 1])).toEqual({ text: "secretx", verdicts: 0 })
+    expect(streamAll(pattern(["secret(?!x)"], []), "secret!", [6, 1])).toEqual({ text: "***!", verdicts: 1 })
+    expect(Guardrail.compile(pattern(["^secret"], []), { id: "anchored" }).stream).toBeUndefined()
+  })
+
+  test("private key streaming holds from BEGIN until the complete END footer arrives", async () => {
+    const spec: Contract.SecretsSpec = {
+      type: "secrets",
+      action: "redact",
+      formats: ["private_key"],
+      stages: ["output"],
+      onError: "block",
+    }
+    const key = "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----"
+    const content = `value ${key} end`
+    const full = await check(spec, content)
+    expect(full).toMatchObject({ action: "redact", content: "value *** end" })
+
+    const end = key.indexOf("-----END")
+    for (const split of [end + 3, end + 8, end + 12, key.length - 1]) {
+      const guard = Guardrail.compile(spec, { id: "secrets" })
+      const stream = guard.stream!()
+      const first = stream.push(`value ${key.slice(0, split)}`)
+      expect(first.content, `split ${split}`).not.toContain("MIIBOgIBAAJBAK")
+      const second = stream.push(`${key.slice(split)} end`)
+      const last = stream.end()
+      const text = first.content + second.content + last.content
+      expect(text, `split ${split}`).toBe(full.content)
+      expect(text, `split ${split}`).not.toContain("MIIBOgIBAAJBAK")
+      expect(
+        [first.verdict, second.verdict, last.verdict].filter((verdict) => verdict?.action === "redact"),
+        `split ${split}`,
+      ).toHaveLength(1)
+    }
+  })
+
+  test("secret format streaming does not redact a key prefix followed by a word character", () => {
+    const guard = Guardrail.compile(
+      {
+        type: "secrets",
+        action: "redact",
+        formats: ["aws"],
+        stages: ["output"],
+        onError: "block",
+      },
+      { id: "secrets" },
+    )
+    const stream = guard.stream!()
+    const chunks = [stream.push("AKIAABCDEFGHIJKLMNOP"), stream.push("X"), stream.end()]
+    expect(chunks.map((chunk) => chunk.content).join("")).toBe("AKIAABCDEFGHIJKLMNOPX")
+    expect(chunks.filter((chunk) => chunk.verdict)).toHaveLength(0)
+  })
+
   test("schema guardrails only run at output, and unknown failures follow onError", async () => {
     const schema = Guardrail.compile({ type: "schema", schema: { type: "string" }, onError: "block" }, { id: "schema" })
     expect(schema.stages).toEqual(["output"])
