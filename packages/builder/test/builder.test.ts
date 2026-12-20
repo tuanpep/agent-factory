@@ -1660,6 +1660,102 @@ registryAdapters.forEach(([name, skip, open]) => {
       await store.create(mcp)
       await expect(store.publish(mcp.id, { author: "usr_author" })).rejects.toThrow("MCP")
       expect(await store.versions(mcp.id)).toEqual([])
+      await expect(store.promote(mcp.id, "production", 1, { actor: "usr_admin" })).rejects.toThrow("MCP")
+      await expect(store.deprecate(mcp.id, 1, { actor: "usr_admin" })).rejects.toThrow("MCP")
+      expect(await store.releases(mcp.id)).toEqual([])
+    })
+
+    test("moves label pointers with compare-and-swap, deprecates versions and records release audit rows", async () => {
+      await using store = await open()
+      const now = new Date().toISOString()
+      const prompt = Registry.Item.parse({
+        id: Id.create("prompt"),
+        kind: "prompt",
+        name: "voice",
+        spec: { body: "First." },
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (prompt.kind !== "prompt") throw new Error("Expected a prompt")
+      const created = await store.create(prompt)
+      expect((await store.list()).find((item) => item.id === prompt.id)).toEqual(prompt)
+      const first = await store.publish(prompt.id, { author: "usr_author", changelog: "Initial" })
+      expect((await store.list()).find((item) => item.id === prompt.id)).toMatchObject({
+        labels: { latest: 1 },
+      })
+
+      // Promotion moves the pointer and records who moved it; compare-and-swap refuses a stale pointer.
+      const promoted = await store.promote(prompt.id, "production", 1, {
+        actor: "usr_admin",
+        reason: "Ship",
+      })
+      expect(promoted.kind === "prompt" && promoted.labels).toEqual({ latest: 1, production: 1 })
+      const updated = await store.update({ ...prompt, spec: { body: "Second." } }, created.revision)
+      const second = await store.publish(prompt.id, {
+        author: "usr_author",
+        expectedRevision: updated.revision,
+      })
+      expect((await store.list()).find((item) => item.id === prompt.id)).toMatchObject({
+        labels: { latest: 2, production: 1 },
+      })
+      await expect(
+        store.promote(prompt.id, "production", 2, { actor: "usr_admin", expectedVersion: 0 }),
+      ).rejects.toMatchObject({
+        name: "ConfigConflict",
+        current: { value: { labels: { latest: 2, production: 1 } } },
+      })
+      const advanced = await store.promote(prompt.id, "production", 2, {
+        actor: "usr_admin",
+        expectedVersion: 1,
+      })
+      expect(advanced.kind === "prompt" && advanced.labels).toEqual({ latest: 2, production: 2 })
+      const rolledBack = await store.promote(prompt.id, "production", 1, {
+        actor: "usr_admin",
+        expectedVersion: 2,
+        reason: "Bad",
+      })
+      expect(rolledBack.kind === "prompt" && rolledBack.labels).toEqual({ latest: 2, production: 1 })
+      await expect(store.promote(prompt.id, "latest", 1, { actor: "usr_admin" })).rejects.toThrow()
+
+      const deprecated = await store.deprecate(prompt.id, 2, { actor: "usr_admin", reason: "Superseded" })
+      expect(deprecated).toMatchObject({
+        itemID: prompt.id,
+        version: 2,
+        hash: Hash.sha256({ body: "Second." }),
+        deprecated: true,
+        deprecatedAt: expect.any(String),
+      })
+      expect(await store.version(prompt.id, 2)).toEqual(deprecated)
+      expect(await store.versions(prompt.id)).toMatchObject([
+        { version: 1, hash: first.hash },
+        { version: 2, hash: second.hash, deprecated: true },
+      ])
+      expect(await store.deprecate(prompt.id, 2, { actor: "usr_admin" })).toEqual(deprecated)
+
+      const releases = (await store.releases(prompt.id)).map(({ time: _time, ...rest }) => rest)
+      expect(releases).toEqual([
+        { actor: "usr_author", itemID: prompt.id, action: "published", to: 1 },
+        { actor: "usr_admin", itemID: prompt.id, action: "promoted", label: "production", to: 1, reason: "Ship" },
+        { actor: "usr_author", itemID: prompt.id, action: "published", from: 1, to: 2 },
+        {
+          actor: "usr_admin",
+          itemID: prompt.id,
+          action: "promoted",
+          label: "production",
+          from: 1,
+          to: 2,
+        },
+        {
+          actor: "usr_admin",
+          itemID: prompt.id,
+          action: "rolled_back",
+          label: "production",
+          from: 2,
+          to: 1,
+          reason: "Bad",
+        },
+        { actor: "usr_admin", itemID: prompt.id, action: "deprecated", to: 2, reason: "Superseded" },
+      ])
     })
   })
 })
@@ -1708,6 +1804,23 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     )
     return { agent, item, ceiling, decisions }
   }
+  const readLegacy = async () => {
+    const [agentRows, itemRows, ceilingRows] = await Promise.all([
+      sql`SELECT spec::text AS spec FROM agent WHERE id = ${spec.id}`,
+      sql`SELECT item::text AS item FROM registry_item WHERE id = ${policy.id}`,
+      sql`SELECT value::text AS value FROM setting WHERE key = 'ceiling_policy_id'`,
+    ])
+    const agent = agentRows[0] ? AgentSpec.Info.parse(JSON.parse(agentRows[0].spec)) : undefined
+    const item = itemRows[0] ? Registry.Item.parse(JSON.parse(itemRows[0].item)) : undefined
+    if (!agent || item?.kind !== "policy") throw new Error("Expected the saved agent and policy")
+    const ceiling = ceilingRows[0]
+      ? ((JSON.parse(ceilingRows[0].value) as { policyID?: string | null }).policyID ?? null)
+      : null
+    const decisions = [agent.permission, item.spec.rules].map((rules) =>
+      PermissionPolicy.evaluate(rules, "write_file", "report.md"),
+    )
+    return { agent, item, ceiling, decisions }
+  }
 
   try {
     await Migrations.applyAll(
@@ -1725,13 +1838,16 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     ])
     expect(await types()).toEqual({ agent: "jsonb", registry: "jsonb", setting: "jsonb" })
     // JSONB has already put the broad match first; upgrading must preserve the decision, not author order.
-    const before = await read()
+    const before = await readLegacy()
     expect(before).toEqual({ agent: spec, item: policy, ceiling: policy.id, decisions: ["deny", "deny"] })
 
     await Migrations.applyAll(sql, plans)
     expect(await versions()).toEqual(plans.map(({ scope, steps }) => ({ scope, version: steps.length })))
     expect(await types()).toEqual({ agent: "json", registry: "json", setting: "json" })
-    expect(await read()).toEqual(before)
+    expect(await read()).toEqual({
+      ...before,
+      item: { ...before.item, labels: { latest: 1, production: 1 } },
+    })
     expect(await agents.versions(spec.id)).toMatchObject([
       { agentID: spec.id, version: 1, hash: Hash.sha256(spec), changelog: null, author: "system" },
     ])
@@ -1859,6 +1975,105 @@ test.skipIf(!url)(
           spec,
         },
       ])
+    } finally {
+      await sql.close()
+    }
+  },
+)
+
+test.skipIf(!url)(
+  "PostgreSQL appends labels, deprecation and release tables and backfills latest and production to the latest version",
+  async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    const now = new Date().toISOString()
+    const policy = Registry.Item.parse({
+      id: "pol_00000000-0000-7000-8000-000000000011",
+      kind: "policy",
+      name: "baseline",
+      spec: { rules: { "*": "ask" }, noRemember: [] },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const prompt = Registry.Item.parse({
+      id: "prm_00000000-0000-7000-8000-000000000011",
+      kind: "prompt",
+      name: "intro",
+      spec: { body: "Hello." },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const skill = Registry.Item.parse({
+      id: "skl_00000000-0000-7000-8000-000000000011",
+      kind: "skill",
+      name: "guide",
+      spec: { body: "Read." },
+      createdAt: now,
+      updatedAt: now,
+    })
+    const mcp = Registry.Item.parse({
+      id: "mcp_00000000-0000-7000-8000-000000000011",
+      kind: "mcp",
+      name: "remote",
+      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
+      createdAt: now,
+      updatedAt: now,
+    })
+    try {
+      // The schema shipped before this migration keeps versions but has no label, deprecation or release tables.
+      await Migrations.applyAll(sql, [
+        {
+          scope: PostgresRegistryStore.migration.scope,
+          steps: PostgresRegistryStore.migration.steps.slice(0, 5),
+        },
+      ])
+      await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
+        (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb),
+        (${prompt.id}, ${prompt.kind}, ${prompt.name}, ${prompt.category}, ${JSON.stringify(prompt)}::text::jsonb),
+        (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb),
+        (${mcp.id}, ${mcp.kind}, ${mcp.name}, ${mcp.category}, ${JSON.stringify(mcp)}::text::jsonb)`
+      await sql`INSERT INTO registry_item_version (item_id, version, spec, hash, changelog, author) VALUES
+        (${policy.id}, 1, ${JSON.stringify(policy.spec)}::text::json, 'policy-1', NULL, 'system'),
+        (${policy.id}, 2, ${JSON.stringify(policy.spec)}::text::json, 'policy-2', NULL, 'system'),
+        (${prompt.id}, 1, ${JSON.stringify(prompt.spec)}::text::json, 'prompt-1', NULL, 'system'),
+        (${skill.id}, 1, ${JSON.stringify(skill.spec)}::text::json, 'skill-1', NULL, 'system')`
+
+      await Migrations.applyAll(sql, [PostgresRegistryStore.migration])
+      const registry = PostgresRegistryStore.connect(sql)
+      const items = await registry.list()
+      expect(items.find((item) => item.id === policy.id)).toMatchObject({
+        labels: { latest: 2, production: 2 },
+      })
+      expect(items.find((item) => item.id === prompt.id)).toMatchObject({
+        labels: { latest: 1, production: 1 },
+      })
+      expect(items.find((item) => item.id === skill.id)).toMatchObject({
+        labels: { latest: 1, production: 1 },
+      })
+      const storedMcp = items.find((item) => item.id === mcp.id)
+      expect(storedMcp).toEqual(mcp)
+      expect(storedMcp).not.toHaveProperty("labels")
+      const labels =
+        await sql`SELECT item_id, label, version, updated_by FROM registry_item_label ORDER BY item_id, label`
+      expect(labels).toEqual([
+        { item_id: policy.id, label: "latest", version: 2, updated_by: "system" },
+        { item_id: policy.id, label: "production", version: 2, updated_by: "system" },
+        { item_id: prompt.id, label: "latest", version: 1, updated_by: "system" },
+        { item_id: prompt.id, label: "production", version: 1, updated_by: "system" },
+        { item_id: skill.id, label: "latest", version: 1, updated_by: "system" },
+        { item_id: skill.id, label: "production", version: 1, updated_by: "system" },
+      ])
+      const [deprecatedColumn] = await sql`SELECT is_nullable FROM information_schema.columns
+        WHERE table_name = 'registry_item_version' AND column_name = 'deprecated_at'`
+      expect(deprecatedColumn).toEqual({ is_nullable: "YES" })
+      expect(await registry.versions(policy.id)).toMatchObject([
+        { version: 1, hash: "policy-1" },
+        { version: 2, hash: "policy-2" },
+      ])
+      expect((await registry.versions(policy.id)).every((version) => version.deprecated === undefined)).toBe(true)
+      expect(await registry.releases(policy.id)).toEqual([])
+      const [releases] = await sql`SELECT count(*)::int AS count FROM registry_release`
+      expect(releases).toEqual({ count: 0 })
     } finally {
       await sql.close()
     }
