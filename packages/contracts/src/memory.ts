@@ -18,11 +18,28 @@ export const Shared = z.object({
 })
 export type Shared = z.infer<typeof Shared>
 
+/** How memory recall selects entries for a run: relevant to its task or simply the newest entries. */
+export const RecallMode = z.enum(["relevant", "recent"])
+export type RecallMode = z.infer<typeof RecallMode>
+
+/** Prompt injection limits for memories. `budgetChars` caps the total characters of injected entry text. */
+export const Recall = z.object({
+  budgetChars: z.number().int().positive().max(100_000).optional(),
+  mode: RecallMode.default("relevant"),
+})
+export type Recall = z.infer<typeof Recall>
+
+/** Characters of memory text injected into a run's prompt when `recall.budgetChars` is unset. */
+export const DEFAULT_BUDGET_CHARS = 4000
+export const DEFAULT_RECALL: Recall = { mode: "relevant", budgetChars: DEFAULT_BUDGET_CHARS }
+
 /** Per-agent memory settings. `readOnly` keeps existing memories readable but disables save and forget. */
 export const Settings = z.object({
   scope: Scope.default("user_agent"),
   readOnly: z.boolean().optional(),
   shared: Shared.default({ access: "none" }),
+  /** Recall behavior for prompt injection; omitted uses relevant recall with the default character budget. */
+  recall: Recall.optional(),
 })
 export type Settings = z.infer<typeof Settings>
 

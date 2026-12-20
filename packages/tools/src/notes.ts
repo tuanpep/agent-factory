@@ -148,7 +148,7 @@ export function tools(options: Options = {}) {
       name: Memory.TOOL_NAMES.search,
       readOnly: true,
       description:
-        "Search memories saved in earlier conversations in this user and agent scope. " +
+        "Search memories saved in earlier conversations in this user and agent scope by keyword relevance. " +
         "Use it when the user refers to something they told you before. Omit query to list the newest entries.",
       input: z.object({
         query: z.string().max(200).nullish().describe("Words to find in saved memories."),

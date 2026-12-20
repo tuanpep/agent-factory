@@ -758,21 +758,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
-    memory: async ({ agent, userID, limit }) => {
+    memory: async ({ agent, userID, task, budgetChars, mode }) => {
       const settings = agent.memory ?? Memory.DEFAULT_SETTINGS
       const sharedNamespace = Memory.sharedNamespace(agent.id)
       const shared =
         (settings.shared?.access ?? "none") === "none"
           ? []
-          : await memoryStore.list(sharedNamespace, { limit, status: "active" })
+          : await MemoryStore.recall(memoryStore, sharedNamespace, { task, budgetChars, mode })
+      const used = shared.reduce((sum, entry) => sum + entry.text.length, 0)
       const personalNamespace = Memory.namespace(settings, {
         ...(userID === undefined ? {} : { userID }),
         agentID: agent.id,
       })
-      const remaining = Math.max(0, limit - shared.length)
+      const remaining = Math.max(0, budgetChars - used)
       const personal =
         personalNamespace && personalNamespace !== sharedNamespace && remaining > 0
-          ? await memoryStore.list(personalNamespace, { limit: remaining, status: "active" })
+          ? await MemoryStore.recall(memoryStore, personalNamespace, { task, budgetChars: remaining, mode })
           : []
       return [
         ...shared.map((entry) => ({ text: entry.text, shared: true as const })),

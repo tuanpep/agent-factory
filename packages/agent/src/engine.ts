@@ -3,6 +3,7 @@ export * as Engine from "./engine"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import { Memory } from "@xone/contracts/memory"
 import type { Run } from "@xone/contracts/run"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import type { Session } from "@xone/contracts/session"
@@ -43,11 +44,13 @@ export interface MemoryEntry {
   shared?: boolean
 }
 
-/** Returns up to `limit` remembered entries for an agent run, newest first within each scope. */
+/** Returns remembered entries for an agent run within its character budget, shared entries first. */
 export type MemorySource = (input: {
   agent: Agent.Info
   userID?: string
-  limit: number
+  task: string
+  budgetChars: number
+  mode: Memory.RecallMode
 }) => Promise<readonly (string | MemoryEntry)[]>
 
 export interface Options {
@@ -634,15 +637,27 @@ export function create(options: Options) {
     const systemPrompt = async () => {
       const sharedAccess = agent.memory?.shared?.access ?? "none"
       if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return agent.prompt
+      const recall = agent.memory?.recall
+      const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
+      const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
       const loaded = await options
-        .memory({ agent, ...(info.userID === undefined ? {} : { userID: info.userID }), limit: Prompts.MEMORY_ENTRIES })
+        .memory({
+          agent,
+          ...(info.userID === undefined ? {} : { userID: info.userID }),
+          task: info.task,
+          budgetChars,
+          mode,
+        })
         .catch((cause: unknown) => {
           console.error(`Could not load memories for agent '${agent.id}':`, cause)
           return []
         })
       const entries = loaded.map((entry) => (typeof entry === "string" ? { text: entry } : entry))
       const ordered = [...entries.filter((entry) => entry.shared), ...entries.filter((entry) => !entry.shared)]
-      const section = Prompts.memory(ordered.map((entry) => (entry.shared ? `[shared] ${entry.text}` : entry.text)))
+      const section = Prompts.memory(
+        ordered.map((entry) => (entry.shared ? `[shared] ${entry.text}` : entry.text)),
+        budgetChars,
+      )
       return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt
     }
     const done = systemPrompt()
