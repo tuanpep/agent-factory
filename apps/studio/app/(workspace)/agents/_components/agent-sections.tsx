@@ -281,8 +281,15 @@ export function ReferencesSection({
       <MultiSelect
         id={fieldAnchorId("subagents")}
         label={t("subagents")}
-        data={choices(subagentItems, draft.subagents)}
-        value={draft.subagents}
+        data={choices(
+          subagentItems,
+          draft.subagents.map((ref) =>
+            typeof ref === "string" ? ref : ref.agent,
+          ),
+        )}
+        value={draft.subagents.map((ref) =>
+          typeof ref === "string" ? ref : ref.agent,
+        )}
         onChange={(subagents) => onChange({ subagents })}
         error={issueAt(issues, "subagents")}
         searchable

@@ -244,7 +244,8 @@ export function agentPathLabels(
   draft.skills.forEach((id, index) => {
     items[`skills.${index}`] = sourceName(sources.skills, id);
   });
-  draft.subagents.forEach((id, index) => {
+  draft.subagents.forEach((ref, index) => {
+    const id = typeof ref === "string" ? ref : ref.agent;
     items[`subagents.${index}`] = sourceName(sources.subagents, id);
   });
   draft.policies.forEach((id, index) => {

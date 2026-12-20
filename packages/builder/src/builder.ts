@@ -819,11 +819,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const result = compiled.get(id)
         if (!result) return { spec, errors: broken.get(id) ?? [] }
         const { agent, sources, ceilingSource, warnings } = result
-        const errors = spec.subagents.flatMap((id, index) =>
-          compiled.has(id)
+        const errors = spec.subagents.flatMap((ref, index) => {
+          const id = typeof ref === "string" ? ref : ref.agent
+          return compiled.has(id)
             ? []
-            : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }],
-        )
+            : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }]
+        })
         if (errors.length) return { spec, errors, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         return {
@@ -856,7 +857,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
-          const users = [...specs.values()].filter((spec) => spec.id !== id && spec.subagents.includes(id))
+          const users = [...specs.values()].filter(
+            (spec) =>
+              spec.id !== id && spec.subagents.some((ref) => (typeof ref === "string" ? ref : ref.agent) === id),
+          )
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           await options.agents.remove(id)
           await triggerStore.removeForAgent(id)
@@ -1820,7 +1824,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const result = compile(spec)
     if ("errors" in result) return result
     // Agents that delegate to this one must still compile, for example after its mode changes.
-    const dependents = others.filter((other) => other.subagents.includes(spec.id))
+    const dependents = others.filter((other) =>
+      other.subagents.some((ref) => (typeof ref === "string" ? ref : ref.agent) === spec.id),
+    )
     const failed = dependents.find((other) => "errors" in compile(other, spec))
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
     let entry: Revision.Entry<AgentSpecContract.Info>
