@@ -290,7 +290,7 @@ describe("Loop", () => {
       ],
     }).outcome
     expect(scripted.requests[0]?.messages).toEqual([
-      { role: "system", content: "SYS" },
+      { role: "system", content: expect.stringContaining("SYS") },
       { role: "user", content: "earlier question" },
       { role: "assistant", content: "earlier answer" },
       { role: "user", content: "the task" },

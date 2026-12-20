@@ -86,6 +86,8 @@ export const Info = z.discriminatedUnion("type", [
     resources: z.array(z.string()).optional(),
     /** Outcome of the permission gate for this call. */
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
+    /** Trust label of the tool that produced the output. Absent on events stored before trust labels. */
+    trust: Toolbox.Trust.optional(),
   }),
   z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),

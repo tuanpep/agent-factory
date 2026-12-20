@@ -81,6 +81,8 @@ export interface Options {
   resumeCall?: (call: Model.ToolCall, step: number) => Promise<Tool.Outcome | undefined>
   /** The outcome of a tool call that handed the run off, ending the run after this reply's calls. */
   handoff?: (callID: string) => Handoff | undefined
+  /** Start already tainted, for input from an untrusted source such as a webhook body. */
+  tainted?: boolean
   signal?: AbortSignal
 }
 
@@ -103,6 +105,8 @@ export interface Checkpoint {
   visual?: Visual
   /** Unsafe calls whose side effect may already have happened without a recorded result. */
   started?: StartedCall[]
+  /** True once the run has taken in untrusted content; carried so resumed runs stay tainted. */
+  tainted?: boolean
 }
 
 /** A run may show a single result, never select an arbitrary winner among multiple results. */
@@ -126,6 +130,7 @@ export const AskUserInput = z.object({
 const askUserDefinition = Tool.definition(
   Tool.define({
     name: ASK_USER,
+    trust: "trusted",
     description:
       "Ask the person a question and wait for their answer. Use it when you need a decision or information you cannot get another way. Give choices when the answer is one of a few options.",
     input: AskUserInput,
@@ -148,7 +153,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     ? resumed.state
     : {
         messages: [
-          { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
+          { role: "system", content: systemPrompt(options.systemPrompt ?? Prompts.DEFAULT_SYSTEM) },
           ...history(options.history ?? []),
           { role: "user", content: await taskContent(options) },
         ],
@@ -156,13 +161,14 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
+        tainted: options.tainted === true || (options.history ?? []).some(Prompts.hasUntrustedData),
       }
   const memory: Memory = { repeats: 0 }
   if (!options.resume) {
     await options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
   }
   const end = (status: Run.Status, answer: string, presentation?: Presentation.Info): Store.Outcome => {
-    const { visual, ...record } = state
+    const { visual, tainted: _tainted, ...record } = state
     return { status, answer, ...record, ...(presentation && { presentation }) }
   }
   if (resumed?.handoff !== undefined) return end(resumed.handoff.status, resumed.handoff.answer)
@@ -264,7 +270,11 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state
     fromStep: checkpoint.steps,
     interruptedCalls: calls.map((call) => call.id),
   })
-  const state = structuredClone(checkpoint)
+  const cloned = structuredClone(checkpoint)
+  const state: State = {
+    ...cloned,
+    tainted: cloned.tainted === true || cloned.messages.some(Prompts.hasUntrustedData),
+  }
   let handoff: Handoff | undefined
   const mark = (callID: string) => {
     const ended = options.handoff?.(callID)
@@ -293,6 +303,7 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state
       output: INTERRUPTED,
       isError: true,
       durationMs: 0,
+      trust: trustOf(options, call.name),
     })
     state.toolCalls++
     state.toolErrors++
@@ -321,6 +332,7 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
       tool: prepared.tool.name,
       resources: prepared.resources,
       arguments: call.arguments,
+      tainted: state.tainted,
     },
     options.signal,
   )
@@ -332,11 +344,12 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
     resources: invalid ? prepared.resources : edited.resources,
     approval,
   }
+  const executes = decision.allowed && !invalid
   const running: Running = {
     call,
     started: performance.now(),
     parallel: false,
-    effect: invalid ? Tool.effectOf(prepared.tool) : (options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)),
+    effect: executes ? (options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)) : undefined,
     audit,
     outcome: decision.allowed
       ? invalid
@@ -388,7 +401,7 @@ function snapshot(state: State): Checkpoint {
   return structuredClone(state)
 }
 
-type State = Checkpoint
+type State = Checkpoint & { tainted: boolean }
 /** What the loop remembers between steps that is not part of the recorded outcome. */
 type Memory = {
   measured?: { tokens: number; messageCount: number }
@@ -606,7 +619,7 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
       await finish(options, state, await cancelled(options, state.steps, call))
       continue
     }
-    const approved = await begin(options, state.steps, call)
+    const approved = await begin(options, state, call)
     if (approved.parallel) {
       batch.push(start(approved))
       continue
@@ -647,7 +660,8 @@ function start(approved: Approved): Running {
 }
 
 /** Publishes `tool.called`, parses, asks permission, and starts the tool unless it was refused. */
-async function begin(options: Options, step: number, call: Model.ToolCall): Promise<Approved> {
+async function begin(options: Options, state: State, call: Model.ToolCall): Promise<Approved> {
+  const step = state.steps
   await options.publish({
     type: "tool.called",
     step,
@@ -679,6 +693,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       tool: prepared.tool.name,
       resources: prepared.resources,
       arguments: call.arguments,
+      tainted: state.tainted,
     },
     options.signal,
   )
@@ -820,6 +835,11 @@ async function finish(options: Options, state: State, running: Running) {
   const outcome = options.toolOutputMaxChars
     ? { ...settled, output: Tool.truncate(settled.output, options.toolOutputMaxChars) }
     : settled
+  const trust = trustOf(options, running.call.name)
+  // A refused call never took in tool output, so it neither taints the run nor needs spotlighting.
+  const tookIn = running.effect !== undefined && trust === "untrusted"
+  if (tookIn) state.tainted = true
+  const content = tookIn ? Prompts.untrustedData(running.call.name, running.call.id, outcome.output) : outcome.output
   await options.publish({
     type: "tool.finished",
     step: state.steps,
@@ -828,6 +848,7 @@ async function finish(options: Options, state: State, running: Running) {
     output: outcome.output,
     isError: outcome.isError,
     durationMs: Math.round(performance.now() - running.started),
+    trust,
     ...(running.audit.pin ? { pin: running.audit.pin } : {}),
     resources: running.audit.resources,
     approval: running.audit.approval,
@@ -835,7 +856,7 @@ async function finish(options: Options, state: State, running: Running) {
   state.toolCalls++
   if (outcome.isError) state.toolErrors++
   selectVisual(state, running.call.name, outcome.visual)
-  state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
+  state.messages.push({ role: "tool", callID: running.call.id, content })
   clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
@@ -893,6 +914,19 @@ function canonical(value: unknown): string {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
   return `{${entries.join(",")}}`
+}
+
+/** The trust label of a call's tool: built-in ask_user is trusted; an unknown tool name defaults to untrusted. */
+function trustOf(options: Options, name: string): Tool.Trust {
+  if (name === ASK_USER) return "trusted"
+  return options.tools.lookup(name)?.trust ?? "untrusted"
+}
+
+/** Adds the fixed untrusted-data line once to the run's system prompt. */
+function systemPrompt(prompt: string): string {
+  if (prompt.includes(Prompts.UNTRUSTED_DATA)) return prompt
+  const trimmed = prompt.trimEnd()
+  return trimmed ? `${trimmed}\n${Prompts.UNTRUSTED_DATA}` : Prompts.UNTRUSTED_DATA
 }
 
 function lastText(messages: Model.Message[]) {

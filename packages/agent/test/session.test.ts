@@ -62,7 +62,12 @@ describe("sessions", () => {
 
     const request = ctx.scripted.requests[1]!.messages
     expect(request.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"])
-    expect(request.map((message) => message.content)).toEqual(["You help.", "What is 2+2?", "Four.", "Double it"])
+    expect(request.map((message) => message.content)).toEqual([
+      expect.stringContaining("You help."),
+      "What is 2+2?",
+      "Four.",
+      "Double it",
+    ])
     expect(await ctx.engine.getSession(session.id)).toMatchObject({ lastRunID: second.runID })
     expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.runID, second.runID])
     expect(await ctx.engine.store.get(second.runID)).toMatchObject({ sessionID: session.id })
