@@ -19,6 +19,13 @@ export class SessionActiveError extends Error {
   }
 }
 
+/** A stored session also keeps the resolved policy pins its first run started with. */
+export interface SessionRecord extends Session.Info {
+  policyPins?: Run.PartPin[]
+}
+
+export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
+
 export interface CreateInput {
   id: string
   task: string
@@ -128,11 +135,15 @@ export interface Store {
     id: string
     agentID: string
     agent: string
+    /** The agent version resolved when the session started. */
+    agentVersion?: number
+    /** The policy versions resolved when the session started, so a promotion never changes its permissions. */
+    policyPins?: Run.PartPin[]
     title: string
     userID?: string
-  }): Promise<Session.Info>
-  getSession(sessionID: string): Promise<Session.Info | undefined>
-  updateSession(sessionID: string, input: Session.UpdateInput): Promise<Session.Info | undefined>
+  }): Promise<SessionRecord>
+  getSession(sessionID: string): Promise<SessionRecord | undefined>
+  updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
   deleteSession(sessionID: string): Promise<boolean>
   /**
    * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
@@ -140,7 +151,7 @@ export interface Store {
    */
   renameSession(sessionID: string, from: string, to: string): Promise<boolean>
   /** Pinned first, then newest by last update. Answers one page, the matching total and archive counts. */
-  listSessions(query?: ListSessionsQuery): Promise<Session.Page>
+  listSessions(query?: ListSessionsQuery): Promise<SessionPage>
   /** A session's runs, oldest first. */
   runs(sessionID: string): Promise<Run.Info[]>
   /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
@@ -174,7 +185,7 @@ export function memory(): Store {
     string,
     { info: Run.Info; owner: string; events: Event.Info[]; messages?: Model.Message[]; checkpoint?: Loop.Checkpoint }
   >()
-  const sessions = new Map<string, Session.Info>()
+  const sessions = new Map<string, SessionRecord>()
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const entry = (runID: string) => {
@@ -265,8 +276,11 @@ export function memory(): Store {
     },
     async createSession(input) {
       const now = new Date().toISOString()
-      const info: Session.Info = {
-        ...input,
+      const { agentVersion, policyPins, ...fields } = input
+      const info: SessionRecord = {
+        ...fields,
+        ...(agentVersion === undefined ? {} : { agentVersion }),
+        ...(policyPins === undefined ? {} : { policyPins: structuredClone(policyPins) }),
         pinned: false,
         archived: false,
         createdAt: now,
@@ -274,15 +288,18 @@ export function memory(): Store {
         lastRunID: null,
       }
       sessions.set(input.id, info)
-      return info
+      return structuredClone(info)
     },
-    getSession: async (sessionID) => sessions.get(sessionID),
+    async getSession(sessionID) {
+      const found = sessions.get(sessionID)
+      return found && structuredClone(found)
+    },
     async updateSession(sessionID, input) {
       const found = sessions.get(sessionID)
       if (!found) return undefined
-      const next = { ...found, ...input, updatedAt: new Date().toISOString() }
+      const next: SessionRecord = { ...found, ...input, updatedAt: new Date().toISOString() }
       sessions.set(sessionID, next)
-      return next
+      return structuredClone(next)
     },
     async deleteSession(sessionID) {
       const active = [...runs.values()]
