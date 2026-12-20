@@ -65,6 +65,8 @@ export const Answer = z.object({
   callID: z.string(),
   answer: z.string().nullable(),
   timedOut: z.boolean(),
+  /** True when the run is unattended and could not wait for a person. */
+  unattended: z.boolean().optional(),
 })
 export type Answer = z.infer<typeof Answer>
 

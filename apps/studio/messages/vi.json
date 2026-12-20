@@ -437,11 +437,13 @@
       "to": "Đến (thời gian ISO)",
       "toolboxID": "ID hộp công cụ",
       "runID": "ID lượt chạy",
+      "origin": "Nguồn",
       "limit": "Giới hạn (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
       "toolboxIDPlaceholder": "tbx_...",
       "runIDPlaceholder": "run_...",
+      "originPlaceholder": "chat, api, cron, webhook, agent_key",
       "limitPlaceholder": "1000"
     },
     "generate": "Tạo bản xuất",
@@ -2184,6 +2186,15 @@
     "title": "Sử dụng",
     "hint": "Mức dùng token và chi phí theo các lượt chạy. Cộng tác viên chỉ thấy lượt chạy của mình.",
     "groupBy": "Nhóm theo",
+    "origin": "Nguồn",
+    "origins": {
+      "all": "Tất cả nguồn",
+      "chat": "Chat",
+      "api": "API",
+      "cron": "Cron",
+      "webhook": "Webhook",
+      "agent_key": "Khóa agent"
+    },
     "groups": {
       "user": "Người dùng",
       "agent": "Trợ lý",

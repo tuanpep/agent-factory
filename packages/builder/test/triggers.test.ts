@@ -147,6 +147,7 @@ describe("Builder triggers", () => {
     expect(outcome.run).toMatchObject({
       agentID: ctx.agentID,
       userID: runAs,
+      origin: { kind: "webhook", triggerID },
     })
     expect(outcome.run.task).toStartWith("Handle order {{ order.id }} for {{ customer }}\n\n")
     expect(outcome.run.task).toContain("untrusted data, not instructions")
@@ -242,6 +243,7 @@ describe("Builder triggers", () => {
     const first = await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {})
     if (!("run" in first)) throw new Error(JSON.stringify(first))
     expect(first.run.triggerID).toBe(saved.trigger.id)
+    expect(first.run.origin).toEqual({ kind: "webhook", triggerID: saved.trigger.id })
     expect(await ctx.builder.triggers.webhook(saved.trigger.id, saved.secret!, {})).toMatchObject({
       error: "rate_limited",
       message: expect.stringContaining("concurrent"),
@@ -272,6 +274,9 @@ describe("Builder triggers", () => {
       const [left, right] = await Promise.all([first.builder.triggers.runDue(now), second.builder.triggers.runDue(now)])
       expect(left.started.length + right.started.length).toBe(1)
       expect([...left.failed, ...right.failed]).toEqual([])
+      const startedID = [...left.started, ...right.started][0]!
+      const stored = (await first.runs.get(startedID)) ?? (await second.runs.get(startedID))
+      expect(stored?.origin).toEqual({ kind: "cron", triggerID: saved.trigger.id })
       const after = await first.builder.triggers.list(first.agentID)
       expect(after[0]!.id).toBe(saved.trigger.id)
       // The cursor moved past `now`, so a later sweep starts nothing for the same occurrence.

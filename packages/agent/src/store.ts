@@ -36,6 +36,8 @@ export interface CreateInput {
   userID?: string
   /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
   triggerID?: string
+  /** Server-set origin of the run, inherited by subagent runs. */
+  origin?: Run.Origin
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -352,6 +354,7 @@ export function initial(input: CreateInput): Run.Info {
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
     ...(input.triggerID ? { triggerID: input.triggerID } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",

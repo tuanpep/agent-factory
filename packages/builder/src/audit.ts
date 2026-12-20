@@ -55,9 +55,11 @@ export async function toolboxCalls(
   const parsed = Audit.Query.parse(query)
   const from = parsed.from === undefined ? undefined : Date.parse(parsed.from)
   const to = parsed.to === undefined ? undefined : Date.parse(parsed.to)
-  const candidates = parsed.runID
-    ? [await runs.get(parsed.runID)].filter((run): run is NonNullable<typeof run> => run !== undefined)
-    : await runs.list(MAX_RUNS)
+  const candidates = (
+    parsed.runID
+      ? [await runs.get(parsed.runID)].filter((run): run is NonNullable<typeof run> => run !== undefined)
+      : await runs.list(MAX_RUNS)
+  ).filter((run) => parsed.origin === undefined || run.origin?.kind === parsed.origin)
   const calls: Audit.Call[] = []
   for (const run of candidates) {
     const events = await runs.events(run.id)
@@ -78,6 +80,7 @@ export async function toolboxCalls(
         toolboxID: pin.toolboxID,
         ...(pin.toolboxVersion === undefined ? {} : { toolboxVersion: pin.toolboxVersion }),
         ...(pin.definitionHash === undefined ? {} : { definitionHash: pin.definitionHash }),
+        ...(run.origin ? { origin: run.origin } : {}),
         targets: event.resources ?? [],
         approval: event.approval ?? "none",
         outcome: event.isError ? "error" : "ok",

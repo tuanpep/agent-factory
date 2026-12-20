@@ -31,7 +31,7 @@ import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { adminActor } from "../../../packages/builder/test/lib/native"
 import { Server } from "../src/server"
-import { adminSession, userSession } from "./lib/client"
+import { ADMIN, adminSession, cookieJar, userSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -220,6 +220,81 @@ test.skipIf(!url || !s3)(
   },
   15_000,
 )
+
+test("runs record a server-set origin that a client cannot spoof", async () => {
+  const ctx = await setup([{ text: "From chat." }, { text: "From API." }, { text: "From a key." }])
+
+  const jar = cookieJar(ctx.url)
+  const login = await jar.request("/api/auth/login", {
+    body: { email: ADMIN.email, password: ADMIN.password },
+    origin: ctx.url,
+  })
+  expect(login.ok).toBe(true)
+  const chatResponse = await jar.request("/api/runs", {
+    body: { task: "from chat", origin: { kind: "cron", triggerID: "trg_forged" } },
+    origin: ctx.url,
+  })
+  expect(chatResponse.status).toBe(201)
+  const chatRun = (await chatResponse.json()) as { id: string; origin?: unknown }
+  expect(chatRun.origin).toEqual({ kind: "chat" })
+  await follow(ctx.client, chatRun.id, 0, (event) => event.type === "run.finished")
+
+  const apiResponse = await fetch(`${ctx.url}/api/runs`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${ctx.token}` },
+    body: JSON.stringify({ task: "from API", origin: { kind: "cron", triggerID: "trg_forged" } }),
+  })
+  expect(apiResponse.status).toBe(201)
+  const apiRun = (await apiResponse.json()) as { id: string; origin?: unknown }
+  expect(apiRun.origin).toEqual({ kind: "api" })
+  await follow(ctx.client, apiRun.id, 0, (event) => event.type === "run.finished")
+
+  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  const keyRun = await keyed.run.create({ task: "from a key" })
+  expect(keyRun.origin).toEqual({ kind: "agent_key", keyID: created.info.id })
+  await follow(ctx.client, keyRun.id, 0, (event) => event.type === "run.finished")
+})
+
+test("an unattended run rejects an ask by default and waits when configured", async () => {
+  const ctx = await setup(writeScript())
+  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  const rejected = await keyed.run.create({ task: "write a report" })
+  const rejectedEvents = await follow(ctx.client, rejected.id, 0, (event) => event.type === "run.finished")
+  expect(rejectedEvents.find((event) => event.type === "permission.replied")).toMatchObject({
+    reply: "reject",
+    timedOut: false,
+    unattended: true,
+  })
+  expect(rejectedEvents.find((event) => event.type === "tool.finished")).toMatchObject({
+    approval: "rejected",
+    output: expect.stringContaining("unattended"),
+  })
+  expect(rejectedEvents.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
+  expect(await ctx.client.run.artifacts(rejected.id)).toEqual([])
+
+  const waiting = await setup(writeScript())
+  await waiting.client.settings.update({
+    ...(await waiting.client.settings.get()),
+    unattended: { onAsk: "wait" },
+  })
+  const waitingKey = await waiting.client.agentKey.create(waiting.assistantID, { name: "CI" })
+  const keyedWaiting = Client.create({ baseUrl: waiting.url, token: waitingKey.key })
+  const waited = await keyedWaiting.run.create({ task: "write a report" })
+  const waitedEvents: Event.Streamed[] = []
+  await waiting.client.run.events(waited.id, {
+    onEvent(event) {
+      waitedEvents.push(event)
+      if (event.type === "permission.asked") void waiting.client.permission.reply(event.request.id, "once")
+    },
+  })
+  const waitedReply = waitedEvents.find((event) => event.type === "permission.replied")
+  expect(waitedReply).toMatchObject({ reply: "once", timedOut: false })
+  expect(waitedReply).not.toHaveProperty("unattended")
+  const [artifact] = await waiting.client.run.artifacts(waited.id)
+  expect(artifact).toMatchObject({ filename: "r.md" })
+})
 
 test("a run starts at once, streams, and a permission reply lets the write happen", async () => {
   const ctx = await setup(writeScript())
@@ -523,6 +598,38 @@ test("usage groups runs by user, agent and model, and contributors see only thei
   const own = await alice.client.usage.get({ groupBy: "agent" })
   expect(own.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, runs: 1 })])
   expect(own.totals.total).toBe(15)
+})
+
+test("usage filters runs by origin", async () => {
+  const ctx = await setup([{ text: "api" }, { text: "key" }])
+  const apiRun = await ctx.client.run.create({ task: "from api" })
+  await follow(ctx.client, apiRun.id, 0, (event) => event.type === "run.finished")
+  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  const keyRun = await keyed.run.create({ task: "from key" })
+  await follow(ctx.client, keyRun.id, 0, (event) => event.type === "run.finished")
+
+  const api = await ctx.client.usage.get({ groupBy: "agent", origin: "api" })
+  expect(api.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, runs: 1 })])
+  expect(api.totals.total).toBe(15)
+  const key = await ctx.client.usage.get({ groupBy: "agent", origin: "agent_key" })
+  expect(key.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, runs: 1 })])
+  expect(key.totals.total).toBe(15)
+  expect((await ctx.client.usage.get({ groupBy: "agent", origin: "chat" })).rows).toEqual([])
+})
+
+test("the toolbox audit export records and filters by run origin", async () => {
+  const ctx = await setup(writeScript())
+  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  const run = await keyed.run.create({ task: "write a report" })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+
+  const exported = await ctx.client.audit.toolboxCalls({ origin: "agent_key" })
+  expect(exported.items.length).toBeGreaterThan(0)
+  expect(exported.items.every((item) => item.origin?.kind === "agent_key")).toBe(true)
+  expect(exported.items[0]?.origin).toEqual({ kind: "agent_key", keyID: created.info.id })
+  expect((await ctx.client.audit.toolboxCalls({ origin: "api" })).items).toEqual([])
 })
 
 test("usage counts delegated runs on the child agent and model once", async () => {

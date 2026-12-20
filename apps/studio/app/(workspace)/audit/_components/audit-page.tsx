@@ -293,6 +293,17 @@ export function AuditPage() {
                   }
                 />
               </Box>
+              <Box id={fieldAnchorId("origin")}>
+                <TextInput
+                  label={t("filters.origin")}
+                  placeholder={t("filters.originPlaceholder")}
+                  value={draft.origin}
+                  error={issues.origin}
+                  onChange={(event) =>
+                    change("origin", event.currentTarget.value)
+                  }
+                />
+              </Box>
               <Box id={fieldAnchorId("limit")}>
                 <TextInput
                   label={t("filters.limit")}

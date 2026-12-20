@@ -117,6 +117,13 @@ export function agentKeyOf(c: Context): AgentKeyActor | undefined {
   return (c as unknown as Context<AuthEnv>).get("agentKey")
 }
 
+/** How this request authenticated: browser cookie, bearer session, personal access token or agent API key. */
+export function authMethodOf(c: Context): AuthEnv["Variables"]["authMethod"] {
+  const method = (c as unknown as Context<AuthEnv>).get("authMethod")
+  if (!method) throw new Error("The authentication method is missing")
+  return method
+}
+
 /** The digest of the current session token when the request used a session; undefined for a PAT. */
 export function sessionHashOf(c: Context): string | undefined {
   return (c as unknown as Context<AuthEnv>).get("sessionTokenHash")

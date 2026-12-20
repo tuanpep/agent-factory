@@ -3,6 +3,7 @@ import { Engine } from "@xone/agent/engine"
 import { Access } from "@xone/builder/access"
 import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
+import type { Run as RunContract } from "@xone/contracts/run"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -37,9 +38,18 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           if (!session || !Access.canManage(session.userID ?? null, actor))
             return Http.error("not_found", "No session with that ID")
         }
-        const start = key
-          ? { ...input.data, agentID: key.agentID, userID: actor.id }
-          : { ...input.data, userID: actor.id }
+        // The server records the origin; a browser cookie is the Chat site, other credentials are API clients.
+        const origin: RunContract.Origin = key
+          ? { kind: "agent_key", keyID: key.id }
+          : Middleware.authMethodOf(c) === "cookie"
+            ? { kind: "chat" }
+            : { kind: "api" }
+        const start = {
+          ...input.data,
+          ...(key ? { agentID: key.agentID } : {}),
+          userID: actor.id,
+          origin,
+        }
         if (start.attachments?.length) {
           if (start.sessionID === undefined)
             return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")
