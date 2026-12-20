@@ -91,6 +91,32 @@ describe("Native.tools", () => {
     expect(http.resources?.({ url: "https://api.example.com/data" })).toEqual(["api.example.com"])
   })
 
+  test("labels core tools trusted or untrusted by default", () => {
+    const tools = Native.tools({
+      source: native([
+        "get_current_time",
+        "list_files",
+        "read_file",
+        "write_file",
+        "memory_save",
+        "memory_search",
+        "memory_forget",
+        "http_fetch",
+      ]),
+      workspaceDir: "workspace",
+    })
+    expect(Object.fromEntries(tools.map((tool) => [tool.name, tool.trust]))).toEqual({
+      get_current_time: "trusted",
+      list_files: "untrusted",
+      read_file: "untrusted",
+      write_file: "trusted",
+      memory_save: "trusted",
+      memory_search: "trusted",
+      memory_forget: "trusted",
+      http_fetch: "untrusted",
+    })
+  })
+
   test("leaves out a toolbox version and identifier when they are absent", () => {
     const [tool] = Native.tools({
       source: native(["get_current_time"]),

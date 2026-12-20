@@ -128,7 +128,7 @@ function spec(overrides: Record<string, unknown> = {}) {
 function renderEditor(overrides: Record<string, unknown> = {}) {
   return render(
     <AgentEditor
-      detail={{ spec: spec(overrides), errors: [] }}
+      detail={{ spec: spec(overrides), errors: [], revision: 1 }}
       items={summaries}
       agents={[]}
       toolboxes={[]}

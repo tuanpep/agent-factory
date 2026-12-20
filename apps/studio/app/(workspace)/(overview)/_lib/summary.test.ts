@@ -31,6 +31,7 @@ function agent(
   return {
     spec: AgentSpec.Info.parse({ id, name }),
     errors,
+    revision: 1,
   };
 }
 

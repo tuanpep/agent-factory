@@ -169,6 +169,7 @@ it("publishes, promotes and deprecates through JSON routes and preserves server 
     updatedAt: STAMP,
     spec: { rules: {}, noRemember: [] },
     labels: { latest: 2, production: 1 },
+    revision: 1,
   };
   const fetchMock = vi
     .fn()

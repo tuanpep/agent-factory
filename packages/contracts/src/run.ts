@@ -2,18 +2,21 @@ export * as Run from "./run"
 
 import { z } from "zod"
 
+import { Knowledge } from "./knowledge"
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
 
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
- * repeated the same tool calls until the loop guard stopped it.
+ * repeated the same tool calls until the loop guard stopped it. `blocked` means a content guardrail
+ * stopped the run.
  */
 export const Status = z.enum([
   "completed",
   "max_steps",
   "looped",
+  "blocked",
   "budget_exceeded",
   "aborted",
   "failed",
@@ -21,23 +24,48 @@ export const Status = z.enum([
 ])
 export type Status = z.infer<typeof Status>
 
-export const CreateInput = z.object({
-  task: z.string().trim().min(1, "Describe a task"),
-  /** The ID of the agent that runs the task. The server's default agent when left out. */
-  agentID: z.string().min(1).optional(),
-  /** Continue this session: the run starts from the session's history and uses the session's agent. */
-  sessionID: z.string().min(1).optional(),
-  /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
-  attachments: z.array(z.string().trim().min(1)).max(20).optional(),
-})
+export const CreateInput = z
+  .object({
+    /** Free-text task. Optional when declared `inputs` satisfy the agent's input schema. */
+    task: z.string().trim().min(1, "Describe a task").optional(),
+    /** Values validated against the agent's `io.input.schema` at the HTTP boundary. */
+    inputs: z.record(z.string(), z.unknown()).optional(),
+    /** The ID of the agent that runs the task. The server's default agent when left out. */
+    agentID: z.string().min(1).optional(),
+    /** Continue this session: the run starts from the session's history and uses the session's agent. */
+    sessionID: z.string().min(1).optional(),
+    /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
+    attachments: z.array(z.string().trim().min(1)).max(20).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.task === undefined && value.inputs === undefined)
+      ctx.addIssue({ code: "custom", path: ["task"], message: "Describe a task or provide inputs" })
+  })
 export type CreateInput = z.infer<typeof CreateInput>
 
+/** Where a run was started from. Server-set; a client's `Run.CreateInput` cannot choose it. */
+export const OriginKind = z.enum(["chat", "api", "cron", "webhook", "agent_key"])
+export type OriginKind = z.infer<typeof OriginKind>
+
 /**
- * One resolved part the run used: the agent, a skill, a prompt block or a policy. The exact version and content hash
- * are recorded so a later promotion cannot change what a paused run recompiles.
+ * How a run was initiated: the Chat site, an interactive API call, a cron or webhook trigger (with its trigger ID), or
+ * an agent-scoped API key (with its key ID). Unattended origins apply the platform `unattended.onAsk` policy.
+ */
+export const Origin = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("chat") }),
+  z.object({ kind: z.literal("api") }),
+  z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
+  z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),
+  z.object({ kind: z.literal("agent_key"), keyID: z.string().min(1) }),
+])
+export type Origin = z.infer<typeof Origin>
+
+/**
+ * One resolved part the run used: the agent, a skill, a prompt block, a policy or a guardrail. The exact version and
+ * content hash are recorded so a later promotion cannot change what a paused run recompiles.
  */
 export const PartPin = z.object({
-  kind: z.enum(["agent", "skill", "prompt", "policy"]),
+  kind: z.enum(["agent", "skill", "prompt", "policy", "guardrail"]),
   id: z.string(),
   version: z.number().int().positive(),
   /** The label it was resolved through, if any. */
@@ -50,6 +78,8 @@ export type PartPin = z.infer<typeof PartPin>
 export const Info = z.object({
   id: z.string(),
   task: z.string(),
+  /** The declared input values the run started with, when it passed any. */
+  inputs: z.record(z.string(), z.unknown()).optional(),
   /** The agent that ran it. Survives renames. */
   agentID: z.string(),
   /** The agent's name when the run started, for display. */
@@ -63,6 +93,13 @@ export const Info = z.object({
    * approvals or cancel it. Absent on runs stored before this was recorded, which only admins may act on.
    */
   userID: z.string().optional(),
+  /** The trigger that started this run, used to enforce per-trigger concurrency limits. */
+  triggerID: z.string().optional(),
+  /**
+   * Server-set origin of the run, inherited by subagent runs. Absent on runs stored before origins were recorded,
+   * which keep the interactive wait behavior.
+   */
+  origin: Origin.optional(),
   /** Tool definitions the run resolved, kept so recovery can recompile them. */
   pins: z.array(Toolbox.ToolPin).optional(),
   /** The agent, skills, prompts and policies the run resolved, with their exact versions and hashes. */
@@ -71,6 +108,12 @@ export const Info = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   answer: z.string().nullable(),
+  /** The validated structured result when the agent declares `io.output.schema`. */
+  output: z.unknown().optional(),
+  /** Source passages the run's knowledge tools returned, oldest first, without duplicates. */
+  citations: z.array(Knowledge.Citation).optional(),
+  /** Run-level warnings, such as a required declared output file that was still missing at the end. */
+  warnings: z.array(z.string()).optional(),
   presentation: Presentation.Optional,
   steps: z.number().int(),
   toolCalls: z.number().int(),

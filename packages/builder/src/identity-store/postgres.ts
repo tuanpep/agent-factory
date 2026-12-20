@@ -91,6 +91,14 @@ const STEPS = [
     );
     CREATE INDEX auth_event_user ON auth_event (user_id);`,
   `ALTER TABLE account ADD COLUMN passkeys JSONB;`,
+  `ALTER TABLE account ADD COLUMN service BOOLEAN NOT NULL DEFAULT false;
+    CREATE TABLE run_as_grant (
+      user_id    TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      grantee_id TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (user_id, grantee_id)
+    );
+    CREATE INDEX run_as_grant_grantee ON run_as_grant (grantee_id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -118,6 +126,13 @@ interface AccountRow {
   mfa_recovery_codes: unknown
   mfa_last_used_step: number | null
   passkeys: unknown
+  service: boolean
+}
+
+interface RunAsGrantRow {
+  user_id: string
+  grantee_id: string
+  created_at: Date | string
 }
 
 interface EventRow {
@@ -234,6 +249,7 @@ function readAccount(row: AccountRow): Account {
     role: Auth.Role.parse(row.role),
     passwordHash: row.password_hash,
     disabled: row.disabled,
+    ...(row.service ? { service: true } : {}),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     ...(hasMfa
@@ -332,10 +348,11 @@ export function connect(sql: SQL): Store {
       const mfa = mfaValues(account)
       const passkeys = passkeyValues(account)
       await sql`INSERT INTO account
-        (id, email, name, role, password_hash, disabled, created_at, updated_at,
+        (id, email, name, role, password_hash, disabled, service, created_at, updated_at,
           mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys)
         VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
-          ${account.disabled}, ${account.createdAt}::timestamptz, ${account.updatedAt}::timestamptz,
+          ${account.disabled}, ${account.service === true}, ${account.createdAt}::timestamptz,
+          ${account.updatedAt}::timestamptz,
           ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep},
           ${passkeys}::text::jsonb)`
     },
@@ -345,6 +362,7 @@ export function connect(sql: SQL): Store {
       await sql`UPDATE account SET
         email = ${account.email}, name = ${account.name}, role = ${account.role},
         password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+        service = ${account.service === true},
         mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
         mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
         passkeys = ${passkeys}::text::jsonb,
@@ -358,6 +376,7 @@ export function connect(sql: SQL): Store {
         await tx`UPDATE account SET
           email = ${account.email}, name = ${account.name}, role = ${account.role},
           password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+          service = ${account.service === true},
           mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
           mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
           passkeys = ${passkeys}::text::jsonb,
@@ -396,6 +415,7 @@ export function connect(sql: SQL): Store {
         await tx`UPDATE account SET
           email = ${account.email}, name = ${account.name}, role = ${account.role},
           password_hash = ${account.passwordHash}, disabled = ${account.disabled},
+          service = ${account.service === true},
           updated_at = ${account.updatedAt}::timestamptz
           WHERE id = ${account.id}`
         await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`
@@ -486,6 +506,36 @@ export function connect(sql: SQL): Store {
     async deleteIdentity(provider, subject, userID) {
       const rows: unknown[] = await sql`DELETE FROM auth_identity
         WHERE provider = ${provider} AND subject = ${subject} AND user_id = ${userID} RETURNING provider`
+      return rows.length > 0
+    },
+    async listRunAsGrants(userID) {
+      const rows =
+        userID === undefined
+          ? await sql<RunAsGrantRow[]>`SELECT user_id, grantee_id, created_at FROM run_as_grant
+            ORDER BY created_at, user_id COLLATE "C", grantee_id COLLATE "C"`
+          : await sql<RunAsGrantRow[]>`SELECT user_id, grantee_id, created_at FROM run_as_grant
+            WHERE user_id = ${userID} OR grantee_id = ${userID}
+            ORDER BY created_at, user_id COLLATE "C", grantee_id COLLATE "C"`
+      return rows.map((row) => ({
+        userID: row.user_id,
+        granteeID: row.grantee_id,
+        createdAt: iso(row.created_at),
+      }))
+    },
+    async hasRunAsGrant(userID, granteeID) {
+      const rows = await sql<{ exists: boolean }[]>`SELECT EXISTS (
+        SELECT 1 FROM run_as_grant WHERE user_id = ${userID} AND grantee_id = ${granteeID}
+      ) AS exists`
+      return rows[0]?.exists === true
+    },
+    async createRunAsGrant(grant) {
+      await sql`INSERT INTO run_as_grant (user_id, grantee_id, created_at)
+        VALUES (${grant.userID}, ${grant.granteeID}, ${grant.createdAt}::timestamptz)
+        ON CONFLICT (user_id, grantee_id) DO NOTHING`
+    },
+    async deleteRunAsGrant(userID, granteeID) {
+      const rows: unknown[] = await sql`DELETE FROM run_as_grant
+        WHERE user_id = ${userID} AND grantee_id = ${granteeID} RETURNING user_id`
       return rows.length > 0
     },
     async recordAuthEvent(event) {

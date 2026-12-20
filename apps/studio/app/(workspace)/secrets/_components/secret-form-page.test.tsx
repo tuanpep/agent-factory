@@ -15,12 +15,14 @@ vi.mock("next/navigation", () => ({
 }));
 
 const mocks = vi.hoisted(() => ({
+  list: vi.fn(),
   put: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
     secret: {
+      list: (...args: unknown[]) => mocks.list(...args),
       put: (...args: unknown[]) => mocks.put(...args),
     },
   },
@@ -29,6 +31,7 @@ vi.mock("@/app/_lib/client", () => ({
 beforeEach(() => {
   navigation.search = "";
   navigation.push.mockReset();
+  mocks.list.mockReset().mockResolvedValue([]);
   mocks.put.mockReset();
 });
 
@@ -104,6 +107,13 @@ it("clears the value on cancel without saving", async () => {
 
 it("prefills a locked name when replacing an existing secret", async () => {
   navigation.search = "name=ORDERS_TOKEN";
+  mocks.list.mockResolvedValue([
+    {
+      name: "ORDERS_TOKEN",
+      updatedAt: "2026-02-02T00:00:00.000Z",
+      revision: 3,
+    },
+  ]);
   render(<SecretFormPage />);
 
   expect(

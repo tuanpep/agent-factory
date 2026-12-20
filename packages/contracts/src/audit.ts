@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Id } from "./id"
 import { Registry } from "./registry"
+import { Run } from "./run"
 
 export const Approval = z.enum(["allowed", "denied", "rejected", "none"])
 export type Approval = z.infer<typeof Approval>
@@ -18,6 +19,8 @@ export const Call = z.object({
   toolboxID: Id.Toolbox.optional(),
   toolboxVersion: z.number().int().positive().optional(),
   definitionHash: z.string().optional(),
+  /** Origin of the run that made the call; absent on legacy runs stored before origins were recorded. */
+  origin: Run.Origin.optional(),
   targets: z.array(z.string()),
   approval: Approval,
   outcome: z.enum(["ok", "error"]),
@@ -38,6 +41,8 @@ export const Query = z.object({
   to: z.string().optional(),
   toolboxID: Id.Toolbox.optional(),
   runID: z.string().min(1).optional(),
+  /** Only include calls made by runs started from this origin. */
+  origin: Run.OriginKind.optional(),
   limit: z.coerce.number().int().min(1).max(10000).optional(),
 })
 export type Query = z.infer<typeof Query>
@@ -109,3 +114,58 @@ export const AuthQuery = z.object({
   limit: z.coerce.number().int().min(1).max(10000).optional(),
 })
 export type AuthQuery = z.infer<typeof AuthQuery>
+
+/** Configuration changes recorded in the append-only audit store. */
+export const ConfigType = z.enum([
+  "config.agent.created",
+  "config.agent.updated",
+  "config.agent.removed",
+  "config.trigger.created",
+  "config.trigger.updated",
+  "config.trigger.removed",
+  "config.trigger.secret_rotated",
+  "config.key.created",
+  "config.key.revoked",
+  "config.provider.created",
+  "config.provider.updated",
+  "config.provider.removed",
+  "config.settings.updated",
+  "config.ceiling.updated",
+  "config.secret.set",
+  "config.secret.removed",
+])
+export type ConfigType = z.infer<typeof ConfigType>
+
+/**
+ * One configuration audit fact. Actor is the user ID (null when unknown or system-initiated); target identifies the
+ * changed resource; version and hash identify the stored state. Secret values, prompts and other content never enter
+ * this record.
+ */
+export const ConfigRecord = z.object({
+  seq: z.number().int().positive(),
+  time: z.string(),
+  type: ConfigType,
+  actor: Id.User.nullable(),
+  target: z.string(),
+  version: z.number().int().nonnegative().nullable(),
+  hash: z.string().nullable(),
+})
+export type ConfigRecord = z.infer<typeof ConfigRecord>
+
+export const ConfigExport = z.object({
+  generatedAt: z.string(),
+  items: z.array(ConfigRecord),
+  truncated: z.boolean(),
+})
+export type ConfigExport = z.infer<typeof ConfigExport>
+
+/** Filters for the configuration audit export. `actor` matches the user ID of the person who made the change. */
+export const ConfigQuery = z.object({
+  actor: z.string().min(1).optional(),
+  type: ConfigType.optional(),
+  target: z.string().min(1).optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(10000).optional(),
+})
+export type ConfigQuery = z.infer<typeof ConfigQuery>

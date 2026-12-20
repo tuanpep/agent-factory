@@ -152,7 +152,7 @@ describe("registry releases", () => {
 
     await ctx.builder.registry.promote(prompt.id, "production", { version: 1, reason: "Stage" }, adminActor)
     expect(ctx.builder.registry.get(prompt.id)).toMatchObject({ labels: { latest: 2, production: 1 } })
-    const follower = await ctx.builder.agents.create(spec({ name: "follower", prompts: [prompt.id] }))
+    const follower = await ctx.builder.agents.create(spec({ name: "follower", prompts: [prompt.id] }), adminActor)
     if (!("spec" in follower)) throw new Error(JSON.stringify(follower))
     expect(ctx.builder.registry.usage(prompt.id)?.agents).toEqual([
       { id: follower.spec.id, name: "follower", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 0 },
@@ -297,16 +297,18 @@ describe("registry releases", () => {
 
     const labelled = await ctx.builder.agents.create(
       spec({ name: "labelled", prompts: [{ prompt: prompt.id, label: "production" }] }),
+      adminActor,
     )
     const pinned = await ctx.builder.agents.create(
       spec({ name: "pinned", prompts: [{ prompt: prompt.id, version: 1 }] }),
+      adminActor,
     )
     if (!("spec" in labelled) || !("spec" in pinned)) throw new Error("Expected both agents")
     expect(await ctx.builder.registry.remove(prompt.id)).toEqual({
       errors: [{ path: ["id"], message: "Used by: labelled, pinned" }],
     })
-    await ctx.builder.agents.remove(labelled.spec.id)
-    await ctx.builder.agents.remove(pinned.spec.id)
+    await ctx.builder.agents.remove(labelled.spec.id, adminActor)
+    await ctx.builder.agents.remove(pinned.spec.id, adminActor)
     expect(await ctx.builder.registry.remove(prompt.id)).toBe(true)
     expect(await ctx.builder.registry.releases(prompt.id)).toBeUndefined()
 

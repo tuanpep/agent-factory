@@ -20,6 +20,8 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import {
   defaultVersionPair,
   deprecateRegistryVersion,
@@ -205,15 +207,20 @@ function actionColor(action: Audit.RegistryRelease["action"]) {
 /** Published history, release history, changelog and side-by-side diff for one versioned registry item. */
 export function RegistryVersionsPanel({
   itemID,
+  name,
+  kind,
   readOnly = false,
   onChanged,
 }: {
   itemID: string;
+  name?: string;
+  kind?: Registry.Kind;
   readOnly?: boolean;
   onChanged?: () => void;
 }) {
   const t = useTranslations("Registry.versions");
   const tReleases = useTranslations("Registry.releases");
+  const tManifest = useTranslations("Registry.manifest");
   const locale = useLocale();
   const loadVersions = useCallback(
     () => fetchRegistryVersions(itemID),
@@ -230,6 +237,8 @@ export function RegistryVersionsPanel({
   const [deprecateReason, setDeprecateReason] = useState("");
   const [deprecateError, setDeprecateError] = useState<string>();
   const deprecateAction = useAction();
+  const [exportingVersion, setExportingVersion] = useState<number>();
+  const [exportError, setExportError] = useState<string>();
   const rows = versions.data ?? [];
 
   async function handleDeprecate(): Promise<boolean> {
@@ -252,6 +261,24 @@ export function RegistryVersionsPanel({
     invalidate(`registry:${itemID}`);
     onChanged?.();
     return true;
+  }
+
+  async function handleExport(version: number) {
+    setExportError(undefined);
+    setExportingVersion(version);
+    try {
+      const fallback =
+        name !== undefined &&
+        (kind === "skill" || kind === "prompt" || kind === "policy")
+          ? manifestFileName(name, kind)
+          : `${name ?? itemID}.yaml`;
+      const exported = await manifestApi.export(itemID, version, fallback);
+      downloadManifest(exported.blob, exported.filename);
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setExportingVersion(undefined);
+    }
   }
 
   const releaseColumns: DataTableColumn<Audit.RegistryRelease>[] = [
@@ -384,31 +411,51 @@ export function RegistryVersionsPanel({
     {
       key: "actions",
       header: t("columns.actions"),
-      render: (row) => {
-        if (readOnly || row.deprecated === true) return null;
-        return (
+      render: (row) => (
+        <Group gap="xs">
+          {!(readOnly || row.deprecated === true) && (
+            <Button
+              type="button"
+              size="xs"
+              variant="subtle"
+              color="orange"
+              aria-label={t("deprecateVersion", { version: row.version })}
+              onClick={() => {
+                setDeprecateError(undefined);
+                setDeprecateReason("");
+                setDeprecateTarget(row);
+              }}
+            >
+              {t("deprecate")}
+            </Button>
+          )}
           <Button
             type="button"
             size="xs"
             variant="subtle"
-            color="orange"
-            aria-label={t("deprecateVersion", { version: row.version })}
-            onClick={() => {
-              setDeprecateError(undefined);
-              setDeprecateReason("");
-              setDeprecateTarget(row);
-            }}
+            aria-label={t("exportVersion", { version: row.version })}
+            loading={exportingVersion === row.version}
+            disabled={
+              exportingVersion !== undefined &&
+              exportingVersion !== row.version
+            }
+            onClick={() => void handleExport(row.version)}
           >
-            {t("deprecate")}
+            {t("export")}
           </Button>
-        );
-      },
+        </Group>
+      ),
     },
   ];
 
   return (
     <>
       <Stack gap="xl">
+        {exportError && (
+          <Alert color="red" title={tManifest("exportFailed")} role="alert">
+            <Text size="sm">{exportError}</Text>
+          </Alert>
+        )}
         <FormSection
           id="versions-history"
           title={t("title")}

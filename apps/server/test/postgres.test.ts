@@ -187,11 +187,15 @@ test.skipIf(!url)("PostgreSQL: a stale config write through another server retur
     agentID = agent.id
     await stores.agents.create(agent)
   })
-  const updated = await ctx.client.agent.update(agentID, { name: "shared-agent", prompt: "After" })
+  const updated = await ctx.client.agent.update(agentID, {
+    name: "shared-agent",
+    prompt: "After",
+    revision: 1,
+  })
   expect(updated.prompt).toBe("After")
 
   const agentError = await ctx.secondClient.agent
-    .update(agentID, { name: "shared-agent", prompt: "Stale" })
+    .update(agentID, { name: "shared-agent", prompt: "Stale", revision: 1 })
     .catch((cause: unknown) => cause)
   expect(agentError).toMatchObject({
     status: 409,
