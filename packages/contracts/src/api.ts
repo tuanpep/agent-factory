@@ -12,6 +12,7 @@ import { Catalog } from "./catalog"
 import { Connection } from "./connection"
 import { Event } from "./event"
 import { Health } from "./health"
+import { Knowledge } from "./knowledge"
 import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
@@ -236,6 +237,42 @@ export const routes = {
     /** Memories owned by the signed-in user, across their user and user-agent namespaces. */
     list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
     remove: { method: "DELETE", path: "/api/memory/:memoryID" },
+  },
+  knowledge: {
+    /** Knowledge bases the signed-in user can read: their own, org-visible ones and, for admins, all. */
+    list: { method: "GET", path: "/api/knowledge", response: z.array(Knowledge.Info) },
+    create: { method: "POST", path: "/api/knowledge", body: Knowledge.Input, response: Knowledge.Info },
+    /** Keyword search over readable knowledge bases, optionally one base. Declared before `get` because the paths overlap. */
+    search: {
+      method: "GET",
+      path: "/api/knowledge/search",
+      query: Knowledge.SearchQuery,
+      response: z.array(Knowledge.Hit),
+    },
+    get: { method: "GET", path: "/api/knowledge/:knowledgeBaseID", response: Knowledge.Info },
+    update: {
+      method: "PUT",
+      path: "/api/knowledge/:knowledgeBaseID",
+      body: Knowledge.Input,
+      response: Knowledge.Info,
+    },
+    remove: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID" },
+    documents: {
+      method: "GET",
+      path: "/api/knowledge/:knowledgeBaseID/documents",
+      response: z.array(Knowledge.Document),
+    },
+    /** Uploads a document (raw body, `X-File-Name` header, at most `Knowledge.MAX_DOCUMENT_BYTES`); its text is extracted and indexed. */
+    upload: { method: "POST", path: "/api/knowledge/:knowledgeBaseID/documents", response: Knowledge.Document },
+    /** Answers with the original uploaded bytes. */
+    download: { method: "GET", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/download" },
+    /** The extracted text stored for one document. */
+    documentText: {
+      method: "GET",
+      path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/text",
+      response: Knowledge.DocumentText,
+    },
+    removeDocument: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID" },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },

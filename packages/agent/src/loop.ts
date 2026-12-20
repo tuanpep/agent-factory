@@ -26,6 +26,8 @@ export interface Options {
   userID?: string
   /** Effective long-term memory settings for the running agent. */
   memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
+  /** Knowledge base IDs the running agent's knowledge tools may search, when it has any. */
+  knowledgeBases?: readonly string[]
   task: string
   /** Artifact IDs attached to the task, included in the first user message as content parts. */
   attachmentIDs?: readonly string[]
@@ -711,6 +713,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
       ...(options.userID === undefined ? {} : { userID: options.userID }),
       ...(options.memory === undefined ? {} : { memory: options.memory }),
+      ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
       publish: (event) => options.publish(event),
       signal: options.signal,
       ...(options.connection

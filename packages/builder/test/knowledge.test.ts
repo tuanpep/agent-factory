@@ -1,0 +1,495 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { Store } from "@xone/agent/store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
+import { Id } from "@xone/contracts/id"
+import { Knowledge } from "@xone/contracts/knowledge"
+
+import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { AgentStore } from "../src/agent-store"
+import { Builder } from "../src/builder"
+import { FileStore } from "../src/file-store"
+import { KnowledgeFiles } from "../src/knowledge-files"
+import { KnowledgeIndex } from "../src/knowledge-index"
+import { KnowledgeStore } from "../src/knowledge-store"
+import { PostgresKnowledgeStore } from "../src/knowledge-store/postgres"
+import { RegistryStore } from "../src/registry-store"
+import { document } from "./lib/documents"
+import { adminActor, publishNative } from "./lib/native"
+
+const OWNER = adminActor.id
+const OTHER_OWNER = "usr_00000000-0000-7000-8000-000000000002"
+const now = "2026-01-01T00:00:00.000Z"
+
+const actor = (id: string, name: string): Auth.Actor => ({
+  id,
+  email: `${name.toLowerCase()}@test.local`,
+  name,
+  role: "contributor",
+})
+
+const contributor: Auth.Actor = actor(OTHER_OWNER, "Bob")
+const other: Auth.Actor = actor("usr_00000000-0000-7000-8000-000000000003", "Carol")
+
+function base(name: string, ownerID = OWNER, visibility: Knowledge.Info["visibility"] = "private") {
+  return Knowledge.Info.parse({
+    id: Id.create("knowledgeBase"),
+    name,
+    description: `${name} reference`,
+    visibility,
+    ownerID,
+    documentCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  })
+}
+
+function documentInfo(knowledgeBaseID: string, name: string, chunks: readonly string[]) {
+  const text = chunks.join("\n\n")
+  return Knowledge.Document.parse({
+    id: Id.create("knowledgeDocument"),
+    knowledgeBaseID,
+    name,
+    contentType: "text/plain",
+    sizeBytes: text.length,
+    chars: text.length,
+    chunks: chunks.length,
+    uploadedAt: now,
+  })
+}
+
+describe("knowledge store contract", () => {
+  const databaseURL = process.env.XONE_TEST_DATABASE_URL
+  if (!databaseURL) {
+    console.log("Skipping the PostgreSQL knowledge store test: XONE_TEST_DATABASE_URL is not set")
+  }
+
+  const adapters: [string, boolean, () => Promise<{ store: KnowledgeStore.Store; dispose: () => Promise<void> }>][] = [
+    [
+      "memory",
+      false,
+      async () => {
+        const store = KnowledgeStore.memory()
+        return { store, dispose: () => store.close() }
+      },
+    ],
+    [
+      "postgres",
+      !databaseURL,
+      async () => {
+        const database = await tmpDatabase()
+        const store = await PostgresKnowledgeStore.open(database.url)
+        return {
+          store,
+          dispose: async () => {
+            await store.close()
+            await database[Symbol.asyncDispose]()
+          },
+        }
+      },
+    ],
+  ]
+
+  for (const [name, skip, open] of adapters) {
+    describe.skipIf(skip)(`knowledge store: ${name}`, () => {
+      test("stores bases and documents, searches ranked chunks, and cascades removals", async () => {
+        const { store, dispose } = await open()
+        try {
+          const travel = await store.createBase(base("Travel", OWNER, "org"))
+          const finance = await store.createBase(base("Finance"))
+          expect((await store.listBases()).map((entry) => entry.name)).toEqual(["Finance", "Travel"])
+          expect(await store.getBase(travel.id)).toEqual({ ...travel, documentCount: 0 })
+
+          const policy = documentInfo(travel.id, "policy.txt", [
+            "Domestic travel cap is 3000000 VND.",
+            "Economy class is required under six hours. Travel approval is automatic.",
+          ])
+          const hotels = documentInfo(finance.id, "hotels.txt", ["Hotel nightly cap is 250 USD for domestic travel."])
+          expect(
+            await store.addDocument(policy, [
+              "Domestic travel cap is 3000000 VND.",
+              "Economy class is required under six hours. Travel approval is automatic.",
+            ]),
+          ).toEqual(policy)
+          await store.addDocument(hotels, ["Hotel nightly cap is 250 USD for domestic travel."])
+
+          expect(await store.listDocuments(travel.id)).toEqual([policy])
+          expect(await store.getDocument(policy.id)).toEqual(policy)
+          expect(await store.documentChunks(policy.id)).toEqual([
+            "Domestic travel cap is 3000000 VND.",
+            "Economy class is required under six hours. Travel approval is automatic.",
+          ])
+          expect((await store.getBase(travel.id))?.documentCount).toBe(1)
+          const updated = await store.updateBase({
+            ...travel,
+            name: "Travel Policy",
+            description: "Updated",
+            visibility: "private",
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          })
+          expect(updated).toMatchObject({
+            name: "Travel Policy",
+            description: "Updated",
+            visibility: "private",
+            documentCount: 1,
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          })
+
+          const travelHits = await store.search({ baseIDs: [travel.id], query: "travel approval", limit: 5 })
+          expect(travelHits).toHaveLength(2)
+          expect(travelHits[0]).toMatchObject({
+            knowledgeBaseID: travel.id,
+            knowledgeBaseName: "Travel Policy",
+            documentID: policy.id,
+            documentName: "policy.txt",
+            chunkIndex: 1,
+          })
+          expect(travelHits[0]!.score).toBeGreaterThan(travelHits[1]!.score)
+
+          const both = await store.search({ baseIDs: [travel.id, finance.id], query: "domestic travel", limit: 2 })
+          expect(both.map((hit) => hit.documentID)).toEqual([policy.id, hotels.id])
+          expect(await store.search({ baseIDs: [travel.id], query: "hotel", limit: 5 })).toEqual([])
+          expect(await store.search({ baseIDs: [travel.id], query: "missingword", limit: 5 })).toEqual([])
+          expect(await store.search({ baseIDs: [travel.id], query: "travel", limit: 1 })).toHaveLength(1)
+
+          expect(await store.removeDocument(finance.id, policy.id)).toBe(false)
+          expect(await store.removeDocument(finance.id, hotels.id)).toBe(true)
+          expect(await store.documentChunks(hotels.id)).toEqual([])
+          expect(await store.removeDocument(finance.id, hotels.id)).toBe(false)
+
+          expect(await store.removeBase(travel.id)).toBe(true)
+          expect(await store.removeBase(travel.id)).toBe(false)
+          expect(await store.getBase(travel.id)).toBeUndefined()
+          expect(await store.getDocument(policy.id)).toBeUndefined()
+          expect(await store.search({ baseIDs: [travel.id], query: "travel", limit: 5 })).toEqual([])
+        } finally {
+          await dispose()
+        }
+      })
+    })
+  }
+})
+
+test("chunking splits long text with overlap and keeps every passage searchable", () => {
+  const paragraphs = Array.from(
+    { length: 80 },
+    (_, index) => `Paragraph ${index} explains the travel rule number ${index}.`,
+  )
+  const text = paragraphs.join("\n\n")
+  const chunks = KnowledgeIndex.chunk(text)
+  expect(chunks.length).toBeGreaterThan(1)
+  expect(chunks.every((chunk) => chunk.length <= KnowledgeIndex.CHUNK_CHARS)).toBe(true)
+  expect(chunks[0]).toContain("Paragraph 0")
+  expect(chunks.at(-1)).toContain("Paragraph 79")
+  const hits = KnowledgeIndex.rank(
+    chunks.map((chunk, chunkIndex) => ({
+      knowledgeBaseID: "knb_a",
+      knowledgeBaseName: "Travel",
+      documentID: "knd_a",
+      documentName: "long.txt",
+      chunkIndex,
+      text: chunk,
+    })),
+    "travel rule number 79",
+    1,
+  )
+  expect(hits[0]?.text).toContain("Paragraph 79")
+})
+
+async function setup(script: ScriptedModel.Reply[] = []) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-knowledge-"))
+  const config = await Config.load({ directory })
+  const scripted = ScriptedModel.create(script)
+  const files = FileStore.memory()
+  const knowledgeStore = KnowledgeStore.memory()
+  const builder = await Builder.create(config, {
+    agents: AgentStore.memory(),
+    registry: RegistryStore.memory(),
+    files,
+    runs: Store.memory(),
+    knowledgeStore,
+    native: { workspaceDir: path.join(directory, "workspace") },
+    model: scripted.model,
+  })
+  return {
+    builder,
+    scripted,
+    files,
+    knowledgeStore,
+    async [Symbol.asyncDispose]() {
+      await builder.close()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
+
+async function createBase(builder: Builder.Info, input: Knowledge.Input, actor: Auth.Actor) {
+  const saved = await builder.knowledge.create(Knowledge.Input.parse(input), actor)
+  if (!("base" in saved)) throw new Error(JSON.stringify(saved))
+  return saved.base
+}
+
+async function uploadDocument(
+  builder: Builder.Info,
+  knowledgeBaseID: string,
+  name: string,
+  content: string,
+  actor: Auth.Actor,
+) {
+  const bytes = new TextEncoder().encode(content)
+  const saved = await builder.knowledge.upload(knowledgeBaseID, { name, contentType: "text/plain", bytes }, actor)
+  if (!saved || !("document" in saved)) throw new Error(JSON.stringify(saved))
+  return saved.document
+}
+
+test("ingests documents, searches keyword passages and exposes them through agent tools", async () => {
+  const script: ScriptedModel.Reply[] = []
+  await using ctx = await setup(script)
+  const travel = await createBase(
+    ctx.builder,
+    { name: "travel", description: "Travel rules", visibility: "org" },
+    adminActor,
+  )
+  const pdfBytes = await document("pdf")
+  const uploaded = await ctx.builder.knowledge.upload(
+    travel.id,
+    { name: "travel-policy.pdf", contentType: "application/pdf", bytes: pdfBytes },
+    adminActor,
+  )
+  if (!uploaded || !("document" in uploaded)) throw new Error(JSON.stringify(uploaded))
+  expect(uploaded.document).toMatchObject({
+    knowledgeBaseID: travel.id,
+    name: "travel-policy.pdf",
+    contentType: "application/pdf",
+    sizeBytes: pdfBytes.byteLength,
+  })
+  expect(uploaded.document.chars).toBeGreaterThan(0)
+  expect(uploaded.document.chunks).toBeGreaterThan(0)
+  expect(await ctx.builder.knowledge.documentText(travel.id, uploaded.document.id, adminActor)).toContain(
+    "Economy under 6 hours.",
+  )
+  const downloaded = await ctx.builder.knowledge.download(travel.id, uploaded.document.id, adminActor)
+  expect(new Uint8Array(await downloaded!.blob.arrayBuffer())).toEqual(pdfBytes)
+  expect(
+    await ctx.builder.knowledge.upload(
+      travel.id,
+      { name: "travel-policy.pdf", contentType: "application/pdf", bytes: pdfBytes },
+      adminActor,
+    ),
+  ).toEqual({
+    errors: [{ path: ["name"], message: "The knowledge base already has a document named 'travel-policy.pdf'" }],
+  })
+  expect(
+    await ctx.builder.knowledge.upload(
+      travel.id,
+      { name: "broken.pdf", contentType: "application/pdf", bytes: new Uint8Array([1, 2, 3]) },
+      adminActor,
+    ),
+  ).toMatchObject({ errors: [{ path: ["file"] }] })
+
+  const hotels = await uploadDocument(
+    ctx.builder,
+    travel.id,
+    "hotels.txt",
+    "Hotel nightly cap is 250 USD.\n\n" + "Long notes. ".repeat(200),
+    adminActor,
+  )
+  expect(hotels.chunks).toBeGreaterThan(1)
+  expect((await ctx.builder.knowledge.get(travel.id, adminActor))?.documentCount).toBe(2)
+
+  const hits = await ctx.builder.knowledge.search({ q: "hotel 250" }, adminActor)
+  expect(hits[0]).toMatchObject({
+    knowledgeBaseID: travel.id,
+    knowledgeBaseName: "travel",
+    documentID: hotels.id,
+    documentName: "hotels.txt",
+  })
+  expect(hits[0]!.text).toContain("Hotel nightly cap is 250 USD")
+  expect(await ctx.builder.knowledge.search({ q: "hotel", knowledgeBaseID: travel.id }, adminActor)).toHaveLength(1)
+
+  const toolbox = await publishNative(ctx.builder, {
+    name: "knowledge",
+    tools: ["knowledge_search", "knowledge_read"],
+  })
+  const saved = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({
+      name: "researcher",
+      tools: [{ toolbox: toolbox.id, version: toolbox.version }],
+      knowledgeBases: [travel.id],
+    }),
+  )
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  const compiled = ctx.builder.engine.agents.get(saved.spec.id)!
+  expect(compiled.knowledgeBases).toEqual([travel.id])
+  expect(compiled.prompt).toContain("Knowledge bases you can search with the `knowledge_search` tool:")
+  expect(compiled.prompt).toContain("- travel: Travel rules")
+  expect(compiled.tools.map((tool) => tool.name)).toEqual(["knowledge_search", "knowledge_read"])
+
+  script.push(
+    { calls: [{ name: "knowledge_search", arguments: { query: "hotel", knowledgeBase: "travel" } }] },
+    { calls: [{ name: "knowledge_read", arguments: { documentID: hotels.id } }] },
+    { text: "The hotel cap is 250 USD." },
+  )
+  const run = await ctx.builder.engine.run({
+    task: "What is the hotel cap?",
+    agentID: saved.spec.id,
+    userID: adminActor.id,
+  })
+  expect(run.status).toBe("completed")
+  const events = await ctx.builder.engine.store.events(run.runID)
+  const searchResult = events.find((event) => event.type === "tool.finished" && event.tool === "knowledge_search")
+  expect(searchResult).toMatchObject({ type: "tool.finished", isError: false })
+  expect(searchResult?.type === "tool.finished" && searchResult.output).toContain("Hotel nightly cap is 250 USD")
+  expect(searchResult?.type === "tool.finished" && searchResult.output).toContain(`document ${hotels.id}`)
+  const readResult = events.find((event) => event.type === "tool.finished" && event.tool === "knowledge_read")
+  expect(readResult).toMatchObject({ type: "tool.finished", isError: false })
+  expect(readResult?.type === "tool.finished" && readResult.output).toContain("hotels.txt")
+  expect(readResult?.type === "tool.finished" && readResult.output).toContain("Hotel nightly cap is 250 USD")
+  expect(ctx.scripted.requests[0]!.messages[0]?.content).toContain("- travel: Travel rules")
+
+  const renamed = await ctx.builder.knowledge.update(
+    travel.id,
+    Knowledge.Input.parse({ name: "travel-2026", description: "New rules", visibility: "org" }),
+    adminActor,
+  )
+  expect(renamed).toMatchObject({ base: { name: "travel-2026", description: "New rules" } })
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.prompt).toContain("- travel-2026: New rules")
+
+  // Removing a referenced base is refused; removing the document releases its blobs and updates the count.
+  expect(await ctx.builder.knowledge.remove(travel.id, adminActor)).toEqual({
+    errors: [{ path: ["id"], message: `Used by: ${saved.spec.name}` }],
+  })
+  expect(await ctx.builder.knowledge.removeDocument(travel.id, hotels.id, adminActor)).toBe(true)
+  expect(await ctx.builder.knowledge.removeDocument(travel.id, hotels.id, adminActor)).toBe(false)
+  expect(await ctx.files.get(KnowledgeFiles.keys(hotels)[0])).toBeUndefined()
+  expect((await ctx.builder.knowledge.get(travel.id, adminActor))?.documentCount).toBe(1)
+  await ctx.builder.agents.remove(saved.spec.id)
+  expect(await ctx.builder.knowledge.remove(travel.id, adminActor)).toBe(true)
+  expect(await ctx.files.get(KnowledgeFiles.keys(uploaded.document)[0])).toBeUndefined()
+  expect(await ctx.builder.knowledge.get(travel.id, adminActor)).toBeUndefined()
+})
+
+test("knowledge bases enforce owner and org visibility in the API and in run tools", async () => {
+  const script: ScriptedModel.Reply[] = []
+  await using ctx = await setup(script)
+  const secret = await createBase(
+    ctx.builder,
+    { name: "secret", description: "Private plans", visibility: "private" },
+    contributor,
+  )
+  const doc = await uploadDocument(
+    ctx.builder,
+    secret.id,
+    "plans.txt",
+    "Project Falcon budget is 999 dollars.",
+    contributor,
+  )
+
+  expect((await ctx.builder.knowledge.list(contributor)).map((base) => base.id)).toEqual([secret.id])
+  expect(await ctx.builder.knowledge.list(other)).toEqual([])
+  // Admins may manage every base.
+  expect((await ctx.builder.knowledge.list(adminActor)).map((base) => base.id)).toEqual([secret.id])
+  expect(await ctx.builder.knowledge.get(secret.id, other)).toBeUndefined()
+  expect(await ctx.builder.knowledge.documents(secret.id, other)).toBeUndefined()
+  expect(await ctx.builder.knowledge.download(secret.id, doc.id, other)).toBeUndefined()
+  expect(await ctx.builder.knowledge.documentText(secret.id, doc.id, other)).toBeUndefined()
+  expect(await ctx.builder.knowledge.search({ q: "Falcon" }, other)).toEqual([])
+  expect(await ctx.builder.knowledge.search({ q: "Falcon", knowledgeBaseID: secret.id }, other)).toEqual([])
+  expect(await ctx.builder.knowledge.search({ q: "Falcon" }, contributor)).toMatchObject([
+    { knowledgeBaseID: secret.id, documentID: doc.id },
+  ])
+
+  const input = Knowledge.Input.parse({ name: "hijack", visibility: "org" })
+  await expect(ctx.builder.knowledge.update(secret.id, input, other)).rejects.toThrow(
+    "Only the knowledge base owner or an admin may change it",
+  )
+  await expect(
+    ctx.builder.knowledge.upload(
+      secret.id,
+      { name: "x.txt", contentType: "text/plain", bytes: new TextEncoder().encode("x") },
+      other,
+    ),
+  ).rejects.toThrow("Only the knowledge base owner or an admin may change it")
+  await expect(ctx.builder.knowledge.remove(secret.id, other)).rejects.toThrow(
+    "Only the knowledge base owner or an admin may change it",
+  )
+  await expect(ctx.builder.knowledge.removeDocument(secret.id, doc.id, other)).rejects.toThrow(
+    "Only the knowledge base owner or an admin may change it",
+  )
+
+  const shared = await createBase(
+    ctx.builder,
+    { name: "shared", description: "Everyone's reference", visibility: "org" },
+    adminActor,
+  )
+  const sharedDoc = await uploadDocument(ctx.builder, shared.id, "shared.txt", "Shared travel rule.", adminActor)
+  expect((await ctx.builder.knowledge.list(other)).map((base) => base.id)).toEqual([shared.id])
+  expect(await ctx.builder.knowledge.search({ q: "shared travel" }, other)).toMatchObject([
+    { knowledgeBaseID: shared.id, documentID: sharedDoc.id },
+  ])
+
+  const toolbox = await publishNative(ctx.builder, {
+    name: "knowledge",
+    tools: ["knowledge_search", "knowledge_read"],
+  })
+  const saved = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({
+      name: "planner",
+      tools: [{ toolbox: toolbox.id, version: toolbox.version }],
+      knowledgeBases: [secret.id],
+    }),
+  )
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.knowledgeBases).toEqual([secret.id])
+
+  script.push(
+    { calls: [{ name: "knowledge_search", arguments: { query: "Falcon" } }] },
+    { text: "The budget is 999 dollars." },
+    { calls: [{ name: "knowledge_search", arguments: { query: "Falcon" } }] },
+    { text: "I cannot access that." },
+  )
+  const owned = await ctx.builder.engine.run({
+    task: "What is the Falcon budget?",
+    agentID: saved.spec.id,
+    userID: contributor.id,
+  })
+  expect(owned.status).toBe("completed")
+  const ownedEvents = await ctx.builder.engine.store.events(owned.runID)
+  expect(
+    ownedEvents.find((event) => event.type === "tool.finished" && event.tool === "knowledge_search"),
+  ).toMatchObject({ isError: false })
+  const ownedResult = ownedEvents.find((event) => event.type === "tool.finished" && event.tool === "knowledge_search")
+  expect(ownedResult?.type === "tool.finished" && ownedResult.output).toContain("Project Falcon budget is 999 dollars.")
+
+  const denied = await ctx.builder.engine.run({
+    task: "What is the Falcon budget?",
+    agentID: saved.spec.id,
+    userID: other.id,
+  })
+  expect(denied.status).toBe("completed")
+  const deniedEvents = await ctx.builder.engine.store.events(denied.runID)
+  const deniedResult = deniedEvents.find((event) => event.type === "tool.finished" && event.tool === "knowledge_search")
+  expect(deniedResult).toMatchObject({ type: "tool.finished", isError: true })
+  expect(deniedResult?.type === "tool.finished" && deniedResult.output).toContain(
+    "No knowledge bases are available for this run.",
+  )
+
+  // An unknown knowledge base reference is a field error, not a broken agent.
+  const bad = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({
+      name: "broken",
+      knowledgeBases: ["knb_00000000-0000-7000-8000-000000000000"],
+    }),
+  )
+  expect(bad).toEqual({
+    errors: [
+      { path: ["knowledgeBases", 0], message: "Unknown knowledge base 'knb_00000000-0000-7000-8000-000000000000'" },
+    ],
+  })
+})

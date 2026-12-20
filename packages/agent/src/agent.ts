@@ -34,6 +34,8 @@ export interface Info {
   noRemember?: string[]
   /** Long-term memory scope and read-only switch for the agent. */
   memory?: Memory.Settings
+  /** Knowledge base IDs the agent's knowledge tools may search. */
+  knowledgeBases?: string[]
   maxSteps: number
   mode: AgentContract.Mode
   /** The Studio-managed model provider this agent selects; unset uses the platform default model. */

@@ -773,6 +773,7 @@
       "promptPart": {
         "agent": "Lời nhắc của trợ lý",
         "skills": "Tóm tắt kỹ năng khả dụng",
+        "knowledge": "Tóm tắt cơ sở tri thức khả dụng",
         "tools": "Định nghĩa công cụ"
       },
       "block": "Khối lời nhắc: {name}",
@@ -1017,6 +1018,8 @@
       "memory_save": "Lưu bộ nhớ",
       "memory_search": "Tìm bộ nhớ đã lưu",
       "memory_forget": "Xóa bộ nhớ đã lưu",
+      "knowledge_search": "Tìm kiếm trong cơ sở tri thức",
+      "knowledge_read": "Đọc tài liệu tri thức",
       "get_current_time": "Lấy thời gian hiện tại",
       "http_fetch": "Gọi một URL HTTP",
       "save_note": "Lưu ghi chú",

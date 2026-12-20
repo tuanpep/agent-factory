@@ -68,6 +68,8 @@ export const Info = z.object({
   tools: z.array(ToolRef).default([]),
   /** Skills from the registry the model may load. */
   skills: z.array(Id.Skill).default([]),
+  /** Knowledge bases the agent's knowledge tools may search. */
+  knowledgeBases: z.array(Id.KnowledgeBase).optional(),
   /** Agents this one may delegate to. */
   subagents: z.array(Id.Agent).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
