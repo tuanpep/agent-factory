@@ -144,6 +144,19 @@ const STEPS = [
     END LOOP;
   END
   $migration$;`,
+  // Label pointers live next to the draft row; every existing agent keeps its latest version in production.
+  `CREATE TABLE agent_label (
+      agent_id    TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      label       TEXT NOT NULL,
+      version     INTEGER NOT NULL CHECK (version >= 1),
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (agent_id, label),
+      FOREIGN KEY (agent_id, version) REFERENCES agent_version (agent_id, version) ON DELETE CASCADE
+    );
+  INSERT INTO agent_label (agent_id, label, version)
+  SELECT agent_id, 'production', MAX(version)
+  FROM agent_version
+  GROUP BY agent_id;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -168,6 +181,19 @@ interface VersionRow {
   created_at: Date | string
 }
 
+interface DraftRow {
+  id: string
+  spec: string
+  revision: number
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+interface LabelRow {
+  label: string
+  version: number
+}
+
 const iso = (value: Date | string): string => new Date(value).toISOString()
 
 const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
@@ -179,6 +205,9 @@ const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
   author: row.author,
   createdAt: iso(row.created_at),
 })
+
+const readLabels = (rows: LabelRow[]): Record<string, number> =>
+  Object.fromEntries(rows.map((row) => [row.label, row.version]))
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): AgentStore.Store {
@@ -210,6 +239,41 @@ export function connect(sql: SQL): AgentStore.Store {
         WHERE id = ${spec.id} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
       if (rows[0]) return { value: spec, revision: rows[0].revision }
       throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, await current(spec.id))
+    },
+    async saveDraft(agentID, spec, expectedRevision) {
+      const stored = { ...spec, id: agentID }
+      const rows: { revision: number }[] =
+        expectedRevision === undefined
+          ? await sql`UPDATE agent
+              SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
+                revision = revision + 1
+              WHERE id = ${agentID} RETURNING revision::int AS revision`
+          : await sql`UPDATE agent
+              SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
+                revision = revision + 1
+              WHERE id = ${agentID} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
+      if (rows[0]) return { value: stored, revision: rows[0].revision }
+      const latest = await current(agentID)
+      if (!latest) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, latest)
+    },
+    async draft(agentID) {
+      const rows: DraftRow[] = await sql`SELECT id, spec::text AS spec, revision::int AS revision, created_at,
+        updated_at FROM agent WHERE id = ${agentID}`
+      const row = rows[0]
+      if (!row) return undefined
+      const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
+      const labelRows: LabelRow[] =
+        await sql`SELECT label, version::int AS version FROM agent_label WHERE agent_id = ${agentID} ORDER BY label`
+      return {
+        agentID,
+        revision: row.revision,
+        hash: Hash.sha256(spec),
+        spec,
+        labels: readLabels(labelRows),
+        createdAt: iso(row.created_at),
+        updatedAt: iso(row.updated_at),
+      }
     },
     async remove(id) {
       await sql`DELETE FROM agent WHERE id = ${id}`
@@ -253,8 +317,41 @@ export function connect(sql: SQL): AgentStore.Store {
         await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at)
           VALUES (${record.agentID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
             ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
+        await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, 'latest', ${record.version})
+          ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         return record
       }) as Promise<AgentStore.VersionRecord>,
+    async labels(agentID) {
+      const rows: LabelRow[] =
+        await sql`SELECT label, version::int AS version FROM agent_label WHERE agent_id = ${agentID} ORDER BY label`
+      return readLabels(rows)
+    },
+    async label(agentID, label) {
+      const rows: LabelRow[] = await sql`SELECT label, version::int AS version FROM agent_label
+        WHERE agent_id = ${agentID} AND label = ${label}`
+      return rows[0]?.version
+    },
+    promote: (agentID, label, version, options = {}) =>
+      sql.begin(async (tx) => {
+        const agents: { id: string }[] = await tx`SELECT id FROM agent WHERE id = ${agentID} FOR UPDATE`
+        if (!agents.length) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+        const target: unknown[] =
+          await tx`SELECT 1 FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
+        if (!target.length) throw new Error(`Agent ${agentID} has no published version ${version}`)
+        const existing: LabelRow[] = await tx`SELECT label, version::int AS version FROM agent_label
+          WHERE agent_id = ${agentID} AND label = ${label}`
+        const current = existing[0]?.version
+        const expected = options.expectedVersion
+        if (expected !== undefined && (expected === null ? current !== undefined : current !== expected)) {
+          throw new Revision.ConflictError(
+            `Label ${label} on agent ${agentID} changed while saving`,
+            current === undefined ? undefined : { value: { label, version: current }, revision: current },
+          )
+        }
+        await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, ${label}, ${version})
+          ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
+        return AgentSpec.LabelTarget.parse({ label, version })
+      }) as Promise<AgentSpec.LabelTarget>,
     close: async () => {},
   }
 }

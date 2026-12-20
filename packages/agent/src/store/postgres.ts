@@ -67,6 +67,9 @@ const STEPS = [
   `ALTER TABLE session ADD COLUMN user_id TEXT;
    CREATE INDEX session_owner ON session (user_id);`,
   `ALTER TABLE run ADD COLUMN parts JSON;`,
+  // A session pins its resolved agent version and policy versions at its first run.
+  `ALTER TABLE session ADD COLUMN agent_version INTEGER CHECK (agent_version IS NULL OR agent_version >= 1);
+   ALTER TABLE session ADD COLUMN policy_pins JSON;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -196,13 +199,19 @@ export function connect(sql: SQL): Store.Store {
       return rows.length === 1
     },
     async createSession(input) {
-      const rows: SessionRow[] = await sql`INSERT INTO session (id, agent_id, agent, title, user_id)
-        VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${printable(input.title)},
-          ${input.userID ?? null}) RETURNING *`
+      const rows: SessionRow[] = await sql`INSERT INTO session
+        (id, agent_id, agent, agent_version, policy_pins, title, user_id)
+        VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${input.agentVersion ?? null}::integer,
+          ${input.policyPins === undefined ? null : json(input.policyPins)}::text::json,
+          ${printable(input.title)}, ${input.userID ?? null})
+        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title, pinned,
+          archived, created_at, updated_at, last_run_id`
       return readSession(rows[0]!)
     },
     async getSession(sessionID) {
-      const rows: SessionRow[] = await sql`SELECT * FROM session WHERE id = ${sessionID}`
+      const rows: SessionRow[] = await sql`SELECT id, agent_id, agent, agent_version,
+        policy_pins::text AS policy_pins, user_id, title, pinned, archived, created_at, updated_at, last_run_id
+        FROM session WHERE id = ${sessionID}`
       return rows[0] && readSession(rows[0])
     },
     async updateSession(sessionID, input) {
@@ -211,7 +220,9 @@ export function connect(sql: SQL): Store.Store {
         pinned = COALESCE(${input.pinned ?? null}::boolean, pinned),
         archived = COALESCE(${input.archived ?? null}::boolean, archived),
         updated_at = clock_timestamp()
-        WHERE id = ${sessionID} RETURNING *`
+        WHERE id = ${sessionID}
+        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title, pinned,
+          archived, created_at, updated_at, last_run_id`
       return rows[0] && readSession(rows[0])
     },
     deleteSession: (sessionID) =>
@@ -251,7 +262,8 @@ export function connect(sql: SQL): Store.Store {
         sql<{ active: number; archived: number }[]>`SELECT
           count(*) FILTER (WHERE NOT archived)::int AS active,
           count(*) FILTER (WHERE archived)::int AS archived FROM session WHERE ${owned()}`,
-        sql<SessionRow[]>`SELECT * FROM session WHERE ${where()}
+        sql<SessionRow[]>`SELECT id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title,
+          pinned, archived, created_at, updated_at, last_run_id FROM session WHERE ${where()}
           ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
       ])
       const totalRow = totalRows[0]
@@ -329,10 +341,11 @@ function readEvent(runID: string, row: EventRow) {
 }
 
 function readSession(row: SessionRow) {
-  return Session.Info.parse({
+  const info = Session.Info.parse({
     id: row.id,
     agentID: row.agent_id,
     agent: row.agent,
+    ...(row.agent_version === null ? {} : { agentVersion: row.agent_version }),
     ...(row.user_id ? { userID: row.user_id } : {}),
     title: row.title,
     pinned: row.pinned,
@@ -341,6 +354,9 @@ function readSession(row: SessionRow) {
     updatedAt: new Date(row.updated_at).toISOString(),
     lastRunID: row.last_run_id,
   })
+  return row.policy_pins === null
+    ? info
+    : { ...info, policyPins: Run.PartPin.array().parse(JSON.parse(row.policy_pins)) }
 }
 
 interface InfoRow {
@@ -357,6 +373,8 @@ interface SessionRow {
   id: string
   agent_id: string
   agent: string
+  agent_version: number | null
+  policy_pins: string | null
   user_id: string | null
   title: string
   pinned: boolean
