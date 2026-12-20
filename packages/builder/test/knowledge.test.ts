@@ -14,6 +14,8 @@ import { Knowledge } from "@xone/contracts/knowledge"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
+import { Artifacts } from "../src/artifacts"
+import { ArtifactStore } from "../src/artifact-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { KnowledgeFiles } from "../src/knowledge-files"
@@ -322,13 +324,15 @@ async function setup(
   const scripted = ScriptedModel.create(script)
   const files = FileStore.memory()
   const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
+  const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const builder = await Builder.create(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files,
     runs: Store.memory(),
     knowledgeStore,
-    native: { workspaceDir: path.join(directory, "workspace") },
+    artifacts,
+    native: { workspaceDir: path.join(directory, "workspace"), artifacts },
     model: scripted.model,
     ...(options.embedder === undefined ? {} : { embedder: options.embedder }),
   })
@@ -337,6 +341,7 @@ async function setup(
     scripted,
     files,
     knowledgeStore,
+    artifacts,
     async [Symbol.asyncDispose]() {
       await builder.close()
       await rm(directory, { recursive: true, force: true })
@@ -466,6 +471,20 @@ test("ingests documents, searches keyword passages and exposes them through agen
   expect(readResult).toMatchObject({ type: "tool.finished", isError: false })
   expect(readResult?.type === "tool.finished" && readResult.output).toContain("hotels.txt")
   expect(readResult?.type === "tool.finished" && readResult.output).toContain("Hotel nightly cap is 250 USD")
+  expect(searchResult).toMatchObject({
+    citations: [
+      expect.objectContaining({
+        knowledgeBaseID: travel.id,
+        knowledgeBaseName: "travel",
+        documentID: hotels.id,
+        documentName: "hotels.txt",
+        chunkIndex: 0,
+      }),
+    ],
+  })
+  expect(await ctx.builder.engine.store.get(run.runID)).toMatchObject({
+    citations: expect.arrayContaining([expect.objectContaining({ documentID: hotels.id, documentName: "hotels.txt" })]),
+  })
   expect(ctx.scripted.requests[0]!.messages[0]?.content).toContain("- travel: Travel rules")
 
   const renamed = await ctx.builder.knowledge.update(
@@ -607,6 +626,72 @@ test("knowledge bases enforce owner and org visibility in the API and in run too
       { path: ["knowledgeBases", 0], message: "Unknown knowledge base 'knb_00000000-0000-7000-8000-000000000000'" },
     ],
   })
+})
+
+test("promotes a run artifact into a knowledge base with extraction, indexing and access checks", async () => {
+  const script: ScriptedModel.Reply[] = []
+  await using ctx = await setup(script)
+  const base = await createBase(ctx.builder, { name: "research", description: "Briefs", visibility: "org" }, adminActor)
+  const writer = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "writer" }))
+  if (!("spec" in writer)) throw new Error(JSON.stringify(writer))
+  script.push({ text: "Ready." })
+  const run = await ctx.builder.engine.run({
+    task: "Write a brief",
+    agentID: writer.spec.id,
+    userID: adminActor.id,
+  })
+  expect(run.status).toBe("completed")
+  const artifact = await ctx.artifacts.write(
+    {
+      filename: "brief.md",
+      content: "# Travel\n\nEconomy class is required under six hours.",
+    },
+    { runID: run.runID, step: 1, callID: "c" },
+  )
+  const [saved] = await ctx.artifacts.list(run.runID)
+  expect(saved?.id).toBe(artifact.id)
+
+  const promoted = await ctx.builder.knowledge.promote(
+    base.id,
+    { artifactID: artifact.id, name: "travel-brief" },
+    adminActor,
+  )
+  if (!promoted || !("document" in promoted)) throw new Error(JSON.stringify(promoted))
+  expect(promoted.document).toMatchObject({
+    knowledgeBaseID: base.id,
+    name: "travel-brief",
+    contentType: "text/plain; charset=utf-8",
+    chunks: 1,
+  })
+  expect(await ctx.builder.knowledge.documentText(base.id, promoted.document.id, adminActor)).toContain(
+    "Economy class is required under six hours.",
+  )
+  expect(await ctx.builder.knowledge.search({ q: "economy brief" }, adminActor)).toMatchObject([
+    { knowledgeBaseID: base.id, documentID: promoted.document.id, documentName: "travel-brief" },
+  ])
+  // Promoting copies the bytes into the knowledge store; the source artifact stays readable.
+  expect(await (await ctx.artifacts.download(run.runID, artifact.id))!.blob.text()).toContain("# Travel")
+
+  expect(await ctx.builder.knowledge.promote(base.id, { artifactID: artifact.id }, adminActor)).toMatchObject({
+    document: { name: "brief.md" },
+  })
+  expect(
+    await ctx.builder.knowledge.promote(base.id, { artifactID: artifact.id, name: "travel-brief" }, adminActor),
+  ).toEqual({
+    errors: [{ path: ["name"], message: "The knowledge base already has a document named 'travel-brief'" }],
+  })
+
+  const otherBase = await createBase(
+    ctx.builder,
+    { name: "other", description: "Private notes", visibility: "private" },
+    contributor,
+  )
+  // A caller cannot promote another user's artifact, even into a base they manage.
+  expect(await ctx.builder.knowledge.promote(otherBase.id, { artifactID: artifact.id }, contributor)).toBeUndefined()
+  await expect(ctx.builder.knowledge.promote(base.id, { artifactID: artifact.id }, contributor)).rejects.toThrow(
+    "Only the knowledge base owner or an admin may change it",
+  )
+  expect(await ctx.builder.knowledge.promote(base.id, { artifactID: Id.create("run") }, adminActor)).toBeUndefined()
 })
 
 test("embeds knowledge documents for hybrid search, supports keyword-only mode and reindexes existing chunks", async () => {

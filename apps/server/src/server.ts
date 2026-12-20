@@ -185,6 +185,7 @@ export async function compose(
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
     attachments,
+    artifacts,
     native: {
       workspaceDir: () => path.resolve(config.directory, settings().workspace),
       artifacts,

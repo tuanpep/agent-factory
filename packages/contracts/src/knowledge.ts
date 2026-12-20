@@ -81,6 +81,35 @@ export type Hit = z.infer<typeof Hit>
 export const DocumentText = z.object({ text: z.string() })
 export type DocumentText = z.infer<typeof DocumentText>
 
+/** One source passage a knowledge tool returned and the run recorded as a citation. */
+export const Citation = z.object({
+  knowledgeBaseID: Id.KnowledgeBase,
+  knowledgeBaseName: z.string(),
+  documentID: Id.KnowledgeDocument,
+  documentName: z.string(),
+  chunkIndex: z.number().int().nonnegative(),
+  /** The cited passage text, so a reader can check the answer against the source. */
+  text: z.string(),
+})
+export type Citation = z.infer<typeof Citation>
+
+/** Promotes one ready run artifact into a knowledge base as a new document. */
+export const PromoteInput = z.object({
+  artifactID: z.string().trim().min(1).max(200),
+  /** Display name for the new document; defaults to the artifact's filename. */
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine(
+      (name) => name !== "." && name !== ".." && !/[\\/\p{Cc}\p{Cf}\p{Cs}]/u.test(name),
+      "Use a plain filename without separators or control characters",
+    )
+    .optional(),
+})
+export type PromoteInput = z.infer<typeof PromoteInput>
+
 /** Outcome of embedding every chunk missing vectors for the active embedding model in one knowledge base. */
 export const ReindexResult = z.object({
   /** Embedding model identifier that produced the vectors. */

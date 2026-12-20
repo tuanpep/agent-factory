@@ -44,6 +44,7 @@ import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
+import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
@@ -103,6 +104,8 @@ export interface Options {
   memoryStore?: MemoryStore.Store
   /** Knowledge bases, their documents and searchable chunks. Defaults to memory. */
   knowledgeStore?: KnowledgeStore.Store
+  /** Ready artifacts that can be promoted into a knowledge base. */
+  artifacts?: Artifacts.Service
   /** Keyring for per-user secrets. Without it, writes are refused; env-backed secrets keep working. */
   secretKeyring?: SecretBox.Keyring
   /** Display name lookup for a toolbox owner; `null` for legacy ownerless toolboxes. */
@@ -325,6 +328,11 @@ export interface Info extends Host.Info {
     documents(id: string, actor?: Auth.Actor): Promise<Knowledge.Document[] | undefined>
     /** Extracts, chunks and indexes an uploaded document. Undefined when the base is missing. */
     upload(id: string, upload: Upload, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    /**
+     * Copies a ready artifact the actor can read into a knowledge base as a new document, extracted and indexed like an
+     * upload. Undefined when the base is missing or the artifact is missing or not readable.
+     */
+    promote(id: string, input: Knowledge.PromoteInput, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
     download(
       id: string,
       documentID: string,
@@ -611,6 +619,53 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!Access.canManage(base.ownerID, actor))
       throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
   }
+  async function ingestKnowledgeDocument(
+    base: Knowledge.Info,
+    input: { name: string; contentType: string; bytes: Uint8Array<ArrayBuffer>; extractAs?: string },
+  ): Promise<SavedKnowledgeDocument> {
+    if (input.bytes.byteLength > Knowledge.MAX_DOCUMENT_BYTES)
+      return {
+        errors: [{ path: ["file"], message: `The document is larger than ${Knowledge.MAX_DOCUMENT_BYTES} bytes` }],
+      }
+    const documents = await knowledgeStore.listDocuments(base.id)
+    if (documents.some((document) => document.name.toLowerCase() === input.name.toLowerCase()))
+      return {
+        errors: [{ path: ["name"], message: `The knowledge base already has a document named '${input.name}'` }],
+      }
+    const extracted = await Extract.text(input.bytes, input.extractAs ?? input.name).catch(
+      (cause: unknown) => cause as Error,
+    )
+    if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
+    const chunks = KnowledgeIndex.chunk(extracted)
+    const embedder = configuredEmbedder()
+    const embedding = embedder
+      ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
+      : undefined
+    if (embedding instanceof Error)
+      return {
+        errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
+      }
+    const document: Knowledge.Document = {
+      id: Id.create("knowledgeDocument"),
+      knowledgeBaseID: base.id,
+      name: input.name,
+      contentType: input.contentType,
+      sizeBytes: input.bytes.byteLength,
+      chars: extracted.length,
+      chunks: chunks.length,
+      uploadedAt: new Date().toISOString(),
+    }
+    await KnowledgeFiles.put(options.files, document, input.bytes, extracted)
+    try {
+      await knowledgeStore.addDocument(document, chunks, embedding)
+    } catch (cause) {
+      await options.files.remove(KnowledgeFiles.keys(document))
+      throw cause
+    }
+    const updated = await knowledgeStore.getBase(base.id)
+    if (updated) knowledgeRecords.set(base.id, updated)
+    return { document }
+  }
   const knowledgeToolStore: NonNullable<Native.Options["knowledge"]> = {
     async list({ baseIDs, userID }) {
       return baseIDs.flatMap((id) => {
@@ -633,7 +688,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
       const base = knowledgeRecords.get(document.knowledgeBaseID)
       if (!base || !readableKnowledge(base, userID)) return undefined
-      return { document, chunks: await knowledgeStore.documentChunks(documentID) }
+      return { document, knowledgeBaseName: base.name, chunks: await knowledgeStore.documentChunks(documentID) }
     },
   }
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
@@ -1034,48 +1089,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const base = await knowledgeStore.getBase(id)
           if (!base) return undefined
           requireKnowledgeManage(base, actor)
-          if (upload.bytes.byteLength > Knowledge.MAX_DOCUMENT_BYTES)
-            return {
-              errors: [
-                { path: ["file"], message: `The document is larger than ${Knowledge.MAX_DOCUMENT_BYTES} bytes` },
-              ],
-            }
-          const documents = await knowledgeStore.listDocuments(id)
-          if (documents.some((document) => document.name.toLowerCase() === upload.name.toLowerCase()))
-            return {
-              errors: [{ path: ["name"], message: `The knowledge base already has a document named '${upload.name}'` }],
-            }
-          const extracted = await Extract.text(upload.bytes, upload.name).catch((cause: unknown) => cause as Error)
-          if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
-          const chunks = KnowledgeIndex.chunk(extracted)
-          const embedder = configuredEmbedder()
-          const embedding = embedder
-            ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
-            : undefined
-          if (embedding instanceof Error)
-            return {
-              errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
-            }
-          const document: Knowledge.Document = {
-            id: Id.create("knowledgeDocument"),
-            knowledgeBaseID: id,
-            name: upload.name,
-            contentType: upload.contentType,
-            sizeBytes: upload.bytes.byteLength,
-            chars: extracted.length,
-            chunks: chunks.length,
-            uploadedAt: new Date().toISOString(),
-          }
-          await KnowledgeFiles.put(options.files, document, upload.bytes, extracted)
-          try {
-            await knowledgeStore.addDocument(document, chunks, embedding)
-          } catch (cause) {
-            await options.files.remove(KnowledgeFiles.keys(document))
-            throw cause
-          }
-          const updated = await knowledgeStore.getBase(id)
-          if (updated) knowledgeRecords.set(id, updated)
-          return { document }
+          return ingestKnowledgeDocument(base, upload)
+        }),
+      promote: (id, input, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return undefined
+          requireKnowledgeManage(base, actor)
+          const parsed = Knowledge.PromoteInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (!options.artifacts)
+            return { errors: [{ path: ["artifactID"], message: "Artifact promotion is not configured" }] }
+          const found = await options.artifacts.lookup(parsed.data.artifactID)
+          if (!found) return undefined
+          const run = await options.runs.get(found.runID)
+          if (!run || !Access.canManage(run.userID ?? null, actor)) return undefined
+          const downloaded = await options.artifacts.downloadByID(parsed.data.artifactID)
+          if (!downloaded) return undefined
+          const bytes = new Uint8Array(await downloaded.blob.arrayBuffer())
+          return ingestKnowledgeDocument(base, {
+            name: parsed.data.name ?? downloaded.info.filename,
+            contentType: downloaded.info.mediaType,
+            bytes,
+            extractAs: downloaded.info.filename,
+          })
         }),
       download: async (id, documentID, actor) => {
         const base = await knowledgeStore.getBase(id)

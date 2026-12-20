@@ -2,6 +2,7 @@ export * as Run from "./run"
 
 import { z } from "zod"
 
+import { Knowledge } from "./knowledge"
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
@@ -73,6 +74,8 @@ export const Info = z.object({
   answer: z.string().nullable(),
   /** The validated structured result when the agent declares `io.output.schema`. */
   output: z.unknown().optional(),
+  /** Source passages the run's knowledge tools returned, oldest first, without duplicates. */
+  citations: z.array(Knowledge.Citation).optional(),
   /** Run-level warnings, such as a required declared output file that was still missing at the end. */
   warnings: z.array(z.string()).optional(),
   presentation: Presentation.Optional,

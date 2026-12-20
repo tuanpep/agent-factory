@@ -173,6 +173,12 @@ export function create(options: Options = {}) {
           await send(Api.routes.knowledge.upload, { params: { knowledgeBaseID }, file, fileName: name }),
           Api.routes.knowledge.upload.response,
         ),
+      /** Copies one ready run artifact the caller can read into a knowledge base as a document. */
+      promote: async (knowledgeBaseID: string, input: z.input<typeof Api.routes.knowledge.promote.body>) =>
+        read(
+          await send(Api.routes.knowledge.promote, { params: { knowledgeBaseID }, body: input }),
+          Api.routes.knowledge.promote.response,
+        ),
       download: async (knowledgeBaseID: string, documentID: string) =>
         (await send(Api.routes.knowledge.download, { params: { knowledgeBaseID, documentID } })).blob(),
       documentText: async (knowledgeBaseID: string, documentID: string) =>

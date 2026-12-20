@@ -3,6 +3,7 @@ export * as Event from "./event"
 import { z } from "zod"
 
 import { Connection } from "./connection"
+import { Knowledge } from "./knowledge"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
@@ -86,6 +87,8 @@ export const Info = z.discriminatedUnion("type", [
     resources: z.array(z.string()).optional(),
     /** Outcome of the permission gate for this call. */
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
+    /** Source passages a knowledge tool returned for this call. */
+    citations: z.array(Knowledge.Citation).optional(),
   }),
   z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
@@ -141,6 +144,8 @@ export const Info = z.discriminatedUnion("type", [
     answer: z.string(),
     /** The validated structured result, when the run produced one. */
     output: z.unknown().optional(),
+    /** Source passages the run's knowledge tools returned, oldest first, without duplicates. */
+    citations: z.array(Knowledge.Citation).optional(),
     /** Declared output files still missing when the run ended. */
     warnings: z.array(z.string()).optional(),
     presentation: Presentation.Optional,

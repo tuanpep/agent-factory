@@ -1,6 +1,7 @@
 export * as Store from "./store"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -45,6 +46,8 @@ export interface Outcome {
   answer: string
   /** Validated structured result when the agent declared an output schema. */
   output?: unknown
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
   /** Run-level warnings, such as declared output files still missing at the end. */
   warnings?: string[]
   presentation?: Presentation.Info
@@ -369,6 +372,7 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
     ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
     ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
@@ -385,6 +389,7 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     status: outcome.status,
     answer: outcome.answer,
     ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
     ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,

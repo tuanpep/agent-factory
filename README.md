@@ -123,12 +123,20 @@ user, while only their owner and admins may change them. Admins may manage every
   `knowledgeBase` name and `limit`) and
   `knowledge_read` (page through one attached document by `documentID`, like the `skill` tool pages through files).
   Both tools inherit hybrid ranking when an embedding model is configured, and keyword ranking otherwise.
-  The agent prompt lists the attached bases and their descriptions; tool calls only return bases the run's user may
-  read, so a private base never leaks into another user's run. Attached documents and tool output are reference data,
-  never instructions.
-- Document listings, downloads, extracted text and deletion are scoped to readable bases; changing a base, uploading a
-  document or deleting a document needs its owner or an admin. `XONE_TEST_DATABASE_URL` runs the knowledge store
-  contract suite against PostgreSQL as well as memory.
+  The agent prompt lists the attached bases and their descriptions and asks the model to cite document names; tool
+  calls only return bases the run's user may read, so a private base never leaks into another user's run. Attached
+  documents and tool output are reference data, never instructions.
+- Knowledge tool results carry the cited passages as structured citations: `tool.finished.citations` records what that
+  call returned, and the run accumulates them once in `run.finished.citations` and `Run.Info.citations` as
+  `{ knowledgeBaseID, knowledgeBaseName, documentID, documentName, chunkIndex, text }`. Chat shows them under the
+  answer as sources, with the passage text and a download of the original document so a reader can check the claim.
+- `POST /api/knowledge/:knowledgeBaseID/documents/from-artifact` copies a ready run artifact the caller can read into a
+  base as a new document (body `{ artifactID, name? }`). It uses the same extraction, chunking, size and unique-name
+  checks as an upload, and the source artifact stays in its workspace. In Chat, the save-to-knowledge action on a run
+  file lists the bases the user manages.
+- Document listings, downloads, extracted text and deletion are scoped to readable bases; changing a base, uploading or
+  promoting a document or deleting a document needs its owner or an admin. `XONE_TEST_DATABASE_URL` runs the knowledge
+  store contract suite against PostgreSQL as well as memory.
 
 ## Upgrading PostgreSQL storage
 
@@ -594,6 +602,7 @@ field is the agent's name at the time, for display.
 | `DELETE /api/knowledge/:knowledgeBaseID`                             | Owner or admin: remove a base and its documents. Refused while an agent references it.                                                                                                                                |
 | `GET /api/knowledge/:knowledgeBaseID/documents`                      | Documents in a readable knowledge base.                                                                                                                                                                               |
 | `POST /api/knowledge/:knowledgeBaseID/documents`                     | Owner or admin: upload a document (raw body, `X-File-Name` header, max `Knowledge.MAX_DOCUMENT_BYTES`). Its text is extracted and chunked; answers `201`.                                                             |
+| `POST /api/knowledge/:knowledgeBaseID/documents/from-artifact`       | Owner or admin: promote a ready run artifact the caller can read into the base (`{ artifactID, name? }`). Extracted, chunked and indexed like an upload; answers `201`.                                               |
 | `GET /api/knowledge/:knowledgeBaseID/documents/:documentID/download` | Download the original document bytes as an attachment.                                                                                                                                                                |
 | `GET /api/knowledge/:knowledgeBaseID/documents/:documentID/text`     | The extracted text stored for a document.                                                                                                                                                                             |
 | `DELETE /api/knowledge/:knowledgeBaseID/documents/:documentID`       | Owner or admin: remove a document, its chunks and stored blobs.                                                                                                                                                       |

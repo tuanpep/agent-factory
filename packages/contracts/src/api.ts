@@ -270,6 +270,13 @@ export const routes = {
     },
     /** Uploads a document (raw body, `X-File-Name` header, at most `Knowledge.MAX_DOCUMENT_BYTES`); its text is extracted and indexed. */
     upload: { method: "POST", path: "/api/knowledge/:knowledgeBaseID/documents", response: Knowledge.Document },
+    /** Copies one ready artifact the caller can read into a knowledge base as a new indexed document. */
+    promote: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/documents/from-artifact",
+      body: Knowledge.PromoteInput,
+      response: Knowledge.Document,
+    },
     /** Answers with the original uploaded bytes. */
     download: { method: "GET", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/download" },
     /** The extracted text stored for one document. */

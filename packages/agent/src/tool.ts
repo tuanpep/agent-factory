@@ -3,6 +3,7 @@ export * as Tool from "./tool"
 import type { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Memory } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Toolbox } from "@xone/contracts/toolbox"
@@ -107,8 +108,9 @@ export function effectOf(tool: Pick<Info, "effect" | "readOnly">): Effect {
 export type Prepared = { tool: Info; input: unknown; resources: string[] }
 /** Only local tools can attach a visual answer, always with nonempty, copyable fallback text. */
 export type Visual = { presentation: Presentation.Info; fallback: string }
-export type Result = string | ({ output: string } & (Visual | { presentation?: undefined }))
-export type Outcome = { output: string; isError: boolean; visual?: Visual }
+export type Result =
+  string | ({ output: string; citations?: Knowledge.Citation[] } & (Visual | { presentation?: undefined }))
+export type Outcome = { output: string; isError: boolean; visual?: Visual; citations?: Knowledge.Citation[] }
 
 /** The tools an agent may call: their definitions for the model, and parse-then-run for the loop. */
 export interface Registry {
@@ -186,7 +188,12 @@ export function registry(tools: Info[]): Registry {
           const presentation = Presentation.Optional.parse(result.presentation)
           const fallback = result.presentation ? result.fallback.trim() : ""
           const visual = presentation && fallback ? { presentation, fallback } : undefined
-          return { output: result.output, isError: false, ...(visual && { visual }) }
+          return {
+            output: result.output,
+            isError: false,
+            ...(visual && { visual }),
+            ...(result.citations?.length ? { citations: result.citations } : {}),
+          }
         },
         (cause: unknown): Outcome => {
           if (cause instanceof Error) return failure(cause.message)
