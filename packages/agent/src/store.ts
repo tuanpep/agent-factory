@@ -43,6 +43,10 @@ export interface CreateInput {
 export interface Outcome {
   status: Run.Status
   answer: string
+  /** Validated structured result when the agent declared an output schema. */
+  output?: unknown
+  /** Run-level warnings, such as declared output files still missing at the end. */
+  warnings?: string[]
   presentation?: Presentation.Info
   steps: number
   toolCalls: number
@@ -364,6 +368,8 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     status: outcome.status,
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
@@ -378,6 +384,8 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     type: "run.finished",
     status: outcome.status,
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,

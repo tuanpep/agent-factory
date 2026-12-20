@@ -71,6 +71,10 @@ export const Info = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   answer: z.string().nullable(),
+  /** The validated structured result when the agent declares `io.output.schema`. */
+  output: z.unknown().optional(),
+  /** Run-level warnings, such as a required declared output file that was still missing at the end. */
+  warnings: z.array(z.string()).optional(),
   presentation: Presentation.Optional,
   steps: z.number().int(),
   toolCalls: z.number().int(),

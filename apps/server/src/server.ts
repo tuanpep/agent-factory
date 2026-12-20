@@ -228,9 +228,7 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(
-        Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }),
-      )
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -255,7 +253,7 @@ export function create(
       .route("/", agentHandlers(app))
       .route("/", triggerHandlers(app, identity))
       .route("/", providerHandlers(app))
-      .route("/", artifactHandlers(app, artifacts))
+      .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))

@@ -13,6 +13,7 @@ import type { Agent } from "./agent"
 import { Connection } from "./connection"
 import { Loop } from "./loop"
 import type { Model } from "./model"
+import { Output } from "./output"
 import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
 import { Prompts } from "./prompts"
@@ -49,6 +50,8 @@ export interface Options {
   memory?: MemorySource
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
+  /** Files currently in a run's session workspace, for declared output file checks. */
+  workspaceFiles?: (runID: string) => Promise<readonly { filename: string; mediaType?: string }[]>
   /** The base rules. An agent's own rules are layered over them. */
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
@@ -256,6 +259,11 @@ export function create(options: Options) {
   function validateTools(agent: Agent.Info) {
     if ([...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Loop.ASK_USER))
       throw new globalThis.Error(`'${Loop.ASK_USER}' is a built-in tool and cannot be defined by an agent`)
+    if (
+      agent.output?.schema !== undefined &&
+      [...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Output.SUBMIT_RESULT)
+    )
+      throw new globalThis.Error(`'${Output.SUBMIT_RESULT}' is reserved for runs with a structured output schema`)
     if (!agent.deferred?.length) {
       Tool.registry(agent.tools)
       return
@@ -660,6 +668,8 @@ export function create(options: Options) {
           },
           systemPrompt: prompt,
           budget: agent.budget,
+          ...(agent.output === undefined ? {} : { output: agent.output }),
+          ...(options.workspaceFiles ? { workspaceFiles: () => options.workspaceFiles!(info.id).catch(() => []) } : {}),
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
           ...(attachments ? { attachmentIDs: attachments } : {}),

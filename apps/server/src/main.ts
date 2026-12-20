@@ -89,10 +89,13 @@ if (createdAdmin) console.log("Created the bootstrap admin account.")
 const initialSettings = await registry.settings()
 let activeApp: Builder.Info | undefined
 const files = S3FileStore.open(config.files)
+const linkSecret = process.env.XONE_ARTIFACT_LINK_SECRET?.trim()
 const artifacts = Artifacts.create({
   store: PostgresArtifactStore.connect(sql),
   files,
   writes: () => activeApp?.settings.current().artifactWrites ?? initialSettings.artifactWrites,
+  retentionDays: () => activeApp?.settings.current().artifactRetentionDays ?? initialSettings.artifactRetentionDays,
+  ...(linkSecret ? { linkSecret } : {}),
   report: (entry) => console.info("artifact", entry),
 })
 const mailer = openMailer(process.env)

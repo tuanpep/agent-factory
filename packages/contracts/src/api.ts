@@ -619,13 +619,30 @@ export const routes = {
       query: Artifact.ListQuery,
       response: Artifact.Page,
     },
+    /** Creates a signed, expiring download link for one artifact the caller may see. */
+    link: {
+      method: "POST",
+      path: "/api/artifacts/:artifactID/links",
+      body: Artifact.LinkInput,
+      response: Artifact.Link,
+    },
+    /** Public: redeems a signed link token; no session or Origin is required. */
+    download: {
+      method: "GET",
+      path: "/api/artifacts/:artifactID/download",
+      query: Artifact.DownloadQuery,
+    },
   },
   run: {
     list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
     create: { method: "POST", path: "/api/runs", body: Run.CreateInput, response: Run.Info },
     get: { method: "GET", path: "/api/runs/:runID", response: Run.Info },
     artifacts: { method: "GET", path: "/api/runs/:runID/artifacts", response: z.array(Artifact.Info) },
-    download: { method: "GET", path: "/api/runs/:runID/artifacts/:artifactID/download" },
+    download: {
+      method: "GET",
+      path: "/api/runs/:runID/artifacts/:artifactID/download",
+      query: Artifact.VersionQuery,
+    },
     /**
      * Replays stored events after `?after=<seq>` (or Last-Event-ID), then follows live ones until the run finishes.
      * A missing cursor starts at 0; an invalid one answers `400 bad_request`.

@@ -55,8 +55,18 @@ tools resolve file names against that workspace:
   visible files, separately.
 - `read_file` reads the newest file with that name from the session workspace, falling back to a read-only local input,
   or reads a run/session artifact by ID.
-- `write_file` saves a new text file version to the session workspace so later runs in the same session can read it and
-  a person can download it. An agent run without a session keeps the previous per-run scope.
+- `write_file` saves a new file version to the session workspace so later runs in the same session can read it and
+  a person can download it. It takes an optional `mediaType` and `encoding: "utf8" | "base64"` (default `utf8`) for
+  text and binary files up to 25 MiB. An agent run without a session keeps the previous per-run scope. Each artifact
+  records its `version` per `(session, filename)`; artifact lists show the history and downloads accept `?version=`.
+- An agent's `io.output` may declare a JSON Schema result and expected workspace files. With `schema`, the run offers
+  a built-in `submit_result` tool whose parameters are the schema; a valid call ends the run with `Run.Info.output`
+  and `run.finished.output` (an invalid result is returned to the model once, then the run fails). With `files`, a
+  missing `required` file is reported to the model once and then recorded in `Run.Info.warnings`.
+- `artifactRetentionDays` in platform settings optionally expires old session artifacts and uploaded files; unset
+  keeps them as long as the session. `POST /api/artifacts/:artifactID/links` creates a signed, expiring public
+  download URL for one artifact, and `GET /api/artifacts/:artifactID/download?token=…` redeems it without a session.
+  Set `XONE_ARTIFACT_LINK_SECRET` to keep links valid across server processes and restarts.
 
 Chat can attach files to a message by drag-and-drop or the file picker. They upload into the session workspace, appear
 as removable chips, and go to the model as text, image or file content parts by artifact ID. Vision models receive the
@@ -593,10 +603,12 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                                   |
-| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                               |
+| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                              |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
-| `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                                  |
-| `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                               |
+| `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run, with versions for repeated file names.                                                                                                                                           |
+| `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment; optional `?version=` selects another version of that filename.                                                                                                                |
+| `POST /api/artifacts/:artifactID/links`                        | Create a signed, expiring download link for one artifact (`Artifact.LinkInput`; default one hour).                                                                                                                    |
+| `GET /api/artifacts/:artifactID/download`                      | Public signed artifact download; requires a valid `?token=` from the links route.                                                                                                                                     |
 | `GET /api/runs/:runID/events`                                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                                                |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
@@ -604,8 +616,8 @@ field is the agent's name at the time, for display.
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                                          |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
-| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                     |
+| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                             |
+| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                      |
 | `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                             |
 | `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.            |
 | `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                                      |

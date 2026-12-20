@@ -460,6 +460,15 @@ export function create(options: Options = {}) {
     artifact: {
       list: async (query: Artifact.ListQuery = {}) =>
         read(await send(Api.routes.artifact.list, { query: definedNumbers(query) }), Api.routes.artifact.list.response),
+      /** Creates a signed, expiring download URL for one artifact. */
+      link: async (artifactID: string, input: Artifact.LinkInput = {}) =>
+        read(
+          await send(Api.routes.artifact.link, { params: { artifactID }, body: input }),
+          Api.routes.artifact.link.response,
+        ),
+      /** Public signed download; no authentication is needed when given a valid token. */
+      download: async (artifactID: string, token: string, signal?: AbortSignal) =>
+        send(Api.routes.artifact.download, { params: { artifactID }, query: { token }, signal }),
     },
 
     run: {
@@ -468,8 +477,19 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.run.get, { params: { runID } }), Api.routes.run.get.response),
       artifacts: async (runID: string, signal?: AbortSignal) =>
         read(await send(Api.routes.run.artifacts, { params: { runID }, signal }), Api.routes.run.artifacts.response),
-      download: (runID: string, artifactID: string, signal?: AbortSignal) =>
-        send(Api.routes.run.download, { params: { runID, artifactID }, signal }),
+      /** Downloads an artifact, optionally selecting a version of the same filename in the run's workspace. */
+      download: (
+        runID: string,
+        artifactID: string,
+        options?: AbortSignal | { version?: number; signal?: AbortSignal },
+      ) => {
+        const resolved = options instanceof AbortSignal ? { signal: options } : (options ?? {})
+        return send(Api.routes.run.download, {
+          params: { runID, artifactID },
+          ...(resolved.version === undefined ? {} : { query: { version: resolved.version } }),
+          signal: resolved.signal,
+        })
+      },
       /** Starts a run on the server and returns at once. Follow it with `events`. */
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),

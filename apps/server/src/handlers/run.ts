@@ -8,6 +8,7 @@ import { Hono } from "hono"
 import { Middleware } from "../auth/middleware"
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
+import { artifactResponse, downloadResponse } from "./artifact"
 
 export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
@@ -74,27 +75,21 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           return response
         })
       })
-      .get(Api.routes.run.download.path, (c) =>
-        artifactResponse(async () => {
-          const { runID, artifactID } = c.req.param()
-          const run = await engine.store.get(runID)
-          if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
-          const file = await artifacts.download(runID, artifactID, c.req.raw.signal)
+      .get(Api.routes.run.download.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.run.download.query)
+        if ("response" in query) return query.response
+        const { runID, artifactID } = c.req.param()
+        const run = await engine.store.get(runID)
+        if (!run || !visible(run, Middleware.actorOf(c))) return Http.error("not_found", "No run with that ID")
+        return artifactResponse(async () => {
+          const file =
+            query.data.version === undefined
+              ? await artifacts.download(runID, artifactID, c.req.raw.signal)
+              : await artifacts.downloadVersion(runID, artifactID, query.data.version, c.req.raw.signal)
           if (!file) return Http.error("not_found", "No ready artifact with that ID in this run")
-          const filename = encodeURIComponent(file.info.filename).replace(
-            /[!'()*]/g,
-            (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-          )
-          return new Response(file.blob, {
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "Content-Disposition": `attachment; filename*=UTF-8''${filename}`,
-              "X-Content-Type-Options": "nosniff",
-              "Cache-Control": "no-store",
-            },
-          })
-        }),
-      )
+          return downloadResponse(file.info, file.blob)
+        })
+      })
       /** Replays stored events after `after` (or Last-Event-ID), follows live ones, and ends with run.finished. */
       .get(Api.routes.run.events.path, async (c) => {
         const runID = c.req.param("runID")
@@ -156,11 +151,4 @@ function parseAfter(raw: string | undefined): number | undefined {
   if (!/^\d+$/.test(raw)) return undefined
   const value = Number(raw)
   return Number.isSafeInteger(value) ? value : undefined
-}
-
-async function artifactResponse(make: () => Promise<Response>) {
-  return make().catch((cause: unknown) => {
-    if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)
-    throw cause
-  })
 }

@@ -1,6 +1,7 @@
 export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
+import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Run } from "@xone/contracts/run"
@@ -43,6 +44,8 @@ export interface Info {
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
+  /** Declared output contract: a machine result schema and/or expected workspace files. */
+  output?: AgentSpec.Output
   /** The agent, prompt, skill and policy versions compiled into this agent, recorded on its runs. */
   parts?: Run.PartPin[]
 }
