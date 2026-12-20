@@ -64,6 +64,52 @@ describe("Tool.definitions", () => {
   })
 })
 
+describe("Taint", () => {
+  test("marks the run tainted after outside output before a later memory write, even in one reply", async () => {
+    const seen: boolean[] = []
+    const memory = Tool.define({
+      name: "memory_save",
+      description: "memory",
+      input: z.object({}),
+      async execute(_input, context) {
+        seen.push(context.tainted === true)
+        return "ok"
+      },
+    })
+    const external = Tool.define({
+      name: "external_fetch",
+      description: "fetch",
+      input: z.object({}),
+      effect: "read",
+      async execute() {
+        return "untrusted text"
+      },
+    })
+    const scripted = ScriptedModel.create([
+      {
+        calls: [
+          { name: "memory_save", arguments: {} },
+          { name: "external_fetch", arguments: {} },
+          { name: "memory_save", arguments: {} },
+        ],
+      },
+      { text: "done" },
+    ])
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "go",
+      tools: Tool.registry([memory, external]),
+      permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 1000, publish: () => {} }),
+      maxSteps: 3,
+      model: scripted.model,
+      publish: () => {},
+    })
+    expect(result.status).toBe("completed")
+    expect(seen).toEqual([false, true])
+  })
+})
+
 describe("Human input", () => {
   test("the built-in ask_user tool waits for an answer through the run's gate", async () => {
     const scripted = ScriptedModel.create([

@@ -40,6 +40,12 @@ const textInput = z
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim()
 
+/** A memory write after the run read untrusted content waits for a person instead of taking effect. */
+const pendingResult = (action: "Saved" | "Updated", status: Memory.Status, tainted: boolean) =>
+  tainted && status === "pending"
+    ? `${action} as pending review: the run has read untrusted outside content, so a person must approve it before it is used.`
+    : "ok"
+
 /**
  * Long-term memory tools scoped by the run's user and agent; no shared workspace file.
  * Existing `workspace/notes.md` files are left on disk and are not imported automatically.
@@ -85,6 +91,7 @@ export function tools(options: Options = {}) {
         const text = redact(normalize(input.text), context)
         const record = await store!.save(namespace, text, {
           kind: input.kind ?? "fact",
+          ...(context.tainted ? { status: "pending" as const } : {}),
           source: sourceFor(context),
           ...(input.topic ? { topic: redact(input.topic, context) } : {}),
           ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
@@ -97,7 +104,7 @@ export function tools(options: Options = {}) {
           kind: record.kind,
           status: record.status,
         })
-        return "ok"
+        return pendingResult("Saved", record.status, context.tainted === true)
       },
     }),
     Tool.define({
@@ -154,6 +161,7 @@ export function tools(options: Options = {}) {
           changes.expiresAt === undefined
         )
           throw new Tool.Error("Provide at least one field to update.")
+        if (context.tainted) changes.status = "pending"
         const record = await store!.update(namespace, input.id, { ...changes, source: sourceFor(context) })
         if (!record) throw new Tool.Error(`No memory with ID '${input.id}' in this scope.`)
         await context.publish?.({
@@ -167,7 +175,7 @@ export function tools(options: Options = {}) {
           ...(record.topic === undefined ? {} : { topic: record.topic }),
           ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
         })
-        return "ok"
+        return pendingResult("Updated", record.status, context.tainted === true)
       },
     }),
     Tool.define({

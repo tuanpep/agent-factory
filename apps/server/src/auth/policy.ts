@@ -55,6 +55,8 @@ export const MATRIX: Record<string, Policy> = {
   "secret.remove": "recent",
 
   "memory.list": "authenticated",
+  "memory.approve": "authenticated",
+  "memory.discard": "authenticated",
   "memory.remove": "authenticated",
 
   "connection.list": "authenticated",

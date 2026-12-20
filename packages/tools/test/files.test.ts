@@ -267,6 +267,31 @@ describe("memory tools", () => {
     expect(events.at(-1)).toMatchObject({ type: "memory.saved", text: secretEntry.text })
   })
 
+  test("a tainted run saves and updates as pending review until approved", async () => {
+    const memory = memoryStore()
+    const events: unknown[] = []
+    const tools = Notes.tools({ store: memory.store })
+    const tainted = { ...context, tainted: true, publish: (event: unknown) => void events.push(event) }
+
+    const saved = await call(tools, "memory_save", { text: "Injected fact" }, tainted)
+    expect(saved.output).toContain("pending review")
+    expect(memory.entries()).toMatchObject([
+      { text: "Injected fact", status: "pending", source: { by: "agent", runID: "run_1", callID: "c1" } },
+    ])
+    expect(events.at(-1)).toMatchObject({ type: "memory.saved", status: "pending" })
+    expect((await call(tools, "memory_search", {}, tainted)).output).toBe("No matching memories.")
+
+    const id = memory.entries()[0]!.id
+    const updated = await call(tools, "memory_update", { id, text: "Still injected", status: "active" }, tainted)
+    expect(updated.output).toContain("pending review")
+    expect(memory.entries()[0]).toMatchObject({ text: "Still injected", status: "pending", revision: 2 })
+    expect(events.at(-1)).toMatchObject({ type: "memory.updated", status: "pending", revision: 2 })
+
+    const clean = { ...context, publish: (event: unknown) => void events.push(event) }
+    await call(tools, "memory_save", { text: "Trusted fact" }, clean)
+    expect(memory.entries().find((entry) => entry.text === "Trusted fact")).toMatchObject({ status: "active" })
+  })
+
   test("reads only, shares across agents and turns off as configured", async () => {
     const memory = memoryStore()
     const tools = Notes.tools({ store: memory.store })

@@ -31,6 +31,11 @@ export interface Context {
   agentID?: string
   /** Effective long-term memory settings for this run. */
   memory?: Memory.Settings
+  /**
+   * True once this run has read untrusted outside content (toolbox/MCP output, web fetch or an uploaded file).
+   * Memory writes after that point are stored as pending for a person to review.
+   */
+  tainted?: boolean
   /** Stores an event on this run and resolves once it is recorded. */
   publish?: (input: Event.Input) => unknown
   signal?: AbortSignal

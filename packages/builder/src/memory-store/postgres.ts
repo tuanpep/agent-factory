@@ -228,6 +228,16 @@ export function connect(sql: SQL): Store {
       return rows.length > 0
     },
     async listOwned(userID, options = {}) {
+      if (options.runID !== undefined) {
+        const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT
+            v.id, m.namespace, v.text, v.kind, v.status, v.source::text AS source, v.revision, v.topic,
+            v.expires_at, v.created_at, v.updated_at
+          FROM memory_version v JOIN memory m ON m.id = v.id
+          WHERE (m.namespace = ${`user:${userID}`} OR starts_with(m.namespace, ${`user:${userID}/`}))
+            AND v.source->>'runID' = ${options.runID}
+          ORDER BY v.updated_at DESC, v.id DESC, v.revision DESC`
+        return rows.map(readMemory)
+      }
       const { includeAll, status, excludeInvalid } = visibility(options)
       const query = options.query?.trim().toLowerCase() ?? ""
       const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory

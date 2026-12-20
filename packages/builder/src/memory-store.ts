@@ -32,6 +32,8 @@ export interface ListOptions {
   status?: Memory.Status | "all"
   /** Include invalid entries with the default status filter. */
   includeInvalid?: boolean
+  /** With `listOwned`, return every entry revision that this run produced, ignoring the status filter. */
+  runID?: string
 }
 
 /** The long-term memory port: stored per namespace, readable only inside that namespace. */
@@ -151,6 +153,16 @@ export function memory(): Store {
       return records.delete(id)
     },
     async listOwned(userID, options = {}) {
+      if (options.runID !== undefined) {
+        const produced = [...records.values()]
+          .filter((record) => Memory.ownedNamespace(record.namespace, userID))
+          .flatMap((record) =>
+            (versions.get(record.id) ?? [record]).filter((entry) => entry.source.runID === options.runID),
+          )
+          .toSorted(order)
+          .map(clone)
+        return limit(produced, options)
+      }
       const found = [...records.values()]
         .filter((record) => Memory.ownedNamespace(record.namespace, userID) && visible(record, options))
         .toSorted(order)
