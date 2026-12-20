@@ -234,3 +234,38 @@ export type Ceiling = z.infer<typeof Ceiling>
 /** The text extracted from a skill file. */
 export const FileText = z.object({ text: z.string() })
 export type FileText = z.infer<typeof FileText>
+
+/** One static check finding on a draft, version or promote candidate. */
+export const Check = z.object({
+  level: z.enum(["error", "warning"]),
+  /** Dotted or bracketed path such as `body` or `skills.0`. */
+  path: z.string(),
+  message: z.string(),
+})
+export type Check = z.infer<typeof Check>
+
+/**
+ * Gate on a movable label: when `requireTests` is true, promote refuses unless every test case of agents that follow
+ * the label passes for the candidate. Off by default.
+ */
+export const LabelGate = z.object({
+  requireTests: z.boolean().default(false),
+})
+export type LabelGate = z.infer<typeof LabelGate>
+
+/** Admin bypass of a failed label gate; the reason is stored on the release audit. */
+export const PromoteOverride = z.object({
+  reason: z.string().trim().min(1).max(500),
+})
+export type PromoteOverride = z.infer<typeof PromoteOverride>
+
+/** Move a label to a published version; a rollback is a promotion to an earlier version. */
+export const PromoteInput = z.object({
+  version: z.number().int().positive(),
+  /** Compare-and-set: refuse when the label no longer points at this version. */
+  expectedVersion: z.number().int().positive().optional(),
+  reason: z.string().trim().max(500).optional(),
+  /** Admin-only bypass when the label gate would refuse the move. */
+  override: PromoteOverride.optional(),
+})
+export type PromoteInput = z.infer<typeof PromoteInput>
