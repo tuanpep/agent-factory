@@ -17,6 +17,8 @@ export interface Options extends Files.Options {
   redactMemory?: Notes.Options["redact"]
   /** Known secret values redacted from memory text. */
   knownSecrets?: Notes.Options["knownSecrets"]
+  /** Per-user memory opt-out check used by the core memory tools. */
+  isOptedOut?: Notes.Options["isOptedOut"]
 }
 
 export interface ToolOptions extends Options {
@@ -34,6 +36,7 @@ export function tools(options: ToolOptions): Tool.Info[] {
       store: options.memory,
       ...(options.redactMemory ? { redact: options.redactMemory } : {}),
       ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
+      ...(options.isOptedOut ? { isOptedOut: options.isOptedOut } : {}),
     }),
     ...Time.tools(),
     ...Http.tools({

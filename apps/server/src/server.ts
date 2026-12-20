@@ -136,6 +136,7 @@ export async function compose(
       await identity.updateUserAndRevokeSessions(account)
       remember(account)
     },
+    deleteUser: (userID) => identity.deleteUser(userID),
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
     createAuthToken: (token) => identity.createAuthToken(token),
     authToken: (tokenHash) => identity.authToken(tokenHash),
@@ -228,9 +229,7 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(
-        Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }),
-      )
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -249,7 +248,15 @@ export function create(
         }),
       )
       .route("/", tokenHandlers(identity, { audit }))
-      .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
+      .route(
+        "/",
+        userHandlers(identity, {
+          audit,
+          mailer,
+          publicUrl,
+          purgeMemory: (userID) => app.memory.purgeUser(userID),
+        }),
+      )
       .route("/", secretHandlers(app))
       .route("/", memoryHandlers(app))
       .route("/", agentHandlers(app))

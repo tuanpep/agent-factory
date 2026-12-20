@@ -112,8 +112,22 @@ export const UpdateInput = z.object({
   source: Source.optional(),
   topic: z.string().min(1).max(200).nullable().optional(),
   expiresAt: z.string().min(1).nullable().optional(),
+  /** Pinned entries are always injected into a run's prompt, in addition to ordinary recall. */
+  pinned: z.boolean().optional(),
 })
 export type UpdateInput = z.infer<typeof UpdateInput>
+
+/** What the owner of a memory may edit from Chat: text, kind or pin. */
+export const OwnUpdateInput = z
+  .object({
+    text: textInput.optional(),
+    kind: Kind.optional(),
+    pinned: z.boolean().optional(),
+  })
+  .refine((value) => value.text !== undefined || value.kind !== undefined || value.pinned !== undefined, {
+    message: "Provide at least one field to update",
+  })
+export type OwnUpdateInput = z.infer<typeof OwnUpdateInput>
 
 /** What a maintainer may change on one shared memory: content, lifecycle status or expiry. */
 export const SharedUpdateInput = UpdateInput.omit({ source: true })
@@ -163,6 +177,7 @@ export const Info = z.object({
   status: Status.default("active"),
   source: Source.default({ by: "agent" }),
   revision: z.number().int().positive().default(1),
+  pinned: z.boolean().default(false),
   topic: z.string().min(1).max(200).optional(),
   expiresAt: z.string().min(1).optional(),
   createdAt: z.string(),
@@ -175,6 +190,56 @@ export const ListQuery = z.object({
   runID: z.string().min(1).max(200).optional(),
 })
 export type ListQuery = z.infer<typeof ListQuery>
+
+/** Query for deleting a memory: `purge=true` removes the entry and every revision permanently. */
+export const RemoveQuery = z.object({
+  purge: z.enum(["true", "false"]).optional(),
+})
+export type RemoveQuery = z.infer<typeof RemoveQuery>
+
+/** Per-user memory preference: opting out stops recall and memory tools for that account. */
+export const Preferences = z.object({
+  optedOut: z.boolean().default(false),
+})
+export type Preferences = z.infer<typeof Preferences>
+
+export const PreferencesInput = z.object({
+  optedOut: z.boolean(),
+})
+export type PreferencesInput = z.infer<typeof PreferencesInput>
+
+/** One exported memory with its complete revision history, oldest first. */
+export const ExportedMemory = z.object({
+  memory: Info,
+  versions: z.array(Info),
+})
+export type ExportedMemory = z.infer<typeof ExportedMemory>
+
+/** A user's complete memory export: current entries and every stored revision. */
+export const Export = z.object({
+  version: z.literal(1),
+  exportedAt: z.string(),
+  memories: z.array(ExportedMemory),
+})
+export type Export = z.infer<typeof Export>
+
+/** Aggregate counts and usage without memory text, shown to admins in Studio. */
+export const Counts = z.object({
+  entries: z.number().int().nonnegative(),
+  active: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+  invalid: z.number().int().nonnegative(),
+  revisions: z.number().int().nonnegative(),
+  characters: z.number().int().nonnegative(),
+})
+export type Counts = z.infer<typeof Counts>
+
+/** Shared and personal memory counts for one agent, never including private memory text. */
+export const Stats = z.object({
+  shared: Counts,
+  personal: Counts,
+})
+export type Stats = z.infer<typeof Stats>
 
 /** The namespace for an agent run, or undefined when memory is disabled or has no valid owner. */
 export function namespace(settings: Settings, ids: { userID?: string; agentID?: string }) {

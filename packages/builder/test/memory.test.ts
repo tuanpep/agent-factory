@@ -167,6 +167,28 @@ describe("memory store contract", () => {
           await dispose()
         }
       })
+
+      test("stores pinned flags and per-user preferences across updates", async () => {
+        const { store, dispose } = await open()
+        try {
+          const saved = await store.save("user:usr_a", "Pinned fact", { pinned: true })
+          expect(saved.pinned).toBe(true)
+          const updated = await store.update("user:usr_a", saved.id, { pinned: false, text: "Unpinned fact" })
+          expect(updated).toMatchObject({ pinned: false, revision: 2 })
+          expect(updated?.pinned).toBe(false)
+          const history = await store.versions("user:usr_a", saved.id)
+          expect(history.map((entry) => [entry.revision, entry.pinned])).toEqual([
+            [1, true],
+            [2, false],
+          ])
+          expect(await store.preferences("usr_a")).toEqual({ optedOut: false })
+          expect(await store.setPreferences("usr_a", { optedOut: true })).toEqual({ optedOut: true })
+          expect(await store.preferences("usr_a")).toEqual({ optedOut: true })
+          expect(await store.preferences("usr_b")).toEqual({ optedOut: false })
+        } finally {
+          await dispose()
+        }
+      })
     })
   }
 })
@@ -556,5 +578,92 @@ describe("agent memory", () => {
     expect(PermissionPolicy.evaluate(capped.permission ?? {}, "memory_search")).toBe("ask")
     expect(capped.noRemember).toContain("memory_save")
     expect(capped.noRemember).not.toContain("save_note")
+  })
+
+  test("owners edit, pin, read versions, export, forget or purge only their own memories; deletion purges all", async () => {
+    await using ctx = await setup([])
+    const alice = "usr_alice"
+    const bob = "usr_bob"
+    const personal = await ctx.memoryStore.save(`user:${alice}/agent:agt_1`, "Budget is 1,000 USD", {
+      source: { by: "agent", runID: "run_1" },
+    })
+    const other = await ctx.memoryStore.save(`user:${alice}`, "Shared user fact")
+    const bobMemory = await ctx.memoryStore.save(`user:${bob}`, "Bob fact")
+
+    expect(await ctx.builder.memory.updateOwned(bob, personal.id, { text: "Nope" })).toBeUndefined()
+    const edited = await ctx.builder.memory.updateOwned(alice, personal.id, {
+      text: "Budget is 2,000 USD",
+      kind: "preference",
+      pinned: true,
+    })
+    expect(edited).toMatchObject({
+      id: personal.id,
+      text: "Budget is 2,000 USD",
+      kind: "preference",
+      pinned: true,
+      revision: 2,
+      source: { by: "user", userID: alice },
+    })
+    expect(await ctx.builder.memory.versionsOwned(bob, personal.id)).toBeUndefined()
+    expect((await ctx.builder.memory.versionsOwned(alice, personal.id))?.map((entry) => entry.revision)).toEqual([1, 2])
+
+    const exported = await ctx.builder.memory.exportOwned(alice)
+    expect(exported.version).toBe(1)
+    expect(exported.memories.map((entry) => entry.memory.id).toSorted()).toEqual([personal.id, other.id].toSorted())
+    expect(exported.memories.find((entry) => entry.memory.id === personal.id)?.versions).toHaveLength(2)
+    expect((await ctx.builder.memory.exportOwned(bob)).memories.map((entry) => entry.memory.id)).toEqual([bobMemory.id])
+
+    expect(await ctx.builder.memory.forgetOwned(bob, personal.id)).toBe(false)
+    expect(await ctx.builder.memory.forgetOwned(alice, personal.id)).toBe(true)
+    expect(await ctx.builder.memory.forgetOwned(alice, personal.id)).toBe(false)
+    expect((await ctx.memoryStore.get(personal.id))?.status).toBe("invalid")
+    expect((await ctx.builder.memory.versionsOwned(alice, personal.id))?.length).toBe(3)
+    expect(await ctx.builder.memory.purgeOwned(alice, personal.id)).toBe(true)
+    expect(await ctx.memoryStore.get(personal.id)).toBeUndefined()
+    expect(await ctx.builder.memory.versionsOwned(alice, personal.id)).toBeUndefined()
+
+    expect(await ctx.builder.memory.preferences(alice)).toEqual({ optedOut: false })
+    expect(await ctx.builder.memory.updatePreferences(alice, { optedOut: true })).toEqual({ optedOut: true })
+    expect(await ctx.builder.memory.purgeUser(alice)).toBeGreaterThanOrEqual(1)
+    expect(await ctx.builder.memory.listOwned(alice, {})).toEqual([])
+    expect(await ctx.memoryStore.get(other.id)).toBeUndefined()
+    expect(await ctx.memoryStore.get(bobMemory.id)).toMatchObject({ text: "Bob fact" })
+    expect(await ctx.builder.memory.preferences(alice)).toEqual({ optedOut: false })
+  })
+
+  test("pinned entries always inject and opted-out users skip recall and memory tools", async () => {
+    await using ctx = await setup([
+      { text: "First." },
+      { text: "Second." },
+      { calls: [{ name: "memory_search", arguments: {} }] },
+      { text: "Third." },
+    ])
+    const spec = await agent(ctx.builder, {
+      name: "pinned",
+      memory: { scope: "user_agent", recall: { budgetChars: 5, mode: "recent" } },
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    const namespace = `user:usr_alice/agent:${spec.id}`
+    await ctx.memoryStore.save(namespace, "Pinned long fact", { pinned: true })
+    await ctx.memoryStore.save(namespace, "Normal fact")
+
+    const first = await ctx.builder.engine.run({ task: "Unrelated task", userID: "usr_alice" })
+    expect(first.status).toBe("completed")
+    const prompt = ctx.scripted.requests[0]!.messages[0]!.content as string
+    expect(prompt).toContain("Pinned long fact")
+    expect(prompt).not.toContain("Normal fact")
+
+    await ctx.builder.memory.updatePreferences("usr_alice", { optedOut: true })
+    await ctx.builder.engine.run({ task: "Unrelated task", userID: "usr_alice" })
+    const optedOutPrompt = ctx.scripted.requests[1]!.messages[0]!.content as string
+    expect(optedOutPrompt).not.toContain("Pinned long fact")
+    expect(optedOutPrompt).not.toContain("Normal fact")
+
+    const toolRun = await ctx.builder.engine.run({ task: "Search memory", userID: "usr_alice" })
+    expect(toolRun.status).toBe("completed")
+    const events = await ctx.builder.engine.store.events(toolRun.runID)
+    expect(events.filter((event) => event.type === "tool.finished" && event.tool === "memory_search")).toMatchObject([
+      { isError: true, output: expect.stringContaining("turned off") },
+    ])
   })
 })

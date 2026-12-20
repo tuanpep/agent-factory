@@ -56,6 +56,13 @@ const STEPS = [
       updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
     );
     CREATE INDEX memory_extraction_job_due ON memory_extraction_job (status, updated_at);`,
+  `ALTER TABLE memory ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE memory_version ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT FALSE;
+    CREATE TABLE memory_user_pref (
+      user_id    TEXT COLLATE "C" PRIMARY KEY,
+      opted_out  BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "memory", steps: STEPS }
@@ -77,6 +84,7 @@ interface MemoryRow {
   status: string
   source: string | object
   revision: number
+  pinned: boolean
   topic: string | null
   expires_at: Date | string | null
   created_at: Date | string
@@ -102,6 +110,7 @@ function readMemory(row: MemoryRow): Record {
     status: Memory.Status.parse(row.status),
     source: readSource(row.source),
     revision: row.revision,
+    pinned: Boolean(row.pinned),
     ...(row.topic === null ? {} : { topic: row.topic }),
     ...(row.expires_at === null ? {} : { expiresAt: iso(row.expires_at) }),
     createdAt: iso(row.created_at),
@@ -117,16 +126,16 @@ function visibility(options: ListOptions) {
 }
 
 export function connect(sql: SQL): Store {
-  const columns = sql`id, namespace, text, kind, status, source::text AS source, revision, topic, expires_at,
-    created_at, updated_at`
-  const versionColumns = sql`id, text, kind, status, source::text AS source, revision, topic, expires_at,
+  const columns = sql`id, namespace, text, kind, status, source::text AS source, revision, pinned, topic,
+    expires_at, created_at, updated_at`
+  const versionColumns = sql`id, text, kind, status, source::text AS source, revision, pinned, topic, expires_at,
     created_at, updated_at`
   const insertVersion = async (executor: SQL, record: Record) => {
     await executor`INSERT INTO memory_version
-      (id, revision, text, kind, status, source, topic, expires_at, created_at, updated_at)
+      (id, revision, text, kind, status, source, pinned, topic, expires_at, created_at, updated_at)
       VALUES (${record.id}, ${record.revision}, ${record.text}, ${record.kind}, ${record.status},
-        ${json(record.source)}::text::json, ${record.topic ?? null}, ${record.expiresAt ?? null}::timestamptz,
-        ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
+        ${json(record.source)}::text::json, ${record.pinned}, ${record.topic ?? null},
+        ${record.expiresAt ?? null}::timestamptz, ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
   }
   const findInNamespace = async (executor: SQL, namespace: string, id: string, lock = false) => {
     const rows: MemoryRow[] = lock
@@ -136,9 +145,9 @@ export function connect(sql: SQL): Store {
   }
   const insertHead = async (executor: SQL, record: Record) => {
     await executor`INSERT INTO memory
-      (id, namespace, text, kind, status, source, revision, topic, expires_at, created_at, updated_at)
+      (id, namespace, text, kind, status, source, revision, pinned, topic, expires_at, created_at, updated_at)
       VALUES (${record.id}, ${record.namespace}, ${record.text}, ${record.kind}, ${record.status},
-        ${json(record.source)}::text::json, ${record.revision}, ${record.topic ?? null},
+        ${json(record.source)}::text::json, ${record.revision}, ${record.pinned}, ${record.topic ?? null},
         ${record.expiresAt ?? null}::timestamptz, ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
   }
   return {
@@ -163,6 +172,7 @@ export function connect(sql: SQL): Store {
         revision: 1,
         ...(options.topic === undefined ? {} : { topic: options.topic }),
         ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
+        pinned: options.pinned ?? false,
         createdAt: now,
         updatedAt: now,
       }
@@ -189,6 +199,7 @@ export function connect(sql: SQL): Store {
             : input.expiresAt === null
               ? { expiresAt: undefined }
               : { expiresAt: input.expiresAt }),
+          ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
           revision: current.revision + 1,
           updatedAt: now,
         }
@@ -196,7 +207,7 @@ export function connect(sql: SQL): Store {
         if (next.expiresAt === undefined) delete next.expiresAt
         await tx`UPDATE memory SET
           text = ${next.text}, kind = ${next.kind}, status = ${next.status},
-          source = ${json(next.source)}::text::json, revision = ${next.revision},
+          source = ${json(next.source)}::text::json, revision = ${next.revision}, pinned = ${next.pinned},
           topic = ${next.topic ?? null}, expires_at = ${next.expiresAt ?? null}::timestamptz,
           updated_at = ${next.updatedAt}::timestamptz
           WHERE namespace = ${namespace} AND id = ${id}`
@@ -254,7 +265,7 @@ export function connect(sql: SQL): Store {
     async listOwned(userID, options = {}) {
       if (options.runID !== undefined) {
         const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT
-            v.id, m.namespace, v.text, v.kind, v.status, v.source::text AS source, v.revision, v.topic,
+            v.id, m.namespace, v.text, v.kind, v.status, v.source::text AS source, v.revision, v.pinned, v.topic,
             v.expires_at, v.created_at, v.updated_at
           FROM memory_version v JOIN memory m ON m.id = v.id
           WHERE (m.namespace = ${`user:${userID}`} OR starts_with(m.namespace, ${`user:${userID}/`}))
@@ -287,6 +298,18 @@ export function connect(sql: SQL): Store {
         WHERE id = ${id} AND (namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`}))
         RETURNING id`
       return rows.length > 0
+    },
+    async preferences(userID) {
+      const rows: { opted_out: boolean }[] = await sql`SELECT opted_out FROM memory_user_pref
+        WHERE user_id = ${userID}`
+      return { optedOut: rows[0]?.opted_out ?? false }
+    },
+    async setPreferences(userID, input) {
+      const rows: { opted_out: boolean }[] = await sql`INSERT INTO memory_user_pref (user_id, opted_out, updated_at)
+        VALUES (${userID}, ${input.optedOut}, clock_timestamp())
+        ON CONFLICT (user_id) DO UPDATE SET opted_out = EXCLUDED.opted_out, updated_at = EXCLUDED.updated_at
+        RETURNING opted_out`
+      return { optedOut: rows[0]?.opted_out ?? input.optedOut }
     },
     async all() {
       const rows = await sql<MemoryRow[]>`SELECT ${columns} FROM memory ORDER BY updated_at DESC, id DESC`

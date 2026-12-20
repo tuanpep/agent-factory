@@ -38,7 +38,8 @@ describe("Memory.Info", () => {
         createdAt: "2026-12-20T00:00:00.000Z",
         updatedAt: "2026-12-20T00:00:00.000Z",
       }),
-    ).toMatchObject({ kind: "fact", status: "active", source: { by: "agent" }, revision: 1 })
+    ).toMatchObject({ kind: "fact", status: "active", source: { by: "agent" }, revision: 1, pinned: false })
+    expect(Memory.Info.parse({ ...info, pinned: true }).pinned).toBe(true)
   })
 
   test("rejects unknown kinds, statuses and source actors", () => {
@@ -99,6 +100,30 @@ describe("shared memory contracts", () => {
       method: "DELETE",
       path: "/api/agents/:agentID/memory/:memoryID",
     })
+  })
+})
+
+describe("owner memory contracts", () => {
+  test("own update requires at least one editable field and ignores source or status", () => {
+    expect(Memory.OwnUpdateInput.parse({ text: "Edited", pinned: true })).toEqual({
+      text: "Edited",
+      pinned: true,
+    })
+    expect(Memory.OwnUpdateInput.safeParse({}).success).toBe(false)
+    expect(Memory.OwnUpdateInput.safeParse({ source: { by: "user" }, status: "active" }).success).toBe(false)
+    expect(Memory.OwnUpdateInput.parse({ text: "Edited", source: { by: "user" } })).toEqual({ text: "Edited" })
+  })
+
+  test("routes cover edit, versions, purge, export, preferences, stats and user deletion", () => {
+    expect(Api.routes.memory.update).toMatchObject({ method: "PATCH", path: "/api/memory/:memoryID" })
+    expect(Api.routes.memory.versions).toMatchObject({ method: "GET", path: "/api/memory/:memoryID/versions" })
+    expect(Api.routes.memory.remove).toMatchObject({ method: "DELETE", path: "/api/memory/:memoryID" })
+    expect(Api.routes.memory.remove.query).toBeDefined()
+    expect(Api.routes.memory.export).toMatchObject({ method: "GET", path: "/api/memory/export" })
+    expect(Api.routes.memory.preferences).toMatchObject({ method: "GET", path: "/api/memory/preferences" })
+    expect(Api.routes.memory.updatePreferences).toMatchObject({ method: "PATCH", path: "/api/memory/preferences" })
+    expect(Api.routes.agentMemory.stats).toMatchObject({ method: "GET", path: "/api/agents/:agentID/memory/stats" })
+    expect(Api.routes.user.remove).toMatchObject({ method: "DELETE", path: "/api/users/:userID" })
   })
 })
 

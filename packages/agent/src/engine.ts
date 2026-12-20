@@ -42,6 +42,8 @@ export interface Behavior {
 export interface MemoryEntry {
   text: string
   shared?: boolean
+  /** Pinned entries are always injected, ignoring the character budget. */
+  pinned?: boolean
 }
 
 /** Returns remembered entries for an agent run within its character budget, shared entries first. */
@@ -655,7 +657,10 @@ export function create(options: Options) {
       const entries = loaded.map((entry) => (typeof entry === "string" ? { text: entry } : entry))
       const ordered = [...entries.filter((entry) => entry.shared), ...entries.filter((entry) => !entry.shared)]
       const section = Prompts.memory(
-        ordered.map((entry) => (entry.shared ? `[shared] ${entry.text}` : entry.text)),
+        ordered.map((entry) => ({
+          text: entry.shared ? `[shared] ${entry.text}` : entry.text,
+          ...(entry.pinned ? { pinned: true } : {}),
+        })),
         budgetChars,
       )
       return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt

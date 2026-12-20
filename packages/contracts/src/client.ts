@@ -134,6 +134,7 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
       resetLink: async (userID: string) =>
         read(await send(Api.routes.user.resetLink, { params: { userID } }), Api.routes.user.resetLink.response),
+      remove: async (userID: string) => void (await send(Api.routes.user.remove, { params: { userID } })),
     },
 
     secret: {
@@ -149,7 +150,25 @@ export function create(options: Options = {}) {
       approve: async (memoryID: string) =>
         read(await send(Api.routes.memory.approve, { params: { memoryID } }), Api.routes.memory.approve.response),
       discard: async (memoryID: string) => void (await send(Api.routes.memory.discard, { params: { memoryID } })),
-      remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
+      update: async (memoryID: string, input: z.input<typeof Api.routes.memory.update.body>) =>
+        read(
+          await send(Api.routes.memory.update, { params: { memoryID }, body: input }),
+          Api.routes.memory.update.response,
+        ),
+      versions: async (memoryID: string) =>
+        read(await send(Api.routes.memory.versions, { params: { memoryID } }), Api.routes.memory.versions.response),
+      remove: async (memoryID: string, options: { purge?: boolean } = {}) =>
+        void (await send(Api.routes.memory.remove, {
+          params: { memoryID },
+          query: options.purge ? { purge: "true" } : undefined,
+        })),
+      export: async () => read(await send(Api.routes.memory.export), Api.routes.memory.export.response),
+      preferences: async () => read(await send(Api.routes.memory.preferences), Api.routes.memory.preferences.response),
+      updatePreferences: async (input: z.input<typeof Api.routes.memory.updatePreferences.body>) =>
+        read(
+          await send(Api.routes.memory.updatePreferences, { body: input }),
+          Api.routes.memory.updatePreferences.response,
+        ),
     },
 
     agentMemory: {
@@ -167,6 +186,8 @@ export function create(options: Options = {}) {
         ),
       remove: async (agentID: string, memoryID: string) =>
         void (await send(Api.routes.agentMemory.remove, { params: { agentID, memoryID } })),
+      stats: async (agentID: string) =>
+        read(await send(Api.routes.agentMemory.stats, { params: { agentID } }), Api.routes.agentMemory.stats.response),
     },
 
     agent: {

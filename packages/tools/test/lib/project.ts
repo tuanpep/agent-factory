@@ -35,6 +35,7 @@ export function memoryStore() {
         status: options.status ?? "active",
         source: options.source ?? { by: "agent" },
         revision: 1,
+        pinned: false,
         ...(options.topic === undefined ? {} : { topic: options.topic }),
         ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
         createdAt: now,
@@ -58,6 +59,7 @@ export function memoryStore() {
           : input.expiresAt === null
             ? { expiresAt: undefined }
             : { expiresAt: input.expiresAt }),
+        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         revision: record.revision + 1,
         updatedAt: new Date().toISOString(),
       }

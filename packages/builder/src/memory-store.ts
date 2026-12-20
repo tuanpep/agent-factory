@@ -14,6 +14,7 @@ export interface SaveOptions {
   source?: Memory.Source
   topic?: string
   expiresAt?: string
+  pinned?: boolean
 }
 
 export interface UpdateInput {
@@ -23,6 +24,7 @@ export interface UpdateInput {
   source?: Memory.Source
   topic?: string | null
   expiresAt?: string | null
+  pinned?: boolean
 }
 
 export interface ListOptions {
@@ -69,6 +71,9 @@ export interface Store {
   listOwned(userID: string, options?: ListOptions): Promise<Record[]>
   /** Deletes the entry only when its namespace belongs to this user. */
   removeOwned(userID: string, id: string): Promise<boolean>
+  /** Per-user memory preference: opting out stops recall and memory tools for that account. */
+  preferences(userID: string): Promise<Memory.Preferences>
+  setPreferences(userID: string, input: Memory.PreferencesInput): Promise<Memory.Preferences>
   all(): Promise<Record[]>
   close(): Promise<void>
 }
@@ -81,6 +86,7 @@ const agentSource: Memory.Source = { by: "agent" }
 export function memory(): Store {
   const records = new Map<string, Record>()
   const versions = new Map<string, Record[]>()
+  const preferences = new Map<string, Memory.Preferences>()
   const clone = (record: Record): Record => structuredClone(record)
   const visible = (record: Record, options: ListOptions) => {
     if (options.status === "all") return true
@@ -134,6 +140,7 @@ export function memory(): Store {
         status: options.status ?? "active",
         source: options.source ?? agentSource,
         revision: 1,
+        pinned: options.pinned ?? false,
         ...(options.topic === undefined ? {} : { topic: options.topic }),
         ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
         createdAt: now,
@@ -159,6 +166,7 @@ export function memory(): Store {
           : input.expiresAt === null
             ? { expiresAt: undefined }
             : { expiresAt: input.expiresAt }),
+        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         revision: current.revision + 1,
         updatedAt: now,
       }
@@ -214,6 +222,14 @@ export function memory(): Store {
       versions.delete(id)
       return records.delete(id)
     },
+    async preferences(userID) {
+      return structuredClone(preferences.get(userID) ?? { optedOut: false })
+    },
+    async setPreferences(userID, input) {
+      const next: Memory.Preferences = { optedOut: input.optedOut }
+      preferences.set(userID, next)
+      return structuredClone(next)
+    },
     all: async () => [...records.values()].toSorted(order).map(clone),
     close: async () => {},
   }
@@ -230,15 +246,18 @@ export async function recall(store: Store, namespace: string, options: RecallOpt
   const selected: Record[] = []
   const seen = new Set<string>()
   let used = 0
-  const add = (entries: readonly Record[]) => {
+  const add = (entries: readonly Record[], always = false) => {
     for (const entry of entries) {
       if (seen.has(entry.id)) continue
-      if (used + entry.text.length > budget) continue
+      if (!always && used + entry.text.length > budget) continue
       seen.add(entry.id)
       selected.push(entry)
       used += entry.text.length
     }
   }
+  // Pinned active entries are always injected first, regardless of task match, recall mode or budget.
+  const pinned = (await store.list(namespace, { status: "active" })).filter((entry) => entry.pinned)
+  add(pinned, true)
   if (mode === "recent") {
     add(await store.list(namespace, { status: "active" }))
     return selected
