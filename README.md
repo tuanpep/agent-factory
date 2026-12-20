@@ -868,7 +868,7 @@ the server container.
 
 ```jsonc
 "permission": {
-  "*": "allow",                          // any tool without its own rule
+  "*": "ask",                            // any tool without its own rule
   "write_file": {                        // patterns match what the call touches (file names)
     "*": "ask",
     "report*.md": "allow",               // last matching pattern wins
@@ -877,8 +877,15 @@ the server container.
 }
 ```
 
-The default platform settings allow every tool except `write_file`, which asks. A pattern map with no match asks.
+The platform default permission is empty: fail-closed by tool effect. A tool with effect `read` allows by default;
+tools with effect `idempotent` or `unsafe` ask by default, even when a toolbox operation declares a lower risk. Explicit
+platform rules override those defaults and remain the ceiling agents cannot loosen. A pattern map with no match asks.
 `permissionTimeoutSeconds` (default 600) sets how long an `ask` waits.
+
+Stored settings from before this default keep their custom rules. Startup migration rewrites only the old shipped
+default (`{"*":"allow","write_file":"ask"}`) to the fail-closed default, and Studio warns on the settings page when a
+stored wildcard allow rule is still present. The agent editor shows an effective risk summary of resolved tools and
+their default decisions.
 
 ## Scripts
 

@@ -871,6 +871,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             ...sources,
             model: host.engine.modelFor(agent).id,
             tools: host.engine.toolNames(agent),
+            riskSummary: riskSummary(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
             ...(options.model ? {} : { completionTokenLimit: { value: state.settings.maxTokens, source: "server" } }),
@@ -2039,6 +2040,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ...(requestedRevision === undefined ? {} : { expectedRevision: requestedRevision }),
     })
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
+  }
+
+  /** Resolved tool risk and default permission counts for the agent editor summary. */
+  function riskSummary(agent: Agent.Info): AgentContract.RiskSummary {
+    const counts = () => ({ allow: 0, ask: 0, deny: 0 })
+    const summary: AgentContract.RiskSummary = { read: counts(), write: counts(), destructive: counts() }
+    const byName = new Map([...agent.tools, ...(agent.deferred ?? [])].map((tool) => [tool.name, tool]))
+    for (const name of host.engine.toolNames(agent)) {
+      const tool = byName.get(name)
+      const effect = tool ? Tool.effectOf(tool) : name === "tool_search" ? "read" : "unsafe"
+      const risk = tool?.risk ?? (effect === "read" ? "read" : "write")
+      const action = PermissionPolicy.evaluateAll(agent.permission ?? {}, name, [], effect)
+      summary[risk][action] += 1
+    }
+    return summary
   }
 
   function compile(
@@ -6013,7 +6029,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             reviewedAt: null,
           },
           permission: {
-            default: risk === "read" ? "allow" : "ask",
+            default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
           },
         }
@@ -6049,7 +6065,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             reviewedAt: record.reviewedAt,
           },
           permission: {
-            default: risk === "read" ? "allow" : "ask",
+            default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, remoteName),
           },
         })

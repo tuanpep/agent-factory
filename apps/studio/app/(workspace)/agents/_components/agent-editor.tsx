@@ -510,7 +510,14 @@ function EffectiveConfiguration({
     );
   }
 
-  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling } = effective;
+  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling, riskSummary } =
+    effective;
+  const riskCount = (
+    risk: "read" | "write" | "destructive",
+    action: "allow" | "ask" | "deny",
+  ) => riskSummary?.[risk][action] ?? 0;
+  const riskTotal = (risk: "read" | "write" | "destructive") =>
+    riskCount(risk, "allow") + riskCount(risk, "ask") + riskCount(risk, "deny");
   // The compiler preserves repeated references; count occurrences per block, not positions in the list.
   const occurrences = new Map<string, number>();
   const promptComponents = effective.promptComponents.map((part) => {
@@ -580,6 +587,37 @@ function EffectiveConfiguration({
             name: ceiling.source === "registry" ? ceiling.name : t("server"),
           })}
         </Text>
+        {riskSummary && (
+          <>
+            <Text size="sm" fw={500}>
+              {t("riskSummaryTitle")}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryRead", {
+                count: riskTotal("read"),
+                allow: riskCount("read", "allow"),
+                ask: riskCount("read", "ask"),
+                deny: riskCount("read", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryWrite", {
+                count: riskTotal("write"),
+                allow: riskCount("write", "allow"),
+                ask: riskCount("write", "ask"),
+                deny: riskCount("write", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryDestructive", {
+                count: riskTotal("destructive"),
+                allow: riskCount("destructive", "allow"),
+                ask: riskCount("destructive", "ask"),
+                deny: riskCount("destructive", "deny"),
+              })}
+            </Text>
+          </>
+        )}
         <Text size="sm" c="dimmed">
           {t("permissionNote")}
         </Text>

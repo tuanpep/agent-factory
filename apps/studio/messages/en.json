@@ -779,7 +779,11 @@
       "policies": "Policy sources, in order: {names}",
       "ownRules": "Agent’s own rules",
       "ceiling": "Policy ceiling: {name}",
-      "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
+      "riskSummaryTitle": "Effective risk summary",
+      "riskSummaryRead": "Read tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "riskSummaryWrite": "Write tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "riskSummaryDestructive": "Destructive tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "permissionNote": "These sources do not predict whether a specific tool call will be allowed; resource patterns may ask, allow or deny per call.",
       "none": "None"
     },
     "triggers": {
@@ -2081,6 +2085,10 @@
     "roles": {
       "admin": "Admin",
       "contributor": "Contributor"
+    },
+    "permissionWarning": {
+      "title": "Stored permissions allow every tool",
+      "hint": "Platform settings still contain a wildcard allow rule. Review the stored permission rules and tighten them to fail-closed effect defaults (read allow; idempotent and unsafe ask)."
     },
     "save": "Save settings",
     "failed": "Could not save settings.",

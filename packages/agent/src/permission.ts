@@ -15,6 +15,8 @@ export interface AskInput {
   tool: string
   resources: string[]
   arguments: string
+  /** The tool's effect, used when no rule matches the tool or `*`. */
+  effect?: "read" | "idempotent" | "unsafe"
 }
 
 export interface QuestionInput {
@@ -88,7 +90,7 @@ export function create(options: Options): Gate {
     // A locked tool still follows direct allow/deny/ask rules, but saved approvals never cover it.
     const locked = noRemember.includes(input.tool)
     const action = locked
-      ? PermissionPolicy.evaluateAll(ruleset, input.tool, input.resources)
+      ? PermissionPolicy.evaluateAll(ruleset, input.tool, input.resources, input.effect)
       : PermissionPolicy.evaluateSaved(
           ruleset,
           (await options.saved?.list()) ?? [],
@@ -96,6 +98,7 @@ export function create(options: Options): Gate {
           input.tool,
           input.resources,
           userID,
+          input.effect,
         )
     if (action === "deny") return { allowed: false, reason: "denied" }
     if (action === "allow" || (!locked && granted(input))) return { allowed: true }

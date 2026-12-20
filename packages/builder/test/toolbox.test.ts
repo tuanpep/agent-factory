@@ -1944,6 +1944,9 @@ test("MCP tool names, resources and provenance redact known secrets while execut
   expect(named!.resources?.({})).toEqual(["named_***"])
   expect(JSON.stringify(named!.resources?.({}))).not.toContain(token)
   expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(token)
+  ctx.builder.engine.subscribeAll((event) => {
+    if (event.type === "permission.asked") void ctx.builder.engine.permission.reply(event.request.id, "once")
+  })
   const run = await ctx.builder.engine.run({ task: "named", agentID: agent.spec.id })
   expect(run.status).toBe("completed")
   const events = await ctx.builder.engine.store.events(run.runID)
