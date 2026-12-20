@@ -25,6 +25,7 @@ import type { ToolboxManifest } from "@xone/contracts/toolbox-manifest"
 
 import { Server } from "../src/server"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
+import { adminActor } from "../../../packages/builder/test/lib/native"
 import { adminSession, userSession } from "./lib/client"
 
 const token = "orders-secret-token"
@@ -583,6 +584,7 @@ test("MCP review routes gate new agent selection and expose provenance in the ca
   expect((await ctx.client.catalog.tools()).find((tool) => tool.name === "echo_ping")?.review.state).toBe("approved")
   const saved = await ctx.app.agents.create(
     legacySpec({ name: "allowed", tools: [{ mcp: created.id, tools: ["ping"] }] }),
+    adminActor,
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   expect((await ctx.client.agent.get(saved.spec.id)).effective?.tools).toEqual(["echo_ping"])

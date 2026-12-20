@@ -48,7 +48,7 @@ async function setup(
   })
   let agentID = options.agentID
   if (agentID === undefined) {
-    const saved = await builder.agents.create(AgentSpec.Input.parse({ name: "assistant" }))
+    const saved = await builder.agents.create(AgentSpec.Input.parse({ name: "assistant" }), adminActor)
     if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
     agentID = saved.spec.id
   }
