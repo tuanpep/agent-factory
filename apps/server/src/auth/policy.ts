@@ -57,6 +57,18 @@ export const MATRIX: Record<string, Policy> = {
   "memory.list": "authenticated",
   "memory.remove": "authenticated",
 
+  "knowledge.list": "authenticated",
+  "knowledge.create": "authenticated",
+  "knowledge.search": "authenticated",
+  "knowledge.get": "authenticated",
+  "knowledge.update": "authenticated",
+  "knowledge.remove": "authenticated",
+  "knowledge.documents": "authenticated",
+  "knowledge.upload": "authenticated",
+  "knowledge.download": "authenticated",
+  "knowledge.documentText": "authenticated",
+  "knowledge.removeDocument": "authenticated",
+
   "connection.list": "authenticated",
   "connection.create": "authenticated",
   "connection.get": "authenticated",

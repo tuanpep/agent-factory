@@ -147,6 +147,47 @@ export function create(options: Options = {}) {
       remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
     },
 
+    knowledge: {
+      list: async () => read(await send(Api.routes.knowledge.list), Api.routes.knowledge.list.response),
+      /** Fields left out take the base's defaults. */
+      create: async (input: z.input<typeof Api.routes.knowledge.create.body>) =>
+        read(await send(Api.routes.knowledge.create, { body: input }), Api.routes.knowledge.create.response),
+      get: async (knowledgeBaseID: string) =>
+        read(await send(Api.routes.knowledge.get, { params: { knowledgeBaseID } }), Api.routes.knowledge.get.response),
+      update: async (knowledgeBaseID: string, input: z.input<typeof Api.routes.knowledge.update.body>) =>
+        read(
+          await send(Api.routes.knowledge.update, { params: { knowledgeBaseID }, body: input }),
+          Api.routes.knowledge.update.response,
+        ),
+      remove: async (knowledgeBaseID: string) =>
+        void (await send(Api.routes.knowledge.remove, { params: { knowledgeBaseID } })),
+      documents: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.documents, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.documents.response,
+        ),
+      /** Uploads a document; its name keeps the extension, which decides how its text is read. */
+      upload: async (knowledgeBaseID: string, file: Blob, name: string) =>
+        read(
+          await send(Api.routes.knowledge.upload, { params: { knowledgeBaseID }, file, fileName: name }),
+          Api.routes.knowledge.upload.response,
+        ),
+      download: async (knowledgeBaseID: string, documentID: string) =>
+        (await send(Api.routes.knowledge.download, { params: { knowledgeBaseID, documentID } })).blob(),
+      documentText: async (knowledgeBaseID: string, documentID: string) =>
+        read(
+          await send(Api.routes.knowledge.documentText, { params: { knowledgeBaseID, documentID } }),
+          Api.routes.knowledge.documentText.response,
+        ),
+      removeDocument: async (knowledgeBaseID: string, documentID: string) =>
+        void (await send(Api.routes.knowledge.removeDocument, { params: { knowledgeBaseID, documentID } })),
+      search: async (query: { q: string; knowledgeBaseID?: string; limit?: number }) =>
+        read(
+          await send(Api.routes.knowledge.search, { query: definedNumbers(query) }),
+          Api.routes.knowledge.search.response,
+        ),
+    },
+
     agent: {
       list: async () => read(await send(Api.routes.agent.list), Api.routes.agent.list.response),
       /** Fields left out take the spec's defaults. */

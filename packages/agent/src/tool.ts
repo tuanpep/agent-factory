@@ -31,6 +31,8 @@ export interface Context {
   agentID?: string
   /** Effective long-term memory settings for this run. */
   memory?: Memory.Settings
+  /** Knowledge base IDs the running agent's knowledge tools may search, when it has any. */
+  knowledgeBases?: readonly string[]
   /** Stores an event on this run and resolves once it is recorded. */
   publish?: (input: Event.Input) => unknown
   signal?: AbortSignal

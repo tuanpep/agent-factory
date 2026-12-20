@@ -357,6 +357,8 @@ export const NATIVE_TOOLS = [
   "memory_save",
   "memory_search",
   "memory_forget",
+  "knowledge_search",
+  "knowledge_read",
   "get_current_time",
   "http_fetch",
 ] as const
