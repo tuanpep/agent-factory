@@ -16,6 +16,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   run is cancelled mid-batch. Order inside a tool call: parse, then permission, then execute. Parse and permission
   run in call order; approved `readOnly` tools may run in parallel; results are pushed in call order.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
+- Content guards run at `input` before the task reaches the model, at `tool.input` after parsing and before
+  permission, at `memory.write` before a memory save, at `tool.output` before a tool result reaches the model,
+  and at `output` before a final answer is recorded. `block` stops the guarded operation (and ends the run at
+  `input`/`output`); `trip` always ends the run as `blocked`. Each non-allow verdict publishes `guardrail.tripped`.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.
 - A trusted tool can supply a presentation and text fallback. The loop attaches it only when a single usable result
@@ -57,6 +61,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `store/migrations.ts`  | `Migrations.applyAll(sql, plans)`: applies pending PostgreSQL schema steps for all supplied store scopes in one transaction.                                                                              |
 | `title.ts`             | `Title.generate(model, task)`: one model call that names a session from its first task. `Title.clean` trims the reply.                                                                                    |
 | `queue.ts`             | `Queue.create`: one task at a time per key. Keeps a run's events in order.                                                                                                                                |
+| `guard.ts`             | `Guard.evaluate`: content-guard stages (`input`, `tool.input`, `tool.output`, `output`, `memory.write`) in order; redaction chains, `block`/`trip` stop, errors follow `onError`. |
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`. `tool.finished` carries audit pin/resources/approval, including parse failures and cancellations via registry lookup.                           |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                       |
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                               |
