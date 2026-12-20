@@ -66,6 +66,10 @@ import { ToolboxStore } from "./toolbox-store"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
 
+type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
+  ceilingSource: AgentContract.Effective["ceiling"]
+}
+
 export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
   runs: Store.Store
@@ -126,6 +130,12 @@ export interface Conflict<T> {
 }
 export type Saved =
   { spec: AgentSpecContract.Info } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Info> }
+export type SavedDraft =
+  { draft: AgentSpecContract.Draft } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Draft> }
+export type PublishedAgent =
+  { version: AgentSpecContract.Version } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Draft> }
+export type PromotedAgent =
+  AgentSpecContract.LabelTarget | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.LabelTarget> }
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
@@ -185,6 +195,22 @@ export interface Info extends Host.Info {
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
+    /** The editable draft with its labels and compile errors. Undefined when there is no such agent. */
+    draft(id: string): Promise<AgentSpecContract.Draft | undefined>
+    /** Saves the draft without publishing a version. Undefined when there is no such agent. */
+    saveDraft(id: string, input: AgentSpecContract.SaveDraftInput, actor?: Auth.Actor): Promise<SavedDraft | undefined>
+    /**
+     * Publishes the draft as an immutable version, snapshotting references as written. Moves `production` when
+     * `registry.autoPromote` is on. Undefined when there is no such agent.
+     */
+    publish(id: string, input: AgentSpecContract.PublishInput, actor?: Auth.Actor): Promise<PublishedAgent | undefined>
+    /** Moves a label pointer when every dependent agent version still compiles. Undefined when there is no agent. */
+    promote(
+      id: string,
+      label: string,
+      input: AgentSpecContract.PromoteInput,
+      actor?: Auth.Actor,
+    ): Promise<PromotedAgent | undefined>
     remove(id: string): Promise<Removed>
     /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
     versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
@@ -454,15 +480,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const itemEntries = await options.registry.entries()
   const items = new Map(itemEntries.map((entry) => [entry.value.id, entry.value]))
   const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
-  const agentVersions = new Map(
-    (
-      await Promise.all(
-        agentEntries.map(async (entry) => {
-          const latest = (await options.agents.versions(entry.value.id)).at(-1)
-          return latest ? ([entry.value.id, latest.version] as const) : undefined
-        }),
-      )
-    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  const agentVersionRecords = new Map<string, AgentStore.VersionRecord[]>()
+  const agentLabels = new Map<string, Record<string, number>>()
+  await Promise.all(
+    agentEntries.map(async (entry) => {
+      const id = entry.value.id
+      const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+      agentVersionRecords.set(id, versions)
+      agentLabels.set(id, labels)
+    }),
   )
   const itemVersions = new Map(
     (
@@ -677,16 +703,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
   await scrubMcpDefinitions()
   await reconnectMcp((item) => !trackedMcpServers.has(item.id))
   await reconnectToolboxMcp()
-  const compiled = new Map<string, Exclude<ReturnType<typeof compile>, { errors: FieldError[] }>>()
+  const compiled = new Map<string, CompiledInfo>()
   const broken = new Map<string, FieldError[]>()
+  const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
   await migrateSkillFiles()
   refresh()
 
   const registry: Agent.Registry = {
-    get: (id) => compiled.get(id)?.agent,
-    list: () => [...specs.keys()].flatMap((id) => compiled.get(id)?.agent ?? []),
+    get(id: string, selector?: number | { label?: string; version?: number }) {
+      return compiledFor(id, selector)?.agent
+    },
+    list: () => [...specs.keys()].flatMap((id) => compiledFor(id)?.agent ?? []),
     default() {
       const primary = registry.list().filter((agent) => agent.mode !== "subagent")
       return primary.find((agent) => agent.name === state.settings.defaultAgent) ?? primary[0]
@@ -816,15 +845,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
       get(id) {
         const spec = specs.get(id)
         if (!spec) return undefined
-        const result = compiled.get(id)
-        if (!result) return { spec, errors: broken.get(id) ?? [] }
+        const key = compileKey(id, "draft")
+        const result = compiled.get(key)
+        if (!result) return { spec, errors: broken.get(key) ?? [] }
         const { agent, sources, ceilingSource, warnings } = result
-        const errors = spec.subagents.flatMap((ref, index) => {
-          const id = typeof ref === "string" ? ref : ref.agent
-          return compiled.has(id)
-            ? []
-            : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }]
-        })
+        const errors = subagentCompiledErrors(spec)
         if (errors.length) return { spec, errors, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         return {
@@ -845,8 +870,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       list: () =>
         [...specs.values()]
           .map((spec) => {
-            const warnings = compiled.get(spec.id)?.warnings ?? []
-            return { spec, errors: broken.get(spec.id) ?? [], ...(warnings.length ? { warnings } : {}) }
+            const key = compileKey(spec.id, "draft")
+            const warnings = compiled.get(key)?.warnings ?? []
+            return { spec, errors: broken.get(key) ?? [], ...(warnings.length ? { warnings } : {}) }
           })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
       create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
@@ -854,26 +880,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () =>
           specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
         ),
+      draft: (id) => serialize(() => agentDraftView(id)),
+      saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
+      publish: (id, input, actor) => serialize(() => publishAgent(id, input, actor)),
+      promote: (id, label, input, actor) => serialize(() => promoteAgent(id, label, input, actor)),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
           const users = [...specs.values()].filter(
             (spec) =>
-              spec.id !== id && spec.subagents.some((ref) => (typeof ref === "string" ? ref : ref.agent) === id),
+              spec.id !== id &&
+              [
+                ...spec.subagents,
+                ...(agentVersionRecords.get(spec.id) ?? []).flatMap((record) => record.spec.subagents),
+              ].some((ref) => subagentRefID(ref) === id),
           )
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           await options.agents.remove(id)
           await triggerStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
+          agentVersionRecords.delete(id)
+          agentLabels.delete(id)
           refresh()
           return true
         }),
       versions: async (id) =>
-        specs.has(id) ? (await options.agents.versions(id)).map(agentVersionSummary) : undefined,
+        specs.has(id)
+          ? (agentVersionRecords.get(id) ?? (await options.agents.versions(id))).map(agentVersionSummary)
+          : undefined,
       version: async (id, version) => {
         if (!specs.has(id)) return undefined
-        const record = await options.agents.version(id, version)
+        const record =
+          agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
+          (await options.agents.version(id, version))
         return record && agentVersion(record)
       },
       diff: async (id, from, to) => {
@@ -1808,6 +1848,59 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   }
 
+  function latestVersionOfAgent(id: string): AgentStore.VersionRecord | undefined {
+    return agentVersionRecords.get(id)?.at(-1)
+  }
+
+  function versionRecordOfAgent(id: string, version: number): AgentStore.VersionRecord | undefined {
+    return agentVersionRecords.get(id)?.find((record) => record.version === version)
+  }
+
+  function autoPromote() {
+    return state.settings.registry.autoPromote !== false
+  }
+
+  function publishLabels(): string[] {
+    return autoPromote() ? ["latest", "production"] : ["latest"]
+  }
+
+  async function reloadAgentReleases(id: string) {
+    const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+    agentVersionRecords.set(id, versions)
+    agentLabels.set(id, labels)
+  }
+
+  async function publishVersionFor(
+    spec: AgentSpecContract.Info,
+    meta: { changelog: string | null; author: string; expectedRevision?: number; promote: boolean },
+  ): Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }> {
+    let record: AgentStore.VersionRecord
+    try {
+      record = await options.agents.publish(spec.id, {
+        author: meta.author,
+        changelog: meta.changelog,
+        ...(meta.expectedRevision === undefined ? {} : { expectedRevision: meta.expectedRevision }),
+      })
+    } catch (cause) {
+      return { ok: false, cause }
+    }
+    const versions = [...(agentVersionRecords.get(spec.id) ?? []), record].toSorted(
+      (left, right) => left.version - right.version,
+    )
+    agentVersionRecords.set(spec.id, versions)
+    const labels = { ...(agentLabels.get(spec.id) ?? {}), latest: record.version }
+    agentLabels.set(spec.id, labels)
+    if (meta.promote) {
+      try {
+        const target = await options.agents.promote(spec.id, "production", record.version)
+        agentLabels.set(spec.id, { ...labels, [target.label]: target.version })
+      } catch (cause) {
+        return { ok: false, cause }
+      }
+    }
+    return { ok: true, record }
+  }
+
   async function saveAgent(
     input: AgentSpecContract.Input,
     existing: { id: string; expectedRevision: number } | undefined,
@@ -1823,12 +1916,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
-    // Agents that delegate to this one must still compile, for example after its mode changes.
-    const dependents = others.filter((other) =>
-      other.subagents.some((ref) => (typeof ref === "string" ? ref : ref.agent) === spec.id),
-    )
-    const failed = dependents.find((other) => "errors" in compile(other, spec))
-    if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
+    // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
+    // still compile against the new version before anything is stored.
+    const willPublish = existing === undefined || latestVersionOfAgent(spec.id)?.hash !== Hash.agent(spec)
+    if (willPublish) {
+      const failed = dependentFailure(spec.id, spec, publishLabels())
+      if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
+    }
     let entry: Revision.Entry<AgentSpecContract.Info>
     try {
       entry =
@@ -1840,21 +1934,173 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
-    const latest = (await options.agents.versions(entry.value.id)).at(-1)
-    if (latest?.hash !== Hash.agent(entry.value)) {
-      try {
-        const published = await options.agents.publish(entry.value.id, {
-          author: actor?.id ?? "system",
-          changelog: changelog ?? null,
-          expectedRevision: entry.revision,
-        })
-        agentVersions.set(entry.value.id, published.version)
-      } catch (cause) {
-        return agentConflict(cause, entry.value.id)
-      }
-    } else if (latest) agentVersions.set(entry.value.id, latest.version)
+    if (!agentVersionRecords.has(entry.value.id)) agentVersionRecords.set(entry.value.id, [])
+    if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
+    if (willPublish) {
+      const published = await publishVersionFor(entry.value, {
+        changelog: changelog ?? null,
+        author: actor?.id ?? "system",
+        expectedRevision: entry.revision,
+        promote: autoPromote(),
+      })
+      if (!published.ok) return agentConflict(published.cause, entry.value.id)
+    }
     refresh()
     return { spec: entry.value }
+  }
+
+  async function saveDraftAgent(
+    id: string,
+    input: AgentSpecContract.SaveDraftInput,
+    _actor?: Auth.Actor,
+  ): Promise<SavedDraft | undefined> {
+    await refreshConnections()
+    if (!specs.has(id)) return undefined
+    const { expectedRevision, ...fields } = input
+    const spec = { ...fields, id } as AgentSpecContract.Info
+    const others = [...specs.values()].filter((other) => other.id !== id)
+    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
+      return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
+    const reviewErrors = mcpSelectionReviewErrors(spec)
+    if (reviewErrors.length) return { errors: reviewErrors }
+    const result = compile(spec)
+    if ("errors" in result) return result
+    let entry: Revision.Entry<AgentSpecContract.Info>
+    try {
+      entry = await options.agents.saveDraft(id, spec, expectedRevision)
+    } catch (cause) {
+      return draftConflict(cause, id)
+    }
+    specs.set(id, entry.value)
+    specRevisions.set(id, entry.revision)
+    refresh()
+    const draft = await agentDraftView(id)
+    return draft ? { draft } : { errors: [{ path: ["id"], message: `Agent '${id}' no longer exists` }] }
+  }
+
+  async function publishAgent(
+    id: string,
+    input: AgentSpecContract.PublishInput,
+    actor?: Auth.Actor,
+  ): Promise<PublishedAgent | undefined> {
+    await refreshConnections()
+    const spec = specs.get(id)
+    if (!spec) return undefined
+    const result = compile(spec)
+    if ("errors" in result) return result
+    const latest = latestVersionOfAgent(id)
+    if (latest && latest.hash === Hash.agent(spec)) return { version: agentVersion(latest) }
+    const failed = dependentFailure(id, spec, publishLabels())
+    if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
+    const published = await publishVersionFor(spec, {
+      changelog: input.changelog ?? null,
+      author: actor?.id ?? "system",
+      ...(input.expectedDraftRevision === undefined ? {} : { expectedRevision: input.expectedDraftRevision }),
+      promote: autoPromote(),
+    })
+    if (!published.ok) return draftConflict(published.cause, id)
+    refresh()
+    return { version: agentVersion(published.record) }
+  }
+
+  async function promoteAgent(
+    id: string,
+    label: string,
+    input: AgentSpecContract.PromoteInput,
+    _actor?: Auth.Actor,
+  ): Promise<PromotedAgent | undefined> {
+    if (!specs.has(id)) return undefined
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(label) || label.length > 40)
+      return { errors: [{ path: ["label"], message: "Use lowercase letters, digits and -" }] }
+    const target = versionRecordOfAgent(id, input.version)
+    if (!target)
+      return {
+        errors: [
+          { path: ["version"], message: `Agent '${specs.get(id)!.name}' has no published version ${input.version}` },
+        ],
+      }
+    const current = agentLabels.get(id)?.[label]
+    if (current !== input.version) {
+      const failed = dependentFailure(id, target.spec, [label])
+      if (failed) return { errors: [{ path: ["version"], message: `'${failed}' uses this agent as a subagent` }] }
+    }
+    let promoted: AgentSpecContract.LabelTarget
+    try {
+      promoted = await options.agents.promote(id, label, input.version, {
+        ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      })
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) {
+        if (cause instanceof Error) return { errors: [{ path: ["version"], message: cause.message }] }
+        throw cause
+      }
+      await reloadAgentReleases(id)
+      refresh()
+      const currentTarget = (cause.current as { value: AgentSpecContract.LabelTarget } | undefined)?.value
+      return {
+        conflict: {
+          fields: conflictFields("The label changed in storage; reload and retry."),
+          current: currentTarget,
+        },
+      }
+    }
+    agentLabels.set(id, { ...(agentLabels.get(id) ?? {}), [promoted.label]: promoted.version })
+    refresh()
+    return promoted
+  }
+
+  /** Rejects an agent save when the new version would make a dependent that follows a moved label fail to compile. */
+  function dependentFailure(
+    targetID: string,
+    candidate: AgentSpecContract.Info,
+    labels: readonly string[],
+  ): string | undefined {
+    const keyFor = (ref: AgentSpecContract.SubagentRef): string | undefined => {
+      if (subagentRefID(ref) !== targetID) return undefined
+      const selector = subagentRefSelector(ref)
+      if (!("label" in selector) || !labels.includes(selector.label)) return undefined
+      return subagentRefKey(ref)
+    }
+    const candidates = [...specs.values(), ...[...agentVersionRecords.values()].flat().map((record) => record.spec)]
+    for (const spec of candidates) {
+      if (spec.id === targetID) continue
+      const keys = [
+        ...new Set(
+          spec.subagents.flatMap((ref) => {
+            const key = keyFor(ref)
+            return key ? [key] : []
+          }),
+        ),
+      ]
+      if (!keys.length) continue
+      const targets = new Map(keys.map((key) => [key, { spec: candidate }]))
+      if ("errors" in compile(spec, { subagentTargets: targets })) return spec.name
+    }
+    return undefined
+  }
+
+  async function agentDraftView(id: string): Promise<AgentSpecContract.Draft | undefined> {
+    const record = await options.agents.draft(id)
+    if (!record) return undefined
+    return {
+      agentID: record.agentID,
+      revision: record.revision,
+      hash: record.hash,
+      spec: record.spec,
+      errors: draftErrors(id),
+      labels: { ...record.labels },
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+  }
+
+  function draftErrors(id: string): FieldError[] {
+    const key = compileKey(id, "draft")
+    const failures = broken.get(key)
+    if (failures) return failures
+    const spec = specs.get(id)
+    return spec && compiled.has(key) ? subagentCompiledErrors(spec) : []
   }
 
   async function agentConflict(cause: unknown, id: string): Promise<Saved> {
@@ -1863,18 +2109,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (current) {
       specs.set(id, current.value)
       specRevisions.set(id, current.revision)
+      await reloadAgentReleases(id)
     } else {
       specs.delete(id)
       specRevisions.delete(id)
+      agentVersionRecords.delete(id)
+      agentLabels.delete(id)
     }
-    const latest = (await options.agents.versions(id)).at(-1)
-    if (latest) agentVersions.set(id, latest.version)
-    else agentVersions.delete(id)
     refresh()
     return {
       conflict: {
         fields: conflictFields("The agent changed in storage; reload and retry."),
         current: current?.value,
+      },
+    }
+  }
+
+  async function draftConflict(cause: unknown, id: string): Promise<{ conflict: Conflict<AgentSpecContract.Draft> }> {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
+    if (current) {
+      specs.set(id, current.value)
+      specRevisions.set(id, current.revision)
+      await reloadAgentReleases(id)
+    } else {
+      specs.delete(id)
+      specRevisions.delete(id)
+      agentVersionRecords.delete(id)
+      agentLabels.delete(id)
+    }
+    refresh()
+    return {
+      conflict: {
+        fields: conflictFields("The agent changed in storage; reload and retry."),
+        current: await agentDraftView(id),
       },
     }
   }
@@ -1958,16 +2226,61 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
   }
 
+  function subagentRefID(ref: AgentSpecContract.SubagentRef): string {
+    return typeof ref === "string" ? ref : ref.agent
+  }
+
+  function subagentRefSelector(ref: AgentSpecContract.SubagentRef): { label: string } | { version: number } {
+    if (typeof ref === "string") return { label: "production" }
+    return "version" in ref ? { version: ref.version } : { label: ref.label }
+  }
+
+  function subagentRefKey(ref: AgentSpecContract.SubagentRef): string {
+    const selector = subagentRefSelector(ref)
+    return "version" in selector
+      ? `${subagentRefID(ref)}|version:${selector.version}`
+      : `${subagentRefID(ref)}|label:${selector.label}`
+  }
+
+  function resolveSubagentRef(
+    ref: AgentSpecContract.SubagentRef,
+  ): { spec: AgentSpecContract.Info; version: number } | { error: string } {
+    const id = subagentRefID(ref)
+    const draft = specs.get(id)
+    const versions = agentVersionRecords.get(id) ?? []
+    if (!draft && !versions.length) return { error: `Unknown agent '${id}'` }
+    const selector = subagentRefSelector(ref)
+    if ("version" in selector) {
+      const record = versions.find((entry) => entry.version === selector.version)
+      if (!record)
+        return {
+          error: `Agent '${draft?.name ?? id}' has no published version ${selector.version}`,
+        }
+      return { spec: record.spec, version: record.version }
+    }
+    const version = agentLabels.get(id)?.[selector.label]
+    if (version === undefined)
+      return {
+        error: `Agent '${draft?.name ?? id}' has no published version at label '${selector.label}'`,
+      }
+    const record = versions.find((entry) => entry.version === version)
+    if (!record)
+      return {
+        error: `Agent '${draft?.name ?? id}' has no published version ${version} at label '${selector.label}'`,
+      }
+    return { spec: record.spec, version: record.version }
+  }
+
   function compile(
     spec: AgentSpecContract.Info,
-    candidate?: AgentSpecContract.Info,
     overrides: {
       items?: Map<string, Registry.Item>
       versions?: Map<string, number>
       agentVersion?: number
       ceiling?: Registry.Item
+      subagentTargets?: Map<string, { spec: AgentSpecContract.Info; version?: number }>
     } = {},
-  ) {
+  ): CompiledInfo | { errors: FieldError[] } {
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
     const { source: ceilingSource, ...defaults } = ceiling(
       overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined),
@@ -1977,10 +2290,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!("toolbox" in ref) || !ref.auth) continue
       authModes.set(ref.toolbox, { ...(authModes.get(ref.toolbox) ?? {}), ...ref.auth })
     }
+    const subagentErrors: FieldError[] = []
+    const validSubagents: AgentSpecContract.SubagentRef[] = []
+    const targetsByID = new Map<string, AgentSpecContract.Info>()
+    for (const [index, ref] of spec.subagents.entries()) {
+      const override = overrides.subagentTargets?.get(subagentRefKey(ref))
+      const resolved = override ? { spec: override.spec } : resolveSubagentRef(ref)
+      if ("error" in resolved) {
+        subagentErrors.push({ path: ["subagents", index], message: resolved.error })
+        continue
+      }
+      if (resolved.spec.mode === "primary") {
+        subagentErrors.push({
+          path: ["subagents", index],
+          message: `'${resolved.spec.name}' has mode 'primary', so it cannot be a subagent`,
+        })
+        continue
+      }
+      validSubagents.push(ref)
+      targetsByID.set(subagentRefID(ref), resolved.spec)
+    }
     const result = AgentSpec.compile(
-      spec,
+      { ...spec, subagents: validSubagents },
       {
-        agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
+        agent: (id) => targetsByID.get(id),
         item: resolveItem,
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
@@ -2004,7 +2337,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       { maxSteps: state.settings.maxSteps, ...defaults },
     )
-    if ("errors" in result) return result
+    if ("errors" in result || subagentErrors.length) {
+      const errors = "errors" in result ? result.errors : []
+      return { errors: [...errors, ...subagentErrors] }
+    }
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
     const parts = partPins(
@@ -2015,6 +2351,32 @@ export async function create(config: Config.Resolved, options: Options): Promise
       overrides.ceiling?.id ?? state.ceiling,
     )
     return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+  }
+
+  function subagentCompiledErrors(spec: AgentSpecContract.Info): FieldError[] {
+    return spec.subagents.flatMap((ref, index) => {
+      const resolved = resolveSubagentRef(ref)
+      if ("error" in resolved) return []
+      const id = subagentRefID(ref)
+      return compiled.has(compileKey(id, resolved.version))
+        ? []
+        : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }]
+    })
+  }
+
+  function compiledFor(id: string, selector?: number | { label?: string; version?: number }): CompiledInfo | undefined {
+    if (typeof selector === "number") return compiled.get(compileKey(id, selector))
+    if (selector !== undefined) {
+      if (selector.version !== undefined) return compiled.get(compileKey(id, selector.version))
+      if (selector.label !== undefined) {
+        const version = agentLabels.get(id)?.[selector.label]
+        return version === undefined ? undefined : compiled.get(compileKey(id, version))
+      }
+    }
+    const versions = agentVersionRecords.get(id) ?? []
+    if (!versions.length) return compiled.get(compileKey(id, "draft"))
+    const production = agentLabels.get(id)?.production
+    return production === undefined ? undefined : compiled.get(compileKey(id, production))
   }
 
   /** The exact agent, prompt, skill and policy versions this compilation resolved. */
@@ -2035,9 +2397,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       seen.add(id)
       pins.push({ kind, id, version, hash: Hash.item(item) })
     }
-    const resolvedAgentVersion = agentVersion ?? agentVersions.get(spec.id)
-    if (resolvedAgentVersion !== undefined) {
-      pins.push({ kind: "agent", id: spec.id, version: resolvedAgentVersion, hash: Hash.agent(spec) })
+    if (agentVersion !== undefined) {
+      pins.push({ kind: "agent", id: spec.id, version: agentVersion, hash: Hash.agent(spec) })
     }
     spec.prompts.forEach((id) => addItem("prompt", id))
     spec.skills.forEach((id) => addItem("skill", id))
@@ -5649,7 +6010,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
       ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
     }
-    const base = compile(spec, undefined, overrides)
+    const base = compile(spec, overrides)
     if ("errors" in base) return { errors: base.errors }
     const liveTools = [...base.agent.tools, ...(base.agent.deferred ?? [])]
     const nonToolboxErrors = recoverNonToolboxPins(pins, liveTools, spec.name)
@@ -5711,7 +6072,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     for (const [toolboxID, pinned] of pinnedByToolbox) {
       if (!seen.has(toolboxID)) tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
     }
-    const result = compile({ ...spec, tools }, undefined, overrides)
+    const result = compile({ ...spec, tools }, overrides)
     return "errors" in result ? { errors: result.errors } : result.agent
   }
 
@@ -6130,10 +6491,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function refresh() {
     compiled.clear()
     broken.clear()
-    specs.forEach((spec) => {
+    specs.forEach((spec, id) => {
+      const draftKey = compileKey(id, "draft")
       const result = compile(spec)
-      if ("errors" in result) return void broken.set(spec.id, result.errors)
-      compiled.set(spec.id, result)
+      if ("errors" in result) broken.set(draftKey, result.errors)
+      else compiled.set(draftKey, result)
+      for (const record of agentVersionRecords.get(id) ?? []) {
+        const versionKey = compileKey(id, record.version)
+        const versionResult = compile(record.spec, { agentVersion: record.version })
+        if ("errors" in versionResult) broken.set(versionKey, versionResult.errors)
+        else compiled.set(versionKey, versionResult)
+      }
     })
   }
 

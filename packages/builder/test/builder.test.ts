@@ -1360,6 +1360,145 @@ describe("version history", () => {
     expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Own prompt")
     expect((await ctx.builder.agents.versions(worker.id))?.map((entry) => entry.version)).toEqual([1, 2])
   })
+
+  test("agent drafts preview without changing the live version until publish and promote", async () => {
+    await using ctx = await setup()
+    const saved = await agent(ctx.builder, {
+      name: "writer",
+      prompt: "First.",
+      limits: { maxSteps: 2 },
+    })
+    expect(await ctx.builder.agents.draft(saved.id)).toMatchObject({
+      revision: 1,
+      spec: { prompt: "First." },
+      labels: { latest: 1, production: 1 },
+      errors: [],
+    })
+
+    const drafted = await ctx.builder.agents.saveDraft(
+      saved.id,
+      AgentSpec.SaveDraftInput.parse({ name: "writer", prompt: "Second.", limits: { maxSteps: 7 } }),
+    )
+    expect(drafted).toMatchObject({
+      draft: { revision: 2, spec: { prompt: "Second." }, labels: { latest: 1, production: 1 } },
+    })
+    expect((await ctx.builder.agents.versions(saved.id))?.map((entry) => entry.version)).toEqual([1])
+    expect(ctx.builder.agents.get(saved.id)?.spec.prompt).toBe("Second.")
+    expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: 7, source: "agent" })
+    // Studio's preview compiles the draft; the live registry still serves published version 1.
+    expect(ctx.builder.engine.agents.get(saved.id)?.prompt).toBe("First.")
+    expect(ctx.builder.engine.agents.get(saved.id)?.maxSteps).toBe(2)
+
+    const stale = await ctx.builder.agents.saveDraft(
+      saved.id,
+      AgentSpec.SaveDraftInput.parse({ name: "writer", prompt: "Stale", expectedRevision: 1 }),
+    )
+    expect(stale).toMatchObject({ conflict: { current: { revision: 2, spec: { prompt: "Second." } } } })
+
+    const published = await ctx.builder.agents.publish(saved.id, { changelog: "Second release" })
+    expect(published).toMatchObject({
+      version: { agentID: saved.id, version: 2, changelog: "Second release", spec: { prompt: "Second." } },
+    })
+    expect((await ctx.builder.agents.draft(saved.id))?.labels).toEqual({ latest: 2, production: 2 })
+    expect(ctx.builder.engine.agents.get(saved.id)?.prompt).toBe("Second.")
+    expect(ctx.builder.engine.agents.get(saved.id)?.maxSteps).toBe(7)
+
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({
+      ...settings,
+      registry: { ...settings.registry, autoPromote: false },
+    })
+    expect(
+      await ctx.builder.agents.saveDraft(
+        saved.id,
+        AgentSpec.SaveDraftInput.parse({ name: "writer", prompt: "Third." }),
+      ),
+    ).toHaveProperty("draft")
+    const staged = await ctx.builder.agents.publish(saved.id, {})
+    expect(staged).toMatchObject({ version: { version: 3, spec: { prompt: "Third." } } })
+    expect((await ctx.builder.agents.draft(saved.id))?.labels).toEqual({ latest: 3, production: 2 })
+    expect(ctx.builder.engine.agents.get(saved.id)?.prompt).toBe("Second.")
+    expect(await ctx.builder.agents.promote(saved.id, "production", { version: 3 })).toEqual({
+      label: "production",
+      version: 3,
+    })
+    expect(ctx.builder.engine.agents.get(saved.id)?.prompt).toBe("Third.")
+  })
+
+  test("subagent refs resolve by label or exact version and dependents compile per version", async () => {
+    await using ctx = await setup()
+    const child = await agent(ctx.builder, { name: "child", mode: "subagent" })
+    const pinned = await agent(ctx.builder, {
+      name: "pinned",
+      subagents: [{ agent: child.id, version: 1 }],
+    })
+    const follower = await agent(ctx.builder, { name: "follower", subagents: [child.id] })
+    expect(ctx.builder.engine.agents.get(pinned.id)?.subagents).toEqual([child.id])
+    expect(ctx.builder.engine.agents.get(follower.id)?.subagents).toEqual([child.id])
+
+    expect(
+      await ctx.builder.agents.saveDraft(
+        pinned.id,
+        AgentSpec.SaveDraftInput.parse({
+          name: "pinned",
+          subagents: [{ agent: child.id, label: "staging" }],
+        }),
+      ),
+    ).toMatchObject({ errors: [{ path: ["subagents", 0], message: expect.stringContaining("staging") }] })
+    expect(
+      await ctx.builder.agents.saveDraft(
+        pinned.id,
+        AgentSpec.SaveDraftInput.parse({ name: "pinned", subagents: [{ agent: child.id, version: 9 }] }),
+      ),
+    ).toMatchObject({ errors: [{ path: ["subagents", 0], message: expect.stringContaining("9") }] })
+
+    expect(
+      await ctx.builder.agents.saveDraft(child.id, AgentSpec.SaveDraftInput.parse({ name: "child", mode: "primary" })),
+    ).toHaveProperty("draft")
+    expect(ctx.builder.engine.agents.get(child.id)?.mode).toBe("subagent")
+    // A dependent following production blocks the publish, but an exact-version pin does not.
+    expect(await ctx.builder.agents.publish(child.id, {})).toHaveProperty("errors")
+    expect((await ctx.builder.agents.versions(child.id))?.map((entry) => entry.version)).toEqual([1])
+    expect(await ctx.builder.agents.remove(follower.id)).toBe(true)
+    expect(await ctx.builder.agents.publish(child.id, {})).toMatchObject({ version: { version: 2 } })
+    expect((await ctx.builder.agents.draft(child.id))?.labels).toEqual({ latest: 2, production: 2 })
+    expect(ctx.builder.engine.agents.get(child.id)?.mode).toBe("primary")
+    expect(ctx.builder.agents.get(pinned.id)?.errors).toEqual([])
+    expect(ctx.builder.engine.agents.get(pinned.id)?.subagents).toEqual([child.id])
+
+    expect(await ctx.builder.agents.create(spec({ name: "later", subagents: [child.id] }))).toMatchObject({
+      errors: [{ path: ["subagents", 0] }],
+    })
+    expect(
+      await ctx.builder.agents.create(spec({ name: "later-pinned", subagents: [{ agent: child.id, version: 2 }] })),
+    ).toMatchObject({ errors: [{ path: ["subagents", 0] }] })
+  })
+
+  test("promoting a label checks the dependents that follow it", async () => {
+    await using ctx = await setup()
+    const child = await agent(ctx.builder, { name: "child", mode: "subagent" })
+    await agent(ctx.builder, { name: "follower", subagents: [child.id] })
+    const settings = ctx.builder.settings.get()
+    await ctx.builder.settings.update({
+      ...settings,
+      registry: { ...settings.registry, autoPromote: false },
+    })
+    expect(
+      await ctx.builder.agents.saveDraft(child.id, AgentSpec.SaveDraftInput.parse({ name: "child", mode: "primary" })),
+    ).toHaveProperty("draft")
+    expect(await ctx.builder.agents.publish(child.id, {})).toMatchObject({ version: { version: 2 } })
+    expect((await ctx.builder.agents.draft(child.id))?.labels).toEqual({ latest: 2, production: 1 })
+    expect(ctx.builder.engine.agents.get(child.id)?.mode).toBe("subagent")
+
+    expect(await ctx.builder.agents.promote(child.id, "production", { version: 2 })).toHaveProperty("errors")
+    expect((await ctx.builder.agents.draft(child.id))?.labels).toEqual({ latest: 2, production: 1 })
+    expect(ctx.builder.engine.agents.get(child.id)?.mode).toBe("subagent")
+    // A label nobody follows can still move.
+    expect(await ctx.builder.agents.promote(child.id, "staging", { version: 2 })).toEqual({
+      label: "staging",
+      version: 2,
+    })
+  })
 })
 
 /** The store contract, run against memory and, when `XONE_TEST_DATABASE_URL` is set, PostgreSQL. */
