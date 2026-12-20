@@ -21,6 +21,7 @@ import type { Catalog } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import type { Manifest } from "@xone/contracts/manifest"
 import type { McpReview } from "@xone/contracts/mcp-review"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
@@ -49,6 +50,7 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
+import { ManifestExport } from "./manifest-export"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
 import { MemoryStore } from "./memory-store"
@@ -127,6 +129,8 @@ export interface Conflict<T> {
 export type Saved =
   { spec: AgentSpecContract.Info } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Info> }
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
+export type ExportedRegistry = ManifestExport.ExportedRegistry
+export type ExportedAgent = ManifestExport.ExportedAgent
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 /** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
@@ -192,6 +196,11 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
     /** Differences between two published versions. Undefined when the agent or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Agent manifest and YAML file for the draft or one published version, with resolved lock pins when requested.
+     * Undefined when the agent or version does not exist; errors when a reference cannot be expressed or resolved.
+     */
+    export(id: string, query?: Manifest.AgentExportQuery): Promise<ExportedAgent>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -259,6 +268,11 @@ export interface Info extends Host.Info {
     version(id: string, version: number): Promise<Registry.Version | undefined>
     /** Differences between two published versions. Undefined when the item or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Manifest and encoded file for the current draft or one published version of a skill, prompt or policy.
+     * Undefined when the item or version does not exist; errors for MCP items and invalid content.
+     */
+    export(id: string, query?: Manifest.RegistryExportQuery): Promise<ExportedRegistry>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -805,6 +819,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  const manifestItems: ManifestExport.ItemSource = {
+    item: (id) => items.get(id),
+    versions: (id) => options.registry.versions(id),
+    version: (id, version) => options.registry.version(id, version),
+    file: async (file) => {
+      const blob = await options.files.get(SkillFiles.keys(file)[0])
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
+    },
+  }
+
   return {
     ...host,
     usage: usageReport,
@@ -878,6 +902,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffAgent(before.spec, after.spec)
       },
+      export: (id, query) =>
+        ManifestExport.exportAgent(
+          {
+            agent: (agentID) => specs.get(agentID),
+            versions: (agentID) => options.agents.versions(agentID),
+            version: (agentID, version) => options.agents.version(agentID, version),
+            providerName: (providerID) => providerRecords.get(providerID)?.info.name,
+            toolboxName: (toolboxID) => {
+              const head = toolboxHeads.get(toolboxID)
+              return head && !head.deletedAt ? head.name : undefined
+            },
+            toolboxSemver: (toolboxID, build) => {
+              const record = versionsOf(toolboxID).find((entry) => entry.version === build)
+              return record && semverOf(record)
+            },
+            item: manifestItems,
+          },
+          id,
+          query,
+        ),
     },
     providers: {
       list: () =>
@@ -1244,6 +1288,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffItem(item.kind, before.spec, after.spec)
       },
+      export: (id, query) => ManifestExport.exportItem(manifestItems, id, query),
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
