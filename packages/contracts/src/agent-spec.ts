@@ -104,6 +104,10 @@ export const Input = Info.omit({ id: true })
   })
 export type Input = z.infer<typeof Input>
 
+/** Replace an agent only while it is still at the revision the editor read. */
+export const UpdateInput = Input.extend({ revision: z.number().int().positive() })
+export type UpdateInput = z.infer<typeof UpdateInput>
+
 const versionFields = {
   agentID: Id.Agent,
   version: z.number().int().positive(),
@@ -128,6 +132,10 @@ export const FieldError = z.object({
 })
 export type FieldError = z.infer<typeof FieldError>
 
-/** A stored agent with what keeps it from running, if anything. */
-export const Detail = z.object({ spec: Info, errors: z.array(FieldError) })
+/** A stored agent with its optimistic revision and what keeps it from running, if anything. */
+export const Detail = z.object({
+  spec: Info,
+  errors: z.array(FieldError),
+  revision: z.number().int().positive(),
+})
 export type Detail = z.infer<typeof Detail>

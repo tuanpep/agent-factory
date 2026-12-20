@@ -155,6 +155,7 @@ function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
   return {
     spec: spec(),
     errors: [],
+    revision: 1,
     effective,
     ...overrides,
   };
@@ -379,6 +380,7 @@ it("shows a conflict notice and reloads the current server state after confirmat
       currentSpec,
     ),
   );
+  mocks.get.mockResolvedValue(detail({ spec: currentSpec, revision: 2 }));
   const onReload = vi.fn();
   renderEditor({ detail: detail(), onReload });
 
@@ -408,16 +410,18 @@ it("shows a conflict notice and reloads the current server state after confirmat
 });
 
 it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async () => {
+  const currentSpec = spec("server-name");
   mocks.update
     .mockRejectedValueOnce(
       new Client.Error(
         409,
         "The agent changed in storage; reload and retry.",
         [{ path: ["revision"], message: "changed" }],
-        spec("server-name"),
+        currentSpec,
       ),
     )
     .mockResolvedValue(spec("mine"));
+  mocks.get.mockResolvedValue(detail({ spec: currentSpec, revision: 2 }));
   const onReload = vi.fn();
   renderEditor({ detail: detail(), onReload });
 

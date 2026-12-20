@@ -161,6 +161,7 @@ test("effective configuration omits broken specs and separates the configured co
   expect(ctx.builder.agents.get(broken.id)).toEqual({
     spec: broken,
     errors: [{ path: ["tools", 0, "toolbox"], message: "Unknown toolbox 'tbx_00000000-0000-7000-8000-000000000099'" }],
+    revision: 1,
   })
   const provider = await ctx.builder.providers.create({
     name: "ready-provider",
@@ -196,7 +197,7 @@ test("settings updates persist and recompile agent defaults and permissions", as
   const updated = await ctx.builder.settings.update({ ...initial, maxSteps: 4, permission: { "*": "ask" } })
   if ("conflict" in updated) throw new Error(JSON.stringify(updated))
   expect(updated).toMatchObject({ maxSteps: 4, permission: { "*": "ask" } })
-  expect(await registry.settings()).toEqual(updated)
+  expect(await registry.settings()).toEqual(Settings.Info.parse(updated))
   expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: 4, source: "server" })
   expect(ctx.builder.engine.agents.get(saved.id)?.permission?.["*"]).toBe("ask")
 })
@@ -384,7 +385,7 @@ describe("registry", () => {
       permission: { "*": "allow" },
     })
     expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
-    expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id })
+    expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id, revision: 1 })
     const capped = ctx.builder.engine.agents.get(open.id)!
     expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow", write_file: "ask" })
     expect(capped.noRemember).toEqual(["memory_save"])
@@ -465,6 +466,7 @@ describe("registry", () => {
     expect(ctx.builder.agents.get(parent.id)).toEqual({
       spec: parent,
       errors: [{ path: ["subagents", 0], message: "Subagent 'child' cannot run" }],
+      revision: 1,
     })
   })
 

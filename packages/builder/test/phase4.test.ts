@@ -258,7 +258,7 @@ describe("per-user secrets and env fallback", () => {
       expect(put).toMatchObject({ secret: { name: "ORDERS_TOKEN", updatedAt: expect.any(String) } })
       expect(JSON.stringify(put)).not.toContain("user-orders-secret")
       expect(await ctx.builder.secrets.list(contributorA.id)).toEqual([
-        { name: "ORDERS_TOKEN", updatedAt: expect.any(String) },
+        { name: "ORDERS_TOKEN", updatedAt: expect.any(String), revision: 1 },
       ])
       expect(JSON.stringify(await ctx.builder.secrets.list(contributorA.id))).not.toContain("user-orders-secret")
       expect(JSON.stringify(await secretStore.all())).not.toContain("user-orders-secret")

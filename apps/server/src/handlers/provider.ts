@@ -37,7 +37,7 @@ function missing() {
 
 function respond(
   saved:
-    { provider: Provider.Info } | { errors: Provider.FieldError[] } | { conflict: Builder.Conflict<Provider.Info> },
+    { provider: Provider.Detail } | { errors: Provider.FieldError[] } | { conflict: Builder.Conflict<Provider.Detail> },
   status = 200,
 ) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)

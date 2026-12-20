@@ -249,10 +249,11 @@ describe("managed model providers", () => {
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)
     await using ctx = await setup({ providers, agents })
-    expect(ctx.builder.providers.list()).toEqual([info])
+    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1 }])
     expect(ctx.builder.agents.get(spec.id)).toEqual({
       spec,
       errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
+      revision: 1,
     })
   })
 
