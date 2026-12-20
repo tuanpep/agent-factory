@@ -283,7 +283,9 @@ export const routes = {
     rotate: { method: "POST", path: "/api/agents/:agentID/triggers/:triggerID/rotate", response: Trigger.Result },
     /**
      * Public route: the trigger's secret in `Trigger.WEBHOOK_SECRET_HEADER` authenticates the call, and the JSON
-     * object body is rendered into the trigger's task template.
+     * object body is rendered into the trigger's task template. Unknown triggers and bad secrets both answer 404.
+     * Bodies are capped at `Trigger.WEBHOOK_MAX_BODY_BYTES`; signed triggers also require the timestamp and HMAC
+     * signature headers, and each trigger enforces its rate and concurrency limits.
      */
     webhook: {
       method: "POST",

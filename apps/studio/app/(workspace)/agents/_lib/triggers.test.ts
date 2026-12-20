@@ -23,6 +23,9 @@ it("validates a cron trigger draft and omits an empty schedule from webhooks", (
       taskTemplate: "Check the queue.",
       runAs: RUN_AS,
       enabled: true,
+      rateLimitPerMinute: 60,
+      maxConcurrentRuns: 5,
+      requireSignature: false,
     },
   });
   const invalid = toTriggerInput(

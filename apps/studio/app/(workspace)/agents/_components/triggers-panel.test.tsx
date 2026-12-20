@@ -159,6 +159,9 @@ it("creates a cron trigger from a validated draft", async () => {
       taskTemplate: "Morning report",
       runAs: ADMIN_ID,
       enabled: true,
+      rateLimitPerMinute: 60,
+      maxConcurrentRuns: 5,
+      requireSignature: false,
     }),
   );
 });

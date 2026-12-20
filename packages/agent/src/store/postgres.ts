@@ -140,6 +140,11 @@ export function connect(sql: SQL): Store.Store {
         WHERE info->>'userID' = ${userID} ORDER BY id DESC`
       return rows.map(readInfo)
     },
+    async runningForTrigger(triggerID) {
+      const rows: { count: number | string }[] = await sql`SELECT count(*)::int AS count FROM run
+        WHERE status = 'running' AND info->>'triggerID' = ${triggerID}`
+      return Number(rows[0]?.count ?? 0)
+    },
     async children(parentRunID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
         WHERE info->>'parentRunID' = ${parentRunID} ORDER BY id`

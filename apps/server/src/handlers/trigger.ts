@@ -58,8 +58,18 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
       const input = await Http.body(c.req.raw, Api.routes.trigger.webhook.body)
       if ("response" in input) return input.response
       const secret = c.req.header(Trigger.WEBHOOK_SECRET_HEADER) ?? ""
-      const outcome = await app.triggers.webhook(c.req.param("triggerID"), secret, input.data)
-      if ("error" in outcome) return Http.error(outcome.error, outcome.message)
+      const outcome = await app.triggers.webhook(c.req.param("triggerID"), secret, input.data, {
+        timestamp: c.req.header(Trigger.WEBHOOK_TIMESTAMP_HEADER),
+        signature: c.req.header(Trigger.WEBHOOK_SIGNATURE_HEADER),
+        rawBody: input.raw,
+      })
+      if ("error" in outcome) {
+        const headers =
+          outcome.retryAfterSeconds === undefined
+            ? undefined
+            : { "Retry-After": String(Math.max(1, Math.ceil(outcome.retryAfterSeconds))) }
+        return Http.error(outcome.error, outcome.message, undefined, headers)
+      }
       const response = Http.json(outcome.run, 201)
       response.headers.set("Cache-Control", "no-store")
       return response

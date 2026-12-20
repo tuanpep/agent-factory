@@ -34,6 +34,8 @@ export interface CreateInput {
   owner: string
   /** The signed-in user who started it, when there is one. */
   userID?: string
+  /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
+  triggerID?: string
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -106,6 +108,8 @@ export interface Store {
   list(limit?: number): Promise<Run.Info[]>
   /** Every run started by this user, newest first, without the list page limit. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
+  runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
   children(parentRunID: string): Promise<Run.Info[]>
   /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
@@ -235,6 +239,8 @@ export function memory(): Store {
         .filter((run) => run.info.userID === userID)
         .map((run) => run.info)
         .reverse(),
+    runningForTrigger: async (triggerID) =>
+      [...runs.values()].filter((run) => run.info.status === "running" && run.info.triggerID === triggerID).length,
     children: async (parentRunID) =>
       [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
     costSince: async (query) => {
@@ -345,6 +351,7 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.triggerID ? { triggerID: input.triggerID } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",
