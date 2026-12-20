@@ -1,5 +1,6 @@
 export * as AuditReport from "./audit"
 
+import { Redact } from "@xone/agent/redact"
 import type { Store } from "@xone/agent/store"
 import { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -92,7 +93,7 @@ export async function toolboxCalls(
   const truncated = ordered.length > limit
   const items = ordered.slice(0, limit).map((call): Audit.Call => {
     const values = typeof secrets === "function" ? secrets(call) : secrets
-    const redact = (text: string) => redactText(text, values)
+    const redact = (text: string) => Redact.text(text, values)
     return {
       ...call,
       runID: redact(call.runID),
@@ -105,13 +106,6 @@ export async function toolboxCalls(
     }
   })
   return { generatedAt: new Date().toISOString(), items, truncated }
-}
-
-function redactText(text: string, secrets: readonly string[]) {
-  return secrets
-    .filter((secret) => secret.length > 0)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
 }
 
 /** Lifecycle actions recorded when a published version is deprecated, yanked or undeprecated. */
