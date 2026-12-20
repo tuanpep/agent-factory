@@ -773,6 +773,7 @@
       "promptPart": {
         "agent": "Agent prompt",
         "skills": "Available skills summary",
+        "knowledge": "Available knowledge bases summary",
         "tools": "Tool definitions"
       },
       "block": "Prompt block: {name}",
@@ -1017,6 +1018,8 @@
       "memory_save": "Save a memory",
       "memory_search": "Search saved memories",
       "memory_forget": "Delete a saved memory",
+      "knowledge_search": "Search knowledge bases",
+      "knowledge_read": "Read a knowledge document",
       "get_current_time": "Get current time",
       "http_fetch": "Fetch an HTTP URL",
       "save_note": "Save a note",

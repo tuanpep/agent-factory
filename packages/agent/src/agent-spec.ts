@@ -2,6 +2,7 @@ export * as AgentSpec from "./agent-spec"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { Knowledge } from "@xone/contracts/knowledge"
 import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Registry } from "@xone/contracts/registry"
@@ -35,6 +36,8 @@ export interface Catalog {
   agent(id: string): { name: string; mode: AgentSpecContract.Info["mode"] } | undefined
   /** A registry item, for `prompts`, `skills`, `policies` and MCP tool refs. */
   item(id: string): Registry.Item | undefined
+  /** A knowledge base, for `knowledgeBases`; its name and description help the model choose where to search. */
+  knowledge?(id: string): { id: string; name: string; description: string } | undefined
   /** The tools of a registry MCP server, or why it has none. */
   mcp(id: string): { tools: Tool.Info[] } | { error: string }
   /**
@@ -188,6 +191,12 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const prompts = spec.prompts.flatMap((id, index) => resolve("prompt", id, ["prompts", index]))
   const skills = spec.skills.flatMap((id, index) => resolve("skill", id, ["skills", index]))
   const policies = spec.policies.flatMap((id, index) => resolve("policy", id, ["policies", index]))
+  const knowledgeBases = (spec.knowledgeBases ?? []).flatMap((id, index) => {
+    const found = catalog.knowledge?.(id)
+    if (found) return [found]
+    errors.push({ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` })
+    return []
+  })
 
   const pinTool = (tool: Tool.Info, fallback: { sourceID: string }): Tool.Info => {
     const pin = tool.pin ?? {
@@ -326,6 +335,13 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     { text: spec.prompt, label: { kind: "agent" } },
   ]
   if (loadable.length) parts.push({ text: SkillTool.prompt(loadable), label: { kind: "skills" } })
+  if (knowledgeBases.length && all.some((tool) => tool.name === Knowledge.TOOL_NAMES.search)) {
+    const list = knowledgeBases.map((base) => `- ${base.name}: ${base.description || "(no description)"}`).join("\n")
+    parts.push({
+      text: `Knowledge bases you can search with the \`${Knowledge.TOOL_NAMES.search}\` tool:\n${list}`,
+      label: { kind: "knowledge" },
+    })
+  }
   if (deferred.length)
     parts.push({
       text: discovered.map((entry) => ToolSearch.prompt(entry.tools, entry.name)).join("\n"),
@@ -352,6 +368,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       permission: PermissionPolicy.strictest(base, PermissionPolicy.merge(base, own)),
       ...(noRemember.length ? { noRemember } : {}),
       memory,
+      ...(knowledgeBases.length ? { knowledgeBases: knowledgeBases.map((base) => base.id) } : {}),
       maxSteps,
       budget: spec.limits.budget,
       mode: spec.mode,

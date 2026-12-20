@@ -641,6 +641,7 @@ export function create(options: Options) {
           agentID: info.agentID,
           ...(info.userID === undefined ? {} : { userID: info.userID }),
           ...(agent.memory === undefined ? {} : { memory: agent.memory }),
+          ...(agent.knowledgeBases === undefined ? {} : { knowledgeBases: agent.knowledgeBases }),
           model: settings.model,
           tools,
           permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),

@@ -36,6 +36,7 @@ export const Effective = z.object({
       z.object({ kind: z.literal("block"), id: Id.Prompt, name: z.string() }),
       z.object({ kind: z.literal("agent") }),
       z.object({ kind: z.literal("skills") }),
+      z.object({ kind: z.literal("knowledge") }),
       z.object({ kind: z.literal("tools") }),
     ]),
   ),

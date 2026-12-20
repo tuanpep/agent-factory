@@ -21,6 +21,7 @@ import type { Catalog } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import { Knowledge } from "@xone/contracts/knowledge"
 import type { McpReview } from "@xone/contracts/mcp-review"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
@@ -49,6 +50,9 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
+import { KnowledgeFiles } from "./knowledge-files"
+import { KnowledgeIndex } from "./knowledge-index"
+import { KnowledgeStore } from "./knowledge-store"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
 import { MemoryStore } from "./memory-store"
@@ -96,6 +100,8 @@ export interface Options {
   connectionStore?: ConnectionStore.Store
   /** Scoped long-term memory. Defaults to memory. */
   memoryStore?: MemoryStore.Store
+  /** Knowledge bases, their documents and searchable chunks. Defaults to memory. */
+  knowledgeStore?: KnowledgeStore.Store
   /** Keyring for per-user secrets. Without it, writes are refused; env-backed secrets keep working. */
   secretKeyring?: SecretBox.Keyring
   /** Display name lookup for a toolbox owner; `null` for legacy ownerless toolboxes. */
@@ -164,6 +170,8 @@ export type SavedTrigger =
 export type WebhookOutcome =
   { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
 export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
+export type SavedKnowledge = { base: Knowledge.Info } | { errors: FieldError[] }
+export type SavedKnowledgeDocument = { document: Knowledge.Document } | { errors: FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -302,6 +310,27 @@ export interface Info extends Host.Info {
   memory: {
     listOwned(userID: string): Promise<Memory.Info[]>
     removeOwned(userID: string, memoryID: string): Promise<boolean>
+  }
+  /** Knowledge bases with ingested documents, keyword search and agent tools. */
+  knowledge: {
+    /** With an actor, only bases that actor may read; without one, every base. */
+    list(actor?: Auth.Actor): Promise<Knowledge.Info[]>
+    get(id: string, actor?: Auth.Actor): Promise<Knowledge.Info | undefined>
+    create(input: Knowledge.Input, actor: Auth.Actor): Promise<SavedKnowledge>
+    update(id: string, input: Knowledge.Input, actor: Auth.Actor): Promise<SavedKnowledge | undefined>
+    remove(id: string, actor: Auth.Actor): Promise<Removed>
+    documents(id: string, actor?: Auth.Actor): Promise<Knowledge.Document[] | undefined>
+    /** Extracts, chunks and indexes an uploaded document. Undefined when the base is missing. */
+    upload(id: string, upload: Upload, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    download(
+      id: string,
+      documentID: string,
+      actor?: Auth.Actor,
+    ): Promise<{ document: Knowledge.Document; blob: Blob } | undefined>
+    documentText(id: string, documentID: string, actor?: Auth.Actor): Promise<string | undefined>
+    removeDocument(id: string, documentID: string, actor: Auth.Actor): Promise<boolean>
+    /** Keyword search over the readable bases, optionally one base. */
+    search(query: Knowledge.SearchQuery, actor?: Auth.Actor): Promise<Knowledge.Hit[]>
   }
   /** Per-user write-only secrets. Values are sealed before storage and never returned. */
   secrets: {
@@ -563,6 +592,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   const memoryStore = options.memoryStore ?? MemoryStore.memory()
+  const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
+  const knowledgeRecords = new Map<string, Knowledge.Info>()
+  for (const base of await knowledgeStore.listBases()) knowledgeRecords.set(base.id, base)
+  const readableKnowledge = (base: Knowledge.Info, userID: string | undefined) =>
+    base.visibility === "org" || (userID !== undefined && base.ownerID === userID)
+  const knowledgeCanRead = (base: Knowledge.Info, actor?: Auth.Actor) =>
+    !actor || Access.canManage(base.ownerID, actor) || base.visibility === "org"
+  const requireKnowledgeManage = (base: Knowledge.Info, actor: Auth.Actor) => {
+    if (!Access.canManage(base.ownerID, actor))
+      throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
+  }
+  const knowledgeToolStore: NonNullable<Native.Options["knowledge"]> = {
+    async list({ baseIDs, userID }) {
+      return baseIDs.flatMap((id) => {
+        const base = knowledgeRecords.get(id)
+        return base && readableKnowledge(base, userID)
+          ? [{ id: base.id, name: base.name, description: base.description }]
+          : []
+      })
+    },
+    async search({ baseIDs, userID, query, limit }) {
+      const allowed = baseIDs.filter((id) => {
+        const base = knowledgeRecords.get(id)
+        return base !== undefined && readableKnowledge(base, userID)
+      })
+      if (!allowed.length) return []
+      return knowledgeStore.search({ baseIDs: allowed, query, limit })
+    },
+    async read({ baseIDs, userID, documentID }) {
+      const document = await knowledgeStore.getDocument(documentID)
+      if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
+      const base = knowledgeRecords.get(document.knowledgeBaseID)
+      if (!base || !readableKnowledge(base, userID)) return undefined
+      return { document, chunks: await knowledgeStore.documentChunks(documentID) }
+    },
+  }
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
@@ -811,6 +876,159 @@ export async function create(config: Config.Resolved, options: Options): Promise
     memory: {
       listOwned: (userID) => memoryStore.listOwned(userID),
       removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
+    },
+    knowledge: {
+      list: async (actor) => (await knowledgeStore.listBases()).filter((base) => knowledgeCanRead(base, actor)),
+      get: async (id, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        return base && knowledgeCanRead(base, actor) ? base : undefined
+      },
+      create: (input, actor) =>
+        serialize(async () => {
+          const parsed = Knowledge.Input.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          if ([...knowledgeRecords.values()].some((base) => base.name.toLowerCase() === data.name.toLowerCase()))
+            return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
+          const now = new Date().toISOString()
+          const base: Knowledge.Info = {
+            id: Id.create("knowledgeBase"),
+            name: data.name,
+            description: data.description,
+            visibility: data.visibility,
+            ownerID: actor.id,
+            documentCount: 0,
+            createdAt: now,
+            updatedAt: now,
+          }
+          const saved = await knowledgeStore.createBase(base)
+          knowledgeRecords.set(saved.id, saved)
+          refresh()
+          return { base: structuredClone(saved) }
+        }),
+      update: (id, input, actor) =>
+        serialize(async () => {
+          const current = await knowledgeStore.getBase(id)
+          if (!current) return undefined
+          requireKnowledgeManage(current, actor)
+          const parsed = Knowledge.Input.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          if (
+            [...knowledgeRecords.values()].some(
+              (base) => base.id !== id && base.name.toLowerCase() === data.name.toLowerCase(),
+            )
+          )
+            return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
+          const saved = await knowledgeStore.updateBase({
+            ...current,
+            name: data.name,
+            description: data.description,
+            visibility: data.visibility,
+            updatedAt: new Date().toISOString(),
+          })
+          knowledgeRecords.set(saved.id, saved)
+          refresh()
+          return { base: structuredClone(saved) }
+        }),
+      remove: (id, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return false
+          requireKnowledgeManage(base, actor)
+          const users = [...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id))
+          if (users.length) return inUse(["id"], "Used by", users)
+          const documents = await knowledgeStore.listDocuments(id)
+          await knowledgeStore.removeBase(id)
+          await options.files.remove(documents.flatMap((document) => KnowledgeFiles.keys(document)))
+          knowledgeRecords.delete(id)
+          refresh()
+          return true
+        }),
+      documents: async (id, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        return knowledgeStore.listDocuments(id)
+      },
+      upload: (id, upload, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return undefined
+          requireKnowledgeManage(base, actor)
+          if (upload.bytes.byteLength > Knowledge.MAX_DOCUMENT_BYTES)
+            return {
+              errors: [
+                { path: ["file"], message: `The document is larger than ${Knowledge.MAX_DOCUMENT_BYTES} bytes` },
+              ],
+            }
+          const documents = await knowledgeStore.listDocuments(id)
+          if (documents.some((document) => document.name.toLowerCase() === upload.name.toLowerCase()))
+            return {
+              errors: [{ path: ["name"], message: `The knowledge base already has a document named '${upload.name}'` }],
+            }
+          const extracted = await Extract.text(upload.bytes, upload.name).catch((cause: unknown) => cause as Error)
+          if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
+          const chunks = KnowledgeIndex.chunk(extracted)
+          const document: Knowledge.Document = {
+            id: Id.create("knowledgeDocument"),
+            knowledgeBaseID: id,
+            name: upload.name,
+            contentType: upload.contentType,
+            sizeBytes: upload.bytes.byteLength,
+            chars: extracted.length,
+            chunks: chunks.length,
+            uploadedAt: new Date().toISOString(),
+          }
+          await KnowledgeFiles.put(options.files, document, upload.bytes, extracted)
+          try {
+            await knowledgeStore.addDocument(document, chunks)
+          } catch (cause) {
+            await options.files.remove(KnowledgeFiles.keys(document))
+            throw cause
+          }
+          const updated = await knowledgeStore.getBase(id)
+          if (updated) knowledgeRecords.set(id, updated)
+          return { document }
+        }),
+      download: async (id, documentID, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        const document = await knowledgeStore.getDocument(documentID)
+        if (!document || document.knowledgeBaseID !== id) return undefined
+        const blob = await options.files.get(KnowledgeFiles.keys(document)[0])
+        return blob ? { document, blob } : undefined
+      },
+      documentText: async (id, documentID, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        const document = await knowledgeStore.getDocument(documentID)
+        if (!document || document.knowledgeBaseID !== id) return undefined
+        return KnowledgeFiles.text(options.files, document)
+      },
+      removeDocument: (id, documentID, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return false
+          requireKnowledgeManage(base, actor)
+          const document = await knowledgeStore.getDocument(documentID)
+          if (!document || document.knowledgeBaseID !== id) return false
+          const removed = await knowledgeStore.removeDocument(id, documentID)
+          if (!removed) return false
+          await options.files.remove(KnowledgeFiles.keys(document))
+          const updated = await knowledgeStore.getBase(id)
+          if (updated) knowledgeRecords.set(id, updated)
+          return true
+        }),
+      search: async (query, actor) => {
+        const scoped = query.knowledgeBaseID
+          ? [await knowledgeStore.getBase(query.knowledgeBaseID)]
+          : await knowledgeStore.listBases()
+        const allowed = scoped
+          .filter((base): base is Knowledge.Info => base !== undefined && knowledgeCanRead(base, actor))
+          .map((base) => base.id)
+        if (!allowed.length) return []
+        return knowledgeStore.search({ baseIDs: allowed, query: query.q, limit: query.limit ?? 5 })
+      },
     },
     agents: {
       get(id) {
@@ -1976,6 +2194,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       {
         agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
         item: resolveItem,
+        knowledge: (id) => {
+          const base = knowledgeRecords.get(id)
+          return base && { id: base.id, name: base.name, description: base.description }
+        },
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
         toolboxVersions: (id) => toolboxVersionCatalog(id),
@@ -3946,6 +4168,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return Native.tools({
         ...options.native,
         memory: memoryStore,
+        knowledge: knowledgeToolStore,
         ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
         ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
         source,
