@@ -42,6 +42,20 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
+/** Field size limits for new agent specs. Stored specs written before these limits still load and warn. */
+export const Bounds = {
+  name: 100,
+  description: 2000,
+  prompt: 100_000,
+  references: 100,
+  tools: 100,
+  toolNames: 500,
+  toolName: 200,
+  permissionRules: 500,
+  permissionPatterns: 1000,
+  resourcePattern: 500,
+} as const
+
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
@@ -101,6 +115,8 @@ export const Input = Info.omit({ id: true })
           message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
         })
     })
+    for (const issue of boundViolations(input))
+      ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
   })
 export type Input = z.infer<typeof Input>
 
@@ -137,5 +153,62 @@ export const Detail = z.object({
   spec: Info,
   errors: z.array(FieldError),
   revision: z.number().int().positive(),
+  /** Non-blocking compile findings, such as clamped limits or oversized stored fields. */
+  warnings: z.array(FieldError).optional(),
 })
 export type Detail = z.infer<typeof Detail>
+
+type Path = FieldError["path"]
+
+const tooLong = (value: string | undefined, max: number, path: Path, label: string): FieldError[] =>
+  value !== undefined && value.length > max ? [{ path, message: `Use a ${label} of at most ${max} characters` }] : []
+
+const tooMany = (size: number, max: number, path: Path, label: string): FieldError[] =>
+  size > max ? [{ path, message: `Use at most ${max} ${label}` }] : []
+
+/**
+ * Sizes in one spec beyond `Bounds`, at their field paths. New saves refuse these; stored specs still load and
+ * report them as compile warnings.
+ */
+export function boundViolations(
+  spec: Pick<
+    Info,
+    "name" | "description" | "prompt" | "prompts" | "tools" | "skills" | "subagents" | "policies" | "permission"
+  >,
+): FieldError[] {
+  const violations: FieldError[] = [
+    ...tooLong(spec.name, Bounds.name, ["name"], "name"),
+    ...tooLong(spec.description, Bounds.description, ["description"], "description"),
+    ...tooLong(spec.prompt, Bounds.prompt, ["prompt"], "prompt"),
+    ...tooMany(spec.prompts.length, Bounds.references, ["prompts"], "prompt blocks"),
+    ...tooMany(spec.tools.length, Bounds.tools, ["tools"], "tools"),
+    ...tooMany(spec.skills.length, Bounds.references, ["skills"], "skills"),
+    ...tooMany(spec.subagents.length, Bounds.references, ["subagents"], "subagents"),
+    ...tooMany(spec.policies.length, Bounds.references, ["policies"], "policies"),
+  ]
+  spec.tools.forEach((tool, index) => {
+    if (tool.tools !== undefined) {
+      violations.push(...tooMany(tool.tools.length, Bounds.toolNames, ["tools", index, "tools"], "tool names"))
+      tool.tools.forEach((name, at) =>
+        violations.push(...tooLong(name, Bounds.toolName, ["tools", index, "tools", at], "tool name")),
+      )
+    }
+    if ("toolbox" in tool && tool.auth !== undefined)
+      violations.push(
+        ...tooMany(Object.keys(tool.auth).length, Bounds.references, ["tools", index, "auth"], "auth schemes"),
+      )
+  })
+  const rules = Object.entries(spec.permission)
+  violations.push(...tooMany(rules.length, Bounds.permissionRules, ["permission"], "permission rules"))
+  let patterns = 0
+  for (const [tool, rule] of rules) {
+    violations.push(...tooLong(tool, Bounds.toolName, ["permission", tool], "tool name"))
+    if (typeof rule === "string") continue
+    const entries = Object.entries(rule)
+    patterns += entries.length
+    for (const [pattern] of entries)
+      violations.push(...tooLong(pattern, Bounds.resourcePattern, ["permission", tool, pattern], "resource pattern"))
+  }
+  violations.push(...tooMany(patterns, Bounds.permissionPatterns, ["permission"], "permission patterns"))
+  return violations
+}

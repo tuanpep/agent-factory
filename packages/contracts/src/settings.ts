@@ -42,9 +42,13 @@ export type Quotas = z.infer<typeof Quotas>
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
+  /** Hard ceiling for any agent's step limit; compile clamps larger values with a warning. */
+  maxStepsCeiling: z.number().int().positive().default(100),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */
   defaultAgent: z.string().min(1).optional(),
   maxTokens: z.number().int().positive().default(2048),
+  /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */
+  maxTokensCeiling: z.number().int().positive().default(1_000_000),
   /** Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. */
   compaction: z
     .object({

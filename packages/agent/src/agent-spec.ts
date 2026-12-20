@@ -1,7 +1,7 @@
 export * as AgentSpec from "./agent-spec"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
-import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Registry } from "@xone/contracts/registry"
@@ -58,6 +58,10 @@ export interface Catalog {
 
 export interface Defaults {
   maxSteps: number
+  /** Platform ceiling for an agent's step limit. Unset leaves the limit unclamped. */
+  maxStepsCeiling?: number
+  /** Platform ceiling for an agent's run token budget. Unset leaves the budget unclamped. */
+  maxTokensCeiling?: number
   /** The ceiling: an agent's rules can only be as loose as these. */
   policy: Permission.Ruleset
   /** Tools whose approval is never remembered, for every agent. */
@@ -178,7 +182,15 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       return memory.scope !== "none" && !memory.readOnly
     return true
   }
-  const warnings: AgentSpecContract.FieldError[] = []
+  const warnings: AgentSpecContract.FieldError[] = [...AgentSpecContract.boundViolations(spec)]
+  const clamp = (value: number, ceiling: number | undefined, path: Path, label: string): number => {
+    if (ceiling === undefined || value <= ceiling) return value
+    warnings.push({
+      path,
+      message: `${label} ${value} exceeds the platform ceiling ${ceiling}; using ${ceiling}`,
+    })
+    return ceiling
+  }
   const resolve = <K extends Registry.Kind>(kind: K, id: string, path: Path): Registry.Of<K>[] => {
     const item = catalog.item(id)
     if (item?.kind === kind) return [item as Registry.Of<K>]
@@ -344,7 +356,25 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       label: { kind: "tools" },
     })
   const included = parts.filter((part) => part.text.trim())
-  const maxSteps = spec.limits.maxSteps ?? defaults.maxSteps
+  const requestedSteps = spec.limits.maxSteps ?? defaults.maxSteps
+  const maxSteps = clamp(requestedSteps, defaults.maxStepsCeiling, ["limits", "maxSteps"], "maxSteps")
+  const sourceBudget = spec.limits.budget
+  const budget =
+    sourceBudget === undefined
+      ? undefined
+      : {
+          ...sourceBudget,
+          ...(sourceBudget.maxTokens === undefined
+            ? {}
+            : {
+                maxTokens: clamp(
+                  sourceBudget.maxTokens,
+                  defaults.maxTokensCeiling,
+                  ["limits", "budget", "maxTokens"],
+                  "Token budget",
+                ),
+              }),
+        }
   return {
     warnings,
     sources: {
@@ -366,7 +396,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(noRemember.length ? { noRemember } : {}),
       memory,
       maxSteps,
-      budget: spec.limits.budget,
+      budget,
       mode: spec.mode,
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       ...(spec.model === undefined ? {} : { model: spec.model }),

@@ -13,7 +13,7 @@ import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
-import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -1892,6 +1892,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     await refreshConnections()
     const { changelog, revision: _revision, ...fields } = input
     const spec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
+    const boundErrors = AgentSpecContract.boundViolations(spec)
+    if (boundErrors.length) return { errors: boundErrors }
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -2101,7 +2103,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return { name: record.info.name, models: record.info.models }
         },
       },
-      { maxSteps: state.settings.maxSteps, ...defaults },
+      {
+        maxSteps: state.settings.maxSteps,
+        maxStepsCeiling: state.settings.maxStepsCeiling,
+        maxTokensCeiling: state.settings.maxTokensCeiling,
+        ...defaults,
+      },
     )
     if ("errors" in result) return result
     if (options.model === undefined && spec.provider === undefined)

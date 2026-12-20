@@ -13,6 +13,7 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
 
 import { Server } from "../src/server"
 import { adminSession } from "./lib/client"
@@ -70,6 +71,18 @@ test("agent, trigger and key saves answer typed field errors", async () => {
     await expect(admin.client.agentKey.create(created.id, { name: " " })).rejects.toMatchObject({
       status: 400,
       fields: [{ path: ["name"], message: expect.stringContaining("key name") }],
+    })
+
+    await expect(
+      admin.client.agent.create({ name: "oversized", prompt: "x".repeat(AgentSpec.Bounds.prompt + 1) }),
+    ).rejects.toMatchObject({
+      status: 400,
+      fields: [
+        {
+          path: ["prompt"],
+          message: `Use a prompt of at most ${AgentSpec.Bounds.prompt} characters`,
+        },
+      ],
     })
   } finally {
     server.stop(true)

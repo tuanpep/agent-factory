@@ -157,6 +157,67 @@ describe("AgentSpec.Info", () => {
   test("drops fields it does not know, such as those of older specs", () => {
     expect(AgentSpec.Info.parse({ ...minimal, legacy: null, hooks: [] })).not.toHaveProperty("hooks")
   })
+
+  test("new saves refuse fields over bounds while stored specs still load and warn", () => {
+    const { Bounds } = AgentSpec
+    const input = (overrides: object) => AgentSpec.Input.safeParse({ name: "researcher", ...overrides })
+    expect(input({ name: "a".repeat(Bounds.name) }).success).toBe(true)
+    expect(input({ name: "a".repeat(Bounds.name + 1) }).success).toBe(false)
+    expect(input({ description: "x".repeat(Bounds.description + 1) }).success).toBe(false)
+    expect(input({ prompt: "x".repeat(Bounds.prompt + 1) }).success).toBe(false)
+    expect(
+      input({
+        prompts: Array.from({ length: Bounds.references + 1 }, () => "prm_00000000-0000-7000-8000-000000000001"),
+      }).success,
+    ).toBe(false)
+    expect(
+      input({
+        tools: Array.from({ length: Bounds.tools + 1 }, () => ({
+          toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+          version: 1,
+        })),
+      }).success,
+    ).toBe(false)
+    expect(
+      input({
+        tools: [
+          {
+            toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+            version: 1,
+            tools: Array.from({ length: Bounds.toolNames + 1 }, () => "op"),
+          },
+        ],
+      }).success,
+    ).toBe(false)
+    expect(
+      input({
+        tools: [
+          {
+            toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+            version: 1,
+            tools: ["x".repeat(Bounds.toolName + 1)],
+          },
+        ],
+      }).success,
+    ).toBe(false)
+
+    const oversized = {
+      prompt: "x".repeat(Bounds.prompt + 1),
+      tools: [
+        {
+          toolbox: "tbx_00000000-0000-7000-8000-000000000001",
+          version: 1,
+          tools: Array.from({ length: Bounds.toolNames + 1 }, () => "op"),
+        },
+      ],
+    }
+    const stored = AgentSpec.Info.parse({ ...minimal, ...oversized })
+    expect(stored.prompt).toHaveLength(Bounds.prompt + 1)
+    expect(AgentSpec.boundViolations(stored)).toEqual([
+      { path: ["prompt"], message: `Use a prompt of at most ${Bounds.prompt} characters` },
+      { path: ["tools", 0, "tools"], message: `Use at most ${Bounds.toolNames} tool names` },
+    ])
+  })
 })
 
 describe("AgentSpec versions and routes", () => {
