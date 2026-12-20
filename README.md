@@ -408,20 +408,52 @@ snapshot and a SHA-256 `hash`: canonical JSON with sorted keys, covering the spe
 written (part references unresolved), and for skills the description, body and each file's name and file hash. Skill
 file blobs are content-addressed, so an older version keeps its files when a later version removes them.
 
+Each skill, prompt and policy item also carries `labels`: movable pointers from a label name to a published integer
+version. Label names follow the category rules (lowercase letters, digits and `-`, up to 40 characters); `latest` is
+reserved for the server and moves to every newly published version. A bare part reference means `production`, which
+is the default release label. `POST /api/registry/:itemID/versions` publishes the saved draft as the next immutable
+version (optional `changelog` and compare-and-set `expectedDraftRevision`; an unchanged draft returns the existing
+version) and moves `latest`. `PUT /api/registry/:itemID/labels/:label` moves a label such as `production` or a
+staging/custom label to a published `version`, with optional compare-and-set `expectedVersion` on the label's current
+pointer and an optional `reason`; a stale draft or pointer answers `409 conflict` with the current item. Moving a
+label to an older version is a rollback: no new version is created, agents following the label pick it up on their
+next run, and the release audit records it as `rolled_back`. Moving a label recompiles only the agents that follow
+that label (or every agent when it is the ceiling policy). `latest` cannot be moved through the API, and labels are
+absent from MCP servers.
+
+The `registry.autoPromote` platform setting (default on) matches the pre-versioning behavior: a save, file change or
+publish that creates a version also moves `production`, so the change is live for every agent following `production`
+on its next run without a separate promotion step. An explicit publish of unchanged content returns the existing
+version without creating one, and with `autoPromote` on still moves `production` to that version. With `autoPromote`
+off, saves and publishes move only `latest`, so `production` changes only through an explicit promotion; until an item
+has been promoted to `production`, bare references to it do not resolve. A published version can be marked deprecated with
+`POST /api/registry/:itemID/versions/:version/deprecate` (optional `reason`, idempotent): it stays readable and still
+compiles, but agent details report a deprecation warning. Deleting an item is still refused while any agent labels or
+pins it or it is the ceiling. `GET /api/registry/:itemID/releases` lists the item's append-only release audit oldest
+first: `published`, `promoted`, `rolled_back` and `deprecated` facts with actor, from/to version, optional label and
+reason. Registry writes, publishes, label moves and deprecations are admin-only; reads and the release audit are
+available to any signed-in user.
+
 Version history lists are oldest first, a version read returns the snapshot and hash, and a diff compares two versions
 field by field at dotted/bracketed paths (with skill files listed separately by name and hash on each side). Invalid
 version numbers answer `400 bad_request`; a missing item, agent or version answers `404`. MCP servers are never
-versioned or hashed: their save path, test/review routes and MCP review baselines are unchanged, their versions list
-is empty, and their version and diff routes answer `404`. The `registry.autoPromote` platform setting (default on)
-matches the pre-versioning behavior: a changed save is live for every agent on its next run without a separate
-promotion step.
+versioned, hashed or labelled: their save path, routes and MCP review baselines are unchanged, their versions list and
+release audit are empty, their version and diff routes answer `404`, and the publish, promote and deprecate routes
+answer `400` (`MCP items are not versioned, labelled or hashed`). `GET /api/registry/:itemID/usage` lists each agent
+referencing the item with its reference form (`label` or exact `version`), the version it currently resolves to and
+`versionsBehind`: the number of published versions from that resolved version up to the `production` pointer (0 when
+`production` is unset or not ahead).
 
 Every new run records part pins in `Run.Info.parts`: one `{ kind, id, version, label?, hash }` entry for the agent,
 each distinct prompt, skill and policy in its spec, and the policy ceiling when one is set. The optional `label` names
-the label a pin was resolved through when there is one. Runs stored before part pins have no `parts`. Resuming an
-interrupted run that has part pins recompiles from the pinned agent and item versions, checking each content hash, so
-edits or later published versions during the pause cannot change what the resumed run loads; a missing version or
-mismatched hash refuses recovery.
+the label a pin was resolved through when there is one. Agent part references accept a bare ID (which follows
+`production`), `{ prompt|skill|policy: id, label }` or `{ prompt|skill|policy: id, version }`. Newly created agents
+pin bare policy refs to the exact version `production` currently points at when it resolves (`{ policy: id, version }`);
+explicit policy labels stay labels, and existing policy refs keep their stored form. New skill and prompt refs follow
+`production` unless labelled or pinned explicitly. The policy ceiling always follows `production`. Runs stored before
+part pins have no `parts`. Resuming an interrupted run that has part pins recompiles from the pinned agent and item
+versions, checking each content hash, so edits, label moves or later published versions during the pause cannot
+change what the resumed run loads; a missing version or mismatched hash refuses recovery.
 
 ## Toolboxes and versions
 
@@ -605,14 +637,18 @@ field is the agent's name at the time, for display.
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
 | `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                     |
-| `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                             |
-| `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.            |
-| `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                                      |
+| `POST /api/registry`                                           | Admin: create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1 and move `production` when `registry.autoPromote` is on; MCP servers are defined as toolbox `mcp` sources instead and stay unversioned. |
+| `GET /api/registry/:itemID`                                    | One item, including its `labels` for skills, prompts and policies.                                                                                                                                                    |
+| `PUT /api/registry/:itemID`                                    | Legacy combined save and publish, kept for one release; prefer the version and label routes. Replaces an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`) and moves `production` when `registry.autoPromote` is on. `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only. |
+| `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author, time and `deprecated`; empty for MCP servers.                                                                        |
 | `GET /api/registry/:itemID/versions/:version`                  | One immutable version with its spec snapshot and hash; `404` for MCP servers.                                                                                                                                         |
+| `POST /api/registry/:itemID/versions`                          | Admin: publish the saved draft as the next immutable version (`Registry.PublishInput`: changelog, `expectedDraftRevision` compare-and-set); unchanged content returns the existing version. Moves `latest`, and `production` when `registry.autoPromote` is on. `409` on a stale revision; `400` for MCP servers. |
+| `PUT /api/registry/:itemID/labels/:label`                      | Admin: move a label to a published version (`Registry.PromoteInput`: version, `expectedVersion` compare-and-set, reason); moving to an older version is a rollback. Recompiles label followers; `409` on a stale pointer; `latest` is reserved; `400` for MCP servers. |
+| `POST /api/registry/:itemID/versions/:version/deprecate`       | Admin: mark a published version deprecated (`Registry.DeprecateInput`: optional reason); it stays readable with a warning. Idempotent; `404` for an unknown version or item; `400` for MCP servers.                  |
+| `GET /api/registry/:itemID/releases`                           | Release audit for one item, oldest first: `published`, `promoted`, `rolled_back` and `deprecated` facts with actor, versions and optional label/reason; empty for MCP servers.                                       |
 | `GET /api/registry/:itemID/versions/:from/diff/:to`            | Field-level changes between two versions, plus skill files by name and hash; `404` for MCP servers.                                                                                                                   |
 | `DELETE /api/registry/:itemID`                                 | Remove an item. Refused while an agent uses it or it is the ceiling.                                                                                                                                                  |
-| `GET /api/registry/:itemID/usage`                              | Agents that use the item, and whether it is the ceiling.                                                                                                                                                              |
+| `GET /api/registry/:itemID/usage`                              | Agents that use the item with their ref form, resolved version and versions behind `production`; whether it is the ceiling.                                                                                           |
 | `POST /api/registry/:itemID/test`                              | Legacy MCP servers: connect and list the tools, changing nothing.                                                                                                                                                     |
 | `GET /api/registry/:itemID/reviews`                            | Legacy MCP servers: discovered definitions, approved baselines and review state.                                                                                                                                      |
 | `POST /api/registry/:itemID/reviews/:toolName/accept`          | Legacy MCP servers: accept a changed definition as the new selection baseline.                                                                                                                                        |
@@ -659,7 +695,9 @@ cookie-authenticated unsafe methods and on login, in addition to the `Host` chec
 [Network access](#network-access). Login failures are throttled per normalized email in the server process.
 
 Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
-approval/rejection and audit export. Toolboxes have maintainers and a visibility: `private` toolboxes are readable only
+approval/rejection and audit export. Registry writes, version publishes, label moves (including promotion and rollback)
+and deprecations are admin-only; any signed-in user may read items, versions, diffs, usage and the release audit.
+Toolboxes have maintainers and a visibility: `private` toolboxes are readable only
 by their maintainers and admins, while `org` toolboxes are readable and usable by every signed-in user. Creating a
 toolbox makes its creator the first maintainer; a toolbox that predates maintainers keeps its owner as first maintainer,
 and admins maintain every toolbox. Maintainers can update, test, import, submit, delete, set maintainers and visibility,
