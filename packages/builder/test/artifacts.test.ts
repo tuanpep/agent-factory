@@ -62,6 +62,106 @@ describe("artifacts", () => {
     await expect(rollback.download(f.runID, saved.id)).rejects.toThrow("bytes are unavailable")
   })
 
+  test("writes decode base64 with a media type and version files per session and filename", async () => {
+    const sessions = new Map<string, string>()
+    const store = ArtifactStore.memory()
+    const files = FileStore.memory()
+    const service = Artifacts.create({
+      store,
+      files,
+      writes: true,
+      sessionOf: (runID) => sessions.get(runID) ?? null,
+    })
+    const session = Id.create("session")
+    const [run1, run2] = [Id.create("run"), Id.create("run")]
+    sessions.set(run1, session)
+    sessions.set(run2, session)
+    const binary = await service.write(
+      {
+        filename: "pixel.png",
+        content: "iVBORw0KGgo=",
+        encoding: "base64",
+        mediaType: "image/png",
+      },
+      { runID: run1, step: 1, callID: "c1" },
+    )
+    const [first] = await service.list(run1)
+    expect(first).toMatchObject({
+      id: binary.id,
+      filename: "pixel.png",
+      mediaType: "image/png",
+      sizeBytes: 8,
+      version: 1,
+    })
+    expect([...new Uint8Array(await (await service.download(run1, binary.id))!.blob.arrayBuffer())]).toEqual([
+      137, 80, 78, 71, 13, 10, 26, 10,
+    ])
+
+    const v2 = await service.write(
+      { filename: "report.md", content: "# one\n" },
+      { runID: run1, step: 1, callID: "c2" },
+    )
+    const v3 = await service.write(
+      { filename: "report.md", content: "# two\n" },
+      { runID: run2, step: 1, callID: "c3" },
+    )
+    const upload = await service.upload(session, { filename: "report.md", content: "# three\n" })
+    const run1Files = await service.list(run1)
+    expect(run1Files.find((item) => item.id === v2.id)?.version).toBe(1)
+    const [uploadedInfo] = await store.listSessionFiles(session)
+    expect(uploadedInfo?.version).toBe(3)
+    expect(uploadedInfo?.id).toBe(upload.id)
+    expect((await service.list(run2)).find((item) => item.id === v3.id)?.version).toBe(2)
+    expect(await service.lookup(binary.id)).toMatchObject({ runID: run1, info: { filename: "pixel.png" } })
+    expect(await service.downloadVersion(run2, v3.id, 1)).toMatchObject({ info: { id: v2.id } })
+    expect(await (await service.downloadVersion(run2, v3.id, 3))!.blob.text()).toBe("# three\n")
+    expect(await service.downloadVersion(run2, v3.id, 9)).toBeUndefined()
+  })
+
+  test("retention removes old ready artifacts and session files while keeping recent ones", async () => {
+    const clock = { ms: Date.now() - 2 * 24 * 60 * 60 * 1000 }
+    const store = ArtifactStore.memory(() => clock.ms)
+    const files = FileStore.memory()
+    const session = Id.create("session")
+    const service = Artifacts.create({
+      store,
+      files,
+      writes: true,
+      retentionDays: 1,
+      sessionOf: () => session,
+    })
+    const old = await service.write(
+      { filename: "old.txt", content: "old" },
+      { runID: Id.create("run"), step: 1, callID: "old" },
+    )
+    const oldUpload = await service.upload(session, { filename: "old-upload.txt", content: "old upload" })
+    clock.ms = Date.now()
+    const recent = await service.write(
+      { filename: "recent.txt", content: "recent" },
+      { runID: Id.create("run"), step: 1, callID: "recent" },
+    )
+    await service.sweep()
+    expect(await store.locate(old.id)).toBeUndefined()
+    expect(await store.listSessionFiles(session)).toEqual([])
+    expect((await store.locate(recent.id))?.artifact.filename).toBe("recent.txt")
+    expect(await files.get(`artifacts/${(await store.locate(recent.id))!.runID}/${recent.id}`)).toBeDefined()
+    expect(await files.get(`sessions/${session}/${oldUpload.id}`)).toBeUndefined()
+  })
+
+  test("signed links verify artifact id, signature and expiry", async () => {
+    const f = fixture(ArtifactStore.memory(), FileStore.memory())
+    const service = Artifacts.create({ ...f, writes: true, linkSecret: "test-link-secret" })
+    const saved = await service.write(f.input, f.context)
+    const now = Date.parse("2026-01-01T00:00:00.000Z")
+    const { token, expiresAt } = service.link(saved.id, 60, now)
+    expect(expiresAt).toBe("2026-01-01T00:01:00.000Z")
+    expect(service.verifyLink(saved.id, token, now + 59_000)).toBe(true)
+    expect(service.verifyLink(saved.id, token, now + 61_000)).toBe(false)
+    expect(service.verifyLink("art_other", token, now)).toBe(false)
+    expect(service.verifyLink(saved.id, `${token}x`, now)).toBe(false)
+    expect(service.verifyLink(saved.id, "not-a-token", now)).toBe(false)
+  })
+
   test("tombstone hides ready, pending and abandoned rows and remove deletes the index", async () => {
     const clock = { ms: Date.now() }
     const store = ArtifactStore.memory(() => clock.ms)
@@ -215,6 +315,91 @@ describe("artifacts", () => {
     const delayed = await store.reserve({ ...input, id: "art_delayed", step: 2 }, Date.now() - 1000)
     expect(delayed).toMatchObject({ status: "pending", writable: false })
     expect(await store.ready(input.runID, delayed.id, expiresAt)).toBe(false)
+  })
+
+  test.skipIf(!db)("PostgreSQL versions run artifacts and session files together and lists expired rows", async () => {
+    await using database = await tmpDatabase()
+    await using sql = new SQL(database.url)
+    await Migrations.applyAll(sql, [PostgresArtifactStore.migration])
+    const store = PostgresArtifactStore.connect(sql)
+    const sessionID = "session_versions"
+    const deadline = Date.now() + 60_000
+    const reserve = (id: string, runID: string, step: number) => ({
+      id,
+      runID,
+      sessionID,
+      step,
+      callID: `${id}_call`,
+      filename: "report.md",
+      mediaType: "text/markdown",
+      sizeBytes: 1,
+      digest: `digest_${id}`,
+    })
+    const first = await store.reserve(reserve("art_v1", "run_v1", 1), deadline)
+    expect(first.version).toBe(1)
+    expect(await store.ready("run_v1", first.id, deadline)).toBe(true)
+    const second = await store.reserve(reserve("art_v2", "run_v2", 1), deadline)
+    expect(second.version).toBe(2)
+    expect(await store.ready("run_v2", second.id, deadline)).toBe(true)
+    const upload = await store.saveSessionFile({
+      id: "art_v3",
+      sessionID,
+      filename: "report.md",
+      mediaType: "text/markdown",
+      sizeBytes: 1,
+      digest: "digest_upload",
+    })
+    expect(upload.version).toBe(3)
+    expect(await store.locate("art_v2")).toMatchObject({
+      runID: "run_v2",
+      artifact: { id: "art_v2", version: 2 },
+    })
+    const found = await store.expired(Date.now() + 60_000)
+    expect(found.artifacts.map((scope) => scope.id).sort()).toEqual(["art_v1", "art_v2"])
+    expect(found.sessionFiles).toEqual([{ sessionID, id: "art_v3" }])
+  })
+
+  test.skipIf(!db)("PostgreSQL assigns unique versions to concurrent writes and uploads", async () => {
+    await using database = await tmpDatabase()
+    await using sql = new SQL(database.url)
+    await using other = new SQL(database.url)
+    await Migrations.applyAll(sql, [PostgresArtifactStore.migration])
+    const stores = [PostgresArtifactStore.connect(sql), PostgresArtifactStore.connect(other)]
+    const sessionID = "session_concurrent"
+    const deadline = Date.now() + 60_000
+    const reserve = (index: number) => {
+      const id = `art_concurrent_${index}`
+      return stores[index % stores.length]!.reserve(
+        {
+          id,
+          runID: `run_concurrent_${index}`,
+          sessionID,
+          step: 1,
+          callID: `${id}_call`,
+          filename: "report.md",
+          mediaType: "text/markdown",
+          sizeBytes: 1,
+          digest: `digest_${id}`,
+        },
+        deadline,
+      )
+    }
+    const upload = (index: number) =>
+      stores[index % stores.length]!.saveSessionFile({
+        id: `art_concurrent_upload_${index}`,
+        sessionID,
+        filename: "report.md",
+        mediaType: "text/markdown",
+        sizeBytes: 1,
+        digest: `digest_upload_${index}`,
+      })
+    const results = await Promise.all([
+      ...Array.from({ length: 8 }, (_, index) => reserve(index)),
+      ...Array.from({ length: 8 }, (_, index) => upload(index)),
+    ])
+    expect(results.map((item) => item.version).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: results.length }, (_, index) => index + 1),
+    )
   })
 
   test.skipIf(!db)("PostgreSQL tombstones and removes ready, pending and abandoned rows", async () => {

@@ -10,6 +10,13 @@ import { ToolboxReview } from "./toolbox-review"
 export const Risk = z.enum(["read", "write", "destructive"])
 export type Risk = z.infer<typeof Risk>
 
+/**
+ * Whether tool output is trusted content from inside the run or untrusted content from outside it. Untrusted output
+ * taints the run and reaches the model inside an `<untrusted_data>` envelope.
+ */
+export const Trust = z.enum(["trusted", "untrusted"])
+export type Trust = z.infer<typeof Trust>
+
 /** One problem in a toolbox definition, at a path such as `["sources", 0, "operations", 1, "path"]`. */
 export const FieldError = z.object({
   path: z.array(z.union([z.string(), z.number()])),
@@ -271,6 +278,8 @@ export const HttpOperation = z.strictObject({
   /** Optional output schema and selected response paths. */
   output: OutputSpec.optional(),
   risk: Risk,
+  /** Untrusted operations may be marked trusted by toolbox maintainers through a change request. */
+  trust: Trust.default("untrusted"),
   category: Category.optional(),
   idempotent: z.boolean().optional(),
   examples: z.array(Example).optional(),
@@ -307,6 +316,7 @@ export const OpenApiOverlayUpdate = z.looseObject({
   "x-xone-include": z.boolean().optional(),
   "x-xone-name": OperationName.optional(),
   "x-xone-risk": Risk.optional(),
+  "x-xone-trust": Trust.optional(),
   "x-xone-select": z.array(z.string().min(1)).optional(),
 })
 export type OpenApiOverlayUpdate = z.infer<typeof OpenApiOverlayUpdate>
@@ -357,6 +367,8 @@ export const NATIVE_TOOLS = [
   "memory_save",
   "memory_search",
   "memory_forget",
+  "knowledge_search",
+  "knowledge_read",
   "get_current_time",
   "http_fetch",
 ] as const

@@ -254,6 +254,351 @@ it("reports a bad name and category", () => {
   ).toHaveProperty("issues.category");
 });
 
+it("builds and round-trips declared input fields, accepted files and preserved output files", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: {
+      input: {
+        schema: {
+          type: "object",
+          properties: {
+            from: { type: "string", format: "date", description: "Start" },
+            region: { type: "string", enum: ["EU", "US"] },
+            limit: { type: "integer" },
+            dryRun: { type: "boolean" },
+          },
+          required: ["from"],
+          additionalProperties: false,
+        },
+        files: {
+          accept: ["text/csv", ".pdf"],
+          min: 1,
+          max: 2,
+          description: "Sources",
+        },
+      },
+      output: { files: [{ name: "report.csv", required: true }] },
+    },
+  });
+  const draft = toDraft(spec);
+  expect(draft.inputFields).toEqual([
+    {
+      name: "from",
+      type: "date",
+      required: true,
+      description: "Start",
+      enumValues: "",
+      sourceName: "from",
+    },
+    {
+      name: "region",
+      type: "enum",
+      required: false,
+      description: "",
+      enumValues: "EU, US",
+      sourceName: "region",
+    },
+    {
+      name: "limit",
+      type: "integer",
+      required: false,
+      description: "",
+      enumValues: "",
+      sourceName: "limit",
+    },
+    {
+      name: "dryRun",
+      type: "boolean",
+      required: false,
+      description: "",
+      enumValues: "",
+      sourceName: "dryRun",
+    },
+  ]);
+  expect(draft.inputFiles).toEqual({
+    accept: "text/csv, .pdf",
+    min: 1,
+    max: 2,
+    description: "Sources",
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(draft)).toEqual({ input });
+
+  expect(
+    toInput({
+      ...emptyDraft(),
+      name: "a",
+      inputFields: [
+        {
+          name: "",
+          type: "string",
+          required: false,
+          description: "",
+          enumValues: "",
+        },
+        {
+          name: "x",
+          type: "enum",
+          required: false,
+          description: "",
+          enumValues: "",
+        },
+      ],
+    }),
+  ).toMatchObject({
+    issues: {
+      "inputFields.0.name": expect.any(String),
+      "inputFields.1.enumValues": expect.any(String),
+    },
+  });
+});
+
+it("round-trips a complex input schema without dropping unsupported fields or constraints", () => {
+  const schema = {
+    title: "Order input",
+    description: "What the run takes in.",
+    type: "object",
+    $defs: { currency: { type: "string" } },
+    properties: {
+      orderId: {
+        type: "string",
+        title: "Order",
+        description: "Order id",
+        minLength: 3,
+        pattern: "^[a-z]+$",
+        default: "abc",
+      },
+      email: { type: "string", format: "email" },
+      priority: { type: "integer", enum: [1, 2, 3], default: 1 },
+      maybe: { type: ["string", "null"], description: "Nullable" },
+      tags: {
+        type: "array",
+        items: { type: "string", enum: ["a", "b"] },
+        minItems: 1,
+      },
+      metadata: {
+        type: "object",
+        properties: { note: { type: "string" } },
+        additionalProperties: true,
+      },
+      raw: { description: "No type" },
+    },
+    required: ["orderId", "tags"],
+    additionalProperties: true,
+  };
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: { input: { schema } },
+  });
+  const draft = toDraft(spec);
+  expect(draft.inputFields.map((field) => field.name)).toEqual([
+    "orderId",
+    "email",
+    "priority",
+    "maybe",
+  ]);
+  const { id: _, ...input } = spec;
+  const roundTripped = toInput(draft);
+  expect(roundTripped).toEqual({ input });
+  if ("input" in roundTripped)
+    expect(roundTripped.input.io?.input?.schema).toEqual(schema);
+
+  const edited = toInput({
+    ...draft,
+    inputFields: draft.inputFields.map((field) =>
+      field.name === "orderId"
+        ? { ...field, description: "Renamed description" }
+        : field,
+    ),
+  });
+  expect(edited).toHaveProperty("input");
+  if ("input" in edited) {
+    expect(edited.input.io?.input?.schema).toEqual({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        orderId: {
+          ...schema.properties.orderId,
+          description: "Renamed description",
+        },
+      },
+    });
+  }
+
+  const removed = toInput({
+    ...draft,
+    inputFields: draft.inputFields.filter((field) => field.name !== "email"),
+  });
+  if ("input" in removed) {
+    const { email: _, ...propertiesWithoutEmail } = schema.properties;
+    expect(removed.input.io?.input?.schema).toEqual({
+      ...schema,
+      properties: propertiesWithoutEmail,
+    });
+  } else {
+    throw new Error("expected a valid edited input");
+  }
+});
+
+it("preserves a nullable field when an unrelated attribute changes", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      maybe: {
+        type: ["string", "null"],
+        description: "Nullable",
+        title: "Maybe",
+      },
+      level: { type: ["integer", "null"], enum: [1, 2] },
+    },
+    required: ["maybe"],
+  };
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: { input: { schema } },
+  });
+  const draft = toDraft(spec);
+  const withoutRequired = toInput({
+    ...draft,
+    inputFields: draft.inputFields.map((field) =>
+      field.name === "maybe" ? { ...field, required: false } : field,
+    ),
+  });
+  expect(withoutRequired).toHaveProperty("input");
+  if ("input" in withoutRequired) {
+    expect(withoutRequired.input.io?.input?.schema).toEqual({
+      type: "object",
+      properties: schema.properties,
+    });
+  }
+
+  const editedDescription = toInput({
+    ...draft,
+    inputFields: draft.inputFields.map((field) =>
+      field.name === "maybe"
+        ? { ...field, description: "Still nullable" }
+        : field,
+    ),
+  });
+  expect(editedDescription).toHaveProperty("input");
+  if ("input" in editedDescription) {
+    expect(editedDescription.input.io?.input?.schema).toEqual({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        maybe: {
+          ...schema.properties.maybe,
+          description: "Still nullable",
+        },
+      },
+    });
+  }
+
+  const editedEnum = toInput({
+    ...draft,
+    inputFields: draft.inputFields.map((field) =>
+      field.name === "level" ? { ...field, enumValues: "1, 3" } : field,
+    ),
+  });
+  expect(editedEnum).toHaveProperty("input");
+  if ("input" in editedEnum) {
+    expect(editedEnum.input.io?.input?.schema).toEqual({
+      ...schema,
+      properties: {
+        ...schema.properties,
+        level: { type: ["integer", "null"], enum: [1, 3] },
+      },
+    });
+  }
+});
+
+it("keeps boolean-subschema properties verbatim", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      allow: true,
+      deny: false,
+      name: { type: "string" },
+    },
+    required: ["name"],
+  };
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: { input: { schema } },
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(toDraft(spec))).toEqual({ input });
+});
+
+it("keeps a schema made only of boolean-subschema properties", () => {
+  const schema = {
+    type: "object",
+    properties: { allow: true, deny: false },
+  };
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: { input: { schema } },
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(toDraft(spec))).toEqual({ input });
+});
+
+it("keeps an input schema that omits additionalProperties unchanged", () => {
+  const schema = {
+    type: "object",
+    properties: { name: { type: "string", title: "Name" } },
+    required: ["name"],
+  };
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: { input: { schema } },
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(toDraft(spec))).toEqual({ input });
+});
+
+it("rejects a new input field whose name is used by a preserved schema field", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "analyst",
+    io: {
+      input: {
+        schema: {
+          type: "object",
+          properties: {
+            tags: { type: "array", items: { type: "string" } },
+          },
+        },
+      },
+    },
+  });
+  const draft = toDraft(spec);
+  const result = toInput({
+    ...draft,
+    inputFields: [
+      ...draft.inputFields,
+      {
+        name: "tags",
+        type: "string",
+        required: false,
+        description: "",
+        enumValues: "",
+      },
+    ],
+  });
+  expect(result).toMatchObject({
+    issues: {
+      [`inputFields.${draft.inputFields.length}.name`]: expect.any(String),
+    },
+  });
+});
+
 it("round-trips a selected provider and model and clears them when unset", () => {
   const spec = AgentSpec.Info.parse({
     id: AGENT_ID,

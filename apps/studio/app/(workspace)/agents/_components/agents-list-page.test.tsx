@@ -11,6 +11,7 @@ vi.setConfig({ testTimeout: 20000 });
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
+  push: vi.fn(),
   searchParams: new URLSearchParams(),
   specs: vi.fn(),
   remove: vi.fn(),
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/agents",
-  useRouter: () => ({ replace: mocks.replace }),
+  useRouter: () => ({ replace: mocks.replace, push: mocks.push }),
   useSearchParams: () => mocks.searchParams,
 }));
 
@@ -66,6 +67,7 @@ function agent(
   return {
     spec: AgentSpec.Info.parse({ id, name, ...overrides }),
     errors,
+    revision: 1,
   };
 }
 
@@ -101,6 +103,7 @@ function renderList(user: typeof contributor | typeof admin) {
 beforeEach(() => {
   clearClientCache();
   mocks.replace.mockReset();
+  mocks.push.mockReset();
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.specs.mockReset().mockResolvedValue(storedAgents);
   mocks.searchParams = new URLSearchParams();
@@ -213,4 +216,23 @@ it("confirms and removes an agent from the list", async () => {
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
+});
+
+it("shows the import manifest action to admins and opens the dialog", async () => {
+  renderList(admin);
+  expect(
+    await screen.findByRole("button", { name: "Import manifest" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Import manifest" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Import agent manifest" }),
+  ).toBeInTheDocument();
+});
+
+it("hides the import manifest action from contributors", async () => {
+  renderList(contributor);
+  expect(
+    await screen.findByRole("link", { name: "orders-agent" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Import manifest" })).toBeNull();
 });

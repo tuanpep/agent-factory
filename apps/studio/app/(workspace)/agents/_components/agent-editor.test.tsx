@@ -148,12 +148,18 @@ const effective = Agent.Effective.parse({
   policies: ["Safety"],
   ownRules: true,
   ceiling: { source: "registry", name: "Ceiling policy" },
+  riskSummary: {
+    read: { allow: 1, ask: 0, deny: 0 },
+    write: { allow: 0, ask: 1, deny: 0 },
+    destructive: { allow: 0, ask: 0, deny: 1 },
+  },
 });
 
 function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
   return {
     spec: spec(),
     errors: [],
+    revision: 1,
     effective,
     ...overrides,
   };
@@ -412,6 +418,16 @@ it("shows compile errors and saved effective configuration in the aside", () => 
   expect(
     screen.getByText("Policy ceiling: Ceiling policy"),
   ).toBeInTheDocument();
+  expect(screen.getByText("Effective risk summary")).toBeInTheDocument();
+  expect(
+    screen.getByText("Read tools: 1 (1 allow, 0 ask, 0 deny)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Write tools: 1 (0 allow, 1 ask, 0 deny)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Destructive tools: 1 (0 allow, 0 ask, 1 deny)"),
+  ).toBeInTheDocument();
 });
 
 function conflictDraft(name: string): AgentSpec.Draft {
@@ -564,4 +580,74 @@ it("marks unpublished draft changes and sends the draft revision on save", async
       expectedRevision: 4,
     });
   });
+});
+
+it("exports the draft manifest, including for read-only contributors", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/export`)) {
+      return new Response("apiVersion: xone.dev/agent/v1\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/yaml",
+          "Content-Disposition": 'attachment; filename="orders-agent.yaml"',
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const createObjectURL = vi.fn(() => "blob:manifest");
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+
+  renderEditor({ detail: detail(), readOnly: true });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(`/api/agents/${AGENT_ID}/export`, {
+      method: "GET",
+      headers: { Accept: "*/*" },
+    }),
+  );
+  expect(clicked).toEqual({
+    href: "blob:manifest",
+    download: "orders-agent.yaml",
+  });
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  click.mockRestore();
+});
+
+it("shows an agent draft export failure alert", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "not_found", message: "No agent with that ID" },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        ),
+    ),
+  );
+  renderEditor({ detail: detail() });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  expect(
+    await screen.findByText("Could not export the manifest"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("No agent with that ID")).toBeInTheDocument();
 });

@@ -28,7 +28,7 @@ import {
 } from "../_lib/ceiling";
 
 type CeilingData = {
-  ceiling: Registry.Ceiling;
+  ceiling: Registry.CeilingDetail;
   policies: Registry.Summary[];
 };
 
@@ -47,7 +47,7 @@ export function CeilingPage() {
   const admin = isAdmin(user);
   const resource = useResource<CeilingData>("settings.ceiling", loadCeiling);
   const [picked, setPicked] = useState<string>();
-  const [baseline, setBaseline] = useState<Registry.Ceiling>();
+  const [baseline, setBaseline] = useState<Registry.CeilingDetail>();
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
   const [justSaved, setJustSaved] = useState(false);
@@ -92,7 +92,10 @@ export function CeilingPage() {
       return;
     }
     const result = await runDetailed(() =>
-      client.settings.setCeiling(parsed.input),
+      client.settings.setCeiling({
+        ...parsed.input,
+        revision: current?.revision ?? data?.ceiling.revision ?? 0,
+      }),
     );
     if ("failure" in result) {
       const mapped = mapError(result.failure);

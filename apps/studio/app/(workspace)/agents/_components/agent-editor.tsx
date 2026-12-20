@@ -17,6 +17,7 @@ import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
+import { IconDownload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -62,6 +63,8 @@ import {
   parseAgentEditorTab,
   saveAgentDraft,
 } from "../_lib/history";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest } from "../_lib/manifest";
 import {
   BasicsSection,
   ModelSection,
@@ -71,6 +74,7 @@ import {
   ToolsSection,
 } from "./agent-sections";
 import { AgentTestPanel } from "./agent-test-panel";
+import { InputSection } from "./input-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
@@ -142,8 +146,37 @@ export function AgentEditor({
   }>();
   const [reloadOpen, setReloadOpen] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
+  const partIDsKey = items
+    .filter((item) => item.kind !== "mcp")
+    .map((item) => item.id)
+    .toSorted()
+    .join(",");
+  const loadPartItems = useCallback(async () => {
+    const ids = partIDsKey ? partIDsKey.split(",") : [];
+    if (ids.length === 0) return [] as Registry.Item[];
+    const registry = client.registry as
+      { get?: (itemID: string) => Promise<Registry.Item> } | undefined;
+    if (!registry || typeof registry.get !== "function") {
+      return [] as Registry.Item[];
+    }
+    const getItem = registry.get;
+    const loaded = await Promise.all(
+      ids.map(async (itemID) => {
+        try {
+          return await getItem(itemID);
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    return loaded.filter((item): item is Registry.Item => item !== undefined);
+  }, [partIDsKey]);
+  const partItems = useResource(`registry.items:${partIDsKey}`, loadPartItems);
+  const partDetails = partItems.data ?? [];
+  const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
     { draft: baseline, changelog: "" },
@@ -279,6 +312,19 @@ export function AgentEditor({
     }
   }
 
+  async function exportManifest() {
+    if (!id || !detail || exportAction.pending) return;
+    setExportError(undefined);
+    const result = await exportAction.runDetailed(() =>
+      manifestApi.export(id, undefined, `${detail.spec.name}.yaml`),
+    );
+    if ("failure" in result) {
+      setExportError(errorMessage(result.failure));
+      return;
+    }
+    downloadManifest(result.value.blob, result.value.filename);
+  }
+
   async function remove() {
     if (!id) return false;
     const result = await runDetailed(() => client.agent.remove(id));
@@ -321,6 +367,7 @@ export function AgentEditor({
   const labels = agentPathLabels(draft, {
     prompts: ofKind("prompt"),
     policies: ofKind("policy"),
+    guardrails: ofKind("guardrail"),
     skills: ofKind("skill"),
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,
@@ -350,6 +397,13 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         prompts={ofKind("prompt")}
+        partItems={partDetails}
+        disabled={fieldDisabled}
+      />
+      <InputSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
         disabled={fieldDisabled}
       />
       <ToolsSection
@@ -365,6 +419,7 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         items={items}
+        partItems={partDetails}
         agents={agents}
         selfID={id}
         disabled={fieldDisabled}
@@ -437,12 +492,26 @@ export function AgentEditor({
           ) : undefined
         }
         actions={
-          id && !readOnly && detail ? (
-            <DeleteButton
-              name={detail.spec.name}
-              pending={pending}
-              onConfirm={remove}
-            />
+          id && detail ? (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconDownload size={16} aria-hidden />}
+                loading={exportAction.pending}
+                disabled={pending}
+                onClick={() => void exportManifest()}
+              >
+                {t("manifest.export")}
+              </Button>
+              {!readOnly && (
+                <DeleteButton
+                  name={detail.spec.name}
+                  pending={pending}
+                  onConfirm={remove}
+                />
+              )}
+            </Group>
           ) : undefined
         }
       >
@@ -452,6 +521,15 @@ export function AgentEditor({
               {readOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
+                </Alert>
+              )}
+              {exportError && (
+                <Alert
+                  color="red"
+                  title={t("manifest.exportFailed")}
+                  role="alert"
+                >
+                  <Text size="sm">{exportError}</Text>
                 </Alert>
               )}
               {conflict && (
@@ -498,6 +576,7 @@ export function AgentEditor({
                           dirty={guard.dirty}
                           readOnly={readOnly}
                           onDraftChange={applyRelease}
+                          name={detail?.spec.name}
                         />
                       ) : null,
                     },
@@ -589,7 +668,14 @@ function EffectiveConfiguration({
     );
   }
 
-  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling } = effective;
+  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling, riskSummary } =
+    effective;
+  const riskCount = (
+    risk: "read" | "write" | "destructive",
+    action: "allow" | "ask" | "deny",
+  ) => riskSummary?.[risk][action] ?? 0;
+  const riskTotal = (risk: "read" | "write" | "destructive") =>
+    riskCount(risk, "allow") + riskCount(risk, "ask") + riskCount(risk, "deny");
   // The compiler preserves repeated references; count occurrences per block, not positions in the list.
   const occurrences = new Map<string, number>();
   const promptComponents = effective.promptComponents.map((part) => {
@@ -659,6 +745,37 @@ function EffectiveConfiguration({
             name: ceiling.source === "registry" ? ceiling.name : t("server"),
           })}
         </Text>
+        {riskSummary && (
+          <>
+            <Text size="sm" fw={500}>
+              {t("riskSummaryTitle")}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryRead", {
+                count: riskTotal("read"),
+                allow: riskCount("read", "allow"),
+                ask: riskCount("read", "ask"),
+                deny: riskCount("read", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryWrite", {
+                count: riskTotal("write"),
+                allow: riskCount("write", "allow"),
+                ask: riskCount("write", "ask"),
+                deny: riskCount("write", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryDestructive", {
+                count: riskTotal("destructive"),
+                allow: riskCount("destructive", "allow"),
+                ask: riskCount("destructive", "ask"),
+                deny: riskCount("destructive", "deny"),
+              })}
+            </Text>
+          </>
+        )}
         <Text size="sm" c="dimmed">
           {t("permissionNote")}
         </Text>

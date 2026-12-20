@@ -63,7 +63,12 @@ describe("sessions", () => {
 
     const request = ctx.scripted.requests[1]!.messages
     expect(request.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"])
-    expect(request.map((message) => message.content)).toEqual(["You help.", "What is 2+2?", "Four.", "Double it"])
+    expect(request.map((message) => message.content)).toEqual([
+      expect.stringContaining("You help."),
+      "What is 2+2?",
+      "Four.",
+      "Double it",
+    ])
     expect(await ctx.engine.getSession(session.id)).toMatchObject({ lastRunID: second.runID })
     expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.runID, second.runID])
     expect(await ctx.engine.store.get(second.runID)).toMatchObject({ sessionID: session.id })
@@ -320,34 +325,34 @@ describe("sessions", () => {
 
     const first = await engine.run({ task: "first", sessionID: session.id })
     expect(first.status).toBe("completed")
-    expect(scripted.requests[0]!.messages[0]!.content).toBe("You help v1.")
+    expect(scripted.requests[0]!.messages[0]!.content).toContain("You help v1.")
 
     current = v2
     const second = await engine.run({ task: "second", sessionID: session.id })
     expect(second.status).toBe("completed")
-    expect(scripted.requests[1]!.messages[0]!.content).toBe("You help v1.")
+    expect(scripted.requests[1]!.messages[0]!.content).toContain("You help v1.")
     expect(selectors.at(-1)).toEqual({ version: 1, policyPins: [policyV1] })
 
     const byVersion = await engine.run({ task: "version", agentID: "assistant", version: 2 })
     expect(byVersion.status).toBe("completed")
-    expect(scripted.requests[2]!.messages[0]!.content).toBe("You help v2.")
+    expect(scripted.requests[2]!.messages[0]!.content).toContain("You help v2.")
 
     const byLabel = await engine.run({ task: "label", agentID: "assistant", label: "staging" })
     expect(byLabel.status).toBe("completed")
-    expect(scripted.requests[3]!.messages[0]!.content).toBe("You help v1.")
+    expect(scripted.requests[3]!.messages[0]!.content).toContain("You help v1.")
 
     const byDraft = await engine.run({ task: "draft", agentID: "assistant", draft: true })
     expect(byDraft.status).toBe("completed")
-    expect(scripted.requests[4]!.messages[0]!.content).toBe("You help draft.")
+    expect(scripted.requests[4]!.messages[0]!.content).toContain("You help draft.")
 
     // Selecting by label or version also works when agentID is omitted and there is no session.
     const defaultByLabel = await engine.run({ task: "default label", label: "staging" })
     expect(defaultByLabel.status).toBe("completed")
-    expect(scripted.requests[5]!.messages[0]!.content).toBe("You help v1.")
+    expect(scripted.requests[5]!.messages[0]!.content).toContain("You help v1.")
 
     const defaultByVersion = await engine.run({ task: "default version", version: 2 })
     expect(defaultByVersion.status).toBe("completed")
-    expect(scripted.requests[6]!.messages[0]!.content).toBe("You help v2.")
+    expect(scripted.requests[6]!.messages[0]!.content).toContain("You help v2.")
 
     const stagedSession = await engine.createSession({ agentID: "assistant", label: "staging" })
     expect(stagedSession).toMatchObject({ agentVersion: 1, policyPins: [policyV1] })

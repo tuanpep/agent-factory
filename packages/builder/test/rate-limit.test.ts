@@ -69,6 +69,16 @@ async function verifyRateLimitStore(store: RateLimit.Store) {
   expect(await store.blocked(activeKey, BASE + 60_000)).toEqual({ blocked: false, retryAfterSeconds: 0 })
   expect(await store.size(BASE + 60_000)).toBe(1)
   expect(await store.blocked(expiredKey, BASE + 60_000)).toEqual({ blocked: false, retryAfterSeconds: 0 })
+
+  await clear(store)
+  const webhook = "webhook:trigger:trg_1"
+  const window = { maxRequests: 2, windowMs: 60_000 }
+  expect(await store.hit(webhook, window, BASE)).toEqual({ blocked: false, retryAfterSeconds: 0 })
+  expect(await store.hit(webhook, window, BASE + 10_000)).toEqual({ blocked: false, retryAfterSeconds: 0 })
+  expect(await store.hit(webhook, window, BASE + 20_000)).toEqual({ blocked: true, retryAfterSeconds: 40 })
+  expect(await store.hit(webhook, window, BASE + 30_000)).toEqual({ blocked: true, retryAfterSeconds: 30 })
+  expect(await store.hit(webhook, window, BASE + 60_000)).toEqual({ blocked: false, retryAfterSeconds: 0 })
+  await clear(store)
 }
 
 describe("RateLimit store contract", () => {
@@ -113,4 +123,5 @@ test("keys namespace login, reset and invite acceptance by email and IP", () => 
   expect(RateLimit.key("reset", "ip", "203.0.113.9")).toBe("reset:ip:203.0.113.9")
   expect(RateLimit.key("invite", "email", "user@example.test")).toBe("invite:email:user@example.test")
   expect(RateLimit.key("invite", "ip", "203.0.113.9")).toBe("invite:ip:203.0.113.9")
+  expect(RateLimit.key("webhook", "trigger", "trg_1")).toBe("webhook:trigger:trg_1")
 })

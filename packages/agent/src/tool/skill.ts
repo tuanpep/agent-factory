@@ -35,6 +35,7 @@ export function create(skills: Skill[]): Tool.Info {
   return Tool.define({
     name: NAME,
     readOnly: true,
+    trust: "untrusted",
     description: [
       "Load a skill before doing the work it describes.",
       "Without `file` it returns the skill's instructions and lists its files.",

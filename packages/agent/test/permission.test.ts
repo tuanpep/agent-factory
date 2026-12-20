@@ -29,6 +29,15 @@ describe("PermissionPolicy", () => {
     expect(PermissionPolicy.evaluateAll(ruleset, "write_file", ["report.md", "expenses.csv"])).toBe("deny")
     expect(PermissionPolicy.evaluate({}, "write_file")).toBe("ask")
   })
+
+  test("with no matching rule the tool effect decides: read allows, idempotent and unsafe ask", () => {
+    expect(PermissionPolicy.evaluate({}, "list_files", undefined, "read")).toBe("allow")
+    expect(PermissionPolicy.evaluate({}, "orders_update", undefined, "idempotent")).toBe("ask")
+    expect(PermissionPolicy.evaluate({}, "orders_create", undefined, "unsafe")).toBe("ask")
+    expect(PermissionPolicy.evaluateAll({}, "orders_update", ["x"], "idempotent")).toBe("ask")
+    expect(PermissionPolicy.evaluateSaved({}, [], "a", "list_files", [], undefined, "read")).toBe("allow")
+    expect(PermissionPolicy.evaluateSaved({}, [], "a", "orders_update", [], undefined, "idempotent")).toBe("ask")
+  })
 })
 
 describe("PermissionPolicy.evaluateSaved", () => {

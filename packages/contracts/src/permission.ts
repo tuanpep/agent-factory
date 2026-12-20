@@ -22,6 +22,8 @@ export const Request = z.object({
   /** What the call touches, for example the file names it writes. */
   resources: z.array(z.string()),
   arguments: z.string(),
+  /** True once the run has taken in untrusted content. Absent on requests stored before run taint was tracked. */
+  tainted: z.boolean().optional(),
 })
 export type Request = z.infer<typeof Request>
 
@@ -65,6 +67,8 @@ export const Answer = z.object({
   callID: z.string(),
   answer: z.string().nullable(),
   timedOut: z.boolean(),
+  /** True when the run is unattended and could not wait for a person. */
+  unattended: z.boolean().optional(),
 })
 export type Answer = z.infer<typeof Answer>
 

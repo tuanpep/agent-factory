@@ -21,6 +21,8 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { errorMessage, isConflict } from "@/app/_lib/errors";
 import { useAction, useResource } from "@/app/_lib/use-request";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest } from "../_lib/manifest";
 import {
   defaultVersionPair,
   diffValueText,
@@ -154,6 +156,7 @@ function VersionComparison({
 
 export type AgentVersionsPanelProps = {
   agentID: string;
+  name?: string;
   labels?: Record<string, number>;
   revision?: number;
   dirty?: boolean;
@@ -164,6 +167,7 @@ export type AgentVersionsPanelProps = {
 /** Publish, labels, published history, changelog and side-by-side diff for one agent. */
 export function AgentVersionsPanel({
   agentID,
+  name,
   labels,
   revision,
   dirty = false,
@@ -172,6 +176,7 @@ export function AgentVersionsPanel({
 }: AgentVersionsPanelProps) {
   const t = useTranslations("Agents.versions");
   const tRoot = useTranslations("Agents");
+  const tManifest = useTranslations("Agents.manifest");
   const locale = useLocale();
   const loadVersions = useCallback(
     () => fetchAgentVersions(agentID),
@@ -192,6 +197,8 @@ export function AgentVersionsPanel({
   );
   const activeLabels = labels ?? draftResource.data?.labels ?? {};
   const activeRevision = revision ?? draftResource.data?.revision;
+  const [exportingVersion, setExportingVersion] = useState<number>();
+  const [exportError, setExportError] = useState<string>();
   const rows = versions.data ?? [];
   const publishAction = useAction();
   const promoteAction = useAction();
@@ -278,6 +285,23 @@ export function AgentVersionsPanel({
     left.localeCompare(right),
   );
 
+  async function handleExport(version: number) {
+    setExportError(undefined);
+    setExportingVersion(version);
+    try {
+      const exported = await manifestApi.export(
+        agentID,
+        version,
+        `${name ?? agentID}.yaml`,
+      );
+      downloadManifest(exported.blob, exported.filename);
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setExportingVersion(undefined);
+    }
+  }
+
   const columns: DataTableColumn<AgentSpec.VersionSummary>[] = [
     {
       key: "version",
@@ -323,6 +347,25 @@ export function AgentVersionsPanel({
             {formatHistoryDate(row.createdAt, locale)}
           </time>
         </Text>
+      ),
+    },
+    {
+      key: "actions",
+      header: t("columns.actions"),
+      render: (row) => (
+        <Button
+          type="button"
+          size="xs"
+          variant="subtle"
+          aria-label={t("exportVersion", { version: row.version })}
+          loading={exportingVersion === row.version}
+          disabled={
+            exportingVersion !== undefined && exportingVersion !== row.version
+          }
+          onClick={() => void handleExport(row.version)}
+        >
+          {t("export")}
+        </Button>
       ),
     },
   ];
@@ -491,7 +534,11 @@ export function AgentVersionsPanel({
           )}
         </Stack>
       </FormSection>
-
+            {exportError && (
+        <Alert color="red" title={tManifest("exportFailed")} role="alert">
+          <Text size="sm">{exportError}</Text>
+        </Alert>
+      )}
       <FormSection
         id="versions-history"
         title={t("title")}

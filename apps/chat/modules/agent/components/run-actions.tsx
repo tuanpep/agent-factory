@@ -14,6 +14,7 @@ const statusColor: Record<
 > = {
   max_steps: "orange",
   looped: "orange",
+  blocked: "red",
   budget_exceeded: "orange",
   aborted: "gray",
   failed: "red",
