@@ -61,6 +61,7 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { InputSection } from "./input-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
@@ -105,6 +106,9 @@ export function AgentEditor({
     detail ? toDraft(detail.spec) : emptyDraft(),
   );
   const [changelog, setChangelog] = useState("");
+  const [revision, setRevision] = useState<number | undefined>(
+    detail?.revision,
+  );
   const [issues, setIssues] = useState<Issues>({});
   const [saveError, setSaveError] = useState<string>();
   const [conflict, setConflict] = useState<{
@@ -163,7 +167,10 @@ export function AgentEditor({
     setSaveError(undefined);
     const result = await runDetailed(() =>
       id
-        ? client.agent.update(id, found.input)
+        ? client.agent.update(id, {
+            ...found.input,
+            revision: revision ?? detail?.revision ?? 1,
+          })
         : client.agent.create(found.input),
     );
     if ("failure" in result) {
@@ -189,6 +196,7 @@ export function AgentEditor({
       const next = toDraft(savedInfo);
       setDraft(next);
       setBaseline(next);
+      setRevision((last) => (last ?? detail?.revision ?? 0) + 1);
       setChangelog("");
       setSaved(true);
       setConflict(undefined);
@@ -227,10 +235,11 @@ export function AgentEditor({
 
   async function applyReload(): Promise<boolean> {
     let current = conflict?.current;
-    if (!current && id) {
+    if (id) {
       try {
         const fresh = await client.agent.get(id);
         current = fresh.spec;
+        setRevision(fresh.revision);
       } catch (cause) {
         setSaveError(errorMessage(cause));
         return false;
@@ -285,6 +294,12 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         prompts={ofKind("prompt")}
+        disabled={fieldDisabled}
+      />
+      <InputSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
         disabled={fieldDisabled}
       />
       <ToolsSection
@@ -503,7 +518,14 @@ function EffectiveConfiguration({
     );
   }
 
-  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling } = effective;
+  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling, riskSummary } =
+    effective;
+  const riskCount = (
+    risk: "read" | "write" | "destructive",
+    action: "allow" | "ask" | "deny",
+  ) => riskSummary?.[risk][action] ?? 0;
+  const riskTotal = (risk: "read" | "write" | "destructive") =>
+    riskCount(risk, "allow") + riskCount(risk, "ask") + riskCount(risk, "deny");
   // The compiler preserves repeated references; count occurrences per block, not positions in the list.
   const occurrences = new Map<string, number>();
   const promptComponents = effective.promptComponents.map((part) => {
@@ -573,6 +595,37 @@ function EffectiveConfiguration({
             name: ceiling.source === "registry" ? ceiling.name : t("server"),
           })}
         </Text>
+        {riskSummary && (
+          <>
+            <Text size="sm" fw={500}>
+              {t("riskSummaryTitle")}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryRead", {
+                count: riskTotal("read"),
+                allow: riskCount("read", "allow"),
+                ask: riskCount("read", "ask"),
+                deny: riskCount("read", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryWrite", {
+                count: riskTotal("write"),
+                allow: riskCount("write", "allow"),
+                ask: riskCount("write", "ask"),
+                deny: riskCount("write", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryDestructive", {
+                count: riskTotal("destructive"),
+                allow: riskCount("destructive", "allow"),
+                ask: riskCount("destructive", "ask"),
+                deny: riskCount("destructive", "deny"),
+              })}
+            </Text>
+          </>
+        )}
         <Text size="sm" c="dimmed">
           {t("permissionNote")}
         </Text>

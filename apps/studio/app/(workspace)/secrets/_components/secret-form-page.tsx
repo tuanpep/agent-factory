@@ -14,7 +14,7 @@ import {
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { EditorPage } from "@/app/_components/editor-page";
 import {
@@ -40,11 +40,27 @@ export function SecretFormPage() {
   const preset = readParam(searchParams, "name") ?? "";
   const [name, setName] = useState(preset);
   const [value, setValue] = useState("");
+  const [revision, setRevision] = useState<number>();
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<string>();
   const formRef = useRef<HTMLFormElement>(null);
   const { pending, runDetailed } = useAction();
   const replacing = preset !== "";
+
+  useEffect(() => {
+    if (!preset) return;
+    let live = true;
+    client.secret
+      .list()
+      .then((secrets) => {
+        const found = secrets.find((secret) => secret.name === preset);
+        if (live && found) setRevision(found.revision);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [preset]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -57,7 +73,10 @@ export function SecretFormPage() {
     }
     setIssues({});
     const result = await runDetailed(() =>
-      client.secret.put(found.name, found.input),
+      client.secret.put(found.name, {
+        ...found.input,
+        ...(revision === undefined ? {} : { revision }),
+      }),
     );
     if ("failure" in result) {
       const mapped = mapError(result.failure);

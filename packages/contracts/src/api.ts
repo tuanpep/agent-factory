@@ -13,6 +13,7 @@ import { Connection } from "./connection"
 import { Event } from "./event"
 import { Guardrail } from "./guardrail"
 import { Health } from "./health"
+import { Knowledge } from "./knowledge"
 import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
@@ -197,6 +198,15 @@ export const routes = {
     },
     /** Issues a one-time password-reset link for an existing account. */
     resetLink: { method: "POST", path: "/api/users/:userID/reset-link", response: Auth.IssuedLink },
+    /** Admin: create a non-signing service account that may be used as a trigger or key run-as identity. */
+    service: { method: "POST", path: "/api/service-accounts", body: Auth.ServiceAccountInput, response: Auth.User },
+  },
+  runAs: {
+    /** Grants the caller gave or received. */
+    list: { method: "GET", path: "/api/run-as-grants", response: z.array(Auth.RunAsGrant) },
+    /** The caller explicitly allows `granteeID` to run as them. */
+    grant: { method: "POST", path: "/api/run-as-grants", body: Auth.RunAsGrantInput, response: Auth.RunAsGrant },
+    revoke: { method: "DELETE", path: "/api/run-as-grants/:granteeID" },
   },
   secret: {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
@@ -238,6 +248,55 @@ export const routes = {
     list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
     remove: { method: "DELETE", path: "/api/memory/:memoryID" },
   },
+  knowledge: {
+    /** Knowledge bases the signed-in user can read: their own, org-visible ones and, for admins, all. */
+    list: { method: "GET", path: "/api/knowledge", response: z.array(Knowledge.Info) },
+    create: { method: "POST", path: "/api/knowledge", body: Knowledge.Input, response: Knowledge.Info },
+    /** Hybrid (keyword plus vector) search over readable knowledge bases, optionally one base. Declared before `get` because the paths overlap. */
+    search: {
+      method: "GET",
+      path: "/api/knowledge/search",
+      query: Knowledge.SearchQuery,
+      response: z.array(Knowledge.Hit),
+    },
+    /** Owner or admin: embeds chunks missing vectors for the configured embedding model in one base. */
+    reindex: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/reindex",
+      response: Knowledge.ReindexResult,
+    },
+    get: { method: "GET", path: "/api/knowledge/:knowledgeBaseID", response: Knowledge.Info },
+    update: {
+      method: "PUT",
+      path: "/api/knowledge/:knowledgeBaseID",
+      body: Knowledge.Input,
+      response: Knowledge.Info,
+    },
+    remove: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID" },
+    documents: {
+      method: "GET",
+      path: "/api/knowledge/:knowledgeBaseID/documents",
+      response: z.array(Knowledge.Document),
+    },
+    /** Uploads a document (raw body, `X-File-Name` header, at most `Knowledge.MAX_DOCUMENT_BYTES`); its text is extracted and indexed. */
+    upload: { method: "POST", path: "/api/knowledge/:knowledgeBaseID/documents", response: Knowledge.Document },
+    /** Copies one ready artifact the caller can read into a knowledge base as a new indexed document. */
+    promote: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/documents/from-artifact",
+      body: Knowledge.PromoteInput,
+      response: Knowledge.Document,
+    },
+    /** Answers with the original uploaded bytes. */
+    download: { method: "GET", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/download" },
+    /** The extracted text stored for one document. */
+    documentText: {
+      method: "GET",
+      path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/text",
+      response: Knowledge.DocumentText,
+    },
+    removeDocument: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID" },
+  },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
     create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
@@ -246,7 +305,7 @@ export const routes = {
       path: "/api/agents/:agentID",
       response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
     },
-    update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
+    update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.UpdateInput, response: AgentSpec.Info },
     versions: {
       method: "GET",
       path: "/api/agents/:agentID/versions",
@@ -284,7 +343,9 @@ export const routes = {
     rotate: { method: "POST", path: "/api/agents/:agentID/triggers/:triggerID/rotate", response: Trigger.Result },
     /**
      * Public route: the trigger's secret in `Trigger.WEBHOOK_SECRET_HEADER` authenticates the call, and the JSON
-     * object body is rendered into the trigger's task template.
+     * object body is rendered into the trigger's task template. Unknown triggers and bad secrets both answer 404.
+     * Bodies are capped at `Trigger.WEBHOOK_MAX_BODY_BYTES`; signed triggers also require the timestamp and HMAC
+     * signature headers, and each trigger enforces its rate and concurrency limits.
      */
     webhook: {
       method: "POST",
@@ -304,14 +365,14 @@ export const routes = {
     revoke: { method: "POST", path: "/api/agents/:agentID/keys/:keyID/revoke", response: Trigger.Key },
   },
   provider: {
-    list: { method: "GET", path: "/api/providers", response: z.array(Provider.Info) },
-    create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Info },
-    get: { method: "GET", path: "/api/providers/:providerID", response: Provider.Info },
+    list: { method: "GET", path: "/api/providers", response: z.array(Provider.Detail) },
+    create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Detail },
+    get: { method: "GET", path: "/api/providers/:providerID", response: Provider.Detail },
     update: {
       method: "PUT",
       path: "/api/providers/:providerID",
       body: Provider.UpdateInput,
-      response: Provider.Info,
+      response: Provider.Detail,
     },
     remove: { method: "DELETE", path: "/api/providers/:providerID" },
   },
@@ -539,6 +600,12 @@ export const routes = {
       query: Audit.AuthQuery,
       response: Audit.AuthExport,
     },
+    config: {
+      method: "GET",
+      path: "/api/audit/config",
+      query: Audit.ConfigQuery,
+      response: Audit.ConfigExport,
+    },
   },
   registry: {
     list: {
@@ -550,7 +617,7 @@ export const routes = {
     create: { method: "POST", path: "/api/registry", body: Registry.Input, response: Registry.Item },
     get: { method: "GET", path: "/api/registry/:itemID", response: Registry.Item },
     /** Refused when `kind` or an MCP server's `prefix` changes. */
-    update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.Input, response: Registry.Item },
+    update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.UpdateInput, response: Registry.Item },
     versions: {
       method: "GET",
       path: "/api/registry/:itemID/versions",
@@ -607,17 +674,22 @@ export const routes = {
     get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
   },
   settings: {
-    get: { method: "GET", path: "/api/settings", response: Settings.Info },
-    update: { method: "PUT", path: "/api/settings", body: Settings.Info, response: Settings.Info },
-    ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.Ceiling },
+    get: { method: "GET", path: "/api/settings", response: Settings.Detail },
+    update: { method: "PUT", path: "/api/settings", body: Settings.UpdateInput, response: Settings.Detail },
+    ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.CeilingDetail },
     /** Recompiles every agent; runs already going keep their rules. */
-    setCeiling: { method: "PUT", path: "/api/settings/ceiling", body: Registry.Ceiling, response: Registry.Ceiling },
-    preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Info },
+    setCeiling: {
+      method: "PUT",
+      path: "/api/settings/ceiling",
+      body: Registry.CeilingUpdate,
+      response: Registry.CeilingDetail,
+    },
+    preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Detail },
     updatePreferences: {
       method: "PATCH",
       path: "/api/settings/preferences",
       body: Preferences.UpdateInput,
-      response: Preferences.Info,
+      response: Preferences.Detail,
     },
   },
   artifact: {
@@ -627,13 +699,30 @@ export const routes = {
       query: Artifact.ListQuery,
       response: Artifact.Page,
     },
+    /** Creates a signed, expiring download link for one artifact the caller may see. */
+    link: {
+      method: "POST",
+      path: "/api/artifacts/:artifactID/links",
+      body: Artifact.LinkInput,
+      response: Artifact.Link,
+    },
+    /** Public: redeems a signed link token; no session or Origin is required. */
+    download: {
+      method: "GET",
+      path: "/api/artifacts/:artifactID/download",
+      query: Artifact.DownloadQuery,
+    },
   },
   run: {
     list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
     create: { method: "POST", path: "/api/runs", body: Run.CreateInput, response: Run.Info },
     get: { method: "GET", path: "/api/runs/:runID", response: Run.Info },
     artifacts: { method: "GET", path: "/api/runs/:runID/artifacts", response: z.array(Artifact.Info) },
-    download: { method: "GET", path: "/api/runs/:runID/artifacts/:artifactID/download" },
+    download: {
+      method: "GET",
+      path: "/api/runs/:runID/artifacts/:artifactID/download",
+      query: Artifact.VersionQuery,
+    },
     /**
      * Replays stored events after `?after=<seq>` (or Last-Event-ID), then follows live ones until the run finishes.
      * A missing cursor starts at 0; an invalid one answers `400 bad_request`.

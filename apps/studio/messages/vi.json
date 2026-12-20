@@ -437,11 +437,13 @@
       "to": "Đến (thời gian ISO)",
       "toolboxID": "ID hộp công cụ",
       "runID": "ID lượt chạy",
+      "origin": "Nguồn",
       "limit": "Giới hạn (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
       "toolboxIDPlaceholder": "tbx_...",
       "runIDPlaceholder": "run_...",
+      "originPlaceholder": "chat, api, cron, webhook, agent_key",
       "limitPlaceholder": "1000"
     },
     "generate": "Tạo bản xuất",
@@ -507,7 +509,8 @@
     },
     "tabs": {
       "toolbox": "Lần gọi hộp công cụ",
-      "auth": "Sự kiện xác thực"
+      "auth": "Sự kiện xác thực",
+      "config": "Cấu hình"
     },
     "auth": {
       "title": "Kiểm toán xác thực",
@@ -576,6 +579,83 @@
         "token": {
           "created": "Tạo token",
           "revoked": "Thu hồi token"
+        }
+      }
+    },
+    "config": {
+      "title": "Kiểm toán cấu hình",
+      "hint": "Các thay đổi trợ lý, bộ kích hoạt, khóa, nhà cung cấp, cài đặt, giới hạn và bí mật, không gồm giá trị bí mật.",
+      "none": "—",
+      "filters": {
+        "title": "Bộ lọc",
+        "actor": "ID người thực hiện",
+        "actorPlaceholder": "usr_...",
+        "target": "Đích",
+        "targetPlaceholder": "agt_..., trg_..., settings",
+        "type": "Loại sự kiện",
+        "allTypes": "Tất cả loại sự kiện",
+        "from": "Từ (thời gian ISO)",
+        "to": "Đến (thời gian ISO)",
+        "limit": "Giới hạn (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Tạo bản xuất",
+      "generating": "Đang tạo…",
+      "failed": "Không tạo được bản xuất kiểm toán cấu hình",
+      "download": "Tải JSON",
+      "summary": {
+        "title": "Bản xuất đã sẵn sàng",
+        "items": "{count} thay đổi",
+        "generated": "Đã tạo {value}"
+      },
+      "truncated": "Bản xuất đã đạt giới hạn; các thay đổi cũ hơn bị bỏ qua.",
+      "empty": {
+        "title": "Chưa ghi nhận thay đổi cấu hình nào",
+        "description": "Không có thay đổi cấu hình nào khớp bộ lọc, hoặc chưa có gì được ghi nhận."
+      },
+      "table": {
+        "caption": "Các sự kiện kiểm toán cấu hình"
+      },
+      "columns": {
+        "time": "Thời gian",
+        "type": "Sự kiện",
+        "actor": "Người thực hiện",
+        "target": "Đích",
+        "version": "Phiên bản",
+        "hash": "Mã băm"
+      },
+      "types": {
+        "agent": {
+          "created": "Tạo trợ lý",
+          "updated": "Cập nhật trợ lý",
+          "removed": "Xóa trợ lý"
+        },
+        "trigger": {
+          "created": "Tạo bộ kích hoạt",
+          "updated": "Cập nhật bộ kích hoạt",
+          "removed": "Xóa bộ kích hoạt",
+          "secret_rotated": "Xoay bí mật webhook"
+        },
+        "key": {
+          "created": "Tạo khóa trợ lý",
+          "revoked": "Thu hồi khóa trợ lý"
+        },
+        "provider": {
+          "created": "Tạo nhà cung cấp",
+          "updated": "Cập nhật nhà cung cấp",
+          "removed": "Xóa nhà cung cấp"
+        },
+        "settings": {
+          "updated": "Cập nhật cài đặt"
+        },
+        "ceiling": {
+          "updated": "Cập nhật giới hạn"
+        },
+        "secret": {
+          "set": "Lưu bí mật",
+          "removed": "Xóa bí mật"
         }
       }
     }
@@ -775,13 +855,18 @@
       "promptPart": {
         "agent": "Lời nhắc của trợ lý",
         "skills": "Tóm tắt kỹ năng khả dụng",
+        "knowledge": "Tóm tắt cơ sở tri thức khả dụng",
         "tools": "Định nghĩa công cụ"
       },
       "block": "Khối lời nhắc: {name}",
       "policies": "Nguồn chính sách, theo thứ tự: {names}",
       "ownRules": "Quy tắc riêng của trợ lý",
       "ceiling": "Giới hạn quyền: {name}",
-      "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
+      "riskSummaryTitle": "Tóm tắt rủi ro hiệu lực",
+      "riskSummaryRead": "Công cụ đọc: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "riskSummaryWrite": "Công cụ ghi: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "riskSummaryDestructive": "Công cụ phá hủy: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không; mẫu tài nguyên có thể hỏi, cho phép hoặc từ chối theo từng lần gọi.",
       "none": "Không có"
     },
     "triggers": {
@@ -798,6 +883,8 @@
       "scheduleHint": "Năm trường theo UTC: phút giờ ngày tháng thứ.",
       "taskTemplate": "Mẫu nhiệm vụ",
       "templateHint": "Với webhook, chèn trường từ phần thân JSON bằng hai dấu ngoặc nhọn quanh đường dẫn có dấu chấm.",
+      "previewTitle": "Xem trước nhiệm vụ",
+      "previewHint": "Nhiệm vụ đã kết xuất giữ nguyên mẫu của bạn và truyền các trường webhook được đặt tên trong một khối dữ liệu có hàng rào, được đánh dấu là dữ liệu không đáng tin cậy, không phải chỉ dẫn.",
       "enabled": "Đang bật",
       "disabled": "Đã tắt",
       "runAs": "Chạy với tư cách",
@@ -817,7 +904,11 @@
         "revoke": "Thu hồi",
         "revoked": "Đã thu hồi",
         "active": "Đang hoạt động"
-      }
+      },
+      "inputMap": "Ánh xạ đầu vào webhook",
+      "inputMapHint": "Đối tượng JSON ánh xạ tên đầu vào tới JSON Pointer trong thân webhook, ví dụ /order/from.",
+      "inputs": "Đầu vào kích hoạt",
+      "inputsHint": "Giá trị JSON truyền làm đầu vào chạy. Dùng computed now, today hoặc lastRunAt cho giá trị theo lịch."
     },
     "versionMode": "Dải phiên bản",
     "versionModes": {
@@ -843,6 +934,37 @@
       "noSchemes": "Phiên bản bộ công cụ này chưa khai báo lược đồ xác thực nào.",
       "loading": "Đang tải các lược đồ xác thực…",
       "loadFailed": "Không tải được các lược đồ xác thực cho phiên bản bộ công cụ này."
+    },
+    "inputs": {
+      "title": "Đầu vào chạy",
+      "description": "Khai báo các trường và tệp mà một lần chạy trợ lý này chấp nhận.",
+      "fields": "Trường đầu vào",
+      "addField": "Thêm trường",
+      "noFields": "Chưa có trường đầu vào.",
+      "field": "Trường {name}",
+      "removeField": "Xóa trường {name}",
+      "name": "Tên trường",
+      "type": "Loại",
+      "types": {
+        "string": "Văn bản",
+        "date": "Ngày",
+        "number": "Số",
+        "integer": "Số nguyên",
+        "boolean": "Đúng hoặc sai",
+        "enum": "Lựa chọn"
+      },
+      "fieldDescription": "Mô tả",
+      "enumValues": "Lựa chọn",
+      "enumValuesHint": "Các tùy chọn cách nhau bằng dấu phẩy.",
+      "required": "Bắt buộc",
+      "files": "Tệp chấp nhận",
+      "accept": "Loại tệp chấp nhận",
+      "acceptHint": "Các loại media hoặc phần mở rộng cách nhau bằng dấu phẩy, ví dụ text/csv, .pdf.",
+      "minFiles": "Số tệp tối thiểu",
+      "maxFiles": "Số tệp tối đa",
+      "filesDescription": "Hướng dẫn tệp",
+      "preview": "Xem trước biểu mẫu",
+      "previewEmpty": "Thêm một trường để xem trước biểu mẫu cho người gọi."
     }
   },
   "Toolboxes": {
@@ -1019,6 +1141,8 @@
       "memory_save": "Lưu bộ nhớ",
       "memory_search": "Tìm bộ nhớ đã lưu",
       "memory_forget": "Xóa bộ nhớ đã lưu",
+      "knowledge_search": "Tìm kiếm trong cơ sở tri thức",
+      "knowledge_read": "Đọc tài liệu tri thức",
       "get_current_time": "Lấy thời gian hiện tại",
       "http_fetch": "Gọi một URL HTTP",
       "save_note": "Lưu ghi chú",
@@ -2202,6 +2326,10 @@
       "admin": "Quản trị",
       "contributor": "Cộng tác viên"
     },
+    "permissionWarning": {
+      "title": "Quyền đã lưu cho phép mọi công cụ",
+      "hint": "Cài đặt nền tảng vẫn chứa quy tắc cho phép đại diện. Hãy xem lại các quy tắc quyền đã lưu và thắt chặt theo mặc định đóng an toàn (đọc cho phép; idempotent và unsafe hỏi)."
+    },
     "save": "Lưu cài đặt",
     "failed": "Không thể lưu cài đặt.",
     "reload": "Tải lại cài đặt"
@@ -2296,6 +2424,15 @@
     "title": "Sử dụng",
     "hint": "Mức dùng token và chi phí theo các lượt chạy. Cộng tác viên chỉ thấy lượt chạy của mình.",
     "groupBy": "Nhóm theo",
+    "origin": "Nguồn",
+    "origins": {
+      "all": "Tất cả nguồn",
+      "chat": "Chat",
+      "api": "API",
+      "cron": "Cron",
+      "webhook": "Webhook",
+      "agent_key": "Khóa agent"
+    },
     "groups": {
       "user": "Người dùng",
       "agent": "Trợ lý",

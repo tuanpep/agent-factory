@@ -3,6 +3,7 @@ export * as Event from "./event"
 import { z } from "zod"
 
 import { Connection } from "./connection"
+import { Knowledge } from "./knowledge"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
@@ -62,6 +63,8 @@ export const Info = z.discriminatedUnion("type", [
     reply: Permission.Reply,
     /** True when nobody answered in time and the request was rejected for them. */
     timedOut: z.boolean(),
+    /** True when the run is unattended and asked policy rejected immediately instead of waiting for a person. */
+    unattended: z.boolean().optional(),
     /** The person's feedback on a `reject`, passed to the model. */
     message: z.string().optional(),
     /** True when an `always` was saved as a rule that outlives the run. */
@@ -88,6 +91,8 @@ export const Info = z.discriminatedUnion("type", [
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
     /** Trust label of the tool that produced the output. Absent on events stored before trust labels. */
     trust: Toolbox.Trust.optional(),
+    /** Source passages a knowledge tool returned for this call. */
+    citations: z.array(Knowledge.Citation).optional(),
   }),
   z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
@@ -152,6 +157,12 @@ export const Info = z.discriminatedUnion("type", [
     type: z.literal("run.finished"),
     status: Run.Status,
     answer: z.string(),
+    /** The validated structured result, when the run produced one. */
+    output: z.unknown().optional(),
+    /** Source passages the run's knowledge tools returned, oldest first, without duplicates. */
+    citations: z.array(Knowledge.Citation).optional(),
+    /** Declared output files still missing when the run ended. */
+    warnings: z.array(z.string()).optional(),
     presentation: Presentation.Optional,
     steps: z.number().int(),
     toolCalls: z.number().int(),

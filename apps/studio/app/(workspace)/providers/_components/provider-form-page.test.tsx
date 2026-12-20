@@ -36,6 +36,7 @@ const openai = {
   baseUrl: "https://api.openai.com/v1",
   createdAt: STAMP,
   updatedAt: STAMP,
+  revision: 1,
 };
 
 beforeEach(() => {
@@ -126,6 +127,7 @@ it("never prefills an API key when editing and omits a blank key on update", asy
     name: "OpenAI Renamed",
     models: ["gpt-4.1-mini", "gpt-4.1"],
     baseUrl: "https://api.openai.com/v1",
+    revision: 1,
   });
   expect(payload).not.toHaveProperty("apiKey");
 });

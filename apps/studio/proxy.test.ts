@@ -1,6 +1,9 @@
+// @vitest-environment node
+
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 
+import nextConfig from "./next.config";
 import { proxy } from "./proxy";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -43,4 +46,41 @@ it("takes the allowed hosts from XONE_ALLOWED_HOSTS", async () => {
   vi.stubEnv("XONE_ALLOWED_HOSTS", "studio.internal");
   expect((await call("studio.internal")).status).toBe(200);
   expect((await call("localhost:3002")).status).toBe(403);
+});
+
+const page = (path = "/agents") =>
+  proxy(new NextRequest(`http://localhost:3002${path}`));
+
+it("sends a fresh nonce CSP with strict-dynamic on page responses", async () => {
+  const first = page();
+  const policy = first.headers.get("content-security-policy") ?? "";
+  const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
+  expect(nonce).toBeTruthy();
+  expect(policy).toContain(
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+  );
+  expect(policy).toContain("connect-src 'self'");
+  expect(policy).toContain("object-src 'none'");
+  expect(policy).toContain("base-uri 'none'");
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(page().headers.get("content-security-policy")).not.toBe(policy);
+});
+
+it("allows eval only in development", async () => {
+  expect(page().headers.get("content-security-policy")).not.toContain(
+    "'unsafe-eval'",
+  );
+  vi.stubEnv("NODE_ENV", "development");
+  expect(page().headers.get("content-security-policy")).toContain(
+    "'unsafe-eval'",
+  );
+});
+
+it("sends HSTS from next.config headers", async () => {
+  const rules = (await nextConfig.headers?.()) ?? [];
+  const headers = rules.flatMap((rule) => rule.headers);
+  const hsts = headers.find(
+    (header) => header.key.toLowerCase() === "strict-transport-security",
+  );
+  expect(hsts?.value).toMatch(/max-age=\d+/);
 });

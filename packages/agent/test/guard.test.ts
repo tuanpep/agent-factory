@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
 import { TOOL_NAMES } from "@xone/contracts/memory"
+import { Presentation } from "@xone/contracts/presentation"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
@@ -426,6 +427,33 @@ describe("loop guard stages", () => {
       role: "tool",
       content: "Blocked by guardrail: do not show",
     })
+  })
+
+  test("tool.output redaction drops a tool's visual result with the text", async () => {
+    const presentation = { format: "openui", library: "test", version: 1, document: "test document" }
+    const renderer = Tool.define({
+      name: "render",
+      description: "Render data.",
+      input: z.object({}),
+      effect: "read",
+      execute: async () => ({ output: "secret data", presentation, fallback: "secret card" }),
+    })
+    const { engine, events } = setup(
+      [{ calls: [{ name: "render", arguments: {} }] }, { text: Presentation.USE }],
+      [renderer],
+      [
+        {
+          id: "out-guard",
+          stages: ["tool.output"],
+          onError: "block",
+          check: ({ content }) => ({ action: "redact", content: content.replace("secret", "***") }),
+        },
+      ],
+    )
+    const run = await engine.run({ task: "render" })
+    expect(run.presentation).toBeUndefined()
+    expect(run.answer).toBe("No single visual answer is available. Please try again.")
+    expect(events.find((event) => event.type === "tool.finished")).toMatchObject({ output: "*** data" })
   })
 
   test("tool.output trip ends the run before the next model call", async () => {

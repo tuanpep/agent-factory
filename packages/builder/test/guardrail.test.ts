@@ -16,6 +16,7 @@ import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { RegistryStore } from "../src/registry-store"
 import { SecretBox } from "../src/secret-box"
+import { adminActor } from "./lib/native"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
 const item = (input: object) => Registry.Input.parse(input)
@@ -66,7 +67,7 @@ async function created(builder: Builder.Info, input: object) {
 }
 
 async function agent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(spec(input))
+  const saved = await builder.agents.create(spec(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }

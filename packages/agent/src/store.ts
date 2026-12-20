@@ -1,6 +1,7 @@
 export * as Store from "./store"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -22,6 +23,8 @@ export class SessionActiveError extends Error {
 export interface CreateInput {
   id: string
   task: string
+  /** Validated declared run input values, kept for callers and display. */
+  inputs?: Record<string, unknown>
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -34,6 +37,10 @@ export interface CreateInput {
   owner: string
   /** The signed-in user who started it, when there is one. */
   userID?: string
+  /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
+  triggerID?: string
+  /** Server-set origin of the run, inherited by subagent runs. */
+  origin?: Run.Origin
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -43,6 +50,12 @@ export interface CreateInput {
 export interface Outcome {
   status: Run.Status
   answer: string
+  /** Validated structured result when the agent declared an output schema. */
+  output?: unknown
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
+  /** Run-level warnings, such as declared output files still missing at the end. */
+  warnings?: string[]
   presentation?: Presentation.Info
   steps: number
   toolCalls: number
@@ -106,6 +119,8 @@ export interface Store {
   list(limit?: number): Promise<Run.Info[]>
   /** Every run started by this user, newest first, without the list page limit. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
+  runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
   children(parentRunID: string): Promise<Run.Info[]>
   /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
@@ -235,6 +250,8 @@ export function memory(): Store {
         .filter((run) => run.info.userID === userID)
         .map((run) => run.info)
         .reverse(),
+    runningForTrigger: async (triggerID) =>
+      [...runs.values()].filter((run) => run.info.status === "running" && run.info.triggerID === triggerID).length,
     children: async (parentRunID) =>
       [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
     costSince: async (query) => {
@@ -345,6 +362,9 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.triggerID ? { triggerID: input.triggerID } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
+    ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",
@@ -364,6 +384,9 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     status: outcome.status,
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
@@ -378,6 +401,9 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     type: "run.finished",
     status: outcome.status,
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,

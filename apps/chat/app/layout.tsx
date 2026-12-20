@@ -3,6 +3,7 @@ import "@xone/ui/antd.css";
 import "./chat-theme.css";
 
 import { ColorSchemeScript, mantineHtmlProps } from "@mantine/core";
+import { headers } from "next/headers";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { Suspense, type ReactNode } from "react";
@@ -20,12 +21,16 @@ export default function Layout({ children }: { children: ReactNode }) {
 }
 
 async function Document({ children }: { children: ReactNode }) {
-  const [locale, messages] = await Promise.all([getLocale(), getMessages()]);
+  const [locale, messages, nonce] = await Promise.all([
+    getLocale(),
+    getMessages(),
+    headers().then((store) => store.get("x-nonce") ?? undefined),
+  ]);
 
   return (
     <html lang={locale} {...mantineHtmlProps}>
       <head>
-        <ColorSchemeScript defaultColorScheme="auto" />
+        <ColorSchemeScript defaultColorScheme="auto" nonce={nonce} />
       </head>
       <body>
         <NextIntlClientProvider

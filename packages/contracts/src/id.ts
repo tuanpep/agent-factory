@@ -28,6 +28,8 @@ export const prefixes = {
   provider: "prv",
   connection: "con",
   memory: "mem",
+  knowledgeBase: "knb",
+  knowledgeDocument: "knd",
   trigger: "trg",
   agentKey: "aak",
   pat: "pat",
@@ -57,6 +59,8 @@ export const ChangeRequest = schema(prefixes.changeRequest)
 export const Provider = schema(prefixes.provider)
 export const Connection = schema(prefixes.connection)
 export const Memory = schema(prefixes.memory)
+export const KnowledgeBase = schema(prefixes.knowledgeBase)
+export const KnowledgeDocument = schema(prefixes.knowledgeDocument)
 export const Trigger = schema(prefixes.trigger)
 export const AgentKey = schema(prefixes.agentKey)
 export const Token = schema(prefixes.pat)

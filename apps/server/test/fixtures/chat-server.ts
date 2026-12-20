@@ -91,6 +91,7 @@ if (!published || !("detail" in published) || published.detail.publishedVersion 
 const filesRef = { toolbox: filesToolbox.detail.id, version: published.detail.publishedVersion }
 const writer = await app.builder.agents.create(
   AgentSpec.Input.parse({ name: "writer", mode: "subagent", tools: [filesRef] }),
+  actor,
 )
 if (!("spec" in writer)) throw new Error("The fixture writer did not compile")
 const assistant = await app.builder.agents.create(
@@ -99,6 +100,7 @@ const assistant = await app.builder.agents.create(
     tools: [filesRef],
     subagents: [writer.spec.id],
   }),
+  actor,
 )
 if (!("spec" in assistant)) throw new Error("The fixture agent did not compile")
 const server = Server.listen(app, { hostname: "127.0.0.1", port: Number(process.env.CHAT_FIXTURE_PORT ?? 3148) })

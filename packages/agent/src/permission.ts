@@ -9,6 +9,16 @@ import { PermissionPolicy } from "./permission/policy"
 export type Decision =
   { allowed: true; arguments?: string } | { allowed: false; reason: "denied" | "rejected"; message?: string }
 
+/** What an unattended run does when a tool asks for approval or a question. */
+export type OnAsk = "reject" | "wait"
+
+/** Feedback given to the model when an unattended run cannot wait for an approval. */
+export const UNATTENDED_REJECTION =
+  "This run is unattended and cannot ask a person for approval. Continue without this action or report that a person must approve it."
+
+/** Feedback given to the model when an unattended run cannot wait for an answer. */
+export const UNATTENDED_ANSWER = "No answer: this run is unattended and cannot ask a person."
+
 export interface AskInput {
   runID: string
   callID: string
@@ -17,6 +27,8 @@ export interface AskInput {
   arguments: string
   /** True once the run has taken in untrusted content, so the gate and its request carry the taint. */
   tainted?: boolean
+  /** The tool's effect, used when no rule matches the tool or `*`. */
+  effect?: "read" | "idempotent" | "unsafe"
 }
 
 export interface QuestionInput {
@@ -29,6 +41,8 @@ export interface QuestionInput {
 export interface QuestionResult {
   answer: string | null
   timedOut: boolean
+  /** True when the run is unattended and could not wait for a person. */
+  unattended?: boolean
 }
 
 export interface Options {
@@ -86,11 +100,12 @@ export function create(options: Options): Gate {
     signal?: AbortSignal,
     timeoutMs?: number,
     userID?: string,
+    onAsk?: OnAsk,
   ): Promise<Decision> {
     // A locked tool still follows direct allow/deny/ask rules, but saved approvals never cover it.
     const locked = noRemember.includes(input.tool)
     const action = locked
-      ? PermissionPolicy.evaluateAll(ruleset, input.tool, input.resources)
+      ? PermissionPolicy.evaluateAll(ruleset, input.tool, input.resources, input.effect)
       : PermissionPolicy.evaluateSaved(
           ruleset,
           (await options.saved?.list()) ?? [],
@@ -98,6 +113,7 @@ export function create(options: Options): Gate {
           input.tool,
           input.resources,
           userID,
+          input.effect,
         )
     if (action === "deny") return { allowed: false, reason: "denied" }
     if (action === "allow" || (!locked && granted(input))) return { allowed: true }
@@ -141,6 +157,9 @@ export function create(options: Options): Gate {
       pending.get(request.id)?.settle("reject", false)
       throw cause
     }
+    // An unattended run cannot wait for a person: reject immediately with feedback for the model.
+    const autoRejected = onAsk === "reject" && pending.has(request.id)
+    if (autoRejected) pending.get(request.id)?.settle("reject", false, UNATTENDED_REJECTION)
     const answered = await answer
     // A locked tool asks every time: its `always` neither saves a rule nor covers the rest of the run.
     const { remember, edit, ...result } = locked ? { ...answered, remember: false } : answered
@@ -149,6 +168,7 @@ export function create(options: Options): Gate {
       requestID: request.id,
       callID: input.callID,
       ...result,
+      ...(autoRejected ? { unattended: true } : {}),
       ...(remember ? { remembered: true } : {}),
       ...(edit ? { edit: { original: input.arguments, edited: edit.arguments } } : {}),
     })
@@ -164,7 +184,12 @@ export function create(options: Options): Gate {
       : { allowed: true, ...(edit ? { arguments: edit.arguments } : {}) }
   }
 
-  async function askQuestion(input: QuestionInput, signal?: AbortSignal, timeoutMs?: number): Promise<QuestionResult> {
+  async function askQuestion(
+    input: QuestionInput,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+    onAsk?: OnAsk,
+  ): Promise<QuestionResult> {
     if (signal?.aborted) return { answer: null, timedOut: false }
     const request: PermissionContract.Question = {
       id: Id.create("input"),
@@ -189,6 +214,9 @@ export function create(options: Options): Gate {
       pendingQuestions.get(request.id)?.settle(null, false)
       throw cause
     }
+    // An unattended run cannot wait for a person: end the question immediately.
+    const autoRejected = onAsk === "reject" && pendingQuestions.has(request.id)
+    if (autoRejected) pendingQuestions.get(request.id)?.settle(null, false)
     const result = await answer
     await options.publish(input.runID, {
       type: "input.replied",
@@ -196,8 +224,9 @@ export function create(options: Options): Gate {
       callID: input.callID,
       answer: result.answer,
       timedOut: result.timedOut,
+      ...(autoRejected ? { unattended: true } : {}),
     })
-    return result
+    return autoRejected ? { ...result, unattended: true } : result
   }
 
   /** One rule per resource the call touched, or one for the whole tool when it touched none. It covers `userID` only. */
@@ -232,11 +261,12 @@ export function create(options: Options): Gate {
     noRemember: string[],
     timeoutMs?: number,
     userID?: string,
+    onAsk?: OnAsk,
   ): Gate {
     return {
       ...base,
-      ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID),
-      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs),
+      ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID, onAsk),
+      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onAsk),
       reconfirm: (tool) =>
         scopedGate(
           base,
@@ -245,6 +275,7 @@ export function create(options: Options): Gate {
           [...new Set([...noRemember, tool])],
           timeoutMs,
           userID,
+          onAsk,
         ),
     }
   }
@@ -255,8 +286,8 @@ export function create(options: Options): Gate {
     askQuestion: (input, signal) => askQuestion(input, signal, options.timeoutMs),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
-    scoped: (ruleset, agentID, noRemember, timeoutMs, userID) =>
-      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID),
+    scoped: (ruleset, agentID, noRemember, timeoutMs, userID, onAsk) =>
+      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID, onAsk),
 
     reconfirm: (tool) =>
       scopedGate(gate, PermissionPolicy.strictest(options.ruleset, { "*": "ask" }), null, [tool], undefined, undefined),
@@ -322,6 +353,8 @@ export interface Gate {
     noRemember?: string[],
     timeoutMs?: number,
     userID?: string,
+    /** Set to `reject` for an unattended run: asks are answered immediately with feedback instead of waiting. */
+    onAsk?: OnAsk,
   ): Gate
   /**
    * The same gate (shared pending requests and grants) for re-confirming a call that may already have run: asks
