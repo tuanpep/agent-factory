@@ -15,6 +15,8 @@ export interface AskInput {
   tool: string
   resources: string[]
   arguments: string
+  /** True once the run has taken in untrusted content, so the gate and its request carry the taint. */
+  tainted?: boolean
 }
 
 export interface QuestionInput {

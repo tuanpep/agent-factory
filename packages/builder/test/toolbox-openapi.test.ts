@@ -756,6 +756,7 @@ describe("OpenAPI sources with stored documents and Overlay 1.0 curation", () =>
             update: {
               "x-xone-name": "fetch_orders",
               "x-xone-risk": "write",
+              "x-xone-trust": "trusted",
               "x-xone-select": ["id", "status"],
             },
           },
@@ -788,6 +789,7 @@ describe("OpenAPI sources with stored documents and Overlay 1.0 curation", () =>
       method: "GET",
       path: "/orders",
       risk: "write",
+      trust: "trusted",
       response: { select: ["id", "status"] },
       parameters: {
         properties: { status: { enum: ["open", "paid"] } },

@@ -1160,6 +1160,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             task: rendered.text,
             agentID: trigger.agentID,
             userID: trigger.runAs,
+            tainted: true,
           })
           return { run }
         } catch (cause) {
