@@ -11,7 +11,12 @@ export interface Difference {
 
 /** Compare a published manifest with a local one. The server-computed `version` is ignored. */
 export function compare(published: ToolboxManifest.Info, local: ToolboxManifest.Info): Difference[] {
-  return walk([], strip(published), strip(local))
+  return compareValues(strip(published), strip(local))
+}
+
+/** Compare two already-normalized manifests or any nested values. */
+export function compareValues(before: unknown, after: unknown): Difference[] {
+  return walk([], before, after)
 }
 
 export function format(difference: Difference): string {
