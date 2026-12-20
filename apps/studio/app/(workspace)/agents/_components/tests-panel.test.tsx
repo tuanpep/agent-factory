@@ -1,0 +1,163 @@
+import { AgentSpec } from "@xone/contracts/agent-spec";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { render } from "@/test/render";
+import { clearClientCache } from "@/app/_lib/use-request";
+import { AgentEditor, type AgentDetail } from "./agent-editor";
+
+const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
+const CASE_ID = "ats_01900000-0000-7000-8000-000000000001";
+const RUN_ID = "atr_01900000-0000-7000-8000-000000000001";
+const STAMP = "2026-01-15T10:30:00.000Z";
+
+const nav = vi.hoisted(() => ({ search: "tab=tests" }));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/agents",
+  useSearchParams: () => new URLSearchParams(nav.search),
+}));
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function detail(): AgentDetail {
+  return {
+    spec: AgentSpec.Info.parse({
+      id: AGENT_ID,
+      name: "orders-agent",
+      description: "Orders helper",
+      category: "common",
+    }),
+    errors: [],
+  };
+}
+
+const storedCase = {
+  id: CASE_ID,
+  agentID: AGENT_ID,
+  name: "refund-ok",
+  task: "Refund order 42",
+  assertions: [
+    { type: "finished_ok" },
+    { type: "answer_contains", text: "refunded" },
+  ],
+  createdAt: STAMP,
+  updatedAt: STAMP,
+};
+
+beforeEach(() => {
+  clearClientCache();
+  nav.search = "tab=tests";
+});
+
+afterEach(() => {
+  clearClientCache();
+  vi.unstubAllGlobals();
+});
+
+it("lists cases, creates one, runs against draft and shows per-assertion results", async () => {
+  let cases = [storedCase];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
+        return json([
+          {
+            agentID: AGENT_ID,
+            version: 1,
+            hash: "a".repeat(64),
+            changelog: null,
+            author: "system",
+            createdAt: STAMP,
+          },
+        ]);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/tests`) &&
+        (!init || !init.method || init.method === "GET")
+      ) {
+        return json(cases);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/tests`) &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body)) as {
+          name: string;
+          task: string;
+          assertions: typeof storedCase.assertions;
+        };
+        const created: (typeof cases)[number] = {
+          id: "ats_01900000-0000-7000-8000-000000000099",
+          agentID: AGENT_ID,
+          name: body.name,
+          task: body.task,
+          assertions: body.assertions,
+          createdAt: STAMP,
+          updatedAt: STAMP,
+        };
+        cases = [...cases, created];
+        return json(created, 201);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/tests/run`) &&
+        init?.method === "POST"
+      ) {
+        return json({
+          id: RUN_ID,
+          caseID: CASE_ID,
+          candidate: { agent: { draft: true }, overrides: [] },
+          model: "scripted",
+          status: "failed",
+          results: [
+            { index: 0, passed: true },
+            { index: 1, passed: false, message: "answer lacked refunded" },
+          ],
+          createdAt: STAMP,
+          finishedAt: STAMP,
+        });
+      }
+      return json({ error: { code: "not_found", message: url } }, 404);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(
+    <AgentEditor
+      detail={detail()}
+      items={[]}
+      agents={[]}
+      toolboxes={[]}
+      providers={[]}
+    />,
+  );
+
+  expect(await screen.findByText("refund-ok")).toBeInTheDocument();
+  expect(screen.getByText("Refund order 42")).toBeInTheDocument();
+  expect(screen.getByText(/finished ok/i)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Run" }));
+  expect(
+    await screen.findByText(/answer lacked refunded/i),
+  ).toBeInTheDocument();
+  expect(screen.getAllByText("Failed").length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add test case" }));
+  const form = screen.getByText("New test case").closest("div")!;
+  fireEvent.change(within(form).getByLabelText("Name"), {
+    target: { value: "happy-path" },
+  });
+  fireEvent.change(within(form).getByLabelText("Task"), {
+    target: { value: "Say hello" },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(screen.getByText("happy-path")).toBeInTheDocument(),
+  );
+});

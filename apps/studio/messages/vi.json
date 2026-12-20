@@ -658,8 +658,53 @@
     "tabs": {
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
+      "tests": "Kiểm thử",
       "versions": "Phiên bản",
       "triggers": "Kích hoạt"
+    },
+    "tests": {
+      "title": "Các trường hợp kiểm thử",
+      "description": "Các tác vụ và khẳng định đã lưu. Chạy chúng với bản nháp hiện tại hoặc một phiên bản đã xuất bản mà không xuất bản.",
+      "empty": "Chưa có trường hợp kiểm thử nào.",
+      "add": "Thêm trường hợp",
+      "newTitle": "Trường hợp kiểm thử mới",
+      "create": "Tạo",
+      "edit": "Sửa",
+      "save": "Lưu",
+      "cancelEdit": "Hủy",
+      "remove": "Xóa",
+      "run": "Chạy",
+      "name": "Tên",
+      "task": "Tác vụ",
+      "taskHint": "Lời nhắc trợ lý nhận cho trường hợp này.",
+      "assertions": "Khẳng định (JSON)",
+      "assertionsHint": "Mảng các kiểm tra '{'type, …'}': answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok.",
+      "assertionsCount": "{count, plural, one {# khẳng định} other {# khẳng định}}",
+      "candidate": {
+        "label": "Chạy với",
+        "draft": "Bản nháp hiện tại",
+        "version": "Phiên bản {version}"
+      },
+      "model": {
+        "label": "Mô hình",
+        "scripted": "Scripted (xác định)",
+        "agent": "Mô hình của trợ lý"
+      },
+      "status": {
+        "pending": "Đang chờ",
+        "running": "Đang chạy",
+        "passed": "Đạt",
+        "failed": "Thất bại",
+        "error": "Lỗi"
+      },
+      "passed": "Đạt",
+      "failed": "Thất bại",
+      "assertionIndex": "Khẳng định {count}",
+      "issues": {
+        "nameRequired": "Nhập tên.",
+        "taskRequired": "Nhập tác vụ.",
+        "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ."
+      }
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
@@ -1909,6 +1954,53 @@
         "filesCaption": "Thay đổi tệp kỹ năng giữa các phiên bản",
         "fileName": "Tệp"
       }
+    },
+    "labels": {
+      "title": "Nhãn",
+      "description": "Gán nhãn cho một phiên bản đã xuất bản. Nhãn được bảo vệ có thể yêu cầu kiểm thử trợ lý trước khi di chuyển.",
+      "caption": "Nhãn kho đăng ký",
+      "empty": "Chưa có nhãn nào.",
+      "unset": "Chưa đặt",
+      "promote": "Thăng cấp…",
+      "columns": {
+        "label": "Nhãn",
+        "version": "Phiên bản",
+        "actions": "Thao tác"
+      }
+    },
+    "promote": {
+      "title": "Thăng cấp {name}",
+      "description": "Trỏ nhãn {name} tới một phiên bản đã xuất bản. Kiểm tra tĩnh và cổng kiểm thử chạy trước khi di chuyển.",
+      "version": "Phiên bản đích",
+      "versionLabel": "v{version}",
+      "current": "Hiện đang trỏ tới v{version}.",
+      "reason": "Lý do (tùy chọn)",
+      "reasonHint": "Được lưu trong nhật ký phát hành của lần di chuyển này.",
+      "requireTests": "Yêu cầu kiểm thử trợ lý",
+      "requireTestsHint": "Khi bật, mọi trường hợp kiểm thử của các trợ lý dùng mục này phải đạt với ứng viên trước khi nhãn di chuyển.",
+      "checks": {
+        "title": "Kiểm tra tĩnh",
+        "loading": "Đang chạy kiểm tra…",
+        "none": "Không có phát hiện.",
+        "hasErrors": "Các phát hiện mức lỗi được hiển thị; máy chủ vẫn có thể từ chối thăng cấp.",
+        "level": {
+          "error": "Lỗi",
+          "warning": "Cảnh báo"
+        }
+      },
+      "impact": {
+        "title": "Trợ lý dùng mục này",
+        "none": "Không có trợ lý nào tham chiếu mục này."
+      },
+      "tests": {
+        "title": "Kết quả cổng kiểm thử"
+      },
+      "override": "Lý do ghi đè",
+      "overrideHint": "Chỉ quản trị viên. Bắt buộc để di chuyển nhãn khi kiểm thử bắt buộc thất bại. Được ghi trong nhật ký.",
+      "overrideRequired": "Nhập lý do để ghi đè cổng kiểm thử.",
+      "overrideConfirm": "Thăng cấp kèm ghi đè",
+      "confirm": "Thăng cấp",
+      "cancel": "Hủy"
     },
     "searchLabel": "Tìm trong kho đăng ký",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",

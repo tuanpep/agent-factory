@@ -1,0 +1,145 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  assertionSummary,
+  createAgentTestCase,
+  draftFromCase,
+  emptyCaseDraft,
+  listAgentTestCases,
+  runAgentTestCase,
+  toCandidate,
+  toCaseInput,
+} from "./agent-tests";
+
+const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
+const CASE_ID = "ats_01900000-0000-7000-8000-000000000001";
+const RUN_ID = "atr_01900000-0000-7000-8000-000000000001";
+const STAMP = "2026-01-15T10:30:00.000Z";
+
+const messages = {
+  nameRequired: "Enter a name.",
+  taskRequired: "Enter a task.",
+  assertionsInvalid: "Enter a JSON array of valid assertions.",
+};
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("builds empty and case drafts and validates CaseInput", () => {
+  expect(emptyCaseDraft().assertionsText).toContain("finished_ok");
+  const draft = draftFromCase({
+    id: CASE_ID,
+    agentID: AGENT_ID,
+    name: "refund",
+    task: "Refund 42",
+    assertions: [{ type: "finished_ok" }],
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+  expect(draft.name).toBe("refund");
+  expect(toCaseInput(draft, messages)).toEqual({
+    input: {
+      name: "refund",
+      task: "Refund 42",
+      assertions: [{ type: "finished_ok" }],
+    },
+  });
+  expect(toCaseInput({ ...draft, name: " " }, messages)).toMatchObject({
+    issues: { name: messages.nameRequired },
+  });
+  expect(
+    toCaseInput({ ...draft, assertionsText: "{" }, messages),
+  ).toMatchObject({ issues: { assertions: messages.assertionsInvalid } });
+  expect(
+    toCaseInput({ ...draft, assertionsText: "[]" }, messages),
+  ).toMatchObject({ issues: { assertions: messages.assertionsInvalid } });
+});
+
+it("summarises assertions and builds candidates", () => {
+  expect(assertionSummary({ type: "finished_ok" })).toContain("finished");
+  expect(assertionSummary({ type: "answer_contains", text: "ok" })).toContain(
+    "ok",
+  );
+  expect(toCandidate({ kind: "draft" })).toEqual({
+    agent: { draft: true },
+    overrides: [],
+  });
+  expect(toCandidate({ kind: "version", version: 3 })).toEqual({
+    agent: { version: 3 },
+    overrides: [],
+  });
+});
+
+it("lists, creates and runs agent test cases through the API routes", async () => {
+  const stored = {
+    id: CASE_ID,
+    agentID: AGENT_ID,
+    name: "refund",
+    task: "Refund 42",
+    assertions: [{ type: "finished_ok" }],
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  };
+  const run = {
+    id: RUN_ID,
+    caseID: CASE_ID,
+    candidate: { agent: { draft: true }, overrides: [] },
+    model: "scripted",
+    status: "passed",
+    results: [{ index: 0, passed: true }],
+    createdAt: STAMP,
+    finishedAt: STAMP,
+  };
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/tests`) &&
+        (!init || init.method === undefined || init.method === "GET")
+      ) {
+        return json([stored]);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/tests`) &&
+        init?.method === "POST"
+      ) {
+        return json(stored, 201);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/tests/run`) &&
+        init?.method === "POST"
+      ) {
+        return json(run);
+      }
+      return json({ error: { code: "not_found", message: "missing" } }, 404);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(listAgentTestCases(AGENT_ID)).resolves.toEqual([stored]);
+  await expect(
+    createAgentTestCase(AGENT_ID, {
+      name: "refund",
+      task: "Refund 42",
+      assertions: [{ type: "finished_ok" }],
+    }),
+  ).resolves.toEqual(stored);
+  await expect(
+    runAgentTestCase(AGENT_ID, {
+      caseID: CASE_ID,
+      candidate: { agent: { draft: true }, overrides: [] },
+      model: "scripted",
+    }),
+  ).resolves.toMatchObject({
+    status: "passed",
+    results: [{ index: 0, passed: true }],
+  });
+});
