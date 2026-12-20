@@ -345,7 +345,13 @@ describe("registry", () => {
   test("names are unique per kind, kinds cannot change, and lists filter by kind and category", async () => {
     await using ctx = await setup()
     const policy = await created(ctx.builder, { kind: "policy", name: "base", spec: { rules: {} } })
-    await created(ctx.builder, { kind: "skill", name: "base", category: "travel", spec: { body: "x" } })
+    await created(ctx.builder, {
+      kind: "skill",
+      name: "base",
+      category: "travel",
+      description: "Base skill.",
+      spec: { body: "x" },
+    })
     expect(
       await ctx.builder.registry.create(item({ kind: "policy", name: "BASE", spec: { rules: {} } })),
     ).toHaveProperty("errors")
@@ -927,6 +933,7 @@ describe("skill files", () => {
     const skill = await created(ctx.builder, {
       kind: "skill",
       name: "travel-policy",
+      description: "Travel policy documents.",
       spec: { body: "Read the policy." },
     })
     const bytes = await document("docx")
@@ -944,7 +951,7 @@ describe("skill files", () => {
 
     const booker = await agent(ctx.builder, { name: "booker", skills: [skill.id] })
     const compiled = ctx.builder.engine.agents.get(booker.id)!
-    expect(compiled.prompt).toContain("- travel-policy: (no description) (files: travel-policy.docx)")
+    expect(compiled.prompt).toContain("- travel-policy: Travel policy documents. (files: travel-policy.docx)")
     const tool = compiled.tools.find((candidate) => candidate.name === "skill")!
     const text = await tool.execute(
       { name: "travel-policy", file: "travel-policy.docx" },
@@ -953,7 +960,15 @@ describe("skill files", () => {
     expect(text).toContain("3000000 VND")
 
     // Editing the skill keeps its files; removing the skill removes them from the store.
-    await ctx.builder.registry.update(skill.id, item({ kind: "skill", name: "travel-policy", spec: { body: "New." } }))
+    await ctx.builder.registry.update(
+      skill.id,
+      item({
+        kind: "skill",
+        name: "travel-policy",
+        description: "Travel policy documents.",
+        spec: { body: "New." },
+      }),
+    )
     expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { body: "New.", files: [{ id: saved.file.id }] } })
     await ctx.builder.agents.remove(booker.id)
     expect(await ctx.builder.registry.remove(skill.id)).toBe(true)
@@ -962,7 +977,12 @@ describe("skill files", () => {
 
   test("a file can be removed, names are unique per skill, and unreadable files are stored nowhere", async () => {
     await using ctx = await setup()
-    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: {} })
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      description: "Travel policy documents.",
+      spec: { body: "Read the attached policy." },
+    })
     const pdf = await ctx.builder.registry.upload(skill.id, await upload("pdf"))
     if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
     expect(await ctx.builder.registry.upload(skill.id, await upload("pdf"))).toEqual({
@@ -983,6 +1003,7 @@ describe("skill files", () => {
     const skill = await created(ctx.builder, {
       kind: "skill",
       name: "travel-policy",
+      description: "Travel policy documents.",
       spec: { body: "Read the policy." },
       changelog: "Initial",
     })
@@ -1024,12 +1045,23 @@ describe("skill files", () => {
 
   test("body saves publish versions with their changelog and keep files on the item", async () => {
     await using ctx = await setup()
-    const skill = await created(ctx.builder, { kind: "skill", name: "travel-policy", spec: { body: "One." } })
+    const skill = await created(ctx.builder, {
+      kind: "skill",
+      name: "travel-policy",
+      description: "Travel policy documents.",
+      spec: { body: "One." },
+    })
     const pdf = await ctx.builder.registry.upload(skill.id, await upload("pdf"))
     if (!pdf || !("file" in pdf)) throw new Error(JSON.stringify(pdf))
     const saved = await ctx.builder.registry.update(
       skill.id,
-      item({ kind: "skill", name: "travel-policy", spec: { body: "Two." }, changelog: "Rewrite body" }),
+      item({
+        kind: "skill",
+        name: "travel-policy",
+        description: "Travel policy documents.",
+        spec: { body: "Two." },
+        changelog: "Rewrite body",
+      }),
     )
     expect(saved).toMatchObject({ item: { spec: { body: "Two.", files: [pdf.file] } } })
     expect(saved && "item" in saved && saved.item).not.toHaveProperty("changelog")
