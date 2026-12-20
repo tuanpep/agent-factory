@@ -240,6 +240,12 @@ curl -X POST localhost:3001/api/agents -H "Authorization: Bearer $TOKEN" -H 'con
 }'
 ```
 
+An agent has an editable draft and immutable published versions. Creating an agent with `POST /api/agents` publishes
+version 1; `PUT /api/agents/:agentID` saves the draft and publishes a changed version in one step, while
+`PUT /api/agents/:agentID/draft` and `POST /api/agents/:agentID/versions` separate those actions. Labels point at
+published versions (`production` is the default for runs and sessions); see
+[Agent drafts, versions and labels](#agent-drafts-versions-and-labels).
+
 ### Toolbox sources
 
 Agents select tools only from published Studio toolboxes (`{ "toolbox": "<toolboxID>", "version": 2 }`). Studio owns
@@ -387,9 +393,9 @@ A toolbox ref's `version` accepts an exact semver (`"1.4.2"`), a patch range (`"
 or a legacy integer build number; see [Toolboxes and versions](#toolboxes-and-versions).
 
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
-agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
-`limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
-its first model) and `mode`. One provider and API key can serve many models.
+agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs, label refs or pinned
+versions), `limits.maxSteps`, `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from
+that provider; unset uses its first model) and `mode`. One provider and API key can serve many models.
 
 Each pinned toolbox entry may also map its auth scheme IDs to an auth mode in `auth`: `"shared"` (the default) uses
 the org connection, `"per-user"` uses the connection of the user who started the run, and
@@ -399,22 +405,68 @@ interactive signed-in user. Client-credentials schemes accept only `"shared"`. S
 
 ## Versions and history
 
-Skill, prompt and policy registry items and agents keep immutable integer versions starting at 1. Creating or replacing
-one through the API, or uploading or removing a skill file, stores the change and publishes the next version when the
+Skill, prompt and policy registry items keep immutable integer versions starting at 1. Creating or replacing one
+through the API, or uploading or removing a skill file, stores the change and publishes the next version when the
 canonical content hash differs from the latest version; saving identical content is a no-op and publishes nothing. An
-optional `changelog` on `Registry.Input` and `AgentSpec.Input` (up to 500 characters) is recorded on the published
-version, along with its author and creation time, and is not stored on the item or agent spec. Each version keeps its
-snapshot and a SHA-256 `hash`: canonical JSON with sorted keys, covering the spec for prompts, policies and agents as
-written (part references unresolved), and for skills the description, body and each file's name and file hash. Skill
-file blobs are content-addressed, so an older version keeps its files when a later version removes them.
+optional `changelog` on `Registry.Input` (up to 500 characters) is recorded on the published version, along with its
+author and creation time, and is not stored on the item. Each version keeps its snapshot and a SHA-256 `hash`: canonical
+JSON with sorted keys, covering the spec for prompts and policies as written (part references unresolved), and for
+skills the description, body and each file's name and file hash. Skill file blobs are content-addressed, so an older
+version keeps its files when a later version removes them.
+
+### Agent drafts, versions and labels
+
+Agents keep immutable integer versions starting at 1 with the same canonical content hash as above, covering the agent
+spec as written (part references unresolved). Creating an agent with `POST /api/agents` publishes version 1. The
+editable draft is one revision of the spec: `GET /api/agents/:agentID/draft` returns `{ agentID, revision, hash, spec,
+errors, labels, createdAt, updatedAt }`, and an admin saves it with `PUT /api/agents/:agentID/draft`, optionally with
+`expectedRevision` compare-and-set (a stale revision answers `409` with the current draft). Saving a draft increments
+its `revision` without publishing a version, so runs keep using published versions; invalid content answers `400`. The
+older `PUT /api/agents/:agentID` replace route still saves the draft and publishes a changed version in one step.
+
+An admin publishes the draft with `POST /api/agents/:agentID/versions` (body `{ changelog?, expectedDraftRevision? }`).
+Publishing snapshots the draft as the next version when its hash differs from the latest version, recording an optional
+`changelog` up to 500 characters, author and creation time; unchanged content is a no-op returning the latest version,
+and a stale `expectedDraftRevision` answers `409` with the current draft. Each agent has per-agent label pointers to
+published versions. Publishing always moves `latest` to the new version. While the `registry.autoPromote` platform
+setting is on (default), publishing also moves `production`, so a publish is live on the next run; with `autoPromote`
+off, `production` stays put until moved explicitly (an agent created with it off gets only `latest` until `production`
+is promoted).
+
+An admin moves or creates any label with `PUT /api/agents/:agentID/labels/:label` and body
+`{ version, expectedVersion?, reason? }`, which answers `{ label, version }`. Label names use lowercase letters, digits
+and `-` and are at most 40 characters. `expectedVersion` compare-and-sets the label's target (`null` expects no current
+target), and a stale value answers `409` with the current label target. A label may point to an older version
+(rollback), or a new label may be created. Publishing or promoting a version is refused with `400` when an agent version
+that delegates through the moved label would no longer compile.
+
+Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agentID>", "label": "<label>" }` (follows
+that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
+
+`POST /api/sessions` accepts `{ agentID?, label?, version?, title? }` and `POST /api/runs` accepts
+`{ task, agentID?, label?, version?, sessionID?, attachments? }`. Starting with a label resolves the agent's
+`production` label unless another label is named; `version` runs that exact published version instead. Passing both
+`label` and `version` answers `400`, and a missing label or version answers `400 bad_request`. Selecting a label or
+version without `agentID` applies it to the server's default agent.
+
+### Session pinning
+
+Creating a session resolves the agent through the requested label or exact version (`production` by default) and pins
+the resolved agent version and the policy versions it compiled with (the agent's policies and the policy ceiling).
+`Session.Info.agentVersion` exposes the pinned agent version. Every later run in that session uses the same agent
+version and pinned policies even after the agent publishes a new version or policies change, so a conversation's
+permissions cannot change mid-session; prompt blocks and skills still resolve from the current registry versions, and
+the agent's display name follows renames. A run continuing a pinned session uses those pins rather than a label or
+version on the run input. Sessions stored before version pinning have no `agentVersion` or policy pins and resolve
+`production` on each run.
 
 Version history lists are oldest first, a version read returns the snapshot and hash, and a diff compares two versions
 field by field at dotted/bracketed paths (with skill files listed separately by name and hash on each side). Invalid
 version numbers answer `400 bad_request`; a missing item, agent or version answers `404`. MCP servers are never
 versioned or hashed: their save path, test/review routes and MCP review baselines are unchanged, their versions list
 is empty, and their version and diff routes answer `404`. The `registry.autoPromote` platform setting (default on)
-matches the pre-versioning behavior: a changed save is live for every agent on its next run without a separate
-promotion step.
+matches the pre-versioning behavior for registry items: a changed save is live for every agent on its next run without
+a separate promotion step.
 
 Every new run records part pins in `Run.Info.parts`: one `{ kind, id, version, label?, hash }` entry for the agent,
 each distinct prompt, skill and policy in its spec, and the policy ceiling when one is set. The optional `label` names
@@ -542,7 +594,11 @@ field is the agent's name at the time, for display.
 | `GET /api/agent-specs`                                         | Every stored agent with its errors, those that cannot run included.                                                                                                                                                   |
 | `POST /api/agents`                                             | Create an agent and publish version 1. Body `AgentSpec.Input`. Answers `201`.                                                                                                                                         |
 | `GET /api/agents/:agentID`                                     | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.                                                                                                            |
-| `PUT /api/agents/:agentID`                                     | Replace an agent; changed content publishes an immutable version (optional `changelog`).                                                                                                                              |
+| `PUT /api/agents/:agentID`                                     | Replace the agent draft; changed content publishes an immutable version (optional `changelog`).                                                                                                                       |
+| `GET /api/agents/:agentID/draft`                               | Editable draft: `revision`, `hash`, spec, validation errors and labels.                                                                                                                                               |
+| `PUT /api/agents/:agentID/draft`                               | Admin: save the draft without publishing, optionally compare-and-set on `expectedRevision`.                                                                                                                           |
+| `POST /api/agents/:agentID/versions`                           | Admin: publish the draft as the next immutable version (`changelog` and `expectedDraftRevision` optional); unchanged content is a no-op.                                                                              |
+| `PUT /api/agents/:agentID/labels/:label`                       | Admin: move or create a label pointer (`{ version, expectedVersion?, reason? }`); a stale `expectedVersion` answers `409` with the current target.                                                                    |
 | `GET /api/agents/:agentID/versions`                            | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                                    |
 | `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                                          |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
@@ -593,7 +649,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                                   |
-| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                               |
+| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, label?, version?, sessionID?, attachments? }`; `label` defaults to `production`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.          |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
 | `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                                  |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                               |
@@ -601,11 +657,11 @@ field is the agent's name at the time, for display.
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
-| `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                                          |
+| `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
-| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                     |
+| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                             |
+| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                      |
 | `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                             |
 | `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.            |
 | `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                                      |
