@@ -103,6 +103,8 @@ export interface Checkpoint {
   visual?: Visual
   /** Unsafe calls whose side effect may already have happened without a recorded result. */
   started?: StartedCall[]
+  /** True once the run has read untrusted outside output; memory writes after that wait for review. */
+  tainted?: boolean
 }
 
 /** A run may show a single result, never select an arbitrary winner among multiple results. */
@@ -156,6 +158,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
+        ...(options.attachmentIDs?.length ? { tainted: true } : {}),
       }
   const memory: Memory = { repeats: 0 }
   if (!options.resume) {
@@ -337,6 +340,7 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
     started: performance.now(),
     parallel: false,
     effect: invalid ? Tool.effectOf(prepared.tool) : (options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)),
+    untrusted: decision.allowed && !invalid && untrustedTool(edited.tool),
     audit,
     outcome: decision.allowed
       ? invalid
@@ -606,7 +610,7 @@ async function answerCalls(options: Options, state: State, calls: Model.ToolCall
       await finish(options, state, await cancelled(options, state.steps, call))
       continue
     }
-    const approved = await begin(options, state.steps, call)
+    const approved = await begin(options, state, call)
     if (approved.parallel) {
       batch.push(start(approved))
       continue
@@ -635,6 +639,8 @@ type Running = {
   parallel: boolean
   /** Set only for a call that may execute; undefined for one refused before running. */
   effect?: Tool.Effect
+  /** Whether an executed call's output is outside data that taints later memory writes. */
+  untrusted?: boolean
   audit: Audit
 }
 
@@ -647,7 +653,8 @@ function start(approved: Approved): Running {
 }
 
 /** Publishes `tool.called`, parses, asks permission, and starts the tool unless it was refused. */
-async function begin(options: Options, step: number, call: Model.ToolCall): Promise<Approved> {
+async function begin(options: Options, state: State, call: Model.ToolCall): Promise<Approved> {
+  const step = state.steps
   await options.publish({
     type: "tool.called",
     step,
@@ -711,6 +718,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
       ...(options.userID === undefined ? {} : { userID: options.userID }),
       ...(options.memory === undefined ? {} : { memory: options.memory }),
+      ...(state.tainted ? { tainted: true } : {}),
       publish: (event) => options.publish(event),
       signal: options.signal,
       ...(options.connection
@@ -735,6 +743,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     run,
     parallel: effect === "read",
     effect,
+    untrusted: untrustedTool(edited.tool),
     audit: { ...audit, resources: edited.resources, approval: "allowed" },
   }
 }
@@ -785,6 +794,7 @@ function resumedRunning(options: Options, call: Model.ToolCall, outcome: Tool.Ou
     started: performance.now(),
     outcome: Promise.resolve(outcome),
     parallel: false,
+    untrusted: untrustedTool(options.tools.lookup(call.name)),
     audit: lookedUpAudit(options, call, true),
   }
 }
@@ -820,6 +830,7 @@ async function finish(options: Options, state: State, running: Running) {
   const outcome = options.toolOutputMaxChars
     ? { ...settled, output: Tool.truncate(settled.output, options.toolOutputMaxChars) }
     : settled
+  if (running.untrusted) state.tainted = true
   await options.publish({
     type: "tool.finished",
     step: state.steps,
@@ -839,6 +850,25 @@ async function finish(options: Options, state: State, running: Running) {
   clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
+}
+
+/**
+ * Built-in tools whose output is trusted on its own. Everything else (toolbox, API and MCP tools), web fetches and
+ * file reads return data from outside that can carry instructions, so a later memory write needs human review.
+ */
+const TRUSTED_TOOLS = new Set([
+  ASK_USER,
+  "list_files",
+  "write_file",
+  "memory_save",
+  "memory_search",
+  "memory_forget",
+  "memory_update",
+  "get_current_time",
+])
+
+function untrustedTool(tool: Pick<Tool.Info, "name"> | undefined) {
+  return tool !== undefined && !TRUSTED_TOOLS.has(tool.name)
 }
 
 function selectVisual(state: State, tool: string, visual?: Tool.Visual) {

@@ -76,6 +76,12 @@ export const Info = z.object({
 })
 export type Info = z.infer<typeof Info>
 
+/** Query for the own-memory list; `runID` lists every entry and revision that run produced. */
+export const ListQuery = z.object({
+  runID: z.string().min(1).max(200).optional(),
+})
+export type ListQuery = z.infer<typeof ListQuery>
+
 /** The namespace for an agent run, or undefined when memory is disabled or has no valid owner. */
 export function namespace(settings: Settings, ids: { userID?: string; agentID?: string }) {
   if (settings.scope === "none") return undefined

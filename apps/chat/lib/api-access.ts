@@ -72,6 +72,8 @@ const allowed = [
   connection.oauthStart,
   secret.put,
   memory.list,
+  memory.approve,
+  memory.discard,
   memory.remove,
 ].map((route) => ({
   method: route.method,

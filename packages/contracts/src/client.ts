@@ -9,6 +9,7 @@ import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
+import type { Memory } from "./memory"
 import type { Permission } from "./permission"
 import type { Preferences } from "./preferences"
 import type { Registry } from "./registry"
@@ -143,7 +144,11 @@ export function create(options: Options = {}) {
     },
 
     memory: {
-      list: async () => read(await send(Api.routes.memory.list), Api.routes.memory.list.response),
+      list: async (query: Memory.ListQuery = {}) =>
+        read(await send(Api.routes.memory.list, { query: defined(query) }), Api.routes.memory.list.response),
+      approve: async (memoryID: string) =>
+        read(await send(Api.routes.memory.approve, { params: { memoryID } }), Api.routes.memory.approve.response),
+      discard: async (memoryID: string) => void (await send(Api.routes.memory.discard, { params: { memoryID } })),
       remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
     },
 

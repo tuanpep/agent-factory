@@ -233,8 +233,15 @@ export const routes = {
     },
   },
   memory: {
-    /** Memories owned by the signed-in user, across their user and user-agent namespaces. */
-    list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
+    /**
+     * Memories owned by the signed-in user, across their user and user-agent namespaces. With `runID`, every entry
+     * and revision that run produced, newest first, for cleanup after a bad run.
+     */
+    list: { method: "GET", path: "/api/memory", query: Memory.ListQuery, response: z.array(Memory.Info) },
+    /** Promotes a pending memory written after untrusted output to active. */
+    approve: { method: "POST", path: "/api/memory/:memoryID/approve", response: Memory.Info },
+    /** Deletes a pending memory without approving it. */
+    discard: { method: "POST", path: "/api/memory/:memoryID/discard" },
     remove: { method: "DELETE", path: "/api/memory/:memoryID" },
   },
   agent: {
