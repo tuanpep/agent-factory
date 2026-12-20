@@ -311,6 +311,7 @@
       "rejected": "Đã từ chối"
     },
     "agent": "Trợ lý",
+    "agentVersion": "v{version}",
     "agentChoice": "Trợ lý: {name}",
     "searchAgents": "Tìm trợ lý",
     "noAgentsFound": "Không có trợ lý phù hợp.",

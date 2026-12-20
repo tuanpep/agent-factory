@@ -311,6 +311,7 @@
       "rejected": "Rejected"
     },
     "agent": "Agent",
+    "agentVersion": "v{version}",
     "agentChoice": "Agent: {name}",
     "searchAgents": "Search agents",
     "noAgentsFound": "No matching agents.",
