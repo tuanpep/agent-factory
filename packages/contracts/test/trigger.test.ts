@@ -96,12 +96,14 @@ describe("Trigger contracts", () => {
       id: Id.create("agentKey"),
       agentID,
       name: "ci",
+      runAs: userID,
       createdBy: userID,
       createdAt: now,
       lastUsedAt: null,
       revokedAt: null,
     })
     expect(key.revokedAt).toBeNull()
+    expect(key.expiresAt).toBeNull()
     expect(Trigger.KeyCreateInput.safeParse({ name: " " }).success).toBe(false)
     expect(Api.routes.trigger.list).toMatchObject({ method: "GET", path: "/api/agents/:agentID/triggers" })
     expect(Api.routes.trigger.webhook).toMatchObject({ method: "POST", path: "/api/triggers/webhook/:triggerID" })

@@ -131,6 +131,15 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
       resetLink: async (userID: string) =>
         read(await send(Api.routes.user.resetLink, { params: { userID } }), Api.routes.user.resetLink.response),
+      service: async (input: z.input<typeof Api.routes.user.service.body>) =>
+        read(await send(Api.routes.user.service, { body: input }), Api.routes.user.service.response),
+    },
+
+    runAs: {
+      list: async () => read(await send(Api.routes.runAs.list), Api.routes.runAs.list.response),
+      grant: async (input: z.input<typeof Api.routes.runAs.grant.body>) =>
+        read(await send(Api.routes.runAs.grant, { body: input }), Api.routes.runAs.grant.response),
+      revoke: async (granteeID: string) => void (await send(Api.routes.runAs.revoke, { params: { granteeID } })),
     },
 
     secret: {

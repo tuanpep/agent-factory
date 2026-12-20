@@ -231,8 +231,10 @@ test("agent API keys only start runs of their agent and stop working when revoke
   await expect(keyed.run.create({ task: "Wrong agent", agentID: other.spec.id })).rejects.toMatchObject({
     status: 403,
   })
-  await expect(keyed.run.list()).rejects.toMatchObject({ status: 403 })
+  expect((await keyed.run.list()).map((entry) => entry.id)).toEqual([run.id])
+  expect((await keyed.run.get(run.id)).id).toBe(run.id)
   await expect(keyed.agent.list()).rejects.toMatchObject({ status: 403 })
+  await expect(keyed.run.cancel(run.id)).rejects.toMatchObject({ status: 403 })
 
   const revoked = await ctx.admin.client.agentKey.revoke(ctx.agentID, created.info.id)
   expect(revoked.revokedAt).toEqual(expect.any(String))

@@ -106,6 +106,11 @@ export interface Options {
   userName?: (userID: string | null) => string | null
   /** Whether a user currently holds admin rights for environment secret fallback. Defaults to true. */
   isAdminOwner?: (userID: string) => boolean
+  /**
+   * Why `actorID` may not use `runAs` for a trigger or agent key, or undefined when allowed (self, an explicit
+   * run-as grant, or a service account). Defaults to self only.
+   */
+  authorizeRunAs?: (actorID: string, runAs: string) => Promise<string | undefined>
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
   /** How long a pending OAuth authorization attempt stays valid. Defaults to ten minutes. */
@@ -255,7 +260,7 @@ export interface Info extends Host.Info {
     /** Verifies secret (and signature when required), limits the trigger, renders the body and starts the run. */
     webhook(triggerID: string, secret: string, body: unknown, proof?: WebhookProof): Promise<WebhookOutcome>
   }
-  /** Agent-scoped API keys: hashed at rest, revocable, and only able to start runs of their agent. */
+  /** Agent-scoped API keys: hashed at rest, revocable, and only able to start and read runs of their agent. */
   agentKeys: {
     list(agentID: string): Promise<Trigger.Key[]>
     create(
@@ -265,7 +270,7 @@ export interface Info extends Host.Info {
     ): Promise<{ key: string; info: Trigger.Key } | { errors: Trigger.FieldError[] }>
     /** Undefined when there is no such key on that agent. */
     revoke(agentID: string, keyID: string, actor: Auth.Actor): Promise<Trigger.Key | undefined>
-    /** Resolves a live key's plaintext token to its agent and creating user. */
+    /** Resolves a live, unexpired key's plaintext token to its agent and run-as user. */
     authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
   }
   /** Parts agents reuse: policies, skills, MCP servers and prompt blocks. */
@@ -569,6 +574,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const isAdminOwner = options.isAdminOwner ?? (() => true)
   const effectiveEnvFallback = (ownerID: string | null, envFallback: boolean) =>
     Secrets.envFallbackAllowed(ownerID, envFallback, isAdminOwner)
+  const authorizeRunAs =
+    options.authorizeRunAs ??
+    (async (actorID: string, runAs: string) =>
+      actorID === runAs ? undefined : "runAs must be yourself, a user who granted you run-as, or a service account")
+  const triggerRunAsError = (trigger: Trigger.Info) =>
+    trigger.runAsBy === undefined
+      ? Promise.resolve("Trigger has no recorded run-as authority; save it again")
+      : authorizeRunAs(trigger.runAsBy, trigger.runAs)
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
@@ -1072,12 +1085,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
           const data = parsed.data
+          const runAsError = await authorizeRunAs(actor.id, data.runAs)
+          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           const now = new Date().toISOString()
           const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
           const nextRunAt =
             data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
           const trigger = Trigger.Info.parse({
             ...data,
+            runAsBy: actor.id,
             id: Id.create("trigger"),
             agentID,
             createdAt: now,
@@ -1098,6 +1114,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const parsed = Trigger.Input.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
+          const runAsError = await authorizeRunAs(actor.id, data.runAs)
+          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           const now = new Date().toISOString()
           const previous = current.value
           let secret: string | undefined
@@ -1116,6 +1134,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
           const trigger = Trigger.Info.parse({
             ...data,
+            runAsBy: actor.id,
             id: previous.trigger.id,
             agentID,
             createdAt: previous.trigger.createdAt,
@@ -1181,6 +1200,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           // Only the process that wins the compare-and-swap on this due cursor starts the run.
           if (!(await triggerStore.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue
           try {
+            const runAsError = await triggerRunAsError(trigger)
+            if (runAsError) {
+              failed.push({ triggerID: trigger.id, message: runAsError })
+              continue
+            }
             if ((await runs.runningForTrigger(trigger.id)) >= trigger.maxConcurrentRuns) {
               failed.push({ triggerID: trigger.id, message: "Trigger has too many concurrent runs" })
               continue
@@ -1212,6 +1236,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
             if (timestamp === undefined || signature === undefined || signedBody === undefined) return missing
             if (!TriggerSignature.verify(secret, timestamp, signedBody, signature)) return missing
           }
+          const runAsError = await triggerRunAsError(trigger)
+          if (runAsError) return { error: "bad_request", message: runAsError }
           const limit = await rateLimit.hit(RateLimit.key("webhook", "trigger", triggerID), {
             maxRequests: trigger.rateLimitPerMinute,
             windowMs: 60_000,
@@ -1253,14 +1279,24 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const parsed = Trigger.KeyCreateInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
+          const runAs = parsed.data.runAs ?? actor.id
+          const runAsError = await authorizeRunAs(actor.id, runAs)
+          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           const key = Tokens.secret("xak_")
-          const now = new Date().toISOString()
+          const now = new Date()
+          const createdAt = now.toISOString()
+          const expiresAt =
+            parsed.data.expiresInDays === undefined
+              ? null
+              : new Date(now.getTime() + parsed.data.expiresInDays * 24 * 60 * 60 * 1000).toISOString()
           const info = Trigger.Key.parse({
             id: Id.create("agentKey"),
             agentID,
             name: parsed.data.name,
+            runAs,
             createdBy: actor.id,
-            createdAt: now,
+            createdAt,
+            expiresAt,
             lastUsedAt: null,
             revokedAt: null,
           })
@@ -1276,8 +1312,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!token.startsWith("xak_")) return undefined
         const found = await triggerStore.keyByHash(Tokens.digest(token))
         if (!found || found.revokedAt !== null) return undefined
-        await triggerStore.touchKey(found.id, new Date().toISOString())
-        return { keyID: found.id, agentID: found.agentID, userID: found.createdBy }
+        const now = new Date()
+        if (found.expiresAt !== null && Date.parse(found.expiresAt) <= now.getTime()) return undefined
+        if (await authorizeRunAs(found.createdBy, found.runAs)) return undefined
+        await triggerStore.touchKey(found.id, now.toISOString())
+        return { keyID: found.id, agentID: found.agentID, userID: found.runAs }
       },
     },
     registry: {
