@@ -51,6 +51,7 @@ import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
 import { ManifestExport } from "./manifest-export"
+import { ManifestImport } from "./manifest-import"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
 import { MemoryStore } from "./memory-store"
@@ -201,6 +202,11 @@ export interface Info extends Host.Info {
      * Undefined when the agent or version does not exist; errors when a reference cannot be expressed or resolved.
      */
     export(id: string, query?: Manifest.AgentExportQuery): Promise<ExportedAgent>
+    /**
+     * Create a draft from an agent manifest or update the target draft by name or explicit ID; never publishes.
+     * Undefined when an explicit target ID does not exist.
+     */
+    import(input: unknown, actor?: Auth.Actor): Promise<Saved | undefined>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -273,6 +279,11 @@ export interface Info extends Host.Info {
      * Undefined when the item or version does not exist; errors for MCP items and invalid content.
      */
     export(id: string, query?: Manifest.RegistryExportQuery): Promise<ExportedRegistry>
+    /**
+     * Create a draft from a skill, prompt or policy manifest or update the target draft by name or explicit ID;
+     * never publishes. Undefined when an explicit target ID does not exist.
+     */
+    import(input: unknown, actor?: Auth.Actor): Promise<SavedItem | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -877,6 +888,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () =>
           specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
         ),
+      import: (input, actor) => serialize(() => importAgent(input, actor)),
       remove: (id) =>
         serialize(async () => {
           if (!specs.has(id)) return false
@@ -1289,6 +1301,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return Revision.diffItem(item.kind, before.spec, after.spec)
       },
       export: (id, query) => ManifestExport.exportItem(manifestItems, id, query),
+      import: (input, actor) => serialize(() => importItem(input, actor)),
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -1853,6 +1866,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     input: AgentSpecContract.Input,
     existing: { id: string; expectedRevision: number } | undefined,
     actor?: Auth.Actor,
+    options_: { publish?: boolean } = {},
   ): Promise<Saved> {
     await refreshConnections()
     const { changelog, ...fields } = input
@@ -1880,7 +1894,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
     const latest = (await options.agents.versions(entry.value.id)).at(-1)
-    if (latest?.hash !== Hash.agent(entry.value)) {
+    if (options_.publish === false) {
+      if (latest) agentVersions.set(entry.value.id, latest.version)
+      else agentVersions.delete(entry.value.id)
+    } else if (latest?.hash !== Hash.agent(entry.value)) {
       try {
         const published = await options.agents.publish(entry.value.id, {
           author: actor?.id ?? "system",
@@ -1894,6 +1911,67 @@ export async function create(config: Config.Resolved, options: Options): Promise
     } else if (latest) agentVersions.set(entry.value.id, latest.version)
     refresh()
     return { spec: entry.value }
+  }
+
+  /**
+   * Imports an agent manifest as a draft by explicit target ID or case-insensitive name, resolving every reference
+   * by name. Never publishes or moves a version, even when `registry.autoPromote` is on.
+   */
+  async function importAgent(value: unknown, actor?: Auth.Actor): Promise<Saved | undefined> {
+    const parsed = ManifestImport.parseAgent(value)
+    if ("errors" in parsed) return { errors: parsed.errors }
+    const { manifest, agentID, expectedDraftRevision, locked } = parsed.input
+    const existing =
+      agentID !== undefined
+        ? specs.get(agentID)
+        : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase())
+    if (agentID !== undefined && !existing) return undefined
+    if (expectedDraftRevision !== undefined) {
+      if (!existing)
+        return {
+          errors: [
+            {
+              path: ["expectedDraftRevision"],
+              message: "expectedDraftRevision is only valid when updating an existing agent",
+            },
+          ],
+        }
+      const current = specRevisions.get(existing.id) ?? 0
+      if (current !== expectedDraftRevision)
+        return {
+          conflict: {
+            fields: [
+              {
+                path: ["expectedDraftRevision"],
+                message: `Draft is at revision ${current}; expected ${expectedDraftRevision}`,
+              },
+            ],
+            current: structuredClone(existing),
+          },
+        }
+    }
+    const lookup: ManifestImport.AgentLookup = {
+      findItem: (kind, name) =>
+        [...items.values()].find((item) => item.kind === kind && item.name.toLowerCase() === name.toLowerCase()),
+      versions: (itemID) => options.registry.versions(itemID),
+      version: (itemID, version) => options.registry.version(itemID, version),
+      findAgent: (name) => [...specs.values()].find((spec) => spec.name.toLowerCase() === name.toLowerCase()),
+      agentVersions: (agentID) => options.agents.versions(agentID),
+      agentVersion: (agentID, version) => options.agents.version(agentID, version),
+      provider: (name) =>
+        [...providerRecords.values()].find((record) => record.info.name.toLowerCase() === name.toLowerCase())?.info.id,
+      toolbox: (name) =>
+        [...toolboxHeads.values()].find((head) => !head.deletedAt && head.name.toLowerCase() === name.toLowerCase())
+          ?.id,
+    }
+    const resolved = await ManifestImport.agentInput(manifest, locked, lookup)
+    if ("errors" in resolved) return { errors: resolved.errors }
+    return saveAgent(
+      resolved.input,
+      existing ? { id: existing.id, expectedRevision: specRevisions.get(existing.id) ?? 0 } : undefined,
+      actor,
+      { publish: false },
+    )
   }
 
   async function agentConflict(cause: unknown, id: string): Promise<Saved> {
@@ -1995,6 +2073,125 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
+  }
+
+  /**
+   * Imports a skill, prompt or policy manifest as a draft by explicit target ID or case-insensitive name. Import
+   * never publishes a version or changes existing history, even when `registry.autoPromote` is on.
+   */
+  async function importItem(value: unknown, actor?: Auth.Actor): Promise<SavedItem | undefined> {
+    const parsed = ManifestImport.parseRegistry(value)
+    if ("errors" in parsed) return { errors: parsed.errors }
+    const { kind, manifest, itemID, expectedDraftRevision } = parsed.input
+    const existing =
+      itemID !== undefined
+        ? items.get(itemID)
+        : [...items.values()].find(
+            (item) => item.kind === kind && item.name.toLowerCase() === manifest.name.toLowerCase(),
+          )
+    if (itemID !== undefined && !existing) return undefined
+    if (existing && existing.kind !== kind)
+      return { errors: [{ path: ["kind"], message: `Cannot change '${existing.kind}' to '${kind}'` }] }
+    if (expectedDraftRevision !== undefined) {
+      if (!existing)
+        return {
+          errors: [
+            {
+              path: ["expectedDraftRevision"],
+              message: "expectedDraftRevision is only valid when updating an existing item",
+            },
+          ],
+        }
+      const current = itemRevisions.get(existing.id) ?? 0
+      if (current !== expectedDraftRevision)
+        return {
+          conflict: {
+            fields: [
+              {
+                path: ["expectedDraftRevision"],
+                message: `Draft is at revision ${current}; expected ${expectedDraftRevision}`,
+              },
+            ],
+            current: structuredClone(existing),
+          },
+        }
+    }
+    const others = [...items.values()].filter((item) => item.id !== existing?.id && item.kind === kind)
+    if (others.some((item) => item.name.toLowerCase() === manifest.name.toLowerCase()))
+      return { errors: [{ path: ["name"], message: `A ${kind} named '${manifest.name}' already exists` }] }
+    let files: Registry.SkillFile[] = []
+    if (parsed.input.kind === "skill") {
+      const stored: { meta: Registry.SkillFile; bytes: Uint8Array<ArrayBuffer>; text: string }[] = []
+      const errors: FieldError[] = []
+      for (const [index, file] of parsed.input.manifest.files.entries()) {
+        const buffer = Buffer.from(file.content, "base64")
+        const bytes = new Uint8Array(buffer.byteLength)
+        bytes.set(buffer)
+        if (bytes.byteLength > Registry.MAX_FILE_BYTES) {
+          errors.push({
+            path: ["files", index],
+            message: `The file '${file.name}' is larger than ${Registry.MAX_FILE_BYTES} bytes`,
+          })
+          continue
+        }
+        const text = await Extract.text(bytes, file.name).catch((cause: unknown) => cause as Error)
+        if (text instanceof Error) {
+          errors.push({ path: ["files", index], message: text.message })
+          continue
+        }
+        const meta: Registry.SkillFile = {
+          id: Id.create("file"),
+          name: file.name,
+          contentType: Bun.file(file.name).type || "application/octet-stream",
+          size: bytes.byteLength,
+          chars: text.length,
+          uploadedAt: new Date().toISOString(),
+        }
+        stored.push({ meta, bytes, text })
+      }
+      if (errors.length) return { errors }
+      await Promise.all(stored.map(({ meta, bytes, text }) => SkillFiles.put(options.files, meta, bytes, text)))
+      files = stored.map(({ meta }) => meta)
+    }
+    const now = new Date().toISOString()
+    const fields =
+      parsed.input.kind === "skill"
+        ? {
+            kind: "skill" as const,
+            name: parsed.input.manifest.name,
+            description: parsed.input.manifest.description,
+            category: parsed.input.manifest.metadata.category,
+            spec: { body: parsed.input.manifest.body, files },
+          }
+        : parsed.input.kind === "prompt"
+          ? {
+              kind: "prompt" as const,
+              name: parsed.input.manifest.name,
+              description: parsed.input.manifest.description,
+              category: parsed.input.manifest.metadata.category,
+              spec: { body: parsed.input.manifest.body },
+            }
+          : {
+              kind: "policy" as const,
+              name: parsed.input.manifest.name,
+              description: parsed.input.manifest.description,
+              category: parsed.input.manifest.category,
+              spec: { rules: parsed.input.manifest.rules, noRemember: parsed.input.manifest.noRemember },
+            }
+    const item = {
+      ...fields,
+      id: existing?.id ?? Id.create(kind),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    } as Registry.Item
+    const saved = await persistItem(item, existing, { publish: false, author: actor?.id ?? "system" })
+    if (!saved.ok) {
+      if (kind === "skill") await releaseUnreferencedFiles(files)
+      return { conflict: saved.conflict }
+    }
+    if (kind === "skill" && existing?.kind === "skill")
+      await releaseUnreferencedFiles(existing.spec.files.filter((file) => !files.some((entry) => entry.id === file.id)))
+    return { item: saved.item }
   }
 
   function compile(
@@ -6194,7 +6391,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function persistItem(
     item: Registry.Item,
     previous: Registry.Item | undefined,
-    meta: { changelog?: string; author?: string } = {},
+    meta: { changelog?: string; author?: string; publish?: boolean } = {},
   ): Promise<{ ok: true; item: Registry.Item } | { ok: false; conflict: Conflict<Registry.Item> }> {
     let entry: Revision.Entry<Registry.Item>
     try {
@@ -6206,7 +6403,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     items.set(item.id, entry.value)
     itemRevisions.set(item.id, entry.revision)
-    if (entry.value.kind !== "mcp") {
+    if (entry.value.kind === "mcp") {
+      itemVersions.delete(entry.value.id)
+    } else if (meta.publish === false) {
+      const latest = (await options.registry.versions(entry.value.id)).at(-1)
+      if (latest) itemVersions.set(entry.value.id, latest.version)
+      else itemVersions.delete(entry.value.id)
+    } else {
       const latest = (await options.registry.versions(entry.value.id)).at(-1)
       if (latest?.hash !== Hash.item(entry.value)) {
         try {
