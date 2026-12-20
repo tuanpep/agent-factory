@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { isIP } from "node:net"
 
 import type { Agent } from "@xone/agent/agent"
+import { Redact } from "@xone/agent/redact"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
@@ -701,46 +702,46 @@ export async function create(config: Config.Resolved, options: Options): Promise
     create: async (input) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
-      return options.runs.create(redactValue(input, values) as Store.CreateInput)
+      return options.runs.create(Redact.value(input, values) as Store.CreateInput)
     },
     continueSession: async (input, previousRunID, title) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
       return options.runs.continueSession(
-        redactValue(input, values) as Parameters<Store.Store["continueSession"]>[0],
+        Redact.value(input, values) as Parameters<Store.Store["continueSession"]>[0],
         previousRunID,
-        title === undefined ? undefined : redactText(title, values),
+        title === undefined ? undefined : Redact.text(title, values),
       )
     },
     append: async (runID, input) => {
       const values = await runSecretValues(runID)
-      return options.runs.append(runID, redactValue(input, values) as Event.Input)
+      return options.runs.append(runID, Redact.value(input, values) as Event.Input)
     },
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
-      return options.runs.finish(runID, owner, redactValue(outcome, values) as Store.Outcome)
+      return options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
     },
     checkpoint: async (runID, snapshot) => {
       const values = await runSecretValues(runID)
-      return options.runs.checkpoint(runID, redactValue(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
+      return options.runs.checkpoint(runID, Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
     },
     createSession: (input) => {
       const values = redactionValues()
-      return options.runs.createSession(redactValue(input, values) as Parameters<Store.Store["createSession"]>[0])
+      return options.runs.createSession(Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0])
     },
     updateSession: (sessionID, input) => {
       const values = redactionValues()
       return options.runs.updateSession(
         sessionID,
-        redactValue(input, values) as Parameters<Store.Store["updateSession"]>[1],
+        Redact.value(input, values) as Parameters<Store.Store["updateSession"]>[1],
       )
     },
     renameSession: (sessionID, from, to) => {
       const values = redactionValues()
-      return options.runs.renameSession(sessionID, redactText(from, values), redactText(to, values))
+      return options.runs.renameSession(sessionID, Redact.text(from, values), Redact.text(to, values))
     },
   }
-  const ephemeral = createEphemeralRedactor((runID) => runSecrets.get(runID) ?? redactionValues())
+  const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
@@ -1159,6 +1160,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             task: rendered.text,
             agentID: trigger.agentID,
             userID: trigger.runAs,
+            tainted: true,
           })
           return { run }
         } catch (cause) {
@@ -1758,7 +1760,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             state: "approved",
             changedAt: null,
             reviewedAt: new Date().toISOString(),
-            note: input.note === undefined ? null : redactText(input.note, knownSecrets()),
+            note: input.note === undefined ? null : Redact.text(input.note, knownSecrets()),
           }
           await toolboxStore.saveMcpDefinition(accepted)
           const storedKey = mcpKey(found.serverID, found.toolName)
@@ -2234,8 +2236,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: change.baseVersion,
       revision: change.revision,
       state: change.state,
-      title: redactText(change.title, values),
-      description: redactText(change.description, values),
+      title: Redact.text(change.title, values),
+      description: Redact.text(change.description, values),
       spec: redactSpec(structuredClone(change.spec), ownerID, envFallback, scope),
       hash: change.hash,
       authorID: change.authorID as Toolbox.ChangeRequest["authorID"],
@@ -2695,7 +2697,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scope: RedactionScope = {},
   ): T {
     const values = knownSecrets(spec, ownerID, envFallback, scope)
-    return values.length ? (redactValue(value, values) as T) : value
+    return values.length ? (Redact.value(value, values) as T) : value
   }
 
   function redactSpec(
@@ -2711,22 +2713,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!values.length) return tool
     const next: Tool.Info = {
       ...tool,
-      name: redactText(tool.name, values),
-      description: redactText(tool.description, values),
-      parameters: redactValue(tool.parameters, values) as Record<string, unknown>,
+      name: Redact.text(tool.name, values),
+      description: Redact.text(tool.description, values),
+      parameters: Redact.value(tool.parameters, values) as Record<string, unknown>,
     }
-    if (tool.remoteName !== undefined) next.remoteName = redactText(tool.remoteName, values)
+    if (tool.remoteName !== undefined) next.remoteName = Redact.text(tool.remoteName, values)
     if (tool.outputSchema !== undefined)
-      next.outputSchema = redactValue(tool.outputSchema, values) as Record<string, unknown>
+      next.outputSchema = Redact.value(tool.outputSchema, values) as Record<string, unknown>
     if (tool.annotations !== undefined)
-      next.annotations = redactValue(tool.annotations, values) as Record<string, unknown>
+      next.annotations = Redact.value(tool.annotations, values) as Record<string, unknown>
     if (tool.resources !== undefined) {
       const resources = tool.resources
-      next.resources = (input) => (resources(input) ?? []).map((resource) => redactText(resource, values))
+      next.resources = (input) => (resources(input) ?? []).map((resource) => Redact.text(resource, values))
     }
     if (tool.rebindRemote !== undefined) {
       const rebind = tool.rebindRemote
-      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(redactText(remoteName, values)), values)
+      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(Redact.text(remoteName, values)), values)
     }
     return next
   }
@@ -2736,7 +2738,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     changed: boolean
   } {
     const values = redactionValues()
-    const scrubbed = values.length ? (redactValue(record, values) as ToolboxStore.McpDefinitionRecord) : record
+    const scrubbed = values.length ? (Redact.value(record, values) as ToolboxStore.McpDefinitionRecord) : record
     const baselineHash = Hash.sha256(scrubbed.baseline)
     const currentHash = Hash.sha256(scrubbed.current)
     let state = scrubbed.state
@@ -4322,7 +4324,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = safe?.sources[0]
     const baseRequest: Toolbox.TestRequest = {
       method: "GET",
-      url: redactText(source?.type === "api" ? source.baseUrl : "", values),
+      url: Redact.text(source?.type === "api" ? source.baseUrl : "", values),
       headers: {},
     }
     if (!draft || !source || source.type !== "api") {
@@ -4365,7 +4367,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         confirmationRequired: false,
         operation: input.operation,
         request: { ...baseRequest, method: operation.method },
-        error: redactText(message(cause), values),
+        error: Redact.text(message(cause), values),
       }
       await recordTest(head, draft.version, input, result, actor)
       return result
@@ -4534,8 +4536,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
       version,
       operation: input.operation,
-      input: redactValue(input.arguments, values) as Record<string, unknown>,
-      result: redactValue(result, values) as Toolbox.TestResult,
+      input: Redact.value(input.arguments, values) as Record<string, unknown>,
+      result: Redact.value(result, values) as Toolbox.TestResult,
       passed: result.passed,
       createdAt: new Date().toISOString(),
     }
@@ -4651,7 +4653,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id,
       users: [actor.id],
     })
-    const note = input.note === undefined ? null : redactText(input.note, values)
+    const note = input.note === undefined ? null : Redact.text(input.note, values)
     return publishVersion(head, draft, note, null, undefined, { requestedBump: input.bump })
   }
 
@@ -5002,7 +5004,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       submitterID: actor.id,
       submitterName: actor.name,
       state: "pending",
-      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       decisionNote: null,
       reviewerID: null,
       reviewerName: null,
@@ -5042,7 +5044,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const updated = ToolboxReview.Record.parse({
       ...review,
       state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       reviewerID: actor.id,
       reviewerName: actor.name,
       decidedAt: now,
@@ -5096,7 +5098,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id,
       users: [actor.id],
     })
-    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
   }
 
@@ -5139,8 +5141,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: base.version,
       revision: 1,
       state: "open",
-      title: redactText(parsed.data.title ?? "", values),
-      description: redactText(parsed.data.description ?? "", values),
+      title: Redact.text(parsed.data.title ?? "", values),
+      description: Redact.text(parsed.data.description ?? "", values),
       spec,
       hash: Hash.sha256(spec),
       authorID: actor.id,
@@ -5199,9 +5201,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: change.baseVersion,
       revision: change.revision + 1,
       state: change.state === "rejected" ? "open" : change.state,
-      title: parsed.data.title === undefined ? change.title : redactText(parsed.data.title, values),
+      title: parsed.data.title === undefined ? change.title : Redact.text(parsed.data.title, values),
       description:
-        parsed.data.description === undefined ? change.description : redactText(parsed.data.description, values),
+        parsed.data.description === undefined ? change.description : Redact.text(parsed.data.description, values),
       spec,
       hash: Hash.sha256(spec),
       authorID: change.authorID,
@@ -5246,7 +5248,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       submitterID: actor.id,
       submitterName: actor.name,
       state: "pending",
-      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       decisionNote: null,
       reviewerID: null,
       reviewerName: null,
@@ -5328,7 +5330,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       head.envFallback,
       changeScope(head.id, [head.ownerID, change.authorID, actor.id]),
     )
-    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
     const target: ToolboxStore.VersionRecord = {
       id: head.id,
       version: change.baseVersion,
@@ -5399,7 +5401,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const updated = ToolboxReview.Record.parse({
       ...review,
       state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       reviewerID: actor.id,
       reviewerName: actor.name,
       decidedAt: now,
@@ -6414,86 +6416,5 @@ function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknow
     destructiveHint: operation.risk === "destructive",
     idempotentHint: operation.idempotent === true,
     openWorldHint: true,
-  }
-}
-
-function redactText(text: string, secrets: readonly string[]) {
-  return secrets
-    .filter((secret) => secret.length > 0)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
-}
-
-function redactValue(value: unknown, secrets: readonly string[]): unknown {
-  if (typeof value === "string") return redactText(value, secrets)
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets))
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
-    )
-  return value
-}
-
-/**
- * Redacts live streamed deltas without leaking a secret split across chunks. It holds back at most the longest
- * secret's length minus one character and flushes the rest when the run closes.
- */
-function createEphemeralRedactor(knownSecrets: (runID: string) => readonly string[]) {
-  const buffers = new Map<string, { step: number; text: string }>()
-  const ordered = (secrets: readonly string[]) =>
-    secrets.filter((secret) => secret.length > 0).toSorted((a, b) => b.length - a.length)
-  const drain = (text: string, secrets: readonly string[]) => {
-    if (!secrets.length) return { output: text, rest: "" }
-    const max = secrets[0]!.length
-    let output = ""
-    let rest = text
-    while (rest.length >= max) {
-      const match = secrets.find((secret) => rest.startsWith(secret))
-      if (match) {
-        output += "***"
-        rest = rest.slice(match.length)
-      } else {
-        output += rest[0]
-        rest = rest.slice(1)
-      }
-    }
-    return { output, rest }
-  }
-  return {
-    redact(runID: string, event: Event.EphemeralInput): Event.EphemeralInput | Event.EphemeralInput[] | undefined {
-      if (event.type !== "text.delta") return redactValue(event, knownSecrets(runID)) as Event.EphemeralInput
-      const secrets = ordered(knownSecrets(runID))
-      const previous = buffers.get(runID)
-      const events: Event.EphemeralInput[] = []
-      if (previous && (!secrets.length || previous.step !== event.step)) {
-        if (previous.text) {
-          events.push({
-            type: "text.delta",
-            step: previous.step,
-            delta: secrets.length ? redactText(previous.text, secrets) : previous.text,
-          })
-        }
-        buffers.delete(runID)
-      }
-      if (!secrets.length) {
-        events.push(event)
-        return events.length === 1 ? events[0] : events
-      }
-      const state = buffers.get(runID) ?? { step: event.step, text: "" }
-      state.text += event.delta
-      const { output, rest } = drain(state.text, secrets)
-      state.text = rest
-      buffers.set(runID, state)
-      if (output) events.push({ ...event, delta: output })
-      if (!events.length) return undefined
-      return events.length === 1 ? events[0] : events
-    },
-    flush(runID: string): Event.EphemeralInput | undefined {
-      const state = buffers.get(runID)
-      if (!state) return undefined
-      buffers.delete(runID)
-      if (!state.text) return undefined
-      return { type: "text.delta", step: state.step, delta: redactText(state.text, knownSecrets(runID)) }
-    },
   }
 }

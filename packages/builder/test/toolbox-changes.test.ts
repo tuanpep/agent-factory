@@ -6,6 +6,7 @@ import path from "node:path"
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import { Settings } from "@xone/contracts/settings"
@@ -67,6 +68,12 @@ function withOperationDescription(input: Toolbox.Spec, description: string): Too
   const source = input.sources[0]
   if (!source || source.type !== "api") throw new Error("Expected an API source")
   return { ...input, sources: [{ ...source, operations: [getOrderOperation({ description })] }] }
+}
+
+function withOperationTrust(input: Toolbox.Spec, trust: Toolbox.Trust): Toolbox.Spec {
+  const source = input.sources[0]
+  if (!source || source.type !== "api") throw new Error("Expected an API source")
+  return { ...input, sources: [{ ...source, operations: [getOrderOperation({ trust })] }] }
 }
 
 function toolboxInput(overrides: object = {}) {
@@ -509,5 +516,56 @@ describe("builder change request lifecycle", () => {
     expect(
       await ctx.builder.toolboxes.approveChange(toolboxID, second.change.id, { expectedRevision: 4 }, admin),
     ).toMatchObject({ change: { state: "approved" } })
+  })
+
+  test("a maintainer-approved change request can mark an operation trusted", async () => {
+    await using ctx = await setup()
+    const toolboxID = ctx.toolboxID
+    const initialAgent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "initial-trust",
+        prompt: "Read orders.",
+        tools: [{ toolbox: toolboxID, version: 1, tools: ["get_order"] }],
+      }),
+    )
+    if (!("spec" in initialAgent)) throw new Error(JSON.stringify(initialAgent))
+    const initialTool = ctx.builder.engine.agents
+      .get(initialAgent.spec.id)!
+      .tools.find((tool) => tool.name === "orders_get_order")!
+    expect(initialTool.trust).toBe("untrusted")
+
+    const opened = await ctx.builder.toolboxes.openChange(toolboxID, { baseVersion: 1 }, contributorB)
+    if (!opened || !("change" in opened)) throw new Error(JSON.stringify(opened))
+    const updated = await ctx.builder.toolboxes.updateChange(
+      toolboxID,
+      opened.change.id,
+      { ...withOperationTrust(ctx.input, "trusted"), expectedRevision: 1 },
+      contributorB,
+    )
+    if (!updated || !("change" in updated)) throw new Error(JSON.stringify(updated))
+    expect(updated.change.spec).toMatchObject({
+      sources: [{ operations: [{ trust: "trusted" }] }],
+    })
+    await ctx.builder.toolboxes.submitChange(toolboxID, opened.change.id, { expectedRevision: 2 }, contributorB)
+    const approved = await ctx.builder.toolboxes.approveChange(
+      toolboxID,
+      opened.change.id,
+      { expectedRevision: 2 },
+      admin,
+    )
+    if (!approved || !("change" in approved)) throw new Error(JSON.stringify(approved))
+
+    const agent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "trusted-reader",
+        prompt: "Read orders.",
+        tools: [{ toolbox: toolboxID, version: 2, tools: ["get_order"] }],
+      }),
+    )
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    const tool = ctx.builder.engine.agents
+      .get(agent.spec.id)!
+      .tools.find((candidate) => candidate.name === "orders_get_order")!
+    expect(tool.trust).toBe("trusted")
   })
 })

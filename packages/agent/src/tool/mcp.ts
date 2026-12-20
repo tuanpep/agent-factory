@@ -57,6 +57,7 @@ function adapt(server: string, client: Client, remote: Remote): Tool.Info {
       description: `[${server}] ${remote.description ?? remote.title ?? remote.name}`,
       parameters: remote.inputSchema,
       strict: false,
+      trust: "untrusted",
       ...(outputSchema === undefined ? {} : { outputSchema }),
       ...(annotations === undefined ? {} : { annotations }),
       input: z.record(z.string(), z.unknown()),

@@ -1,5 +1,6 @@
 export * as McpServers from "./mcp-servers"
 
+import { Redact } from "@xone/agent/redact"
 import { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Registry } from "@xone/contracts/registry"
@@ -54,10 +55,8 @@ export function pool(
     [...new Set([...allowedEnv().map((name) => env[name]), ...known(), ...extra])]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .toSorted((a, b) => b.length - a.length)
-  const redactWith = (text: string, secrets: readonly string[]) =>
-    secrets.reduce((out, secret) => out.replaceAll(secret, "***"), text)
   const redactCauseWith = (cause: unknown, secrets: readonly string[]) => {
-    const redact = (text: string) => redactWith(text, secrets)
+    const redact = (text: string) => Redact.text(text, secrets)
     if (cause instanceof Tool.Error) return new Tool.Error(redact(cause.message))
     if (cause instanceof Error) return new Error(redact(cause.message))
     return new Error(redact(String(cause)))
@@ -72,7 +71,7 @@ export function pool(
       // newly known secret values from later settings or toolbox updates.
       const resolved = secretsList()
       const activeSecrets = () => secretsList(resolved)
-      const redact = (text: string) => redactWith(text, activeSecrets())
+      const redact = (text: string) => Redact.text(text, activeSecrets())
       return {
         ...connection,
         tools: connection.tools.map((tool) => {
@@ -81,13 +80,13 @@ export function pool(
             name: redact(tool.name),
             ...(tool.remoteName === undefined ? {} : { remoteName: redact(tool.remoteName) }),
             description: redact(tool.description),
-            parameters: redactDeep(tool.parameters, activeSecrets()) as Record<string, unknown>,
+            parameters: Redact.value(tool.parameters, activeSecrets()) as Record<string, unknown>,
             ...(tool.outputSchema === undefined
               ? {}
-              : { outputSchema: redactDeep(tool.outputSchema, activeSecrets()) as Record<string, unknown> }),
+              : { outputSchema: Redact.value(tool.outputSchema, activeSecrets()) as Record<string, unknown> }),
             ...(tool.annotations === undefined
               ? {}
-              : { annotations: redactDeep(tool.annotations, activeSecrets()) as Record<string, unknown> }),
+              : { annotations: Redact.value(tool.annotations, activeSecrets()) as Record<string, unknown> }),
             ...(tool.resources === undefined
               ? {}
               : { resources: (input: unknown) => tool.resources?.(input).map(redact) ?? [] }),
@@ -101,16 +100,19 @@ export function pool(
                       name: redact(rebound.name),
                       ...(rebound.remoteName === undefined ? {} : { remoteName: redact(rebound.remoteName) }),
                       description: redact(rebound.description),
-                      parameters: redactDeep(rebound.parameters, activeSecrets()) as Record<string, unknown>,
+                      parameters: Redact.value(rebound.parameters, activeSecrets()) as Record<string, unknown>,
                       ...(rebound.outputSchema === undefined
                         ? {}
                         : {
-                            outputSchema: redactDeep(rebound.outputSchema, activeSecrets()) as Record<string, unknown>,
+                            outputSchema: Redact.value(rebound.outputSchema, activeSecrets()) as Record<
+                              string,
+                              unknown
+                            >,
                           }),
                       ...(rebound.annotations === undefined
                         ? {}
                         : {
-                            annotations: redactDeep(rebound.annotations, activeSecrets()) as Record<string, unknown>,
+                            annotations: Redact.value(rebound.annotations, activeSecrets()) as Record<string, unknown>,
                           }),
                       async execute(input: unknown, context: Tool.Context) {
                         try {
@@ -176,7 +178,7 @@ export function pool(
     async start(subject) {
       const item = targetOf(subject)
       const next = await connect(item).catch((cause: unknown) => ({
-        error: redactWith(cause instanceof Error ? cause.message : String(cause), secretsList()),
+        error: Redact.text(cause instanceof Error ? cause.message : String(cause), secretsList()),
       }))
       const previous = live.get(item.id)
       live.set(item.id, next)
@@ -185,16 +187,6 @@ export function pool(
     close,
     closeAll: async () => void (await Promise.all([...live.keys()].map(close))),
   }
-}
-
-function redactDeep(value: unknown, secrets: readonly string[]): unknown {
-  if (typeof value === "string") return secrets.reduce((out, secret) => out.replaceAll(secret, "***"), value)
-  if (Array.isArray(value)) return value.map((item) => redactDeep(item, secrets))
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactDeep(item, secrets)]),
-    )
-  return value
 }
 
 /** Names the item uses that `allowEnv` does not list. */

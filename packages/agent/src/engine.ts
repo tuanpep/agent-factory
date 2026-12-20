@@ -99,6 +99,8 @@ export interface StartInput {
   userID?: string
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
+  /** Start tainted because the task came from an untrusted source such as a webhook body. */
+  tainted?: boolean
 }
 
 /** What a child inherits from the run that started it. */
@@ -109,6 +111,8 @@ type Launch = {
   parent?: Parent
   history?: Model.Message[]
   attachments?: readonly string[]
+  /** Start tainted because the task came from an untrusted source such as a webhook body. */
+  tainted?: boolean
   resume?: Loop.Checkpoint
   /** Usage of direct children that finished before a crash, folded back into a resumed run, and the IDs it covers. */
   delegated?: { usage: TokenUsage.Info; children: Set<string> }
@@ -537,6 +541,7 @@ export function create(options: Options) {
         parent,
         history,
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        ...(input.tainted ? { tainted: true } : {}),
         settings,
       }),
     }
@@ -599,7 +604,7 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     agent: Agent.Info,
-    { tools, parent, history, attachments, resume, delegated, settings, recovery }: Launch,
+    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery }: Launch,
   ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
@@ -665,6 +670,7 @@ export function create(options: Options) {
           budget: agent.budget,
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
+          ...(tainted ? { tainted: true } : {}),
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
