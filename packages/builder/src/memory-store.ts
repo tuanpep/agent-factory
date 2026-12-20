@@ -3,6 +3,8 @@ export * as MemoryStore from "./memory-store"
 import { Id } from "@xone/contracts/id"
 import { Memory } from "@xone/contracts/memory"
 
+import { Search } from "./memory-store/search"
+
 /** One stored memory. Namespaces isolate users and agents: `user:<id>`, `user:<id>/agent:<id>` or `agent:<id>`. */
 export type Record = Memory.Info
 
@@ -24,14 +26,29 @@ export interface UpdateInput {
 }
 
 export interface ListOptions {
-  /** Case-insensitive substring match on the memory text. */
+  /** Full-text keyword search on the memory text; matches any query word, most relevant first. */
   query?: string
-  /** At most this many entries, newest first. */
+  /** At most this many entries; with `query`, the most relevant, otherwise newest first. */
   limit?: number
+  /** Only entries of this kind. */
+  kind?: Memory.Kind
   /** Only entries with this status; `"all"` includes invalid entries. By default invalid entries are left out. */
   status?: Memory.Status | "all"
   /** Include invalid entries with the default status filter. */
   includeInvalid?: boolean
+}
+
+/** How many relevant facts and recent episodes a recall adds after preferences and instructions. */
+export const RECALL_FACTS = 5
+export const RECALL_EPISODES = 2
+
+export interface RecallOptions {
+  /** The run's task, used to search facts for relevance. */
+  task?: string
+  /** Maximum total characters of returned entry text; defaults to `Memory.DEFAULT_BUDGET_CHARS`. */
+  budgetChars?: number
+  /** `relevant` uses priority tiers and task search; `recent` simply returns the newest active entries. */
+  mode?: Memory.RecallMode
 }
 
 /** The long-term memory port: stored per namespace, readable only inside that namespace. */
@@ -66,11 +83,22 @@ export function memory(): Store {
     if (options.status !== undefined) return record.status === options.status
     return options.includeInvalid === true || record.status !== "invalid"
   }
-  const matched = (record: Record, namespace: string, options: ListOptions) => {
-    if (record.namespace !== namespace) return false
-    if (!visible(record, options)) return false
-    const text = options.query?.trim().toLowerCase()
-    return !text || record.text.toLowerCase().includes(text)
+  const matched = (record: Record, namespace: string, options: ListOptions) =>
+    record.namespace === namespace &&
+    visible(record, options) &&
+    (options.kind === undefined || record.kind === options.kind)
+  const search = (found: readonly Record[], options: ListOptions) => {
+    const query = options.query?.trim() ?? ""
+    if (!query) return found.toSorted(order).map(clone)
+    const wanted = Search.terms(query)
+    if (!wanted.length) return []
+    return found
+      .flatMap((record) => {
+        const score = Search.score(record.text, wanted)
+        return score === undefined ? [] : [{ record, score }]
+      })
+      .toSorted((left, right) => right.score - left.score || order(left.record, right.record))
+      .map(({ record }) => clone(record))
   }
   const limit = (found: Record[], options: ListOptions) =>
     options.limit === undefined ? found : found.slice(0, Math.max(0, options.limit))
@@ -138,10 +166,10 @@ export function memory(): Store {
       return (versions.get(id) ?? []).toSorted((a, b) => a.revision - b.revision).map(clone)
     },
     async list(namespace, options = {}) {
-      const found = [...records.values()]
-        .filter((record) => matched(record, namespace, options))
-        .toSorted(order)
-        .map(clone)
+      const found = search(
+        [...records.values()].filter((record) => matched(record, namespace, options)),
+        options,
+      )
       return limit(found, options)
     },
     async remove(namespace, id) {
@@ -151,10 +179,15 @@ export function memory(): Store {
       return records.delete(id)
     },
     async listOwned(userID, options = {}) {
-      const found = [...records.values()]
-        .filter((record) => Memory.ownedNamespace(record.namespace, userID) && visible(record, options))
-        .toSorted(order)
-        .map(clone)
+      const found = search(
+        [...records.values()].filter(
+          (record) =>
+            Memory.ownedNamespace(record.namespace, userID) &&
+            visible(record, options) &&
+            (options.kind === undefined || record.kind === options.kind),
+        ),
+        options,
+      )
       return limit(found, options)
     },
     async removeOwned(userID, id) {
@@ -167,3 +200,45 @@ export function memory(): Store {
     close: async () => {},
   }
 }
+
+/**
+ * Selects active memory for prompt injection within a character budget. Relevant recall puts preferences and
+ * instructions first, then task-matched facts, then the latest episodes in a user_agent namespace; recent recall
+ * simply returns the newest active entries.
+ */
+export async function recall(store: Store, namespace: string, options: RecallOptions = {}): Promise<Record[]> {
+  const budget = options.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
+  const mode = options.mode ?? "relevant"
+  const selected: Record[] = []
+  const seen = new Set<string>()
+  let used = 0
+  const add = (entries: readonly Record[]) => {
+    for (const entry of entries) {
+      if (seen.has(entry.id)) continue
+      if (used + entry.text.length > budget) continue
+      seen.add(entry.id)
+      selected.push(entry)
+      used += entry.text.length
+    }
+  }
+  if (mode === "recent") {
+    add(await store.list(namespace, { status: "active" }))
+    return selected
+  }
+  const [preferences, instructions, facts, episodes] = await Promise.all([
+    store.list(namespace, { status: "active", kind: "preference" }),
+    store.list(namespace, { status: "active", kind: "instruction" }),
+    options.task?.trim()
+      ? store.list(namespace, { status: "active", kind: "fact", query: options.task, limit: RECALL_FACTS })
+      : store.list(namespace, { status: "active", kind: "fact", limit: RECALL_FACTS }),
+    isUserAgent(namespace)
+      ? store.list(namespace, { status: "active", kind: "episode", limit: RECALL_EPISODES })
+      : Promise.resolve([]),
+  ])
+  add([...preferences, ...instructions].toSorted(order))
+  add(facts)
+  add(episodes)
+  return selected
+}
+
+const isUserAgent = (namespace: string) => namespace.startsWith("agent:") || namespace.includes("/agent:")

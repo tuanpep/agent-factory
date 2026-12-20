@@ -7,6 +7,7 @@ import { Memory } from "@xone/contracts/memory"
 import { SQL } from "bun"
 
 import type { ListOptions, Record, Store, UpdateInput } from "../memory-store"
+import { Search } from "./search"
 
 const STEPS = [
   `CREATE TABLE memory (
@@ -41,6 +42,9 @@ const STEPS = [
     );
     INSERT INTO memory_version (id, revision, text, kind, status, source, topic, expires_at, created_at, updated_at)
     SELECT id, revision, text, kind, status, source, topic, expires_at, created_at, updated_at FROM memory;`,
+  `ALTER TABLE memory ADD COLUMN search_vector tsvector
+      GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
+    CREATE INDEX memory_search_vector ON memory USING GIN (search_vector);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "memory", steps: STEPS }
@@ -193,33 +197,38 @@ export function connect(sql: SQL): Store {
       return rows.map(readMemory)
     },
     async list(namespace, options = {}) {
-      const query = options.query?.trim().toLowerCase() ?? ""
-      const limit = options.limit
+      const rawQuery = options.query?.trim() ?? ""
+      const tsQuery = Search.tsquery(rawQuery)
+      if (rawQuery && !tsQuery) return []
+      const kind = options.kind ?? null
       const { includeAll, status, excludeInvalid } = visibility(options)
-      const rows: MemoryRow[] =
-        query && limit !== undefined
-          ? await sql<MemoryRow[]>`SELECT ${columns} FROM memory
-              WHERE namespace = ${namespace} AND position(${query}::text in lower(text)) > 0
-                AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
-                  OR (${excludeInvalid}::boolean AND status <> 'invalid'))
-              ORDER BY updated_at DESC, id DESC LIMIT ${Math.max(0, limit)}`
-          : query
+      const filtered = sql`namespace = ${namespace}
+        AND (${kind}::text IS NULL OR kind = ${kind})
+        AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
+          OR (${excludeInvalid}::boolean AND status <> 'invalid'))`
+      const limit = options.limit
+      if (tsQuery) {
+        const rows: MemoryRow[] =
+          limit !== undefined
             ? await sql<MemoryRow[]>`SELECT ${columns} FROM memory
-                WHERE namespace = ${namespace} AND position(${query}::text in lower(text)) > 0
-                  AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
-                    OR (${excludeInvalid}::boolean AND status <> 'invalid'))
-                ORDER BY updated_at DESC, id DESC`
-            : limit !== undefined
-              ? await sql<MemoryRow[]>`SELECT ${columns} FROM memory
-                  WHERE namespace = ${namespace}
-                    AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
-                      OR (${excludeInvalid}::boolean AND status <> 'invalid'))
-                  ORDER BY updated_at DESC, id DESC LIMIT ${Math.max(0, limit)}`
-              : await sql<MemoryRow[]>`SELECT ${columns} FROM memory
-                  WHERE namespace = ${namespace}
-                    AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
-                      OR (${excludeInvalid}::boolean AND status <> 'invalid'))
-                  ORDER BY updated_at DESC, id DESC`
+                WHERE ${filtered} AND search_vector @@ to_tsquery('english', ${tsQuery})
+                ORDER BY ts_rank_cd(search_vector, to_tsquery('english', ${tsQuery})) DESC,
+                  updated_at DESC, id DESC
+                LIMIT ${Math.max(0, limit)}`
+            : await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+                WHERE ${filtered} AND search_vector @@ to_tsquery('english', ${tsQuery})
+                ORDER BY ts_rank_cd(search_vector, to_tsquery('english', ${tsQuery})) DESC,
+                  updated_at DESC, id DESC`
+        return rows.map(readMemory)
+      }
+      const rows: MemoryRow[] =
+        limit !== undefined
+          ? await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+              WHERE ${filtered}
+              ORDER BY updated_at DESC, id DESC LIMIT ${Math.max(0, limit)}`
+          : await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+              WHERE ${filtered}
+              ORDER BY updated_at DESC, id DESC`
       return rows.map(readMemory)
     },
     async remove(namespace, id) {
@@ -228,14 +237,23 @@ export function connect(sql: SQL): Store {
       return rows.length > 0
     },
     async listOwned(userID, options = {}) {
+      const rawQuery = options.query?.trim() ?? ""
+      const tsQuery = Search.tsquery(rawQuery)
+      if (rawQuery && !tsQuery) return []
       const { includeAll, status, excludeInvalid } = visibility(options)
-      const query = options.query?.trim().toLowerCase() ?? ""
-      const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory
-        WHERE (namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`}))
-          AND (${query} = '' OR position(${query}::text in lower(text)) > 0)
-          AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
-            OR (${excludeInvalid}::boolean AND status <> 'invalid'))
-        ORDER BY updated_at DESC, id DESC`
+      const kind = options.kind ?? null
+      const filtered = sql`(namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`}))
+        AND (${kind}::text IS NULL OR kind = ${kind})
+        AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
+          OR (${excludeInvalid}::boolean AND status <> 'invalid'))`
+      const rows: MemoryRow[] = tsQuery
+        ? await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+            WHERE ${filtered} AND search_vector @@ to_tsquery('english', ${tsQuery})
+            ORDER BY ts_rank_cd(search_vector, to_tsquery('english', ${tsQuery})) DESC,
+              updated_at DESC, id DESC`
+        : await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+            WHERE ${filtered}
+            ORDER BY updated_at DESC, id DESC`
       const mapped = rows.map(readMemory)
       return options.limit === undefined ? mapped : mapped.slice(0, Math.max(0, options.limit))
     },

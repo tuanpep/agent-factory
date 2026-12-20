@@ -744,13 +744,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
-    memory: async ({ agent, userID, limit }) => {
+    memory: async ({ agent, userID, task, budgetChars, mode }) => {
       const namespace = Memory.namespace(agent.memory ?? Memory.DEFAULT_SETTINGS, {
         ...(userID === undefined ? {} : { userID }),
         agentID: agent.id,
       })
       if (!namespace) return []
-      return (await memoryStore.list(namespace, { limit, status: "active" })).map((entry) => entry.text)
+      return (await MemoryStore.recall(memoryStore, namespace, { task, budgetChars, mode })).map((entry) => entry.text)
     },
     settings: (agent?: Agent.Info): Host.Settings => {
       const base = state.settings

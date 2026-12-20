@@ -3,6 +3,7 @@ export * as Engine from "./engine"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import { Memory } from "@xone/contracts/memory"
 import type { Run } from "@xone/contracts/run"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import type { Session } from "@xone/contracts/session"
@@ -37,8 +38,14 @@ export interface Behavior {
   titles?: boolean
 }
 
-/** Returns up to `limit` remembered texts for an agent run, newest first. */
-export type MemorySource = (input: { agent: Agent.Info; userID?: string; limit: number }) => Promise<readonly string[]>
+/** Returns remembered texts for an agent run within its character budget, in priority order. */
+export type MemorySource = (input: {
+  agent: Agent.Info
+  userID?: string
+  task: string
+  budgetChars: number
+  mode: Memory.RecallMode
+}) => Promise<readonly string[]>
 
 export interface Options {
   /** Static snapshot when `settings` is absent (mostly tests). */
@@ -623,13 +630,22 @@ export function create(options: Options) {
     )
     const systemPrompt = async () => {
       if (!options.memory || agent.memory?.scope === "none") return agent.prompt
+      const recall = agent.memory?.recall
+      const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
+      const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
       const entries = await options
-        .memory({ agent, ...(info.userID === undefined ? {} : { userID: info.userID }), limit: Prompts.MEMORY_ENTRIES })
+        .memory({
+          agent,
+          ...(info.userID === undefined ? {} : { userID: info.userID }),
+          task: info.task,
+          budgetChars,
+          mode,
+        })
         .catch((cause: unknown) => {
           console.error(`Could not load memories for agent '${agent.id}':`, cause)
           return []
         })
-      const section = Prompts.memory(entries)
+      const section = Prompts.memory(entries, budgetChars)
       return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt
     }
     const done = systemPrompt()
