@@ -34,6 +34,7 @@ import { client } from "@/app/_lib/client";
 import { mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
   blankProvider,
   draftOf,
@@ -48,7 +49,7 @@ function SsoSettingsForm({
   guardrails,
   onReload,
 }: {
-  settings: Settings.Info;
+  settings: Settings.Detail;
   guardrails: readonly Registry.Summary[];
   onReload: () => void;
 }) {
@@ -96,8 +97,16 @@ function SsoSettingsForm({
     setIssues({});
     setSaveState("saving");
     const result = await runDetailed(async () => {
+      const secrets = await client.secret.list();
+      const revisions = new Map(
+        secrets.map((secret) => [secret.name, secret.revision]),
+      );
       for (const secret of parsed.secrets) {
-        await client.secret.put(secret.name, { value: secret.value });
+        const revision = revisions.get(secret.name);
+        await client.secret.put(secret.name, {
+          value: secret.value,
+          ...(revision === undefined ? {} : { revision }),
+        });
       }
       return client.settings.update({
         ...settings,
@@ -124,6 +133,11 @@ function SsoSettingsForm({
   return (
     <form ref={formRef} onSubmit={submit} noValidate>
       <Stack gap="xl">
+        {hasPermissiveWildcard(settings.permission) && (
+          <Alert color="yellow" title={t("permissionWarning.title")} role="status">
+            <Text size="sm">{t("permissionWarning.hint")}</Text>
+          </Alert>
+        )}
         <FormSection
           id="sso-settings"
           title={t("sso.title")}
@@ -354,7 +368,7 @@ function SsoSettingsForm({
 /** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
-  const resource = useResource<Settings.Info>("settings.info", loadSettings);
+  const resource = useResource<Settings.Detail>("settings.info", loadSettings);
   const guardrails = useResource("registry.list:guardrail", () =>
     client.registry.list({ kind: "guardrail" }),
   );

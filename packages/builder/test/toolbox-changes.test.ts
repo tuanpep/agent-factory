@@ -527,6 +527,7 @@ describe("builder change request lifecycle", () => {
         prompt: "Read orders.",
         tools: [{ toolbox: toolboxID, version: 1, tools: ["get_order"] }],
       }),
+      admin,
     )
     if (!("spec" in initialAgent)) throw new Error(JSON.stringify(initialAgent))
     const initialTool = ctx.builder.engine.agents
@@ -561,6 +562,7 @@ describe("builder change request lifecycle", () => {
         prompt: "Read orders.",
         tools: [{ toolbox: toolboxID, version: 2, tools: ["get_order"] }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const tool = ctx.builder.engine.agents

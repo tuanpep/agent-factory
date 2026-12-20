@@ -66,6 +66,7 @@ function agent(
   return {
     spec: AgentSpec.Info.parse({ id, name, ...overrides }),
     errors,
+    revision: 1,
   };
 }
 

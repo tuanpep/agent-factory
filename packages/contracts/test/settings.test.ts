@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { Api } from "../src/api"
+import { Id } from "../src/id"
 import { Settings } from "../src/settings"
 
 describe("Settings contracts", () => {
@@ -8,16 +9,26 @@ describe("Settings contracts", () => {
     const settings = Settings.Info.parse({})
     expect(settings).toMatchObject({
       maxSteps: 10,
+      maxStepsCeiling: 100,
       maxTokens: 2048,
+      maxTokensCeiling: 1_000_000,
       workspace: "workspace",
       artifactWrites: false,
-      permission: { "*": "allow", write_file: "ask" },
+      permission: {},
       guardrails: [],
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
+      knowledge: {},
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
+      unattended: { onAsk: "reject" },
     })
+  })
+
+  test("unattended ask policy defaults to reject and accepts wait", () => {
+    expect(Settings.Info.parse({}).unattended).toEqual({ onAsk: "reject" })
+    expect(Settings.Info.parse({ unattended: { onAsk: "wait" } }).unattended).toEqual({ onAsk: "wait" })
+    expect(Settings.Info.safeParse({ unattended: { onAsk: "block" } }).success).toBe(false)
   })
 
   test("validates registry environment names and egress hosts", () => {
@@ -31,19 +42,43 @@ describe("Settings contracts", () => {
       Settings.Info.parse({ egress: { approvedInternalHosts: [" 127.0.0.1 "] } }).egress.approvedInternalHosts,
     ).toEqual(["127.0.0.1"])
     expect(Settings.Info.safeParse({ egress: { approvedInternalHosts: [""] } }).success).toBe(false)
+    const provider = Id.create("provider")
+    expect(
+      Settings.Info.parse({ knowledge: { embedding: { provider, model: "text-embedding-3-small" } } }).knowledge,
+    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" } })
+    expect(Settings.Info.safeParse({ knowledge: { embedding: { provider: "prv_bad", model: "m" } } }).success).toBe(
+      false,
+    )
+  })
+
+  test("optional artifact retention caps age in days and defaults off", () => {
+    expect(Settings.Info.parse({})).not.toHaveProperty("artifactRetentionDays")
+    expect(Settings.Info.parse({ artifactRetentionDays: 30 }).artifactRetentionDays).toBe(30)
+    expect(Settings.Info.safeParse({ artifactRetentionDays: 0 }).success).toBe(false)
+  })
+
+  test("limit ceilings must be positive integers", () => {
+    expect(Settings.Info.parse({ maxStepsCeiling: 25, maxTokensCeiling: 5000 })).toMatchObject({
+      maxStepsCeiling: 25,
+      maxTokensCeiling: 5000,
+    })
+    expect(Settings.Info.safeParse({ maxStepsCeiling: 0 }).success).toBe(false)
+    expect(Settings.Info.safeParse({ maxStepsCeiling: 1.5 }).success).toBe(false)
+    expect(Settings.Info.safeParse({ maxTokensCeiling: -1 }).success).toBe(false)
+    expect(Settings.Info.safeParse({ maxTokensCeiling: 1.5 }).success).toBe(false)
   })
 
   test("admin settings routes get and replace the whole persisted document", () => {
     expect(Api.routes.settings.get).toMatchObject({
       method: "GET",
       path: "/api/settings",
-      response: Settings.Info,
+      response: Settings.Detail,
     })
     expect(Api.routes.settings.update).toMatchObject({
       method: "PUT",
       path: "/api/settings",
-      body: Settings.Info,
-      response: Settings.Info,
+      body: Settings.UpdateInput,
+      response: Settings.Detail,
     })
     expect(Api.routes.settings).not.toHaveProperty("egress")
     expect(Api.routes.settings).not.toHaveProperty("updateEgress")

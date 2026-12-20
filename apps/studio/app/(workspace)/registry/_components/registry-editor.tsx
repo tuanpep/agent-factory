@@ -116,6 +116,9 @@ export function RegistryEditor({
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
   const [changelog, setChangelog] = useState("");
+  const [revision, setRevision] = useState<number | undefined>(
+    detail?.revision,
+  );
   const [files, setFiles] = useState<Registry.SkillFile[]>(() =>
     detail?.kind === "skill" ? detail.spec.files : [],
   );
@@ -199,7 +202,10 @@ export function RegistryEditor({
     setSaveError(undefined);
     const result = await runDetailed(() =>
       id
-        ? client.registry.update(id, found.input)
+        ? client.registry.update(id, {
+            ...found.input,
+            revision: revision ?? detail?.revision ?? 1,
+          })
         : client.registry.create(found.input),
     );
     if ("failure" in result) {
@@ -224,6 +230,7 @@ export function RegistryEditor({
     const next = toDraft(savedItem);
     setDraft(next);
     setBaseline(next);
+    setRevision(savedItem.revision);
     setChangelog("");
     if (savedItem.kind === "skill") setFiles(savedItem.spec.files);
     setSaved(true);
@@ -275,6 +282,7 @@ export function RegistryEditor({
       const next = toDraft(current);
       setDraft(next);
       setBaseline(next);
+      setRevision(current.revision);
       if (current.kind === "skill") setFiles(current.spec.files);
     }
     setConflict(undefined);
