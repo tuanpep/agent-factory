@@ -11,8 +11,10 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import { Input } from "./input"
 import { Loop } from "./loop"
 import type { Model } from "./model"
+import { Output } from "./output"
 import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
 import { Prompts } from "./prompts"
@@ -51,6 +53,8 @@ export interface Options {
   memory?: MemorySource
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
+  /** Files currently in a run's session workspace, for declared output file checks. */
+  workspaceFiles?: (runID: string) => Promise<readonly { filename: string; mediaType?: string }[]>
   /** The base rules. An agent's own rules are layered over them. */
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
@@ -89,7 +93,9 @@ export interface Options {
 export type Listener = (event: Event.Streamed) => void
 
 export interface StartInput {
-  task: string
+  task?: string
+  /** Declared input values already validated at the caller boundary, rendered into the first user message. */
+  inputs?: Record<string, unknown>
   /** The agent's ID. Defaults to the registry's default agent, or the session's agent. */
   agentID?: string
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
@@ -263,6 +269,11 @@ export function create(options: Options) {
   function validateTools(agent: Agent.Info) {
     if ([...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Loop.ASK_USER))
       throw new globalThis.Error(`'${Loop.ASK_USER}' is a built-in tool and cannot be defined by an agent`)
+    if (
+      agent.output?.schema !== undefined &&
+      [...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Output.SUBMIT_RESULT)
+    )
+      throw new globalThis.Error(`'${Output.SUBMIT_RESULT}' is reserved for runs with a structured output schema`)
     if (!agent.deferred?.length) {
       Tool.registry(agent.tools)
       return
@@ -466,6 +477,9 @@ export function create(options: Options) {
 
   /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
   async function begin(input: StartInput, inheritedSettings?: Behavior, mode?: { handoff?: boolean }) {
+    if (input.task === undefined && input.inputs === undefined)
+      throw new globalThis.Error("A run needs a task or inputs")
+    const task = Input.render(input.task, input.inputs)
     // Taken now: while the run is being stored its parent can end, and with it what the child must inherit.
     const parent: Parent | undefined =
       input.parentRunID === undefined
@@ -499,7 +513,7 @@ export function create(options: Options) {
       const running = active.get(previous.id)
       if (!running || running.finishing || !running.done) throw stillRunning()
       // A message for a running session waits for the loop to append it before the next step.
-      running.queued.push(input.task)
+      running.queued.push(task)
       return { info: previous, done: running.done }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
@@ -514,7 +528,7 @@ export function create(options: Options) {
     const parts = agent.parts ?? []
     const run = {
       id: Id.create("run"),
-      task: input.task,
+      task,
       agentID: agent.id,
       agent: agent.name,
       parentRunID: input.parentRunID,
@@ -523,11 +537,12 @@ export function create(options: Options) {
       ...(userID ? { userID } : {}),
       ...(input.triggerID ? { triggerID: input.triggerID } : {}),
       ...(origin ? { origin } : {}),
+      ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
-    const collapsed = input.task.replace(/\s+/g, " ").trim()
+    const collapsed = task.replace(/\s+/g, " ").trim()
     const fallback =
       session?.title === DEFAULT_TITLE && collapsed !== "" ? collapsed.slice(0, Title.MAX_LENGTH) : undefined
     const info = session
@@ -652,6 +667,7 @@ export function create(options: Options) {
           agentID: info.agentID,
           ...(info.userID === undefined ? {} : { userID: info.userID }),
           ...(agent.memory === undefined ? {} : { memory: agent.memory }),
+          ...(agent.knowledgeBases === undefined ? {} : { knowledgeBases: agent.knowledgeBases }),
           model: settings.model,
           tools,
           permission: permission.scoped(
@@ -678,6 +694,8 @@ export function create(options: Options) {
           },
           systemPrompt: prompt,
           budget: agent.budget,
+          ...(agent.output === undefined ? {} : { output: agent.output }),
+          ...(options.workspaceFiles ? { workspaceFiles: () => options.workspaceFiles!(info.id).catch(() => []) } : {}),
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
           ...(attachments ? { attachmentIDs: attachments } : {}),
@@ -705,6 +723,7 @@ export function create(options: Options) {
       .catch((cause: unknown): Store.Outcome => ({
         status: "failed",
         answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+        ...(resume?.citations?.length ? { citations: resume.citations } : {}),
         steps: info.steps,
         toolCalls: info.toolCalls,
         toolErrors: info.toolErrors,
@@ -830,6 +849,7 @@ export function create(options: Options) {
         const outcome: Store.Outcome = {
           status: "failed",
           answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+          ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
           steps: info.steps,
           toolCalls: info.toolCalls,
           toolErrors: info.toolErrors,
@@ -871,6 +891,7 @@ export function create(options: Options) {
         recovery.resume && exhausted
           ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
           : "The run stopped because its process ended.",
+      ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
       steps: info.steps,
       toolCalls: info.toolCalls,
       toolErrors: info.toolErrors,
@@ -933,6 +954,7 @@ export function create(options: Options) {
         mode: agent.mode,
         model: snapshot(options, agent).model.id,
         tools: toolsFor(agent).names(),
+        ...(agent.input === undefined ? {} : { input: agent.input }),
       }))
     },
 

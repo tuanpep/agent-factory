@@ -218,6 +218,7 @@ test("every API route has an explicit access policy", () => {
       .map(([key]) => key)
       .toSorted(),
   ).toEqual([
+    "artifact.download",
     "auth.acceptInvite",
     "auth.acceptReset",
     "auth.forgotPassword",

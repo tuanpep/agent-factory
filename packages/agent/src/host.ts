@@ -46,6 +46,8 @@ export interface Options {
   memory?: Engine.MemorySource
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
+  /** Files currently in a run's session workspace, for declared output file checks. */
+  workspaceFiles?: (runID: string) => Promise<readonly { filename: string; mediaType?: string }[]>
   /** Redacts live-only events before they reach listeners. */
   redactEphemeral?: (
     runID: string,
@@ -121,6 +123,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    ...(options.workspaceFiles ? { workspaceFiles: options.workspaceFiles } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })

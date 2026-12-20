@@ -281,9 +281,23 @@ export function TriggersPanel({
                       {t("webhookPath")}: <code>{webhookPath(trigger.id)}</code>
                     </Text>
                   )}
-                  <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
-                    {trigger.taskTemplate}
-                  </Text>
+                  {trigger.taskTemplate !== undefined && (
+                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                      {trigger.taskTemplate}
+                    </Text>
+                  )}
+                  {trigger.inputMap !== undefined && (
+                    <Text size="xs" c="dimmed">
+                      {t("inputMap")}:{" "}
+                      <code>{JSON.stringify(trigger.inputMap)}</code>
+                    </Text>
+                  )}
+                  {trigger.inputs !== undefined && (
+                    <Text size="xs" c="dimmed">
+                      {t("inputs")}:{" "}
+                      <code>{JSON.stringify(trigger.inputs)}</code>
+                    </Text>
+                  )}
                   <Text size="xs" c="dimmed">
                     {t("runAs")}: {trigger.runAs}
                   </Text>
@@ -347,6 +361,30 @@ export function TriggersPanel({
                 </Code>
               </Stack>
             )}
+            {draft.kind === "webhook" && (
+              <Textarea
+                label={t("inputMap")}
+                description={t("inputMapHint")}
+                value={draft.inputMap ?? ""}
+                onChange={(event) =>
+                  updateDraft({ inputMap: event.currentTarget.value })
+                }
+                error={triggerIssues.inputMap}
+                minRows={2}
+                onKeyDown={stopEnterSubmit}
+              />
+            )}
+            <Textarea
+              label={t("inputs")}
+              description={t("inputsHint")}
+              value={draft.inputs ?? ""}
+              onChange={(event) =>
+                updateDraft({ inputs: event.currentTarget.value })
+              }
+              error={triggerIssues.inputs}
+              minRows={2}
+              onKeyDown={stopEnterSubmit}
+            />
             <Switch
               label={t("enabled")}
               checked={draft.enabled}

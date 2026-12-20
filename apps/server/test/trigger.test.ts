@@ -188,6 +188,46 @@ test("webhooks cap bodies at 64 KiB, rate limit per trigger and require signed r
   expect((await sendSigned(stale, staleSignature)).status).toBe(404)
 })
 
+test("a webhook trigger maps body pointers into validated run inputs", async () => {
+  const ctx = await setup()
+  const saved = await ctx.app.agents.create(
+    AgentSpec.Input.parse({
+      name: "orders",
+      io: {
+        input: {
+          schema: {
+            type: "object",
+            properties: { from: { type: "string" }, region: { type: "string", enum: ["EU", "US"] } },
+            required: ["from", "region"],
+            additionalProperties: false,
+          },
+        },
+      },
+    }),
+    adminActor,
+  )
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  const created = await ctx.admin.client.trigger.create(saved.spec.id, {
+    kind: "webhook",
+    inputMap: { from: "/order/from", region: "/region" },
+    runAs: ctx.admin.account.id,
+  })
+  const endpoint = `${ctx.url}${Api.path(Api.routes.trigger.webhook.path, { triggerID: created.trigger.id })}`
+  const call = (body: unknown) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", [Trigger.WEBHOOK_SECRET_HEADER]: created.secret! },
+      body: JSON.stringify(body),
+    })
+  const ok = await call({ order: { from: "2026-01-01" }, region: "EU" })
+  expect(ok.status).toBe(201)
+  const run = (await ok.json()) as { inputs?: Record<string, unknown>; task: string }
+  expect(run.inputs).toEqual({ from: "2026-01-01", region: "EU" })
+  expect(run.task).toContain("Run inputs provided as data")
+  expect((await call({ order: { from: "2026-01-01" }, region: "APAC" })).status).toBe(400)
+  expect((await call({ region: "EU" })).status).toBe(400)
+})
+
 test("cron triggers start runs when due and only once per occurrence", async () => {
   const ctx = await setup()
   const created = await ctx.admin.client.trigger.create(ctx.agentID, {

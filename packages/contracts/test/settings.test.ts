@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { Api } from "../src/api"
+import { Id } from "../src/id"
 import { Settings } from "../src/settings"
 
 describe("Settings contracts", () => {
@@ -16,6 +17,7 @@ describe("Settings contracts", () => {
       permission: {},
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
+      knowledge: {},
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
       unattended: { onAsk: "reject" },
@@ -39,6 +41,19 @@ describe("Settings contracts", () => {
       Settings.Info.parse({ egress: { approvedInternalHosts: [" 127.0.0.1 "] } }).egress.approvedInternalHosts,
     ).toEqual(["127.0.0.1"])
     expect(Settings.Info.safeParse({ egress: { approvedInternalHosts: [""] } }).success).toBe(false)
+    const provider = Id.create("provider")
+    expect(
+      Settings.Info.parse({ knowledge: { embedding: { provider, model: "text-embedding-3-small" } } }).knowledge,
+    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" } })
+    expect(Settings.Info.safeParse({ knowledge: { embedding: { provider: "prv_bad", model: "m" } } }).success).toBe(
+      false,
+    )
+  })
+
+  test("optional artifact retention caps age in days and defaults off", () => {
+    expect(Settings.Info.parse({})).not.toHaveProperty("artifactRetentionDays")
+    expect(Settings.Info.parse({ artifactRetentionDays: 30 }).artifactRetentionDays).toBe(30)
+    expect(Settings.Info.safeParse({ artifactRetentionDays: 0 }).success).toBe(false)
   })
 
   test("limit ceilings must be positive integers", () => {

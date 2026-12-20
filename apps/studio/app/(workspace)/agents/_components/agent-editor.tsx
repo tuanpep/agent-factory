@@ -61,6 +61,7 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { InputSection } from "./input-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
@@ -292,6 +293,12 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         prompts={ofKind("prompt")}
+        disabled={fieldDisabled}
+      />
+      <InputSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
         disabled={fieldDisabled}
       />
       <ToolsSection

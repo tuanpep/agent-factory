@@ -4,6 +4,8 @@ import { z } from "zod"
 
 import { Agent } from "./agent"
 import { Id } from "./id"
+import { Inputs } from "./inputs"
+import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
@@ -69,6 +71,49 @@ export const Limits = z.object({
 })
 export type Limits = z.infer<typeof Limits>
 
+/** A file a run is expected to leave in its session workspace. */
+export const OutputFile = z.strictObject({
+  name: z
+    .string()
+    .min(1)
+    .refine(
+      (name) => name !== "." && name !== ".." && !/[\\/\p{Cc}\p{Cf}\p{Cs}]/u.test(name),
+      "Use a plain filename without separators or control characters",
+    )
+    .refine((name) => new TextEncoder().encode(name).length <= 255, "Keep the filename to 255 UTF-8 bytes or fewer")
+    .describe("Display filename without a folder, such as report.md."),
+  mediaType: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+*-]+(\s*;.*)?$/, "Use a media type such as text/csv")
+    .optional(),
+  /** Missing required files are reported back to the model once and then warned about on the run. */
+  required: z.boolean().optional(),
+})
+export type OutputFile = z.infer<typeof OutputFile>
+
+/** The run's declared output contract: a machine result schema and/or expected workspace files. */
+export const Output = z.strictObject({
+  /** JSON Schema of the run's result, submitted with the built-in `submit_result` tool. */
+  schema: JsonSchema.Info.optional(),
+  files: z.array(OutputFile).optional(),
+})
+export type Output = z.infer<typeof Output>
+
+export const InputSpec = Inputs.Spec
+export type InputSpec = z.infer<typeof InputSpec>
+
+export const InputFiles = Inputs.Files
+export type InputFiles = z.infer<typeof InputFiles>
+
+export const IO = z.strictObject({
+  input: InputSpec.optional(),
+  output: Output.optional(),
+})
+export type IO = z.infer<typeof IO>
+
 /** An agent as pure data: what the server stores and `compile` turns into an engine agent. Unknown keys are dropped. */
 export const Info = z.object({
   id: Id.Agent,
@@ -82,6 +127,8 @@ export const Info = z.object({
   tools: z.array(ToolRef).default([]),
   /** Skills from the registry the model may load. */
   skills: z.array(Id.Skill).default([]),
+  /** Knowledge bases the agent's knowledge tools may search. */
+  knowledgeBases: z.array(Id.KnowledgeBase).optional(),
   /** Agents this one may delegate to. */
   subagents: z.array(Id.Agent).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
@@ -91,6 +138,8 @@ export const Info = z.object({
   /** Long-term memory scope for this agent; default per-user and per-agent. */
   memory: Memory.Settings.default({ scope: "user_agent" }),
   limits: Limits.default({}),
+  /** Declared input and output contracts. Unset keeps the free-text, no-expected-files behavior. */
+  io: IO.optional(),
   mode: Agent.Mode.default("primary"),
   /** A Studio-managed model provider; unset uses the platform default model. */
   provider: Id.Provider.optional(),
