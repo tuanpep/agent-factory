@@ -158,5 +158,6 @@ test("contributors cannot manage triggers or agent API keys", async () => {
   await expect(contributor.client.agentKey.create(ctx.agentID, { name: "CI" })).rejects.toMatchObject({
     status: 403,
   })
-  expect(await contributor.client.trigger.list(ctx.agentID)).toEqual([])
+  await expect(contributor.client.trigger.list(ctx.agentID)).rejects.toMatchObject({ status: 403 })
+  await expect(contributor.client.agentKey.list(ctx.agentID)).rejects.toMatchObject({ status: 403 })
 })
