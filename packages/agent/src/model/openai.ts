@@ -112,6 +112,36 @@ export function create(options: Options): Model.Info {
   }
 }
 
+export interface EmbedderOptions {
+  apiKey: string
+  /** Any OpenAI-compatible embeddings endpoint: OpenAI, Ollama, OpenRouter... */
+  baseURL?: string
+  model: string
+}
+
+/** The real embedder: an OpenAI-compatible `/embeddings` endpoint, used for hybrid knowledge search. */
+export function createEmbedder(options: EmbedderOptions): Model.Embedder {
+  const client = new OpenAI({ apiKey: options.apiKey, baseURL: options.baseURL, maxRetries: 0 })
+  return {
+    id: options.model,
+    async embed(texts) {
+      if (!texts.length) return []
+      const response = await client.embeddings
+        .create({ model: options.model, input: [...texts] })
+        .catch((cause: unknown) => {
+          throw toModelError(cause)
+        })
+      const ordered = response.data.toSorted((left, right) => left.index - right.index)
+      if (ordered.length !== texts.length)
+        throw new Model.Error(
+          "provider",
+          `The embedding model returned ${ordered.length} vectors for ${texts.length} inputs`,
+        )
+      return ordered.map((item) => item.embedding)
+    },
+  }
+}
+
 const EXTRA_FIELDS = ["extra_content", "reasoning_content", "reasoning", "reasoning_details"] as const
 const RESERVED_FIELDS = new Set(["role", "content", "tool_calls", "tool_call_id", "name"])
 

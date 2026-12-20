@@ -43,7 +43,14 @@ describe("Knowledge contracts", () => {
       }),
     ).toMatchObject({ chunks: 1 })
     expect(Knowledge.SearchQuery.parse({ q: "travel", limit: "5" })).toMatchObject({ q: "travel", limit: 5 })
+    expect(Knowledge.SearchQuery.parse({ q: "travel", mode: "keyword" }).mode).toBe("keyword")
     expect(Knowledge.SearchQuery.safeParse({ q: "" }).success).toBe(false)
+    expect(Knowledge.SearchQuery.safeParse({ q: "travel", mode: "vector" }).success).toBe(false)
+    expect(Knowledge.ReindexResult.parse({ model: "text-embedding-3-small", documents: 2, chunks: 5 })).toEqual({
+      model: "text-embedding-3-small",
+      documents: 2,
+      chunks: 5,
+    })
     expect(
       Knowledge.Hit.parse({
         knowledgeBaseID: baseID,
@@ -88,6 +95,11 @@ describe("Knowledge contracts", () => {
     const keys = Object.keys(Api.routes.knowledge)
     expect(keys.indexOf("search")).toBeLessThan(keys.indexOf("get"))
     expect(Api.routes.knowledge.search.path).toBe("/api/knowledge/search")
+    expect(Api.routes.knowledge.reindex).toMatchObject({
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/reindex",
+      response: Knowledge.ReindexResult,
+    })
     expect(Api.routes.knowledge.upload.method).toBe("POST")
     expect(Api.routes.knowledge.promote.path).toBe("/api/knowledge/:knowledgeBaseID/documents/from-artifact")
     expect(Api.routes.knowledge.removeDocument.path).toBe("/api/knowledge/:knowledgeBaseID/documents/:documentID")

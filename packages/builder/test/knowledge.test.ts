@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { Config } from "@xone/agent/config"
+import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
@@ -174,8 +175,118 @@ describe("knowledge store contract", () => {
           await dispose()
         }
       })
+
+      test("embeds chunks, ranks vector matches and tracks pending embeddings per model", async () => {
+        const { store, dispose } = await open()
+        try {
+          const hybrid = await store.createBase(base("Hybrid"))
+          const animals = documentInfo(hybrid.id, "animals.txt", ["Feline care guide: rest and water."])
+          const budget = documentInfo(hybrid.id, "budget.txt", ["Quarterly budget review."])
+          await store.addDocument(animals, ["Feline care guide: rest and water."], {
+            model: "embed-a",
+            vectors: [[1, 0, 0]],
+          })
+          await store.addDocument(budget, ["Quarterly budget review."])
+
+          expect(
+            (await store.search({ baseIDs: [hybrid.id], query: "feline", limit: 5 })).map((hit) => hit.documentID),
+          ).toEqual([animals.id])
+          const vectorHit = await store.search({
+            baseIDs: [hybrid.id],
+            query: "cat",
+            limit: 5,
+            queryVector: [1, 0, 0],
+            embeddingModel: "embed-a",
+          })
+          expect(vectorHit.map((hit) => hit.documentID)).toEqual([animals.id])
+          expect(
+            await store.search({
+              baseIDs: [hybrid.id],
+              query: "cat",
+              limit: 5,
+              queryVector: [1, 0, 0],
+              embeddingModel: "embed-other",
+            }),
+          ).toEqual([])
+
+          expect((await store.pendingEmbeddings("embed-a", hybrid.id)).map((entry) => entry.id)).toEqual([budget.id])
+          expect((await store.pendingEmbeddings("embed-b", hybrid.id)).map((entry) => entry.id).toSorted()).toEqual(
+            [animals.id, budget.id].toSorted(),
+          )
+          expect(await store.pendingEmbeddings("embed-a")).toHaveLength(1)
+
+          expect(await store.setEmbedding("knd_00000000-0000-7000-8000-000000000000", undefined)).toBe(false)
+          expect(await store.setEmbedding(budget.id, { model: "embed-a", vectors: [[0, 1, 0]] })).toBe(true)
+          expect(await store.pendingEmbeddings("embed-a", hybrid.id)).toEqual([])
+          const otherVectorHit = await store.search({
+            baseIDs: [hybrid.id],
+            query: "spending",
+            limit: 5,
+            queryVector: [0, 1, 0],
+            embeddingModel: "embed-a",
+          })
+          expect(otherVectorHit.map((hit) => hit.documentID)).toEqual([budget.id])
+
+          expect(await store.removeDocument(hybrid.id, budget.id)).toBe(true)
+          expect(
+            await store.search({
+              baseIDs: [hybrid.id],
+              query: "spending",
+              limit: 5,
+              queryVector: [0, 1, 0],
+              embeddingModel: "embed-a",
+            }),
+          ).toEqual([])
+          expect((await store.search({ baseIDs: [hybrid.id], query: "feline", limit: 5 })).length).toBe(1)
+        } finally {
+          await dispose()
+        }
+      })
     })
   }
+})
+
+test("hybrid ranking fuses keyword and vector ranks and falls back to keyword without vectors", () => {
+  const candidates: KnowledgeIndex.Candidate[] = [
+    {
+      knowledgeBaseID: "knb_a",
+      knowledgeBaseName: "Rules",
+      documentID: "knd_a",
+      documentName: "a.txt",
+      chunkIndex: 0,
+      text: "Travel policy details.",
+      embedding: [1, 0],
+    },
+    {
+      knowledgeBaseID: "knb_a",
+      knowledgeBaseName: "Rules",
+      documentID: "knd_b",
+      documentName: "b.txt",
+      chunkIndex: 0,
+      text: "Feline care guide.",
+      embedding: [1, 0],
+    },
+    {
+      knowledgeBaseID: "knb_a",
+      knowledgeBaseName: "Rules",
+      documentID: "knd_c",
+      documentName: "c.txt",
+      chunkIndex: 0,
+      text: "Travel approval.",
+      embedding: [0, 1],
+    },
+  ]
+  const keyword = KnowledgeIndex.rank(candidates, "travel", 5)
+  expect(keyword.map((hit) => hit.documentID)).toEqual(["knd_a", "knd_c"])
+  expect(keyword[0]!.score).toBe(1001)
+  const hybrid = KnowledgeIndex.rank(candidates, "travel", 5, { vector: [1, 0] })
+  expect(hybrid.map((hit) => hit.documentID)).toEqual(["knd_a", "knd_b", "knd_c"])
+  expect(hybrid[0]!.score).toBeCloseTo(2 / 61)
+  expect(hybrid[1]!.score).toBeCloseTo(1 / 62)
+  expect(hybrid[2]!.score).toBeCloseTo(1 / 62)
+  // A vector with a different dimension compares with no candidate, so keyword scores stay untouched.
+  const fallback = KnowledgeIndex.rank(candidates, "travel", 5, { vector: [1, 0, 0] })
+  expect(fallback.map((hit) => hit.score)).toEqual([1001, 1001])
 })
 
 test("chunking splits long text with overlap and keeps every passage searchable", () => {
@@ -204,12 +315,15 @@ test("chunking splits long text with overlap and keeps every passage searchable"
   expect(hits[0]?.text).toContain("Paragraph 79")
 })
 
-async function setup(script: ScriptedModel.Reply[] = []) {
+async function setup(
+  script: ScriptedModel.Reply[] = [],
+  options: { embedder?: Model.Embedder; knowledgeStore?: KnowledgeStore.Store } = {},
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-knowledge-"))
   const config = await Config.load({ directory })
   const scripted = ScriptedModel.create(script)
   const files = FileStore.memory()
-  const knowledgeStore = KnowledgeStore.memory()
+  const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const builder = await Builder.create(config, {
     agents: AgentStore.memory(),
@@ -220,6 +334,7 @@ async function setup(script: ScriptedModel.Reply[] = []) {
     artifacts,
     native: { workspaceDir: path.join(directory, "workspace"), artifacts },
     model: scripted.model,
+    ...(options.embedder === undefined ? {} : { embedder: options.embedder }),
   })
   return {
     builder,
@@ -577,4 +692,70 @@ test("promotes a run artifact into a knowledge base with extraction, indexing an
     "Only the knowledge base owner or an admin may change it",
   )
   expect(await ctx.builder.knowledge.promote(base.id, { artifactID: Id.create("run") }, adminActor)).toBeUndefined()
+})
+
+test("embeds knowledge documents for hybrid search, supports keyword-only mode and reindexes existing chunks", async () => {
+  const embedder: Model.Embedder = {
+    id: "test-embed",
+    async embed(texts) {
+      return texts.map((text) =>
+        /cat|feline/i.test(text) ? [1, 0, 0] : /budget|money|spending|funds/i.test(text) ? [0, 1, 0] : [0, 0, 1],
+      )
+    },
+  }
+  const knowledgeStore = KnowledgeStore.memory()
+  await using first = await setup([], { knowledgeStore })
+  const base = await createBase(first.builder, { name: "hybrid", description: "", visibility: "org" }, adminActor)
+  const animals = await uploadDocument(
+    first.builder,
+    base.id,
+    "animals.txt",
+    "Feline care guide: rest and fresh water.",
+    adminActor,
+  )
+  expect(await first.builder.knowledge.search({ q: "cat" }, adminActor)).toEqual([])
+
+  await using ctx = await setup([], { knowledgeStore, embedder })
+  // Uploaded before an embedder existed, so the document stays keyword-only until reindexed.
+  expect(await ctx.builder.knowledge.search({ q: "cat" }, adminActor)).toEqual([])
+  expect(await ctx.builder.knowledge.reindex(base.id, adminActor)).toEqual({
+    result: { model: "test-embed", documents: 1, chunks: 1 },
+  })
+  expect(await ctx.builder.knowledge.search({ q: "cat" }, adminActor)).toMatchObject([
+    { knowledgeBaseID: base.id, documentID: animals.id, documentName: "animals.txt" },
+  ])
+  expect(await ctx.builder.knowledge.search({ q: "cat", mode: "keyword" }, adminActor)).toEqual([])
+  expect(await ctx.builder.knowledge.search({ q: "feline" }, adminActor)).toMatchObject([{ documentID: animals.id }])
+
+  // New uploads embed immediately, and reindex skips documents already embedded by the active model.
+  const budget = await uploadDocument(ctx.builder, base.id, "budget.txt", "Quarterly money plan.", adminActor)
+  expect((await ctx.builder.knowledge.search({ q: "spending" }, adminActor))[0]).toMatchObject({
+    documentID: budget.id,
+  })
+  expect(await ctx.builder.knowledge.reindex(base.id, adminActor)).toEqual({
+    result: { model: "test-embed", documents: 0, chunks: 0 },
+  })
+  await expect(ctx.builder.knowledge.reindex(base.id, other)).rejects.toThrow(
+    "Only the knowledge base owner or an admin may change it",
+  )
+})
+
+test("a failing embedding model refuses the upload without leaving a document behind", async () => {
+  const embedder: Model.Embedder = {
+    id: "broken-embed",
+    async embed() {
+      throw new Error("embeddings unavailable")
+    },
+  }
+  await using ctx = await setup([], { embedder })
+  const base = await createBase(ctx.builder, { name: "failing", description: "", visibility: "private" }, adminActor)
+  expect(
+    await ctx.builder.knowledge.upload(
+      base.id,
+      { name: "notes.txt", contentType: "text/plain", bytes: new TextEncoder().encode("Some notes.") },
+      adminActor,
+    ),
+  ).toEqual({ errors: [{ path: ["file"], message: "Could not embed the document: embeddings unavailable" }] })
+  expect(await ctx.builder.knowledge.documents(base.id, adminActor)).toEqual([])
+  expect((await ctx.builder.knowledge.get(base.id, adminActor))?.documentCount).toBe(0)
 })

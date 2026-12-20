@@ -40,6 +40,14 @@ export function tokenize(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 }
 
+/** Reciprocal-rank-fusion constant: larger values dampen the advantage of the top rank. */
+export const RRF_K = 60
+/** Minimum cosine similarity a passage without a keyword match needs to enter hybrid results. */
+export const MIN_SIMILARITY = 0.2
+/** Default relative contributions of keyword and vector rank in hybrid search. */
+export const KEYWORD_WEIGHT = 1
+export const VECTOR_WEIGHT = 1
+
 export interface Candidate {
   knowledgeBaseID: string
   knowledgeBaseName: string
@@ -47,18 +55,83 @@ export interface Candidate {
   documentName: string
   chunkIndex: number
   text: string
+  /** Vector for the query's embedding model, when one is stored for this chunk. */
+  embedding?: readonly number[]
+}
+
+export interface HybridOptions {
+  /** Query vector from the same embedding model as the candidate embeddings. */
+  vector: readonly number[]
+  keywordWeight?: number
+  vectorWeight?: number
+  minSimilarity?: number
+}
+
+/** Cosine similarity of two vectors, or undefined when their dimensions differ or either is empty, zero or invalid. */
+export function cosine(left: readonly number[], right: readonly number[]): number | undefined {
+  if (!left.length || left.length !== right.length) return undefined
+  let dot = 0
+  let leftNorm = 0
+  let rightNorm = 0
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index]!
+    const b = right[index]!
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return undefined
+    dot += a * b
+    leftNorm += a * a
+    rightNorm += b * b
+  }
+  if (leftNorm === 0 || rightNorm === 0) return undefined
+  return dot / Math.sqrt(leftNorm * rightNorm)
 }
 
 /**
- * Keyword ranking shared by the memory and PostgreSQL adapters: every passage matching at least one query word
- * scores by how many distinct query words it contains, then by total occurrences. Deterministic tie-break by
- * document ID and chunk index.
+ * Ranking shared by the memory and PostgreSQL adapters. Keyword matches score by how many distinct query words they
+ * contain, then by total occurrences. With a query vector, hybrid search fuses the keyword and cosine-similarity
+ * rankings with reciprocal rank fusion; passages with no keyword match need at least `minSimilarity` cosine
+ * similarity. Deterministic tie-break by document ID and chunk index.
  */
-export function rank(candidates: readonly Candidate[], query: string, limit: number): Knowledge.Hit[] {
+export function rank(
+  candidates: readonly Candidate[],
+  query: string,
+  limit: number,
+  hybrid?: HybridOptions,
+): Knowledge.Hit[] {
+  if (limit <= 0) return []
   const wanted = [...new Set(tokenize(query))]
-  if (!wanted.length || limit <= 0) return []
-  const hits: Knowledge.Hit[] = []
-  for (const candidate of candidates) {
+  const keywordHits = keywordMatches(candidates, wanted)
+  if (!hybrid) return rankedHits(candidates, keywordHits, limit)
+  const vectorHits = vectorMatches(candidates, hybrid.vector, hybrid.minSimilarity ?? MIN_SIMILARITY)
+  // With no vectors to compare, hybrid search is keyword search: keep the original keyword scores.
+  if (!vectorHits.length) return rankedHits(candidates, keywordHits, limit)
+  const keywordRanks = new Map(keywordHits.map((hit, position) => [hit.index, position + 1]))
+  const vectorRanks = new Map(vectorHits.map((hit, position) => [hit.index, position + 1]))
+  const keywordWeight = hybrid.keywordWeight ?? KEYWORD_WEIGHT
+  const vectorWeight = hybrid.vectorWeight ?? VECTOR_WEIGHT
+  const fused = [...new Set([...keywordRanks.keys(), ...vectorRanks.keys()])]
+    .map((index) => {
+      const keyword = keywordRanks.get(index)
+      const vector = vectorRanks.get(index)
+      return {
+        index,
+        score:
+          (keyword === undefined ? 0 : keywordWeight / (RRF_K + keyword)) +
+          (vector === undefined ? 0 : vectorWeight / (RRF_K + vector)),
+      }
+    })
+    .toSorted((left, right) => compareScored(candidates, left, right))
+  return fused.slice(0, limit).map((entry) => hitOf(candidates[entry.index]!, entry.score))
+}
+
+interface Scored {
+  index: number
+  score: number
+}
+
+function keywordMatches(candidates: readonly Candidate[], wanted: readonly string[]): Scored[] {
+  if (!wanted.length) return []
+  const hits: Scored[] = []
+  candidates.forEach((candidate, index) => {
     const words = tokenize(candidate.text)
     const counts = new Map<string, number>()
     for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
@@ -70,23 +143,44 @@ export function rank(candidates: readonly Candidate[], query: string, limit: num
       matched++
       occurrences += count
     }
-    if (!matched) continue
-    hits.push({
-      knowledgeBaseID: candidate.knowledgeBaseID as Knowledge.Hit["knowledgeBaseID"],
-      knowledgeBaseName: candidate.knowledgeBaseName,
-      documentID: candidate.documentID as Knowledge.Hit["documentID"],
-      documentName: candidate.documentName,
-      chunkIndex: candidate.chunkIndex,
-      score: matched * 1000 + occurrences,
-      text: candidate.text,
-    })
+    if (matched) hits.push({ index, score: matched * 1000 + occurrences })
+  })
+  return hits.toSorted((left, right) => compareScored(candidates, left, right))
+}
+
+function vectorMatches(candidates: readonly Candidate[], query: readonly number[], minSimilarity: number): Scored[] {
+  const hits: Scored[] = []
+  candidates.forEach((candidate, index) => {
+    if (!candidate.embedding) return
+    const similarity = cosine(candidate.embedding, query)
+    if (similarity === undefined || similarity < minSimilarity) return
+    hits.push({ index, score: similarity })
+  })
+  return hits.toSorted((left, right) => compareScored(candidates, left, right))
+}
+
+function compareScored(candidates: readonly Candidate[], left: Scored, right: Scored) {
+  const leftCandidate = candidates[left.index]!
+  const rightCandidate = candidates[right.index]!
+  return (
+    right.score - left.score ||
+    leftCandidate.documentID.localeCompare(rightCandidate.documentID) ||
+    leftCandidate.chunkIndex - rightCandidate.chunkIndex
+  )
+}
+
+function rankedHits(candidates: readonly Candidate[], scored: readonly Scored[], limit: number): Knowledge.Hit[] {
+  return scored.slice(0, limit).map((entry) => hitOf(candidates[entry.index]!, entry.score))
+}
+
+function hitOf(candidate: Candidate, score: number): Knowledge.Hit {
+  return {
+    knowledgeBaseID: candidate.knowledgeBaseID as Knowledge.Hit["knowledgeBaseID"],
+    knowledgeBaseName: candidate.knowledgeBaseName,
+    documentID: candidate.documentID as Knowledge.Hit["documentID"],
+    documentName: candidate.documentName,
+    chunkIndex: candidate.chunkIndex,
+    score,
+    text: candidate.text,
   }
-  return hits
-    .toSorted(
-      (left, right) =>
-        right.score - left.score ||
-        left.documentID.localeCompare(right.documentID) ||
-        left.chunkIndex - right.chunkIndex,
-    )
-    .slice(0, limit)
 }

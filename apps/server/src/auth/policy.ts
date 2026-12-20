@@ -60,6 +60,7 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.list": "authenticated",
   "knowledge.create": "authenticated",
   "knowledge.search": "authenticated",
+  "knowledge.reindex": "authenticated",
   "knowledge.get": "authenticated",
   "knowledge.update": "authenticated",
   "knowledge.remove": "authenticated",

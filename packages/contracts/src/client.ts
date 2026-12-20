@@ -9,6 +9,7 @@ import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
+import type { Knowledge } from "./knowledge"
 import type { Permission } from "./permission"
 import type { Preferences } from "./preferences"
 import type { Registry } from "./registry"
@@ -187,10 +188,16 @@ export function create(options: Options = {}) {
         ),
       removeDocument: async (knowledgeBaseID: string, documentID: string) =>
         void (await send(Api.routes.knowledge.removeDocument, { params: { knowledgeBaseID, documentID } })),
-      search: async (query: { q: string; knowledgeBaseID?: string; limit?: number }) =>
+      search: async (query: { q: string; knowledgeBaseID?: string; limit?: number; mode?: Knowledge.SearchMode }) =>
         read(
           await send(Api.routes.knowledge.search, { query: definedNumbers(query) }),
           Api.routes.knowledge.search.response,
+        ),
+      /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
+      reindex: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.reindex, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.reindex.response,
         ),
     },
 
