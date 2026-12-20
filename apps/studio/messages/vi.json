@@ -735,16 +735,18 @@
     "reloadTitle": "Tải lại trợ lý đã lưu mới nhất?",
     "reloadHint": "Thao tác này thay thế các thay đổi chưa lưu của bạn bằng phiên bản mới nhất từ máy chủ.",
     "cannotRun": "Trợ lý này không thể chạy",
+    "unpublishedChanges": "Thay đổi chưa xuất bản",
     "tabs": {
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
-      "versions": "Phiên bản",
+      "test": "Kiểm thử",
+      "versions": "Phiên bản & nhãn",
       "triggers": "Kích hoạt"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
       "label": "Nhật ký thay đổi (tùy chọn)",
-      "hint": "Ghi chú tùy chọn được lưu cùng phiên bản mà lần lưu này xuất bản. Tối đa 500 ký tự."
+      "hint": "Ghi chú tùy chọn được lưu cùng phiên bản đã xuất bản. Tối đa 500 ký tự."
     },
     "versions": {
       "title": "Lịch sử phiên bản",
@@ -772,6 +774,28 @@
         "after": "Phiên bản {version}",
         "missing": "Chưa đặt",
         "noChanges": "Không có khác biệt giữa các phiên bản đã chọn."
+      },
+      "publish": {
+        "title": "Xuất bản bản nháp",
+        "description": "Xuất bản bản nháp đã lưu thành một phiên bản bất biến mới.",
+        "button": "Xuất bản",
+        "success": "Đã xuất bản v{version}.",
+        "dirty": "Lưu bản nháp trước khi xuất bản."
+      },
+      "labels": {
+        "title": "Nhãn",
+        "description": "Mỗi nhãn trỏ đến một phiên bản đã xuất bản. Thăng cấp chuyển nhãn sang phiên bản đã chọn; hoàn tác chuyển về phiên bản trước đó.",
+        "empty": "Chưa có nhãn nào.",
+        "promoteTitle": "Thăng cấp một phiên bản",
+        "label": "Nhãn",
+        "labelPlaceholder": "production",
+        "version": "Phiên bản",
+        "reason": "Lý do (tùy chọn)",
+        "promote": "Thăng cấp",
+        "rollback": "Hoàn tác",
+        "rollbackLabel": "Hoàn tác {name} về v{version}",
+        "rollbackReason": "Hoàn tác về v{version}",
+        "moved": "{name} giờ trỏ đến v{version}."
       },
       "export": "Xuất",
       "exportVersion": "Xuất phiên bản {version}"
@@ -824,6 +848,17 @@
     "skillsHint": "Các kỹ năng từ kho thành phần mà mô hình có thể tải khi cần.",
     "subagents": "Trợ lý phụ",
     "subagentsHint": "Các trợ lý mà trợ lý này có thể giao việc.",
+    "addSubagent": "Thêm trợ lý phụ",
+    "selectSubagent": "Chọn một trợ lý phụ",
+    "noSubagents": "Chưa chọn trợ lý phụ nào.",
+    "removeSubagent": "Xóa trợ lý phụ {name}",
+    "subagentModeFor": "Tham chiếu cho {name}",
+    "subagentModes": {
+      "label": "Theo nhãn",
+      "version": "Ghim phiên bản"
+    },
+    "subagentLabelFor": "Nhãn cho {name}",
+    "subagentVersionFor": "Phiên bản cho {name}",
     "policies": "Chính sách",
     "policiesHint": "Các chính sách được hợp nhất theo thứ tự này trước các quy tắc riêng của trợ lý.",
     "guardrails": "Guardrail",
@@ -950,6 +985,16 @@
       "inputMapHint": "Đối tượng JSON ánh xạ tên đầu vào tới JSON Pointer trong thân webhook, ví dụ /order/from.",
       "inputs": "Đầu vào kích hoạt",
       "inputsHint": "Giá trị JSON truyền làm đầu vào chạy. Dùng computed now, today hoặc lastRunAt cho giá trị theo lịch."
+    },
+    "test": {
+      "title": "Kiểm thử bản nháp",
+      "description": "Chạy bản nháp đã lưu mà không thay đổi bản xuất bản.",
+      "task": "Nhiệm vụ",
+      "taskPlaceholder": "Hỏi trợ lý bản nháp điều gì đó",
+      "run": "Kiểm thử",
+      "failed": "Không thể chạy bản nháp",
+      "status": "Trạng thái",
+      "answer": "Trả lời"
     },
     "versionMode": "Dải phiên bản",
     "versionModes": {

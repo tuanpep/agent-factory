@@ -42,6 +42,8 @@ export interface AgentSource {
   agent(id: string): AgentSpecContract.Info | undefined
   versions(agentID: string): Promise<AgentStore.VersionRecord[]>
   version(agentID: string, version: number): Promise<AgentStore.VersionRecord | undefined>
+  /** Label pointers of one agent, for locking a label reference. */
+  labels?(agentID: string): Promise<Record<string, number>>
   providerName(id: string): string | undefined
   toolboxName(id: string): string | undefined
   /** The exact semver of a published build number, for legacy integer toolbox pins. */
@@ -165,23 +167,54 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
   const policies = await itemRefs("policy", spec.policies, "policies")
 
   const subagents: unknown[] = []
-  for (const [index, agentID] of spec.subagents.entries()) {
+  for (const [index, ref] of spec.subagents.entries()) {
+    const agentID = typeof ref === "string" ? ref : ref.agent
     const sub = source.agent(agentID)
     if (!sub) {
       errors.push({ path: ["subagents", index], message: `The subagent '${agentID}' does not exist` })
       continue
     }
-    subagents.push({ agent: sub.name, label: "production" })
+    const selector: { label: string } | { version: number } =
+      typeof ref === "string" ? { label: "production" } : "version" in ref ? { version: ref.version } : { label: ref.label }
+    subagents.push({ agent: sub.name, ...selector })
     if (!includeLock) continue
-    const latest = (await source.versions(sub.id)).at(-1)
-    if (!latest) {
-      errors.push({
-        path: ["subagents", index],
-        message: `The subagent '${sub.name}' has no published version for the lock`,
+    if ("label" in selector) {
+      const labels = source.labels ? await source.labels(sub.id) : undefined
+      const pointed = labels?.[selector.label]
+      const record =
+        pointed !== undefined
+          ? await source.version(sub.id, pointed)
+          : labels === undefined && selector.label === "production"
+            ? (await source.versions(sub.id)).at(-1)
+            : undefined
+      if (!record) {
+        errors.push({
+          path: ["subagents", index],
+          message:
+            labels === undefined
+              ? `The subagent '${sub.name}' has no published version for the lock`
+              : `The subagent '${sub.name}' has no label '${selector.label}'`,
+        })
+        continue
+      }
+      lock.push({
+        kind: "agent",
+        name: sub.name,
+        label: selector.label,
+        version: record.version,
+        hash: record.hash,
       })
       continue
     }
-    lock.push({ kind: "agent", name: sub.name, label: "production", version: latest.version, hash: latest.hash })
+    const record = await source.version(sub.id, selector.version)
+    if (!record) {
+      errors.push({
+        path: ["subagents", index, "version"],
+        message: `The subagent '${sub.name}' has no version ${selector.version}`,
+      })
+      continue
+    }
+    lock.push({ kind: "agent", name: sub.name, version: record.version, hash: record.hash })
   }
 
   const tools: unknown[] = []

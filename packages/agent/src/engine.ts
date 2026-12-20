@@ -97,12 +97,36 @@ export interface Options {
 /** Stored events and live-only ones (text deltas). Live-only events have no `seq`. */
 export type Listener = (event: Event.Streamed) => void
 
+/** How a run selects an agent release from a registry that versions agents. */
+export type AgentSelector =
+  | number
+  | "draft"
+  | {
+      label?: string
+      version?: number
+      draft?: boolean
+      /** Policy versions to keep while the rest of the agent follows its labels. */
+      policyPins?: Run.PartPin[]
+    }
+
+type ResolvingRegistry = Agent.Registry & {
+  get(id: string, selector?: AgentSelector): Agent.Info | undefined
+  /** Compiles an agent for a selector and returns it, resolving pinned policies when present. */
+  resolveAgent?(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined> | Agent.Info | undefined
+}
+
 export interface StartInput {
   task?: string
   /** Declared input values already validated at the caller boundary, rendered into the first user message. */
   inputs?: Record<string, unknown>
   /** The agent's ID. Defaults to the registry's default agent, or the session's agent. */
   agentID?: string
+  /** Resolve the agent through this label when starting a session or run; `production` by default. */
+  label?: string
+  /** Run this exact agent version instead of following a label. */
+  version?: number
+  /** Run the stored agent draft (Studio Test). */
+  draft?: boolean
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
   sessionID?: string
   parentRunID?: string
@@ -194,6 +218,7 @@ export function create(options: Options) {
   // One task at a time per run. Storing an event and telling listeners is one task, and so is catching up and
   // starting to follow, so events go out in `seq` order and a new subscriber never misses or repeats one.
   const queue = Queue.create()
+  const agentRegistry = options.agents as ResolvingRegistry
   // Runs that ended while the store was failing: their outcome is recorded by a later `recover`.
   const unrecorded = new Map<string, Store.Outcome>()
   const live = (runID: string) => active.has(runID) || unrecorded.has(runID)
@@ -474,14 +499,19 @@ export function create(options: Options) {
   }
 
   async function createSession(input: Session.CreateInput = {}, userID?: string) {
-    const agent = input.agentID === undefined ? options.agents.default() : options.agents.get(input.agentID)
-    if (!agent) throw unknownAgent(input.agentID)
+    const fallback = input.agentID === undefined ? options.agents.default() : undefined
+    const agentID = input.agentID ?? fallback?.id
+    const selector = selectorOf(input)
+    const agent = fallback && selector === undefined ? fallback : await resolveAgentBy(agentID, selector)
+    if (!agent) throw unknownAgent(agentID, selector)
+    const pins = sessionPinsOf(agent)
     return options.store.createSession({
       id: Id.create("session"),
       agentID: agent.id,
       agent: agent.name,
       title: input.title ?? DEFAULT_TITLE,
       ...(userID ? { userID } : {}),
+      ...pins,
     })
   }
 
@@ -516,9 +546,25 @@ export function create(options: Options) {
       const name = options.agents.get(sessionAgentID ?? session.agentID)?.name ?? session.agent
       throw new ConflictError(`Session '${session.id}' uses agent '${name}', not '${input.agentID}'`)
     }
+    const pinned =
+      session !== undefined &&
+      !mode?.handoff &&
+      sessionAgentID === session.agentID &&
+      (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
+    const selector: AgentSelector | undefined = pinned
+      ? {
+          ...(session.agentVersion === undefined ? {} : { version: session.agentVersion }),
+          ...(session.policyPins?.length ? { policyPins: session.policyPins } : {}),
+        }
+      : mode?.handoff
+        ? undefined
+        : selectorOf(input)
     const agentID = mode?.handoff ? input.agentID : (input.agentID ?? sessionAgentID)
-    const agent = agentID === undefined ? options.agents.default() : options.agents.get(agentID)
-    if (!agent) throw unknownAgent(agentID)
+    const registryDefault = agentID === undefined ? options.agents.default() : undefined
+    const resolvedID = agentID ?? registryDefault?.id
+    const agent =
+      registryDefault && selector === undefined ? registryDefault : await resolveAgentBy(resolvedID, selector)
+    if (!agent) throw unknownAgent(resolvedID, selector)
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
@@ -624,12 +670,57 @@ export function create(options: Options) {
     })
   }
 
-  function unknownAgent(id: string | undefined) {
+  function unknownAgent(id: string | undefined, selector?: AgentSelector) {
+    const detail =
+      selector === undefined
+        ? ""
+        : typeof selector === "number"
+          ? ` at version ${selector}`
+          : selector === "draft" || ("draft" in selector && selector.draft)
+            ? " draft"
+            : selector.version !== undefined
+              ? ` at version ${selector.version}`
+              : selector.label !== undefined
+                ? ` at label '${selector.label}'`
+                : ""
     const known = options.agents
       .list()
       .map((candidate) => (candidate.id === candidate.name ? candidate.id : `${candidate.id} (${candidate.name})`))
       .join(", ")
-    return new UnknownError(`Unknown agent '${id}'. Available agents: ${known}.`)
+    return new UnknownError(`Unknown agent '${id}'${detail}. Available agents: ${known}.`)
+  }
+
+  /** The registry selector named by a session or run start, if any. */
+  function selectorOf(input: { label?: string; version?: number; draft?: boolean }): AgentSelector | undefined {
+    if (input.draft) return "draft"
+    if (input.version !== undefined) return { version: input.version }
+    if (input.label !== undefined) return { label: input.label }
+    return undefined
+  }
+
+  /** Resolves an agent, using the registry's async resolver when policy pins need compiling against exact versions. */
+  async function resolveAgentBy(id: string | undefined, selector?: AgentSelector): Promise<Agent.Info | undefined> {
+    if (id === undefined) return undefined
+    if (
+      typeof selector === "object" &&
+      selector !== null &&
+      selector.policyPins?.some((pin) => pin.kind === "policy") &&
+      agentRegistry.resolveAgent
+    ) {
+      return agentRegistry.resolveAgent(id, selector)
+    }
+    return agentRegistry.get(id, selector)
+  }
+
+  /** The agent version and resolved policy pins a session keeps from this compilation. */
+  function sessionPinsOf(agent: Agent.Info): { agentVersion?: number; policyPins?: Run.PartPin[] } {
+    const parts = agent.parts ?? []
+    const agentPin = parts.find((pin) => pin.kind === "agent")
+    const policyPins = parts.filter((pin) => pin.kind === "policy")
+    return {
+      ...(agentPin ? { agentVersion: agentPin.version } : {}),
+      ...(policyPins.length ? { policyPins } : {}),
+    }
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */

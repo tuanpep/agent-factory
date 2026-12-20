@@ -44,6 +44,28 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
+/** A label name such as `production`, `staging` or `team-finance`. */
+export const Label = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(40)
+export type Label = z.infer<typeof Label>
+
+/** A subagent: a bare ID follows `production`; an object follows a label or pins an exact version. */
+export const SubagentRef = z.union([
+  Id.Agent,
+  z.strictObject({ agent: Id.Agent, label: Label }),
+  z.strictObject({ agent: Id.Agent, version: z.number().int().positive() }),
+])
+export type SubagentRef = z.infer<typeof SubagentRef>
+
+/** A label pointer: the version a label resolves to for one agent. */
+export const LabelTarget = z.object({
+  label: Label,
+  version: z.number().int().positive(),
+})
+export type LabelTarget = z.infer<typeof LabelTarget>
+
 /** A prompt reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
 export const PromptRef = z.union([
   Id.Prompt,
@@ -157,8 +179,8 @@ export const Info = z.object({
   skills: z.array(SkillRef).default([]),
   /** Knowledge bases the agent's knowledge tools may search. */
   knowledgeBases: z.array(Id.KnowledgeBase).optional(),
-  /** Agents this one may delegate to. */
-  subagents: z.array(Id.Agent).default([]),
+  /** Agents this one may delegate to, each following a label or pinned to a version. */
+  subagents: z.array(SubagentRef).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
   policies: z.array(PolicyRef).default([]),
   /** Guardrails from the registry, evaluated after the platform set in this order. */
@@ -183,21 +205,54 @@ export type Info = z.infer<typeof Info>
  * version this save publishes; it is not stored on the spec. A legacy registry `McpRef` is still read from stored
  * specs, but refused here so new and updated agents reference toolboxes instead.
  */
-export const Input = Info.omit({ id: true })
-  .extend({ changelog: z.string().trim().max(500).optional() })
-  .superRefine((input, ctx) => {
-    input.tools.forEach((tool, index) => {
-      if ("mcp" in tool)
-        ctx.addIssue({
-          code: "custom",
-          path: ["tools", index],
-          message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
-        })
-    })
-    for (const issue of boundViolations(input))
-      ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+const inputFields = Info.omit({ id: true })
+
+function refuseMcpRefs(
+  input: { tools: ToolRef[] },
+  ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
+) {
+  input.tools.forEach((tool, index) => {
+    if ("mcp" in tool)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tools", index],
+        message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
+      })
   })
+}
+
+function validateInput(
+  input: ReturnType<typeof inputFields.parse>,
+  ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
+) {
+  refuseMcpRefs(input, ctx)
+  for (const issue of boundViolations(input))
+    ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+}
+
+export const Input = inputFields.extend({ changelog: z.string().trim().max(500).optional() }).superRefine(validateInput)
 export type Input = z.infer<typeof Input>
+
+/** Save the agent draft, optionally only while the stored draft is still at `expectedRevision`. */
+export const SaveDraftInput = inputFields
+  .extend({ expectedRevision: z.number().int().positive().optional() })
+  .superRefine(validateInput)
+export type SaveDraftInput = z.infer<typeof SaveDraftInput>
+
+/** Publish the draft as a new immutable agent version, optionally compare-and-set on its revision. */
+export const PublishInput = z.object({
+  changelog: z.string().trim().max(500).optional(),
+  expectedDraftRevision: z.number().int().positive().optional(),
+})
+export type PublishInput = z.infer<typeof PublishInput>
+
+/** Move a label to a version, optionally compare-and-set and with a reason for the audit record. */
+export const PromoteInput = z.object({
+  version: z.number().int().positive(),
+  expectedVersion: z.number().int().positive().nullable().optional(),
+  reason: z.string().trim().max(500).optional(),
+})
+export type PromoteInput = z.infer<typeof PromoteInput>
 
 /** Replace an agent only while it is still at the revision the editor read. */
 export const UpdateInput = Input.extend({ revision: z.number().int().positive() })
@@ -210,6 +265,7 @@ const versionFields = {
   changelog: z.string().nullable(),
   author: z.string(),
   createdAt: z.string(),
+  deprecatedAt: z.string().nullable().optional(),
 }
 
 /** One published version of an agent in a history list, without its spec snapshot. */
@@ -236,6 +292,19 @@ export const Detail = z.object({
   warnings: z.array(FieldError).optional(),
 })
 export type Detail = z.infer<typeof Detail>
+
+/** The editable agent draft: one revision of the spec with its hash, validation errors and labels. */
+export const Draft = z.object({
+  agentID: Id.Agent,
+  revision: z.number().int().positive(),
+  hash: z.string(),
+  spec: Info,
+  errors: z.array(FieldError).default([]),
+  labels: z.record(Label, z.number().int().positive()).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Draft = z.infer<typeof Draft>
 
 type Path = FieldError["path"]
 

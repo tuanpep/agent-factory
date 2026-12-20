@@ -144,6 +144,39 @@ function json(data: unknown): Response {
   });
 }
 
+function draftFromBody(body: Record<string, unknown>): AgentSpec.Draft {
+  return AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision: 2,
+    hash: "b".repeat(64),
+    spec: AgentSpec.Info.parse({ ...body, id: AGENT_ID }),
+    errors: [],
+    labels: { latest: 1, production: 1 },
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+}
+
+function stubDraftSave() {
+  const requests: Record<string, unknown>[] = [];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/draft`) &&
+        init?.method === "PUT"
+      ) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        requests.push(body);
+        return json(draftFromBody(body));
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return { fetchMock, requests };
+}
+
 beforeEach(() => {
   clearClientCache();
   mocks.update.mockReset();
@@ -161,7 +194,7 @@ afterEach(() => {
 });
 
 it("shows resolution status for every part and switches between label and pin", async () => {
-  mocks.update.mockResolvedValue(spec());
+  const save = stubDraftSave();
   renderEditor();
 
   expect(
@@ -188,8 +221,8 @@ it("shows resolution status for every part and switches between label and pin", 
   expect(screen.queryByText("pinned v1 · v2 available")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]).toMatchObject({
     prompts: [{ prompt: PROMPT_ID, version: 2 }],
     skills: [{ skill: SKILL_ID, version: 1 }],
     policies: [POLICY_ID],
@@ -197,8 +230,17 @@ it("shows resolution status for every part and switches between label and pin", 
 });
 
 it("shows the changelog and diff before updating a pin", async () => {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const saveRequests: Record<string, unknown>[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (
+      url.endsWith(`/api/agents/${AGENT_ID}/draft`) &&
+      init?.method === "PUT"
+    ) {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      saveRequests.push(body);
+      return json(draftFromBody(body));
+    }
     if (url.endsWith(`/api/registry/${SKILL_ID}/versions`)) {
       return json([
         {
@@ -236,7 +278,6 @@ it("shows the changelog and diff before updating a pin", async () => {
     throw new Error(`Unexpected fetch ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
-  mocks.update.mockResolvedValue(spec());
   renderEditor();
 
   fireEvent.click(
@@ -264,8 +305,8 @@ it("shows the changelog and diff before updating a pin", async () => {
   expect(screen.getByText("pinned v3")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+  await waitFor(() => expect(saveRequests).toHaveLength(1));
+  expect(saveRequests[0]).toMatchObject({
     skills: [{ skill: SKILL_ID, version: 3 }],
   });
 });
@@ -400,7 +441,7 @@ it.each([
 );
 
 it("pins a newly added policy to the production version", async () => {
-  mocks.update.mockResolvedValue(spec({ policies: [] }));
+  const save = stubDraftSave();
   renderEditor({ policies: [] });
 
   await screen.findByText("No policies selected.");
@@ -409,8 +450,8 @@ it("pins a newly added policy to the production version", async () => {
   expect(await screen.findByText("pinned v2")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]).toMatchObject({
     policies: [{ policy: POLICY_ID, version: 2 }],
   });
 });

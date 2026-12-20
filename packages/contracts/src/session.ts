@@ -2,6 +2,8 @@ export * as Session from "./session"
 
 import { z } from "zod"
 
+import { AgentSpec } from "./agent-spec"
+
 /** A conversation with one agent: each follow-up task is a run that starts from the previous run's history. */
 export const Info = z.object({
   id: z.string(),
@@ -9,6 +11,8 @@ export const Info = z.object({
   agentID: z.string(),
   /** The agent's name when the session started, for display. */
   agent: z.string(),
+  /** The agent version pinned when the session started; absent on sessions stored before this was recorded. */
+  agentVersion: z.number().int().positive().optional(),
   /**
    * The signed-in user who created it; only that user or an admin may see, change, continue or delete it. Absent on
    * sessions stored before this was recorded, which only admins may use.
@@ -24,11 +28,20 @@ export const Info = z.object({
 })
 export type Info = z.infer<typeof Info>
 
-export const CreateInput = z.object({
-  /** The ID of the session's agent. The server's default agent when left out. */
-  agentID: z.string().min(1).optional(),
-  title: z.string().trim().min(1).max(200).optional(),
-})
+export const CreateInput = z
+  .object({
+    /** The ID of the session's agent. The server's default agent when left out. */
+    agentID: z.string().min(1).optional(),
+    /** Resolve the agent through this label when starting the session; `production` by default. */
+    label: AgentSpec.Label.optional(),
+    /** Pin this exact agent version instead of following a label. */
+    version: z.number().int().positive().optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.label !== undefined && input.version !== undefined)
+      ctx.addIssue({ code: "custom", path: ["version"], message: "Use a label or a version, not both" })
+  })
 export type CreateInput = z.infer<typeof CreateInput>
 
 export const UpdateInput = z.object({

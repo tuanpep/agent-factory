@@ -37,10 +37,27 @@ function detail(): AgentDetail {
   };
 }
 
-function renderEditor() {
+function draftRecord(
+  overrides: Partial<AgentSpec.Draft> = {},
+): AgentSpec.Draft {
+  return AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision: 3,
+    hash: "b".repeat(64),
+    spec: detail().spec,
+    errors: [],
+    labels: { latest: 2, production: 2 },
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    ...overrides,
+  });
+}
+
+function renderEditor(draft?: AgentSpec.Draft) {
   return render(
     <AgentEditor
       detail={detail()}
+      draftRecord={draft}
       items={[]}
       agents={[]}
       toolboxes={[]}
@@ -82,6 +99,9 @@ it("shows agent history with changelog and author and diffs any two versions sid
     const url = String(input);
     if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
       return json(versions);
+    }
+    if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
+      return json(draftRecord());
     }
     if (url.endsWith(`/api/agents/${AGENT_ID}/versions/1/diff/2`)) {
       return json({
@@ -139,6 +159,166 @@ it("shows agent history with changelog and author and diffs any two versions sid
   expect(
     await screen.findByText("No differences between the selected versions."),
   ).toBeInTheDocument();
+});
+
+it("publishes the saved draft with its changelog and expected revision", async () => {
+  const versions = [
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: "First",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 2,
+      hash: "b".repeat(64),
+      changelog: "Second",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+  ];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`) && !init?.method) {
+        return json(versions);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/versions`) &&
+        init?.method === "POST"
+      ) {
+        return json(
+          AgentSpec.Version.parse({
+            agentID: AGENT_ID,
+            version: 3,
+            hash: "c".repeat(64),
+            changelog: "Third",
+            author: "admin",
+            createdAt: STAMP,
+            spec: detail().spec,
+          }),
+        );
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
+        return json(
+          draftRecord({
+            revision: 8,
+            hash: "c".repeat(64),
+            labels: { latest: 3, production: 3 },
+          }),
+        );
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
+        return json({ fields: [], files: [] });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor(draftRecord({ revision: 7, hash: "c".repeat(64) }));
+
+  fireEvent.change(screen.getByLabelText("Changelog (optional)"), {
+    target: { value: "  Third  " },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+
+  await waitFor(() => {
+    const post = fetchMock.mock.calls.find(
+      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+    );
+    expect(post).toBeDefined();
+    expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({
+      changelog: "Third",
+      expectedDraftRevision: 7,
+    });
+  });
+  expect(await screen.findByText("Published v3.")).toBeInTheDocument();
+});
+
+it("promotes a label and rolls a label back to its previous version", async () => {
+  const versions = [
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 1,
+      hash: "a".repeat(64),
+      changelog: "First",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+    AgentSpec.VersionSummary.parse({
+      agentID: AGENT_ID,
+      version: 2,
+      hash: "b".repeat(64),
+      changelog: "Second",
+      author: "alice",
+      createdAt: STAMP,
+    }),
+  ];
+  const puts: {
+    url: string;
+    body: Record<string, unknown>;
+  }[] = [];
+  let labels: Record<string, number> = {
+    latest: 2,
+    production: 2,
+    staging: 1,
+  };
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`) && !init?.method) {
+        return json(versions);
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
+        return json(draftRecord({ labels }));
+      }
+      if (
+        url.includes(`/api/agents/${AGENT_ID}/labels/`) &&
+        init?.method === "PUT"
+      ) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        puts.push({ url, body });
+        const label = decodeURIComponent(url.split("/labels/")[1]!);
+        labels = { ...labels, [label]: Number(body.version) };
+        return json({ label, version: body.version });
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
+        return json({ fields: [], files: [] });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor(
+    draftRecord({ labels: { latest: 2, production: 2, staging: 1 } }),
+  );
+
+  await screen.findByRole("table", { name: "Agent versions" });
+  fireEvent.change(screen.getByLabelText("Label"), {
+    target: { value: "staging" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Promote" }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]).toEqual({
+    url: `/api/agents/${AGENT_ID}/labels/staging`,
+    body: { version: 2, expectedVersion: 1 },
+  });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Roll back production to v1" }),
+  );
+  await waitFor(() => expect(puts).toHaveLength(2));
+  expect(puts[1]).toEqual({
+    url: `/api/agents/${AGENT_ID}/labels/production`,
+    body: {
+      version: 1,
+      expectedVersion: 2,
+      reason: "Roll back to v1",
+    },
+  });
 });
 
 function stubDownload() {
@@ -214,7 +394,7 @@ it("exports a published agent version and downloads the attachment", async () =>
   vi.stubGlobal("fetch", fetchMock);
   const download = stubDownload();
 
-  renderEditor();
+  renderEditor(draftRecord());
   await screen.findByRole("table", { name: "Agent versions" });
   fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
 
@@ -267,7 +447,7 @@ it("shows an agent export failure in the versions panel", async () => {
   });
   vi.stubGlobal("fetch", fetchMock);
 
-  renderEditor();
+  renderEditor(draftRecord());
   await screen.findByRole("table", { name: "Agent versions" });
   fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
   expect(

@@ -625,6 +625,45 @@ export function moveItem<T>(
   return next;
 }
 
+export type SubagentMode = "label" | "version";
+export type SubagentRef = AgentSpec.SubagentRef;
+
+/** The referenced agent ID for a bare, label-following or pinned subagent ref. */
+export const subagentAgentID = (ref: SubagentRef): string =>
+  typeof ref === "string" ? ref : ref.agent;
+
+/** Whether a subagent follows a label (bare IDs follow `production`) or pins an exact version. */
+export const subagentMode = (ref: SubagentRef): SubagentMode =>
+  typeof ref === "string" || !("version" in ref) ? "label" : "version";
+
+/** The label a subagent follows; bare IDs follow `production`. */
+export const subagentLabel = (ref: SubagentRef): string =>
+  typeof ref === "string"
+    ? "production"
+    : "label" in ref
+      ? ref.label
+      : "production";
+
+/** The exact version a subagent pins, if any. */
+export const subagentVersion = (ref: SubagentRef): number | undefined =>
+  typeof ref === "string" || !("version" in ref) ? undefined : ref.version;
+
+/** Builds the stored ref for one subagent row; the bare ID keeps the common production case compact. */
+export function subagentRef(
+  agent: string,
+  mode: SubagentMode,
+  value: string | number,
+): SubagentRef {
+  if (mode === "version") {
+    return {
+      agent,
+      version: typeof value === "number" ? value : Number(value),
+    };
+  }
+  const label = typeof value === "string" ? value : String(value);
+  return label === "production" ? agent : { agent, label };
+}
+
 export type NamedItem = { id: string; name: string };
 
 export type AgentLabelSources = {
@@ -660,7 +699,8 @@ export function agentPathLabels(
   draft.skills.forEach((ref, index) => {
     items[`skills.${index}`] = sourceName(sources.skills, partID(ref));
   });
-  draft.subagents.forEach((id, index) => {
+  draft.subagents.forEach((ref, index) => {
+    const id = subagentAgentID(ref);
     items[`subagents.${index}`] = sourceName(sources.subagents, id);
   });
   draft.policies.forEach((ref, index) => {

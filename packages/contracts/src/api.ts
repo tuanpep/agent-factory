@@ -307,6 +307,25 @@ export const routes = {
       response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
     },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.UpdateInput, response: AgentSpec.Info },
+    draft: { method: "GET", path: "/api/agents/:agentID/draft", response: AgentSpec.Draft },
+    saveDraft: {
+      method: "PUT",
+      path: "/api/agents/:agentID/draft",
+      body: AgentSpec.SaveDraftInput,
+      response: AgentSpec.Draft,
+    },
+    publish: {
+      method: "POST",
+      path: "/api/agents/:agentID/versions",
+      body: AgentSpec.PublishInput,
+      response: AgentSpec.Version,
+    },
+    promote: {
+      method: "PUT",
+      path: "/api/agents/:agentID/labels/:label",
+      body: AgentSpec.PromoteInput,
+      response: AgentSpec.LabelTarget,
+    },
     versions: {
       method: "GET",
       path: "/api/agents/:agentID/versions",
@@ -321,6 +340,11 @@ export const routes = {
       method: "GET",
       path: "/api/agents/:agentID/versions/:from/diff/:to",
       response: Registry.Diff,
+    },
+    deprecate: {
+      method: "POST",
+      path: "/api/agents/:agentID/versions/:version/deprecate",
+      response: AgentSpec.Version,
     },
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */

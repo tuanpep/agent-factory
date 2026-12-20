@@ -735,16 +735,18 @@
     "reloadTitle": "Reload the latest saved agent?",
     "reloadHint": "This replaces your unsaved edits with the latest version from the server.",
     "cannotRun": "This agent cannot run",
+    "unpublishedChanges": "Unpublished changes",
     "tabs": {
       "label": "Agent sections",
       "editor": "Editor",
-      "versions": "Versions",
+      "test": "Test",
+      "versions": "Versions & labels",
       "triggers": "Triggers"
     },
     "changelog": {
       "title": "Version changelog",
       "label": "Changelog (optional)",
-      "hint": "Optional note stored with the version this save publishes. Up to 500 characters."
+      "hint": "Optional note stored with the published version. Up to 500 characters."
     },
     "versions": {
       "title": "Version history",
@@ -772,6 +774,28 @@
         "after": "Version {version}",
         "missing": "Not set",
         "noChanges": "No differences between the selected versions."
+      },
+      "publish": {
+        "title": "Publish draft",
+        "description": "Publish the saved draft as a new immutable version.",
+        "button": "Publish",
+        "success": "Published v{version}.",
+        "dirty": "Save the draft before publishing."
+      },
+      "labels": {
+        "title": "Labels",
+        "description": "Each label points to a published version. Promote moves a label to the chosen version; roll back moves it to the previous version.",
+        "empty": "No labels yet.",
+        "promoteTitle": "Promote a version",
+        "label": "Label",
+        "labelPlaceholder": "production",
+        "version": "Version",
+        "reason": "Reason (optional)",
+        "promote": "Promote",
+        "rollback": "Roll back",
+        "rollbackLabel": "Roll back {name} to v{version}",
+        "rollbackReason": "Roll back to v{version}",
+        "moved": "{name} now points to v{version}."
       },
       "export": "Export",
       "exportVersion": "Export version {version}"
@@ -824,6 +848,17 @@
     "skillsHint": "Skills from the registry the model may load on demand.",
     "subagents": "Subagents",
     "subagentsHint": "Agents this agent may delegate tasks to.",
+    "addSubagent": "Add subagent",
+    "selectSubagent": "Select a subagent",
+    "noSubagents": "No subagents selected.",
+    "removeSubagent": "Remove subagent {name}",
+    "subagentModeFor": "Reference for {name}",
+    "subagentModes": {
+      "label": "Follow label",
+      "version": "Pin version"
+    },
+    "subagentLabelFor": "Label for {name}",
+    "subagentVersionFor": "Version for {name}",
     "policies": "Policies",
     "policiesHint": "Policies are merged in this order before this agent’s own rules.",
     "guardrails": "Guardrails",
@@ -950,6 +985,16 @@
       "inputMapHint": "JSON object mapping input names to JSON Pointers in the webhook body, such as /order/from.",
       "inputs": "Trigger inputs",
       "inputsHint": "JSON values passed as run inputs. Use computed now, today or lastRunAt for scheduled values."
+    },
+    "test": {
+      "title": "Test draft",
+      "description": "Run the saved draft without changing production.",
+      "task": "Task",
+      "taskPlaceholder": "Ask the draft agent something",
+      "run": "Test",
+      "failed": "Could not run the draft",
+      "status": "Status",
+      "answer": "Answer"
     },
     "versionMode": "Version range",
     "versionModes": {

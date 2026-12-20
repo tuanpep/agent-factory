@@ -23,6 +23,33 @@ export function agentHandlers(app: Builder.Info) {
       const saved = await app.agents.update(c.req.param("agentID"), input.data, Middleware.actorOf(c))
       return saved ? respond(saved) : missing()
     })
+    .get(Api.routes.agent.draft.path, async (c) => {
+      const draft = await app.agents.draft(c.req.param("agentID"))
+      return draft ? Http.json(draft) : missing()
+    })
+    .put(Api.routes.agent.saveDraft.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agent.saveDraft.body)
+      if ("response" in input) return input.response
+      const saved = await app.agents.saveDraft(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+      return saved ? draftResult(saved) : missing()
+    })
+    .post(Api.routes.agent.publish.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agent.publish.body)
+      if ("response" in input) return input.response
+      const saved = await app.agents.publish(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+      return saved ? versionResult(saved) : missing()
+    })
+    .put(Api.routes.agent.promote.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.agent.promote.body)
+      if ("response" in input) return input.response
+      const saved = await app.agents.promote(
+        c.req.param("agentID"),
+        c.req.param("label"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? promotedResult(saved) : missing()
+    })
     .get(Api.routes.agent.versions.path, async (c) => {
       const versions = await app.agents.versions(c.req.param("agentID"))
       return versions ? Http.json(versions) : missing()
@@ -82,4 +109,19 @@ function missing() {
 function respond(saved: Builder.Saved, status = 200) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
   return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.spec, status)
+}
+
+function draftResult(saved: Builder.SavedDraft) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.draft)
+}
+
+function versionResult(saved: Builder.PublishedAgent) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.version)
+}
+
+function promotedResult(saved: Builder.PromotedAgent) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
 }

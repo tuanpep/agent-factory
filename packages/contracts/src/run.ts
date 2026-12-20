@@ -2,6 +2,7 @@ export * as Run from "./run"
 
 import { z } from "zod"
 
+import { AgentSpec } from "./agent-spec"
 import { Knowledge } from "./knowledge"
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
@@ -32,14 +33,26 @@ export const CreateInput = z
     inputs: z.record(z.string(), z.unknown()).optional(),
     /** The ID of the agent that runs the task. The server's default agent when left out. */
     agentID: z.string().min(1).optional(),
+    /** Resolve the agent through this label when starting a run; `production` by default. */
+    label: AgentSpec.Label.optional(),
+    /** Run this exact agent version instead of following a label. */
+    version: z.number().int().positive().optional(),
+    /** Run the stored agent draft instead of a published version (Studio Test). */
+    draft: z.boolean().optional(),
     /** Continue this session: the run starts from the session's history and uses the session's agent. */
     sessionID: z.string().min(1).optional(),
     /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
     attachments: z.array(z.string().trim().min(1)).max(20).optional(),
   })
-  .superRefine((value, ctx) => {
-    if (value.task === undefined && value.inputs === undefined)
+  .superRefine((input, ctx) => {
+    if (input.task === undefined && input.inputs === undefined)
       ctx.addIssue({ code: "custom", path: ["task"], message: "Describe a task or provide inputs" })
+    if (input.label !== undefined && input.version !== undefined)
+      ctx.addIssue({ code: "custom", path: ["version"], message: "Use a label or a version, not both" })
+    if (input.draft === true && input.label !== undefined)
+      ctx.addIssue({ code: "custom", path: ["draft"], message: "Use a draft or a label, not both" })
+    if (input.draft === true && input.version !== undefined)
+      ctx.addIssue({ code: "custom", path: ["draft"], message: "Use a draft or a version, not both" })
   })
 export type CreateInput = z.infer<typeof CreateInput>
 

@@ -1,6 +1,17 @@
 "use client";
 
-import { Alert, Button, Group, NativeSelect, Stack, Text } from "@mantine/core";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  NativeSelect,
+  Stack,
+  Text,
+  TextInput,
+  Textarea,
+} from "@mantine/core";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Registry } from "@xone/contracts/registry";
 import { useLocale, useTranslations } from "next-intl";
@@ -8,16 +19,21 @@ import { useCallback, useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
-import { errorMessage } from "@/app/_lib/errors";
-import { useResource } from "@/app/_lib/use-request";
+import { errorMessage, isConflict } from "@/app/_lib/errors";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest } from "../_lib/manifest";
 import {
   defaultVersionPair,
   diffValueText,
   fetchAgentDiff,
+  fetchAgentDraft,
   fetchAgentVersions,
   formatHistoryDate,
+  promoteAgent,
+  promoteInput,
+  publishAgent,
+  publishInput,
 } from "../_lib/history";
 
 function DiffValue({ value }: { value: unknown }) {
@@ -138,15 +154,28 @@ function VersionComparison({
   );
 }
 
-/** Published history, changelog and side-by-side diff for one agent. */
+export type AgentVersionsPanelProps = {
+  agentID: string;
+  name?: string;
+  labels?: Record<string, number>;
+  revision?: number;
+  dirty?: boolean;
+  readOnly?: boolean;
+  onDraftChange?: (draft: AgentSpec.Draft) => void;
+};
+
+/** Publish, labels, published history, changelog and side-by-side diff for one agent. */
 export function AgentVersionsPanel({
   agentID,
   name,
-}: {
-  agentID: string;
-  name?: string;
-}) {
+  labels,
+  revision,
+  dirty = false,
+  readOnly = false,
+  onDraftChange,
+}: AgentVersionsPanelProps) {
   const t = useTranslations("Agents.versions");
+  const tRoot = useTranslations("Agents");
   const tManifest = useTranslations("Agents.manifest");
   const locale = useLocale();
   const loadVersions = useCallback(
@@ -154,9 +183,107 @@ export function AgentVersionsPanel({
     [agentID],
   );
   const versions = useResource(`agent:${agentID}:versions`, loadVersions);
+  const needsDraft = labels === undefined;
+  const loadDraft = useCallback(
+    () =>
+      needsDraft
+        ? fetchAgentDraft(agentID)
+        : Promise.resolve<AgentSpec.Draft | undefined>(undefined),
+    [agentID, needsDraft],
+  );
+  const draftResource = useResource(
+    needsDraft ? `agent:${agentID}:draft` : `agent:${agentID}:draft:skipped`,
+    loadDraft,
+  );
+  const activeLabels = labels ?? draftResource.data?.labels ?? {};
+  const activeRevision = revision ?? draftResource.data?.revision;
   const [exportingVersion, setExportingVersion] = useState<number>();
   const [exportError, setExportError] = useState<string>();
   const rows = versions.data ?? [];
+  const publishAction = useAction();
+  const promoteAction = useAction();
+  const [publishNote, setPublishNote] = useState("");
+  const [publishError, setPublishError] = useState<string>();
+  const [publishNotice, setPublishNotice] = useState<string>();
+  const [promoteLabel, setPromoteLabel] = useState("production");
+  const [promoteVersion, setPromoteVersion] = useState<string>();
+  const [promoteReason, setPromoteReason] = useState("");
+  const [promoteError, setPromoteError] = useState<string>();
+  const [promoteNotice, setPromoteNotice] = useState<string>();
+  const latestVersion = rows.at(-1)?.version;
+  const selectedPromoteVersion =
+    promoteVersion ??
+    (latestVersion === undefined ? "" : String(latestVersion));
+  const versionOptions = [...rows].reverse().map((entry) => ({
+    value: String(entry.version),
+    label: t("versionLabel", { version: entry.version }),
+  }));
+
+  async function refreshDraft() {
+    versions.reload();
+    if (onDraftChange) {
+      const fresh = await fetchAgentDraft(agentID).catch(() => undefined);
+      if (fresh) onDraftChange(fresh);
+      return;
+    }
+    if (needsDraft) draftResource.reload();
+  }
+
+  async function handlePublish() {
+    setPublishError(undefined);
+    setPublishNotice(undefined);
+    const found = publishInput(publishNote, activeRevision);
+    if ("issues" in found) {
+      setPublishError(Object.values(found.issues).join(" "));
+      return;
+    }
+    const done = await publishAction.runDetailed(() =>
+      publishAgent(agentID, found.input),
+    );
+    if ("failure" in done) {
+      setPublishError(errorMessage(done.failure));
+      return;
+    }
+    setPublishNote("");
+    setPublishNotice(t("publish.success", { version: done.value.version }));
+    await refreshDraft();
+  }
+
+  async function handlePromote(label: string, version: number, reason = "") {
+    setPromoteError(undefined);
+    setPromoteNotice(undefined);
+    const current = activeLabels[label];
+    const found = promoteInput(
+      label,
+      version,
+      reason,
+      current === undefined ? null : current,
+    );
+    if ("issues" in found) {
+      setPromoteError(Object.values(found.issues).join(" "));
+      return;
+    }
+    const done = await promoteAction.runDetailed(() =>
+      promoteAgent(agentID, found.label, found.input),
+    );
+    if ("failure" in done) {
+      if (isConflict(done.failure)) await refreshDraft();
+      setPromoteError(errorMessage(done.failure));
+      return;
+    }
+    setPromoteReason("");
+    setPromoteNotice(
+      t("labels.moved", {
+        name: done.value.label,
+        version: done.value.version,
+      }),
+    );
+    await refreshDraft();
+  }
+
+  const labelRows = Object.entries(activeLabels).toSorted(([left], [right]) =>
+    left.localeCompare(right),
+  );
 
   async function handleExport(version: number) {
     setExportError(undefined);
@@ -245,7 +372,169 @@ export function AgentVersionsPanel({
 
   return (
     <Stack gap="xl">
-      {exportError && (
+      {!readOnly && (
+        <FormSection
+          id="versions-publish"
+          title={t("publish.title")}
+          description={t("publish.description")}
+        >
+          <Textarea
+            label={tRoot("changelog.label")}
+            value={publishNote}
+            onChange={(event) => setPublishNote(event.currentTarget.value)}
+            maxLength={500}
+            autosize
+            minRows={2}
+            disabled={publishAction.pending}
+          />
+          {dirty && (
+            <Text size="xs" c="dimmed">
+              {t("publish.dirty")}
+            </Text>
+          )}
+          <Group gap="sm">
+            <Button
+              type="button"
+              loading={publishAction.pending}
+              disabled={publishAction.pending || dirty}
+              onClick={() => void handlePublish()}
+            >
+              {t("publish.button")}
+            </Button>
+          </Group>
+          {publishError && (
+            <Alert color="red" role="alert">
+              <Text size="sm">{publishError}</Text>
+            </Alert>
+          )}
+          {publishNotice && (
+            <Text size="sm" c="green" role="status">
+              {publishNotice}
+            </Text>
+          )}
+        </FormSection>
+      )}
+
+      <FormSection
+        id="versions-labels"
+        title={t("labels.title")}
+        description={t("labels.description")}
+      >
+        <Stack gap="sm">
+          {labelRows.length === 0 ? (
+            <Text size="sm" c="dimmed">
+              {t("labels.empty")}
+            </Text>
+          ) : (
+            labelRows.map(([label, version]) => {
+              const previous = rows
+                .filter((entry) => entry.version < version)
+                .at(-1)?.version;
+              return (
+                <Card key={label} withBorder padding="sm" radius="sm">
+                  <Group justify="space-between" align="center" wrap="wrap">
+                    <Group gap="xs">
+                      <Text size="sm" fw={600}>
+                        {label}
+                      </Text>
+                      <Badge variant="light">
+                        {t("versionLabel", { version })}
+                      </Badge>
+                    </Group>
+                    {!readOnly && previous !== undefined && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="default"
+                        aria-label={t("labels.rollbackLabel", {
+                          name: label,
+                          version: previous,
+                        })}
+                        loading={promoteAction.pending}
+                        onClick={() =>
+                          void handlePromote(
+                            label,
+                            previous,
+                            t("labels.rollbackReason", { version: previous }),
+                          )
+                        }
+                      >
+                        {t("labels.rollback")}
+                      </Button>
+                    )}
+                  </Group>
+                </Card>
+              );
+            })
+          )}
+          {!readOnly && (
+            <Stack gap="sm">
+              <Text size="sm" fw={600}>
+                {t("labels.promoteTitle")}
+              </Text>
+              <Group grow align="flex-end">
+                <TextInput
+                  label={t("labels.label")}
+                  placeholder={t("labels.labelPlaceholder")}
+                  value={promoteLabel}
+                  onChange={(event) =>
+                    setPromoteLabel(event.currentTarget.value)
+                  }
+                  disabled={promoteAction.pending}
+                />
+                <NativeSelect
+                  label={t("labels.version")}
+                  data={versionOptions}
+                  value={selectedPromoteVersion}
+                  onChange={(event) =>
+                    setPromoteVersion(event.currentTarget.value)
+                  }
+                  disabled={rows.length === 0 || promoteAction.pending}
+                />
+              </Group>
+              <TextInput
+                label={t("labels.reason")}
+                value={promoteReason}
+                onChange={(event) =>
+                  setPromoteReason(event.currentTarget.value)
+                }
+                maxLength={500}
+                disabled={promoteAction.pending}
+              />
+              <Group gap="sm">
+                <Button
+                  type="button"
+                  loading={promoteAction.pending}
+                  disabled={
+                    promoteAction.pending ||
+                    rows.length === 0 ||
+                    selectedPromoteVersion === ""
+                  }
+                  onClick={() =>
+                    void handlePromote(
+                      promoteLabel,
+                      Number(selectedPromoteVersion),
+                    )
+                  }
+                >
+                  {t("labels.promote")}
+                </Button>
+              </Group>
+            </Stack>
+          )}
+          {promoteError && (
+            <Alert color="red" role="alert">
+              <Text size="sm">{promoteError}</Text>
+            </Alert>
+          )}
+          {promoteNotice && (
+            <Text size="sm" c="green" role="status">
+              {promoteNotice}
+            </Text>
+          )}
+        </Stack>
+      </FormSection>
+            {exportError && (
         <Alert color="red" title={tManifest("exportFailed")} role="alert">
           <Text size="sm">{exportError}</Text>
         </Alert>

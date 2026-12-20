@@ -29,6 +29,7 @@ export interface AgentLookup {
   findAgent(name: string): AgentSpecContract.Info | undefined
   agentVersions(agentID: string): Promise<VersionInfo[]>
   agentVersion(agentID: string, version: number): Promise<VersionInfo | undefined>
+  agentLabels?(agentID: string): Promise<Record<string, number>>
   /** The ID of a model provider with that name, ignoring case. */
   provider(name: string): string | undefined
   /** The ID of a toolbox with that name, ignoring case. */
@@ -116,7 +117,8 @@ export async function agentInput(
       return undefined
     }
     if ("label" in selector) {
-      if (selector.label !== "production") {
+      const labels = await lookup.agentLabels?.(agent.id)
+      if (labels !== undefined ? labels[selector.label] === undefined : selector.label !== "production") {
         errors.push({
           path: ["subagents", index, "label"],
           message: `The subagent '${agent.name}' has no label '${selector.label}'`,
@@ -168,10 +170,19 @@ export async function agentInput(
     if (id)
       policies.push("label" in selector ? { policy: id, label: selector.label } : { policy: id, version: selector.version })
   }
-  const subagents: string[] = []
+  const subagents: AgentSpecContract.SubagentRef[] = []
   for (const [index, ref] of manifest.subagents.entries()) {
-    const id = await resolveSubagent(index, ref.agent, "label" in ref ? { label: ref.label } : { version: ref.version })
-    if (id) subagents.push(id)
+    const selector: { label: string } | { version: number } =
+      "label" in ref ? { label: ref.label } : { version: ref.version }
+    const id = await resolveSubagent(index, ref.agent, selector)
+    if (!id) continue
+    subagents.push(
+      "label" in selector
+        ? selector.label === "production"
+          ? id
+          : { agent: id, label: selector.label }
+        : { agent: id, version: selector.version },
+    )
   }
 
   const tools: AgentSpecContract.ToolRef[] = []
