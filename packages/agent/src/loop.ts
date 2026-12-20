@@ -11,6 +11,7 @@ import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
 import type { Connection } from "./connection"
 import { Model } from "./model"
+import { Output } from "./output"
 import type { Permission } from "./permission"
 import { Prompts } from "./prompts"
 import type { Store } from "./store"
@@ -77,6 +78,10 @@ export interface Options {
   publish: (input: Event.Input) => unknown
   /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
   takeQueued?: () => string[]
+  /** Declared output contract: structured result schema and/or expected workspace files. */
+  output?: Agent.Info["output"]
+  /** Files currently in the run's session workspace, for declared output file checks. */
+  workspaceFiles?: () => Promise<readonly { filename: string; mediaType?: string }[]>
   /** Overrides a prepared tool's effect when the effect depends on the parsed input (such as `task`). */
   effectOf?: (prepared: Tool.Prepared) => Tool.Effect
   /** Continues an unanswered call from stored state on resume; undefined uses the default `INTERRUPTED` handling. */
@@ -105,7 +110,21 @@ export interface Checkpoint {
   visual?: Visual
   /** Unsafe calls whose side effect may already have happened without a recorded result. */
   started?: StartedCall[]
+  /** The validated structured result submitted with `submit_result`. */
+  result?: { value: unknown }
+  /** Invalid structured-result submissions so far; the run fails after the second. */
+  invalidSubmissions?: number
+  lastSubmissionError?: string
+  /** The model was already told it must call `submit_result` before finishing. */
+  submissionNudged?: boolean
+  /** The model was already told a required declared output file is missing. */
+  outputFilesNudged?: boolean
 }
+
+type Submission = { valid: true; value: unknown } | { valid: false; error: string }
+type DeclaredFile = NonNullable<NonNullable<Agent.Info["output"]>["files"]>[number]
+type Completion =
+  { kind: "done"; presentation?: Presentation.Info; output?: unknown; warnings?: string[] } | { kind: "continue" }
 
 /** A run may show a single result, never select an arbitrary winner among multiple results. */
 type Visual = ({ kind: "single"; tool: string } & Tool.Visual) | { kind: "withheld" }
@@ -163,11 +182,32 @@ export async function execute(options: Options): Promise<Store.Outcome> {
   if (!options.resume) {
     await options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
   }
-  const end = (status: Run.Status, answer: string, presentation?: Presentation.Info): Store.Outcome => {
-    const { visual, ...record } = state
-    return { status, answer, ...record, ...(presentation && { presentation }) }
+  const end = (
+    status: Run.Status,
+    answer: string,
+    extra?: { presentation?: Presentation.Info; output?: unknown; warnings?: string[] },
+  ): Store.Outcome => {
+    const { visual, result, invalidSubmissions, lastSubmissionError, submissionNudged, outputFilesNudged, ...record } =
+      state
+    void result
+    void invalidSubmissions
+    void lastSubmissionError
+    void submissionNudged
+    void outputFilesNudged
+    return {
+      status,
+      answer,
+      ...record,
+      ...(extra?.presentation && { presentation: extra.presentation }),
+      ...(extra && "output" in extra ? { output: extra.output } : {}),
+      ...(extra?.warnings?.length ? { warnings: extra.warnings } : {}),
+    }
   }
   if (resumed?.handoff !== undefined) return end(resumed.handoff.status, resumed.handoff.answer)
+  if (resumed?.state.result !== undefined) {
+    const finished = await checkCompletion(options, state, undefined)
+    if (finished.kind === "done") return end("completed", lastText(state.messages), finished)
+  }
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
@@ -182,7 +222,9 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     if (outcome.kind === "done") {
       // A message that arrived while the model was finishing still gets a next step.
       if (await appendQueued(options, state)) continue
-      return end("completed", lastText(state.messages), outcome.presentation)
+      const finished = await checkCompletion(options, state, outcome.presentation)
+      if (finished.kind === "continue") continue
+      return end("completed", lastText(state.messages), finished)
     }
     if (outcome.kind === "handoff") return end(outcome.status, outcome.answer)
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
@@ -201,6 +243,64 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     "max_steps",
     `Stopped after ${options.maxSteps} steps without a final answer. Try a narrower task or raise maxSteps.`,
   )
+}
+
+/**
+ * The end-of-run checks: declared output files and the structured result. A missing required file is reported to the
+ * model once before the run is allowed to complete with a warning.
+ */
+async function checkCompletion(
+  options: Options,
+  state: State,
+  presentation: Presentation.Info | undefined,
+): Promise<Completion> {
+  const declared = options.output?.files ?? []
+  const required = declared.filter((file) => file.required)
+  if (!required.length)
+    return {
+      kind: "done",
+      ...(presentation ? { presentation } : {}),
+      ...(state.result === undefined ? {} : { output: state.result.value }),
+    }
+  const files = (await options.workspaceFiles?.().catch(() => [])) ?? []
+  const missing = required.filter((file) => !satisfied(file, files))
+  if (!missing.length)
+    return {
+      kind: "done",
+      ...(presentation ? { presentation } : {}),
+      ...(state.result === undefined ? {} : { output: state.result.value }),
+    }
+  if (!state.outputFilesNudged) {
+    state.outputFilesNudged = true
+    state.messages.push({
+      role: "user",
+      content:
+        `This run is still missing required output file(s): ${missing.map(describeRequired).join("; ")}. ` +
+        "Write them with write_file, then finish.",
+    })
+    return { kind: "continue" }
+  }
+  return {
+    kind: "done",
+    ...(presentation ? { presentation } : {}),
+    ...(state.result === undefined ? {} : { output: state.result.value }),
+    warnings: missing.map((file) => `Required output file '${file.name}' is missing.`),
+  }
+}
+
+function satisfied(file: DeclaredFile, files: readonly { filename: string; mediaType?: string }[]) {
+  const found = files.find((candidate) => candidate.filename === file.name)
+  if (!found) return false
+  if (!file.mediaType) return true
+  return mediaTypeBase(found.mediaType ?? "") === mediaTypeBase(file.mediaType)
+}
+
+function mediaTypeBase(value: string) {
+  return value.split(";", 1)[0]!.trim().toLowerCase()
+}
+
+function describeRequired(file: DeclaredFile) {
+  return file.mediaType ? `'${file.name}' (${file.mediaType})` : `'${file.name}'`
 }
 
 /** Appends follow-up messages queued since the last step and checkpoints them before the next model call. */
@@ -416,13 +516,37 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   const { response, presentation } = await generate(options, state, memory)
   const calls = Model.toolCalls(response.message)
   // The budget only stops more work: a final answer always completes the run.
-  if (calls.length === 0) return { kind: "done", presentation }
+  if (calls.length === 0) {
+    if (options.output?.schema && state.result === undefined) {
+      if (!state.submissionNudged) {
+        state.submissionNudged = true
+        state.messages.push({
+          role: "user",
+          content:
+            `This run requires a structured result. Call the '${Output.SUBMIT_RESULT}' tool with a JSON object ` +
+            "matching the declared output schema before finishing.",
+        })
+        return { kind: "continue" }
+      }
+      return {
+        kind: "failed",
+        message: `The model finished without calling '${Output.SUBMIT_RESULT}' with a valid result.`,
+      }
+    }
+    return { kind: "done", presentation }
+  }
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
   const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
   if (exceeded) return exceeded
   const handoff = await answerCalls(options, state, calls)
   if (handoff !== undefined) return { kind: "handoff", ...handoff }
+  if (state.result !== undefined) return { kind: "done", presentation }
+  if (options.output?.schema && (state.invalidSubmissions ?? 0) >= 2)
+    return {
+      kind: "failed",
+      message: `The model did not submit a valid structured result: ${state.lastSubmissionError ?? "validation failed"}`,
+    }
   return guard(options, state, memory, calls)
 }
 
@@ -522,6 +646,8 @@ async function generate(options: Options, state: State, memory: Memory) {
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
   const definitions = options.tools.definitions()
   if (!options.tools.lookup(ASK_USER)) definitions.push(askUserDefinition)
+  if (options.output?.schema && !options.tools.lookup(Output.SUBMIT_RESULT))
+    definitions.push(Output.definition(options.output.schema))
   const request: Model.Request = {
     messages: visual
       ? [
@@ -638,6 +764,8 @@ type Running = {
   /** Set only for a call that may execute; undefined for one refused before running. */
   effect?: Tool.Effect
   audit: Audit
+  /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
+  submission?: Submission
 }
 
 /** A call that passed parsing and permission (or was refused), not yet started. */
@@ -669,6 +797,16 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       run: () => askUserOutcome(options, call),
       parallel: false,
       audit: { resources: [], approval: "none" },
+    }
+  }
+  if (call.name === Output.SUBMIT_RESULT && options.output?.schema) {
+    const { outcome, submission } = submitOutcome(options.output.schema, call.arguments)
+    return {
+      call,
+      run: () => Promise.resolve(outcome),
+      parallel: false,
+      audit: { resources: [], approval: "none" },
+      submission,
     }
   }
   const prepared = options.tools.prepare(call.name, call.arguments)
@@ -740,6 +878,41 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     effect,
     audit: { ...audit, resources: edited.resources, approval: "allowed" },
   }
+}
+
+const checkers = new WeakMap<object, ReturnType<typeof Output.compile>>()
+
+function checkerFor(schema: Record<string, unknown>) {
+  const cached = checkers.get(schema)
+  if (cached) return cached
+  const compiled = Output.compile(schema)
+  checkers.set(schema, compiled)
+  return compiled
+}
+
+/** A built-in `submit_result` call: validates its arguments against the declared output schema. */
+function submitOutcome(
+  schema: Record<string, unknown>,
+  raw: string,
+): { outcome: Tool.Outcome; submission: Submission } {
+  const checker = checkerFor(schema)
+  if ("error" in checker) {
+    const error = `Output schema is invalid: ${checker.error}`
+    return { outcome: Tool.failure(error), submission: { valid: false, error } }
+  }
+  const value = parse(raw)
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    const error = "Result must be a JSON object."
+    return { outcome: Tool.failure(Output.invalid(error)), submission: { valid: false, error } }
+  }
+  const parsed = checker.parse(value)
+  if (parsed.ok)
+    return {
+      outcome: { output: "Result submitted.", isError: false },
+      submission: { valid: true, value: parsed.value },
+    }
+  const error = Output.invalid(parsed.error)
+  return { outcome: Tool.failure(error), submission: { valid: false, error } }
 }
 
 /** A built-in `ask_user` call: waits for the person's answer through the gate, with the gate's timeout. */
@@ -837,6 +1010,13 @@ async function finish(options: Options, state: State, running: Running) {
   })
   state.toolCalls++
   if (outcome.isError) state.toolErrors++
+  if (running.submission) {
+    if (running.submission.valid) state.result = { value: running.submission.value }
+    else {
+      state.invalidSubmissions = (state.invalidSubmissions ?? 0) + 1
+      state.lastSubmissionError = running.submission.error
+    }
+  }
   selectVisual(state, running.call.name, outcome.visual)
   state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
   clearStarted(state, state.steps, running.call.id)
@@ -899,6 +1079,9 @@ function canonical(value: unknown): string {
 }
 
 function lastText(messages: Model.Message[]) {
-  const last = messages.at(-1)
-  return last?.role === "assistant" ? (last.content ?? "") : ""
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message?.role === "assistant") return message.content ?? ""
+  }
+  return ""
 }

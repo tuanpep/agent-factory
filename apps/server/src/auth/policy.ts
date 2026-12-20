@@ -176,6 +176,8 @@ export const MATRIX: Record<string, Policy> = {
   "settings.updatePreferences": "authenticated",
 
   "artifact.list": "authenticated",
+  "artifact.link": "authenticated",
+  "artifact.download": "public",
 
   "run.list": "authenticated",
   "run.create": "authenticated",

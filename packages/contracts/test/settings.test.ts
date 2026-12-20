@@ -32,6 +32,12 @@ describe("Settings contracts", () => {
     expect(Settings.Info.safeParse({ egress: { approvedInternalHosts: [""] } }).success).toBe(false)
   })
 
+  test("optional artifact retention caps age in days and defaults off", () => {
+    expect(Settings.Info.parse({})).not.toHaveProperty("artifactRetentionDays")
+    expect(Settings.Info.parse({ artifactRetentionDays: 30 }).artifactRetentionDays).toBe(30)
+    expect(Settings.Info.safeParse({ artifactRetentionDays: 0 }).success).toBe(false)
+  })
+
   test("admin settings routes get and replace the whole persisted document", () => {
     expect(Api.routes.settings.get).toMatchObject({
       method: "GET",

@@ -256,7 +256,7 @@ export function create(
       .route("/", agentHandlers(app))
       .route("/", triggerHandlers(app, identity))
       .route("/", providerHandlers(app))
-      .route("/", artifactHandlers(app, artifacts))
+      .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))

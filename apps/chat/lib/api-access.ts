@@ -46,6 +46,8 @@ const allowed = [
   auth.acceptReset,
   agent.list,
   artifact.list,
+  artifact.link,
+  artifact.download,
   run.list,
   run.create,
   run.get,

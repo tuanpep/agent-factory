@@ -71,6 +71,8 @@ export const Info = z.object({
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
+  /** Optional age cap in days for stored artifacts and session files; unset keeps them indefinitely. */
+  artifactRetentionDays: z.number().int().positive().optional(),
   permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names

@@ -54,6 +54,7 @@ test("artifact list retry and download errors preserve the conversation and draf
     filename: "résumé.md",
     mediaType: "text/plain; charset=utf-8",
     sizeBytes: Buffer.byteLength(bytes),
+    version: 1,
     createdAt: time,
   };
   const listPath = `/api/runs/${run.id}/artifacts`;

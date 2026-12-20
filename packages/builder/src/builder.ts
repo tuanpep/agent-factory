@@ -809,6 +809,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
+    workspaceFiles: async (runID) => {
+      const artifacts = options.native.artifacts
+      if (!artifacts) return []
+      const files = artifacts.listWorkspace ? await artifacts.listWorkspace(runID) : await artifacts.list(runID)
+      return files.map((file) => ({
+        filename: file.filename,
+        ...(file.mediaType === undefined ? {} : { mediaType: file.mediaType }),
+      }))
+    },
     memory: async ({ agent, userID, limit }) => {
       const namespace = Memory.namespace(agent.memory ?? Memory.DEFAULT_SETTINGS, {
         ...(userID === undefined ? {} : { userID }),

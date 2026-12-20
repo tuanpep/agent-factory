@@ -139,6 +139,10 @@ export const Info = z.discriminatedUnion("type", [
     type: z.literal("run.finished"),
     status: Run.Status,
     answer: z.string(),
+    /** The validated structured result, when the run produced one. */
+    output: z.unknown().optional(),
+    /** Declared output files still missing when the run ended. */
+    warnings: z.array(z.string()).optional(),
     presentation: Presentation.Optional,
     steps: z.number().int(),
     toolCalls: z.number().int(),
