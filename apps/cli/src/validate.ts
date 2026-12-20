@@ -21,6 +21,6 @@ export function canonical(
   return { manifest: ToolboxManifest.toManifest(converted.spec) }
 }
 
-export function format(errors: Toolbox.FieldError[]): string {
+export function format(errors: readonly { path: (string | number)[]; message: string }[]): string {
   return errors.map((error) => `${error.path.join(".") || "manifest"}: ${error.message}`).join("\n")
 }

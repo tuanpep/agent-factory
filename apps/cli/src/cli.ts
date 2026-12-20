@@ -3,12 +3,15 @@ export * as Cli from "./cli"
 import path from "node:path"
 
 import { Client } from "@xone/contracts/client"
+import { Id } from "@xone/contracts/id"
+import type { Registry } from "@xone/contracts/registry"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
 
 import { Connection } from "./connection"
 import { Diff } from "./diff"
 import { Errors } from "./errors"
+import { Formats } from "./formats"
 import { Manifest } from "./manifest"
 import { TestCase } from "./test-case"
 import { Transport } from "./transport"
@@ -21,14 +24,23 @@ export interface Io {
   stderr: (text: string) => void
 }
 
-export const USAGE = `xone toolbox <command> [options]
+export const USAGE = `xone <command> [options]
 
-Commands:
-  validate [manifest] [--server] [--id <toolbox-id>] [--json]
-  diff <manifest> [--id <toolbox-id>] [--json]
-  push <manifest> [--id <toolbox-id>] [--expected-draft-version <n>] [--submit] [--note <text>] [--json]
-  pull <toolbox> [--id <toolbox-id>] [--version <n>] [--format yaml|json] [--out <file>]
-  test <manifest> [--id <toolbox-id>] [--json]
+Toolbox commands:
+  xone toolbox validate [manifest] [--server] [--id <toolbox-id>] [--json]
+  xone toolbox diff <manifest> [--id <toolbox-id>] [--json]
+  xone toolbox push <manifest> [--id <toolbox-id>] [--expected-draft-version <n>] [--submit] [--note <text>] [--json]
+  xone toolbox pull <toolbox> [--id <toolbox-id>] [--version <n>] [--format yaml|json] [--out <file>]
+  xone toolbox test <manifest> [--id <toolbox-id>] [--json]
+
+Manifest commands for skill, prompt, policy and agent:
+  xone <kind> validate <manifest> [--json]
+  xone <kind> diff <manifest> [--id <item-id>] [--version <n>] [--lock] [--json]
+  xone <kind> push <manifest> [--id <item-id>] [--expected-draft-revision <n>] [--locked] [--json]
+  xone <kind> pull <name-or-id> [--id <item-id>] [--version <n>] [--format yaml|json|md|zip]
+                       [--out <file-or-folder>] [--lock]
+  xone <kind> promote <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
+  xone promote <kind> <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
 
 Options:
   --url <url>   Server origin (default: XONE_SERVER_URL, or http://localhost:XONE_PORT, or :3001)
@@ -55,15 +67,22 @@ export async function run(argv: string[], io: Io = defaultIo()): Promise<number>
       io.stdout(USAGE)
       return 0
     }
-    if (args[0] !== "toolbox" || !args[1]) throw new Errors.Usage("Expected 'xone toolbox <command>'")
-    const command = args[1]
-    const rest = args.slice(2)
-    if (command === "validate") return await validateCommand(rest, io, url)
-    if (command === "diff") return await diffCommand(rest, io, url)
-    if (command === "push") return await pushCommand(rest, io, url)
-    if (command === "pull") return await pullCommand(rest, io, url)
-    if (command === "test") return await testCommand(rest, io, url)
-    throw new Errors.Usage(`Unknown toolbox command '${command}'`)
+    const first = args[0]!
+    if (first === "toolbox") {
+      if (!args[1]) throw new Errors.Usage("Expected 'xone toolbox <command>'")
+      const command = args[1]
+      const rest = args.slice(2)
+      if (command === "validate") return await validateCommand(rest, io, url)
+      if (command === "diff") return await diffCommand(rest, io, url)
+      if (command === "push") return await pushCommand(rest, io, url)
+      if (command === "pull") return await pullCommand(rest, io, url)
+      if (command === "test") return await testCommand(rest, io, url)
+      throw new Errors.Usage(`Unknown toolbox command '${command}'`)
+    }
+    const kind = Formats.KINDS.find((entry) => entry === first)
+    if (kind) return await kindCommand(kind, args.slice(1), io, url)
+    if (first === "promote") return await promoteCommand(args.slice(1), io, url)
+    throw new Errors.Usage(`Unknown command '${first}'`)
   } catch (cause) {
     io.stderr(`Error: ${Errors.message(cause)}\n`)
     if (cause instanceof Client.Error && cause.fields?.length)
@@ -277,6 +296,370 @@ async function testCommand(args: string[], io: Io, url?: string) {
   return failed ? 1 : 0
 }
 
+async function kindCommand(kind: Formats.Kind, args: string[], io: Io, url?: string) {
+  const command = args[0]
+  if (!command) throw new Errors.Usage(`Expected 'xone ${kind} <command>'`)
+  const rest = args.slice(1)
+  if (command === "validate") return await validateKind(kind, rest, io)
+  if (command === "diff") return await diffKind(kind, rest, io, url)
+  if (command === "push") return await pushKind(kind, rest, io, url)
+  if (command === "pull") return await pullKind(kind, rest, io, url)
+  if (command === "promote") return await promoteKind(kind, rest, io, url)
+  throw new Errors.Usage(`Unknown ${kind} command '${command}'`)
+}
+
+async function validateKind(kind: Formats.Kind, args: string[], io: Io) {
+  const options = parseOptions(args, { flags: ["json"], values: [] })
+  if (options.positionals.length !== 1) throw new Errors.Usage(`${kind} validate takes one manifest file`)
+  const file = options.positionals[0]!
+  const json = options.flags.has("json")
+  const result = await Formats.parseFile(kind, file, io.cwd)
+  const output = { local: { ok: result.ok, errors: result.ok ? [] : result.errors } }
+  if (json) io.stdout(`${JSON.stringify(output, null, 2)}\n`)
+  else if (result.ok) io.stdout(`Manifest is valid: ${file}\n`)
+  else io.stderr(`${Validate.format(result.errors)}\n`)
+  return result.ok ? 0 : 1
+}
+
+async function diffKind(kind: Formats.Kind, args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, { flags: ["json", "lock"], values: ["id", "version"] })
+  if (options.positionals.length !== 1) throw new Errors.Usage(`${kind} diff takes one manifest file`)
+  const json = options.flags.has("json")
+  const lock = options.flags.has("lock")
+  const version = positive(options.values.version, "--version")
+  const result = await Formats.parseFile(kind, options.positionals[0]!, io.cwd)
+  if (!result.ok) {
+    writeErrors(io, result.errors, json)
+    return 1
+  }
+  const connection = await Connection.connect({ env: io.env, url })
+  const target = await resolveTarget(connection, kind, {
+    id: options.values.id,
+    name: result.parsed.manifest.name,
+  })
+  const publishedVersion = version ?? (await latestVersion(connection, kind, target.id, result.parsed.manifest.name))
+  const exported = await exportTarget(connection, kind, target.id, { version: publishedVersion, lock })
+  const decoded = Formats.decode(kind, exported.content, exported.filename ?? `${kind} manifest`)
+  if (!decoded.ok) {
+    writeErrors(io, decoded.errors, json)
+    return 1
+  }
+  const differences = Diff.compareValues(
+    Formats.diffView(kind, decoded.parsed.manifest, { lock }),
+    Formats.diffView(kind, result.parsed.manifest, { lock }),
+  )
+  if (json)
+    io.stdout(
+      `${JSON.stringify(
+        {
+          ...(kind === "agent" ? { agentID: target.id } : { itemID: target.id, kind }),
+          publishedVersion,
+          differences,
+        },
+        null,
+        2,
+      )}\n`,
+    )
+  else if (differences.length) io.stdout(`${differences.map(Diff.format).join("\n")}\n`)
+  else io.stdout(`No differences with published version ${publishedVersion}.\n`)
+  return differences.length ? 1 : 0
+}
+
+async function pushKind(kind: Formats.Kind, args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, {
+    flags: ["json", "locked", "lock"],
+    values: ["id", "expected-draft-revision", "expected-draft-version"],
+  })
+  if (options.positionals.length !== 1) throw new Errors.Usage(`${kind} push takes one manifest file`)
+  const json = options.flags.has("json")
+  const locked = options.flags.has("locked") || options.flags.has("lock")
+  if (locked && kind !== "agent") throw new Errors.Usage("--locked is only used with agent push")
+  const expected = positive(
+    options.values["expected-draft-revision"] ?? options.values["expected-draft-version"],
+    "--expected-draft-revision",
+  )
+  const result = await Formats.parseFile(kind, options.positionals[0]!, io.cwd)
+  if (!result.ok) {
+    writeErrors(io, result.errors, json)
+    return 1
+  }
+  const connection = await Connection.connect({ env: io.env, url })
+  const id = options.values.id
+  const parsed = result.parsed
+  if (parsed.kind === "agent") {
+    const imported = await connection.client.agent.import({
+      manifest: parsed.manifest,
+      ...(id === undefined ? {} : { agentID: id }),
+      ...(expected === undefined ? {} : { expectedDraftRevision: expected }),
+      ...(locked ? { locked: true } : {}),
+    })
+    if (json)
+      io.stdout(
+        `${JSON.stringify(
+          { kind, created: imported.created, detail: imported.spec, spec: imported.spec, item: imported.spec },
+          null,
+          2,
+        )}\n`,
+      )
+    else io.stdout(`${imported.created ? "Created" : "Updated"} agent '${imported.spec.name}' (${imported.spec.id}).\n`)
+    return 0
+  }
+  const imported = await connection.client.registry.import({
+    kind: parsed.kind,
+    manifest: parsed.manifest,
+    ...(id === undefined ? {} : { itemID: id }),
+    ...(expected === undefined ? {} : { expectedDraftRevision: expected }),
+  } as Parameters<typeof connection.client.registry.import>[0])
+  if (json)
+    io.stdout(
+      `${JSON.stringify({ kind: parsed.kind, created: imported.created, detail: imported.item, item: imported.item }, null, 2)}\n`,
+    )
+  else
+    io.stdout(
+      `${imported.created ? "Created" : "Updated"} ${parsed.kind} '${imported.item.name}' (${imported.item.id}).\n`,
+    )
+  return 0
+}
+
+async function pullKind(kind: Formats.Kind, args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, {
+    flags: ["lock", "locked"],
+    values: ["id", "version", "format", "out"],
+  })
+  if (options.positionals.length > 1) throw new Errors.Usage(`${kind} pull takes one item ID or name`)
+  const positional = options.positionals[0]
+  if (positional && options.values.id) throw new Errors.Usage("Pass the item once, either positionally or with --id")
+  if (!positional && !options.values.id) throw new Errors.Usage(`pull needs a ${kind} ID or name`)
+  const out = options.values.out
+  const lock = options.flags.has("lock") || options.flags.has("locked")
+  if (lock && kind !== "agent") throw new Errors.Usage("--lock is only used with agent pull")
+  const version = positive(options.values.version, "--version")
+  const format = options.values.format?.toLowerCase()
+  if (format !== undefined && !["yaml", "yml", "json", "md", "markdown", "zip"].includes(format))
+    throw new Errors.Usage("--format must be yaml, json, md or zip")
+  if (format === "zip" && kind !== "skill") throw new Errors.Usage("--format zip is only used with skill pull")
+  if (format === "md" || format === "markdown") {
+    if (kind !== "skill" && kind !== "prompt")
+      throw new Errors.Usage("--format md is only used with skill or prompt pull")
+  }
+  const connection = await Connection.connect({ env: io.env, url })
+  const target = await resolveTarget(connection, kind, { id: options.values.id, name: positional })
+  const exported = await exportTarget(connection, kind, target.id, {
+    ...(version === undefined ? {} : { version }),
+    lock,
+  })
+  const stdout = out === undefined || out === "-"
+  if (format === "zip") {
+    if (stdout) throw new Errors.Usage("--format zip needs --out <file>")
+    await Bun.write(path.resolve(io.cwd, out!), exported.content)
+    return 0
+  }
+  if (format === "json" || format === "yaml" || format === "yml") {
+    const decoded = Formats.decode(kind, exported.content, exported.filename ?? `${kind} manifest`)
+    if (!decoded.ok) {
+      writeErrors(io, decoded.errors, false)
+      return 1
+    }
+    const text =
+      format === "json"
+        ? `${JSON.stringify(decoded.parsed.manifest, null, 2)}\n`
+        : `${Bun.YAML.stringify(decoded.parsed.manifest, null, 2).trimEnd()}\n`
+    if (stdout) io.stdout(text)
+    else await Bun.write(path.resolve(io.cwd, out!), text)
+    return 0
+  }
+  if (format === "md" || format === "markdown") {
+    const text =
+      kind === "skill" ? Formats.unpackSkill(exported.content).markdown : new TextDecoder().decode(exported.content)
+    if (stdout) io.stdout(text)
+    else await Bun.write(path.resolve(io.cwd, out!), text)
+    return 0
+  }
+  if (kind === "skill") {
+    if (!stdout && out!.toLowerCase().endsWith(".zip")) {
+      await Bun.write(path.resolve(io.cwd, out!), exported.content)
+      return 0
+    }
+    if (stdout) {
+      io.stdout(Formats.unpackSkill(exported.content).markdown)
+      return 0
+    }
+    await Formats.writeSkillFolder(exported.content, out!, io.cwd)
+    return 0
+  }
+  const text = new TextDecoder().decode(exported.content)
+  if (stdout) io.stdout(text)
+  else await Bun.write(path.resolve(io.cwd, out!), text)
+  return 0
+}
+
+async function promoteCommand(args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, {
+    flags: ["json"],
+    values: ["id", "changelog", "message", "kind"],
+  })
+  const positionals = [...options.positionals]
+  let kind: Formats.Kind | undefined
+  const first = positionals[0]
+  if (first !== undefined && isKind(first)) {
+    kind = first
+    positionals.shift()
+  }
+  if (options.values.kind !== undefined) {
+    if (!isKind(options.values.kind)) throw new Errors.Usage("--kind must be skill, prompt, policy or agent")
+    if (kind !== undefined && kind !== options.values.kind)
+      throw new Errors.Usage(`--kind ${options.values.kind} does not match '${kind}'`)
+    kind = options.values.kind
+  }
+  if (positionals.length > 1) throw new Errors.Usage("promote takes one kind and one item ID or name")
+  if (kind === undefined && positionals[0] !== undefined) kind = kindOfId(positionals[0])
+  if (kind === undefined && options.values.id !== undefined) kind = kindOfId(options.values.id)
+  if (kind === undefined) throw new Errors.Usage("Pass a kind: xone promote <skill|prompt|policy|agent> <name-or-id>")
+  if (positionals.length === 1 && options.values.id !== undefined)
+    throw new Errors.Usage("Pass the item once, either positionally or with --id")
+  if (positionals.length === 0 && options.values.id === undefined)
+    throw new Errors.Usage(`promote needs a ${kind} ID or name`)
+  return promoteTarget(
+    kind,
+    options.values.id === undefined ? { name: positionals[0] } : { id: options.values.id },
+    options.values.changelog ?? options.values.message,
+    options.flags.has("json"),
+    io,
+    url,
+  )
+}
+
+async function promoteKind(kind: Formats.Kind, args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, { flags: ["json"], values: ["id", "changelog", "message"] })
+  if (options.positionals.length > 1) throw new Errors.Usage(`${kind} promote takes one item ID or name`)
+  if (options.positionals.length === 1 && options.values.id !== undefined)
+    throw new Errors.Usage("Pass the item once, either positionally or with --id")
+  if (options.positionals.length === 0 && options.values.id === undefined)
+    throw new Errors.Usage(`promote needs a ${kind} ID or name`)
+  return promoteTarget(
+    kind,
+    options.values.id === undefined ? { name: options.positionals[0] } : { id: options.values.id },
+    options.values.changelog ?? options.values.message,
+    options.flags.has("json"),
+    io,
+    url,
+  )
+}
+
+async function promoteTarget(
+  kind: Formats.Kind,
+  targetInput: { id?: string; name?: string },
+  changelog: string | undefined,
+  json: boolean,
+  io: Io,
+  url?: string,
+) {
+  const connection = await Connection.connect({ env: io.env, url })
+  const target = await resolveTarget(connection, kind, targetInput)
+  if (kind === "agent") {
+    const current = await connection.client.agent.get(target.id)
+    const { id: _id, ...fields } = current.spec
+    const saved = await connection.client.agent.update(target.id, {
+      ...fields,
+      ...(changelog === undefined ? {} : { changelog }),
+    })
+    const versions = await connection.client.agent.versions(saved.id)
+    const latest = versions.at(-1)
+    if (!latest) throw new Errors.Cli(`Agent '${saved.name}' has no published version after promotion.`)
+    return writePromoted(io, json, { kind, id: saved.id, name: saved.name, version: latest.version })
+  }
+  const current = await connection.client.registry.get(target.id)
+  if (current.kind !== kind) throw new Errors.Cli(`Item '${current.id}' is a ${current.kind}, not a ${kind}.`)
+  const saved = await connection.client.registry.update(target.id, registryUpdateInput(current, changelog))
+  const versions = await connection.client.registry.versions(saved.id)
+  const latest = versions.at(-1)
+  if (!latest) throw new Errors.Cli(`The ${kind} '${saved.name}' has no published version after promotion.`)
+  return writePromoted(io, json, { kind, id: saved.id, name: saved.name, version: latest.version })
+}
+
+function registryUpdateInput(item: Registry.Item, changelog: string | undefined) {
+  if (item.kind === "mcp") throw new Errors.Cli("MCP servers are not versioned or promoted")
+  const common = {
+    name: item.name,
+    description: item.description,
+    category: item.category,
+    ...(changelog === undefined ? {} : { changelog }),
+  }
+  if (item.kind === "skill") return { kind: "skill" as const, ...common, spec: { body: item.spec.body } }
+  if (item.kind === "prompt") return { kind: "prompt" as const, ...common, spec: { body: item.spec.body } }
+  return {
+    kind: "policy" as const,
+    ...common,
+    spec: { rules: item.spec.rules, noRemember: item.spec.noRemember },
+  }
+}
+
+function writePromoted(
+  io: Io,
+  json: boolean,
+  output: { kind: Formats.Kind; id: string; name: string; version: number },
+) {
+  if (json) io.stdout(`${JSON.stringify(output, null, 2)}\n`)
+  else io.stdout(`Promoted ${output.kind} '${output.name}' (${output.id}) to version ${output.version}.\n`)
+  return 0
+}
+
+async function exportTarget(
+  connection: Connection.Options,
+  kind: Formats.Kind,
+  id: string,
+  query: { version?: number; lock?: boolean },
+) {
+  if (kind === "agent")
+    return await connection.client.agent.export(id, {
+      ...(query.version === undefined ? {} : { version: query.version }),
+      ...(query.lock ? { lock: "true" } : {}),
+    })
+  return await connection.client.registry.export(id, query.version === undefined ? {} : { version: query.version })
+}
+
+async function latestVersion(connection: Connection.Options, kind: Formats.Kind, id: string, name: string) {
+  const versions =
+    kind === "agent" ? await connection.client.agent.versions(id) : await connection.client.registry.versions(id)
+  const latest = versions.at(-1)
+  if (!latest)
+    throw new Errors.Cli(`${kind === "agent" ? "Agent" : kind} '${name}' has no published version to compare.`)
+  return latest.version
+}
+
+async function resolveTarget(
+  connection: Connection.Options,
+  kind: Formats.Kind,
+  input: { id?: string; name?: string },
+): Promise<{ id: string; name?: string }> {
+  if (input.id !== undefined) return { id: input.id }
+  if (input.name === undefined) throw new Errors.Usage(`Pass --id <${kind}-id>, or use a name.`)
+  const name = input.name
+  if (name.startsWith(`${Id.prefixes[kind]}_`)) return { id: name }
+  if (kind === "agent") {
+    const matches = (await connection.client.agent.specs()).filter(
+      (entry) => entry.spec.name.toLowerCase() === name.toLowerCase(),
+    )
+    if (matches.length > 1) throw new Errors.Cli(`Multiple agents are named '${name}'; pass --id.`)
+    if (!matches[0]) throw new Errors.Cli(`No agent named '${name}' on the server.`)
+    return { id: matches[0].spec.id, name: matches[0].spec.name }
+  }
+  const matches = (await connection.client.registry.list({ kind })).filter(
+    (item) => item.name.toLowerCase() === name.toLowerCase(),
+  )
+  if (matches.length > 1) throw new Errors.Cli(`Multiple ${kind} items are named '${name}'; pass --id.`)
+  if (!matches[0]) throw new Errors.Cli(`No ${kind} named '${name}' on the server.`)
+  return { id: matches[0].id, name: matches[0].name }
+}
+
+function isKind(value: string): value is Formats.Kind {
+  return (Formats.KINDS as readonly string[]).includes(value)
+}
+
+function kindOfId(value: string): Formats.Kind | undefined {
+  return Formats.KINDS.find((kind) => value.startsWith(`${Id.prefixes[kind]}_`))
+}
+
 async function findByName(connection: Connection.Options, name: string) {
   const matches = (await connection.client.toolbox.list()).filter(
     (toolbox) => toolbox.name.toLowerCase() === name.toLowerCase(),
@@ -293,7 +676,7 @@ async function requireToolboxId(connection: Connection.Options, target: { id?: s
   return found.id
 }
 
-function writeErrors(io: Io, errors: Toolbox.FieldError[], json: boolean) {
+function writeErrors(io: Io, errors: readonly { path: (string | number)[]; message: string }[], json: boolean) {
   if (json) io.stdout(`${JSON.stringify({ errors }, null, 2)}\n`)
   else io.stderr(`${Validate.format(errors)}\n`)
 }

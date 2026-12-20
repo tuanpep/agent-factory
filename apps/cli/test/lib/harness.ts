@@ -47,6 +47,7 @@ export async function startFactory() {
     email: ADMIN.email,
     password: ADMIN.password,
     client: admin.client,
+    identity,
     directory: project.directory,
     async [Symbol.asyncDispose]() {
       await server.stop(true)

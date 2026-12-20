@@ -28,6 +28,13 @@ export interface Options {
   token?: string
 }
 
+/** A manifest export as the server sends it: its encoded file bytes, media type and file name. */
+export interface ExportedFile {
+  content: Uint8Array
+  contentType: string
+  filename: string | undefined
+}
+
 export class Error extends globalThis.Error {
   override name = "ClientError"
   constructor(
@@ -161,6 +168,29 @@ export function create(options: Options = {}) {
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
+      versions: async (agentID: string) =>
+        read(await send(Api.routes.agent.versions, { params: { agentID } }), Api.routes.agent.versions.response),
+      version: async (agentID: string, version: number) =>
+        read(
+          await send(Api.routes.agent.version, { params: { agentID, version: String(version) } }),
+          Api.routes.agent.version.response,
+        ),
+      diff: async (agentID: string, from: number, to: number) =>
+        read(
+          await send(Api.routes.agent.diff, { params: { agentID, from: String(from), to: String(to) } }),
+          Api.routes.agent.diff.response,
+        ),
+      /** Exports the draft, or one published version, as its encoded YAML manifest file. */
+      export: async (agentID: string, query: z.output<typeof Api.routes.agent.export.query> = {}) =>
+        exported(await send(Api.routes.agent.export, { params: { agentID }, query: definedNumbers(query) })),
+      /** Imports a manifest as a draft; `created` is true when it created a new agent, false when it updated one. */
+      import: async (input: z.input<typeof Api.routes.agent.import.body>) => {
+        const response = await send(Api.routes.agent.import, { body: input })
+        return {
+          spec: await read(response, Api.routes.agent.import.response),
+          created: response.status === 201,
+        }
+      },
     },
 
     trigger: {
@@ -403,6 +433,18 @@ export function create(options: Options = {}) {
           Api.routes.registry.update.response,
         ),
       remove: async (itemID: string) => void (await send(Api.routes.registry.remove, { params: { itemID } })),
+      versions: async (itemID: string) =>
+        read(await send(Api.routes.registry.versions, { params: { itemID } }), Api.routes.registry.versions.response),
+      version: async (itemID: string, version: number) =>
+        read(
+          await send(Api.routes.registry.version, { params: { itemID, version: String(version) } }),
+          Api.routes.registry.version.response,
+        ),
+      diff: async (itemID: string, from: number, to: number) =>
+        read(
+          await send(Api.routes.registry.diff, { params: { itemID, from: String(from), to: String(to) } }),
+          Api.routes.registry.diff.response,
+        ),
       usage: async (itemID: string) =>
         read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
       test: async (itemID: string) =>
@@ -434,6 +476,17 @@ export function create(options: Options = {}) {
         ),
       removeFile: async (itemID: string, fileID: string) =>
         void (await send(Api.routes.registry.removeFile, { params: { itemID, fileID } })),
+      /** Exports the draft, or one published version, as its encoded manifest file (Markdown, YAML or skill zip). */
+      export: async (itemID: string, query: z.output<typeof Api.routes.registry.export.query> = {}) =>
+        exported(await send(Api.routes.registry.export, { params: { itemID }, query: definedNumbers(query) })),
+      /** Imports a manifest as a draft; `created` is true when it created a new item, false when it updated one. */
+      import: async (input: z.input<typeof Api.routes.registry.import.body>) => {
+        const response = await send(Api.routes.registry.import, { body: input })
+        return {
+          item: await read(response, Api.routes.registry.import.response),
+          created: response.status === 201,
+        }
+      },
     },
 
     usage: {
@@ -547,6 +600,16 @@ export function create(options: Options = {}) {
   }
 }
 export type Client = ReturnType<typeof create>
+
+async function exported(response: Response): Promise<ExportedFile> {
+  const disposition = response.headers.get("content-disposition")
+  const filename = disposition ? /filename="?([^";]+)"?/.exec(disposition)?.[1]?.trim() : undefined
+  return {
+    content: new Uint8Array(await response.arrayBuffer()),
+    contentType: response.headers.get("content-type") ?? "",
+    filename,
+  }
+}
 
 /** Query values without the unset ones, so `undefined` never reaches the URL. */
 function defined(query: Record<string, string | undefined>) {

@@ -175,7 +175,7 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 | `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.           |
 | `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.            |
 | `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                        |
-| `apps/cli`           | `xone toolbox validate \| diff \| push \| pull \| test`: manifest CLI over the contracts `Client`. |
+| `apps/cli`           | `xone toolbox` and `xone skill\|prompt\|policy\|agent validate \| diff \| push \| pull \| promote`: manifest CLI over the contracts `Client`. |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.             |
 | `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring).        |
 | `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch.        |
@@ -886,7 +886,7 @@ The default platform settings allow every tool except `write_file`, which asks. 
 | `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                |
 | `bun run dev:chat`   | Chat only                                                 |
 | `bun run dev:studio` | Studio only                                               |
-| `bun run xone`       | Toolbox manifest CLI (arguments after `bun run xone`)     |
+| `bun run xone`       | Manifest CLI for toolboxes, skills, prompts, policies and agents (arguments after `bun run xone`) |
 | `bun run build`      | Build every workspace that has a build                    |
 | `bun run typecheck`  | Typecheck every workspace                                 |
 | `bun run lint`       | Lint every workspace                                      |
