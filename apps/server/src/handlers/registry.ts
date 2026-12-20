@@ -2,6 +2,7 @@ import type { Builder } from "@xone/builder/builder"
 import { Api } from "@xone/contracts/api"
 import { Hono } from "hono"
 
+import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
 export function registryHandlers(app: Builder.Info) {
@@ -112,7 +113,7 @@ export function registryHandlers(app: Builder.Info) {
     .put(Api.routes.settings.setCeiling.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.settings.setCeiling.body)
       if ("response" in input) return input.response
-      const saved = await app.ceiling.set(input.data)
+      const saved = await app.ceiling.set(input.data, Middleware.actorOf(c))
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
     })

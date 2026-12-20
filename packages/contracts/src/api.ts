@@ -549,6 +549,12 @@ export const routes = {
       query: Audit.AuthQuery,
       response: Audit.AuthExport,
     },
+    config: {
+      method: "GET",
+      path: "/api/audit/config",
+      query: Audit.ConfigQuery,
+      response: Audit.ConfigExport,
+    },
   },
   registry: {
     list: {
