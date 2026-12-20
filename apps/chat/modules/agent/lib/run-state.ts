@@ -82,6 +82,15 @@ export type TraceItem =
       action: "nudged" | "stopped";
     }
   | {
+      kind: "guard";
+      stage: "input" | "tool.input" | "tool.output" | "output" | "memory.write";
+      guardrailID: string;
+      version: number;
+      action: "redact" | "block" | "trip";
+      reason: string;
+      callID?: string;
+    }
+  | {
       kind: "memory";
       action: "saved" | "forgotten";
       id: string;
@@ -534,6 +543,22 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             step: event.step,
             repeats: event.repeats,
             action: event.action,
+          },
+        ],
+      };
+    case "guardrail.tripped":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "guard",
+            stage: event.stage,
+            guardrailID: event.guardrailID,
+            version: event.version,
+            action: event.action,
+            reason: event.reason,
+            ...(event.callID ? { callID: event.callID } : {}),
           },
         ],
       };

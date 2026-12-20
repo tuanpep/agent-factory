@@ -11,6 +11,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import type { Guard } from "./guard"
 import { Loop } from "./loop"
 import type { Model } from "./model"
 import { Permission } from "./permission"
@@ -64,6 +65,8 @@ export interface Options {
   leaseMs?: number
   /** `recover` closes a run as `interrupted` once it has been resumed this many times. Defaults to 3. */
   maxResumes?: number
+  /** Content guards applied at the loop's stages in list order. */
+  guards?: readonly Guard.Guard[]
   /** The clock for leases, in epoch milliseconds. Tests pass their own. */
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
@@ -680,6 +683,7 @@ export function create(options: Options) {
             ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery, delegated?.children) }
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
+          ...(options.guards ? { guards: options.guards } : {}),
           signal: controller.signal,
         }),
       )

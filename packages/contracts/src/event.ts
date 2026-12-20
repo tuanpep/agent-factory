@@ -133,6 +133,17 @@ export const Info = z.discriminatedUnion("type", [
     /** `nudged` told the model to change approach; `stopped` ended the run as `looped`. */
     action: z.enum(["nudged", "stopped"]),
   }),
+  z.object({
+    ...base,
+    type: z.literal("guardrail.tripped"),
+    stage: z.enum(["input", "tool.input", "tool.output", "output", "memory.write"]),
+    guardrailID: z.string(),
+    version: z.number().int().positive(),
+    action: z.enum(["redact", "block", "trip"]),
+    reason: z.string(),
+    /** Set for tool-related stages. */
+    callID: z.string().optional(),
+  }),
   z.object({ ...base, type: z.literal("run.failed"), message: z.string() }),
   z.object({
     ...base,

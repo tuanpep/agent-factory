@@ -8,12 +8,14 @@ import { Toolbox } from "./toolbox"
 
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
- * repeated the same tool calls until the loop guard stopped it.
+ * repeated the same tool calls until the loop guard stopped it. `blocked` means a content guardrail
+ * stopped the run.
  */
 export const Status = z.enum([
   "completed",
   "max_steps",
   "looped",
+  "blocked",
   "budget_exceeded",
   "aborted",
   "failed",
