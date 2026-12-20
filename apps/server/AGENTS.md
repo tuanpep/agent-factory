@@ -46,34 +46,34 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 ## Modules
 
-| Module                   | Owns                                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `main.ts`                | Startup: config, migrations, stores, bootstrap admin/keyring env, recover orphaned runs, listen.                    |
-| `bootstrap.ts`           | First-admin bootstrap, strict secret keyring parsing and `XONE_COOKIE_SECURE` parsing.                              |
-| `server.ts`              | `Server.compose` (builder + identity), `Server.create` (Hono app, middleware, 404, 500) and `listen`.               |
-| `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body` (optional response headers).                                   |
-| `auth/account.ts`        | Email normalization and the public `Auth.User` shape without password hashes.                                       |
-| `auth/password.ts`       | argon2id hashing/verification with a dummy verify for unknown accounts.                                             |
-| `auth/session.ts`        | Opaque session tokens (hashed at rest) and `xone_session` cookie helpers.                                           |
-| `auth/throttle.ts`       | In-memory sign-in throttling by normalized email, pruned and capped.                                                |
-| `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `admin`) and route matching.                  |
-| `auth/middleware.ts`     | Bearer/cookie actor resolution, policy enforcement, unsafe-method and login `Origin` checks, actor helper.          |
-| `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                   |
-| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                      |
-| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                          |
-| `handlers/auth.ts`       | Login/token/logout/me/password, cookie and bearer sessions, login throttling.                                       |
-| `handlers/user.ts`       | Admin user list/create/update/password reset, session revocation and self/last-admin protection.                    |
-| `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                          |
-| `handlers/audit.ts`      | Admin toolbox-call audit export with attachment headers and `Cache-Control: no-store`.                              |
-| `handlers/health.ts`     | `GET /api/health`.                                                                                                  |
-| `handlers/registry.ts`   | Registry items (policies, skills, MCP servers, prompts), usage, test, categories, skill files, the ceiling setting. |
-| `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                    |
-| `handlers/run.ts`        | List, create, get, events, cancel, and run-scoped artifact listings and downloads.                                  |
-| `handlers/session.ts`    | List (with search, filters and paging), create, get with its runs, update and delete.                               |
-| `handlers/search.ts`     | Search conversations, agents and artifact files.                                                                    |
-| `handlers/settings.ts`   | Platform settings (`GET/PUT /api/settings`, `Settings.Info`) and Chat preferences (pinned agents).                  |
-| `handlers/toolbox.ts`    | Toolbox drafts, validation, tests, reviews/submission, publication, versions, rollback, audit names and catalog.    |
-| `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                            |
+| Module                   | Owns                                                                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `main.ts`                | Startup: config, migrations, stores, bootstrap admin/keyring env, recover orphaned runs, listen.                                 |
+| `bootstrap.ts`           | First-admin bootstrap, strict secret keyring parsing and `XONE_COOKIE_SECURE` parsing.                                           |
+| `server.ts`              | `Server.compose` (builder + identity), `Server.create` (Hono app, middleware, 404, 500) and `listen`.                            |
+| `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body` (optional response headers).                                                |
+| `auth/account.ts`        | Email normalization and the public `Auth.User` shape without password hashes.                                                    |
+| `auth/password.ts`       | argon2id hashing/verification with a dummy verify for unknown accounts.                                                          |
+| `auth/session.ts`        | Opaque session tokens (hashed at rest) and `xone_session` cookie helpers.                                                        |
+| `auth/throttle.ts`       | In-memory sign-in throttling by normalized email, pruned and capped.                                                             |
+| `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `admin`) and route matching.                               |
+| `auth/middleware.ts`     | Bearer/cookie actor resolution, policy enforcement, unsafe-method and login `Origin` checks, actor helper.                       |
+| `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                                |
+| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                                    |
+| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                                        |
+| `handlers/auth.ts`       | Login/token/logout/me/password, cookie and bearer sessions, login throttling.                                                    |
+| `handlers/user.ts`       | Admin user list/create/update/password reset, session revocation and self/last-admin protection.                                 |
+| `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                                       |
+| `handlers/audit.ts`      | Admin toolbox-call audit export with attachment headers and `Cache-Control: no-store`.                                           |
+| `handlers/health.ts`     | `GET /api/health`.                                                                                                               |
+| `handlers/registry.ts`   | Registry items (policies, guardrails, skills, MCP servers, prompts), usage, tests, categories, skill files, the ceiling setting. |
+| `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                                 |
+| `handlers/run.ts`        | List, create, get, events, cancel, and run-scoped artifact listings and downloads.                                               |
+| `handlers/session.ts`    | List (with search, filters and paging), create, get with its runs, update and delete.                                            |
+| `handlers/search.ts`     | Search conversations, agents and artifact files.                                                                                 |
+| `handlers/settings.ts`   | Platform settings (`GET/PUT /api/settings`, `Settings.Info`) and Chat preferences (pinned agents).                               |
+| `handlers/toolbox.ts`    | Toolbox drafts, validation, tests, reviews/submission, publication, versions, rollback, audit names and catalog.                 |
+| `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                                         |
 
 ## Run
 

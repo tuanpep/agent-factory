@@ -1,0 +1,374 @@
+export * as Guardrail from "./guardrail"
+
+import type { Guardrail as Contract } from "@xone/contracts/guardrail"
+
+import { Guard } from "./guard"
+import { Redact } from "./redact"
+
+export interface CompileOptions {
+  id: string
+  version?: number
+  /** Current known secret values, read when a check runs so rotations apply to later checks. */
+  knownSecrets?: () => readonly string[]
+}
+
+/** Compiles a stored guardrail spec into an engine guard. Unknown spec types throw at compile time. */
+export function compile(spec: Contract.Spec, options: CompileOptions): Guard.Guard {
+  return {
+    id: options.id,
+    ...(options.version === undefined ? {} : { version: options.version }),
+    stages: stagesOf(spec),
+    onError: spec.onError,
+    check: (input) => check(spec, input.content, options),
+  }
+}
+
+function stagesOf(spec: Contract.Spec): readonly Guard.Stage[] {
+  if (spec.type === "schema") return ["output"]
+  return spec.stages
+}
+
+function check(spec: Contract.Spec, content: string, options: CompileOptions): Guard.Verdict {
+  if (spec.type === "pattern") return checkPattern(spec, content)
+  if (spec.type === "pii") return checkPii(spec, content)
+  if (spec.type === "secrets") return checkSecrets(spec, content, options.knownSecrets?.() ?? [])
+  return checkSchema(spec, content)
+}
+
+function checkPattern(spec: Contract.PatternSpec, content: string): Guard.Verdict {
+  const flags = spec.caseSensitive ? "g" : "gi"
+  const expressions = [
+    ...spec.regex.map((source) => new RegExp(source, flags)),
+    ...spec.words.map((word) => new RegExp(wordBoundary(word), flags)),
+  ]
+  const matched = expressions.some((expression) => new RegExp(expression.source, expression.flags).test(content))
+  if (!matched) return { action: "allow" }
+  const reason = spec.reason?.trim() || "Content matches a forbidden pattern."
+  if (spec.action === "block") return { action: "block", reason }
+  const redacted = expressions.reduce((text, expression) => text.replace(expression, "***"), content)
+  return redacted === content ? { action: "block", reason } : { action: "redact", content: redacted, reason }
+}
+
+function wordBoundary(word: string): string {
+  const escaped = escapeRegex(word)
+  const start = /^\w/.test(word) ? "\\b" : "(?<![\\w])"
+  const end = /\w$/.test(word) ? "\\b" : "(?![\\w])"
+  return `${start}${escaped}${end}`
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+/** Finds PII in a fixed order so card and national IDs are handled before the broader phone pattern. */
+function piiMatches(content: string, types: readonly Contract.PiiType[]): Map<Contract.PiiType, string[]> {
+  const found = new Map<Contract.PiiType, string[]>()
+  const collect = (type: Contract.PiiType, pattern: RegExp, valid: (value: string) => boolean = () => true) => {
+    if (!types.includes(type)) return
+    const values = [...content.matchAll(pattern)].map((match) => match[0]).filter(valid)
+    if (values.length) found.set(type, [...(found.get(type) ?? []), ...values])
+  }
+  collect("email", /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)
+  collect("iban", /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/gi, validIban)
+  collect("card", /\b(?:\d[ -]?){12,18}\d\b/g, validCard)
+  collect("national_id", /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g)
+  collect("national_id", /\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\d{6}[A-D]\b/gi)
+  collect(
+    "phone",
+    /(?<![A-Za-z0-9])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})(?:[\s.-]?\d{2,4}){2,4}(?![A-Za-z0-9])/g,
+    validPhone,
+  )
+  return found
+}
+
+const PII_PATTERNS: Record<Contract.PiiType, readonly RegExp[]> = {
+  email: [/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi],
+  iban: [/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/gi],
+  card: [/\b(?:\d[ -]?){12,18}\d\b/g],
+  national_id: [
+    /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g,
+    /\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\d{6}[A-D]\b/gi,
+  ],
+  phone: [/(?<![A-Za-z0-9])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})(?:[\s.-]?\d{2,4}){2,4}(?![A-Za-z0-9])/g],
+}
+
+function checkPii(spec: Contract.PiiSpec, content: string): Guard.Verdict {
+  const found = piiMatches(content, spec.types)
+  if (found.size === 0) return { action: "allow" }
+  const reason = spec.reason?.trim() || "Personal data detected."
+  if (spec.action === "block") return { action: "block", reason }
+  const mode = spec.action
+  const order: Contract.PiiType[] = ["email", "iban", "card", "national_id", "phone"]
+  const redacted = order.reduce((text, type) => {
+    if (!found.has(type)) return text
+    return PII_PATTERNS[type].reduce((current, pattern) => {
+      const valid =
+        type === "iban" ? validIban : type === "card" ? validCard : type === "phone" ? validPhone : () => true
+      return current.replace(pattern, (value) => (valid(value) ? maskOrRedact(value, type, mode) : value))
+    }, text)
+  }, content)
+  return redacted === content ? { action: "allow" } : { action: "redact", content: redacted, reason }
+}
+
+function maskOrRedact(value: string, type: Contract.PiiType, action: "redact" | "mask"): string {
+  if (action === "redact") return "***"
+  if (type === "email") {
+    const at = value.indexOf("@")
+    if (at <= 0) return "***"
+    return `${value.slice(0, 1)}***${value.slice(at)}`
+  }
+  const compact = value.replace(/[^A-Za-z0-9]/g, "")
+  const tail = compact.slice(-4)
+  return tail.length === 4 ? `****${tail}` : "***"
+}
+
+function validPhone(value: string): boolean {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return false
+  const digits = value.replace(/\D/g, "")
+  return digits.length >= 9 && digits.length <= 15
+}
+
+function validCard(value: string): boolean {
+  const digits = value.replace(/\D/g, "")
+  if (digits.length < 13 || digits.length > 19) return false
+  return luhn(digits)
+}
+
+function luhn(digits: string): boolean {
+  let sum = 0
+  let double = false
+  for (let index = digits.length - 1; index >= 0; index -= 1) {
+    let value = Number(digits[index])
+    if (double) {
+      value *= 2
+      if (value > 9) value -= 9
+    }
+    sum += value
+    double = !double
+  }
+  return sum % 10 === 0
+}
+
+function validIban(value: string): boolean {
+  const compact = value.replace(/\s+/g, "").toUpperCase()
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(compact)) return false
+  const rearranged = compact.slice(4) + compact.slice(0, 4)
+  let remainder = 0
+  for (const character of rearranged) {
+    const digits = /\d/.test(character) ? character : String(character.charCodeAt(0) - 55)
+    for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % 97
+  }
+  return remainder === 1
+}
+
+const SECRET_PATTERNS: Record<Contract.SecretFormat, readonly RegExp[]> = {
+  sk: [/\bsk-[A-Za-z0-9_-]{8,}\b/g],
+  aws: [/\bAKIA[0-9A-Z]{16}\b/g],
+  jwt: [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g],
+  private_key: [
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g,
+  ],
+}
+
+function checkSecrets(spec: Contract.SecretsSpec, content: string, known: readonly string[]): Guard.Verdict {
+  const knownFound = Redact.contains(content, known)
+  const formatFound = spec.formats.some((format) =>
+    SECRET_PATTERNS[format].some((pattern) => new RegExp(pattern.source, pattern.flags).test(content)),
+  )
+  if (!knownFound && !formatFound) return { action: "allow" }
+  const reason = spec.reason?.trim() || (knownFound ? "Known secret value detected." : "Secret key format detected.")
+  if (spec.action === "block") return { action: "block", reason }
+  const withKnown = knownFound ? Redact.text(content, known) : content
+  const redacted = spec.formats.reduce(
+    (text, format) => SECRET_PATTERNS[format].reduce((current, pattern) => current.replace(pattern, "***"), text),
+    withKnown,
+  )
+  return redacted === content ? { action: "allow" } : { action: "redact", content: redacted, reason }
+}
+
+function checkSchema(spec: Contract.SchemaSpec, content: string): Guard.Verdict {
+  const reason = spec.reason?.trim()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(content)
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    return { action: "block", reason: reason || `Output is not valid JSON: ${message}` }
+  }
+  const errors = validateSchema(spec.schema, parsed)
+  if (errors.length === 0) return { action: "allow" }
+  return { action: "block", reason: reason || `Output does not match the JSON Schema: ${errors[0]}` }
+}
+
+/** Validates a value against the common JSON Schema keywords; returns leaf paths and messages. */
+export function validateSchema(schema: unknown, value: unknown): string[] {
+  return validate(schema, value, "$", schema)
+}
+
+function validate(schema: unknown, value: unknown, path: string, root: unknown): string[] {
+  if (schema === true || schema === undefined) return []
+  if (schema === false) return [`${path} is not allowed`]
+  if (!isRecord(schema)) return []
+  if (typeof schema.$ref === "string") {
+    const target = resolveRef(root, schema.$ref)
+    if (target === undefined) return [`${path} references unknown schema ${schema.$ref}`]
+    return validate(target, value, path, root)
+  }
+  const errors: string[] = []
+  if (schema.type !== undefined && !matchesType(schema.type, value)) {
+    errors.push(`${path} must be ${Array.isArray(schema.type) ? schema.type.join(" or ") : String(schema.type)}`)
+    return errors
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.some((entry) => deepEqual(entry, value)))
+    errors.push(`${path} must be one of the allowed values`)
+  if ("const" in schema && !deepEqual(schema.const, value)) errors.push(`${path} must equal the required value`)
+  if (Array.isArray(schema.allOf)) for (const child of schema.allOf) errors.push(...validate(child, value, path, root))
+  if (Array.isArray(schema.anyOf)) {
+    const results = schema.anyOf.map((child) => validate(child, value, path, root))
+    if (results.every((result) => result.length > 0)) errors.push(`${path} must match at least one schema`)
+  }
+  if (Array.isArray(schema.oneOf)) {
+    const passed = schema.oneOf.filter((child) => validate(child, value, path, root).length === 0).length
+    if (passed !== 1) errors.push(`${path} must match exactly one schema`)
+  }
+  if (schema.not !== undefined && validate(schema.not, value, path, root).length === 0)
+    errors.push(`${path} must not match the excluded schema`)
+  if (schema.if !== undefined) {
+    const branch = validate(schema.if, value, path, root).length === 0 ? schema.then : schema.else
+    if (branch !== undefined) errors.push(...validate(branch, value, path, root))
+  }
+  if (typeof value === "string") errors.push(...validateString(schema, value, path))
+  if (typeof value === "number") errors.push(...validateNumber(schema, value, path))
+  if (Array.isArray(value)) errors.push(...validateArray(schema, value, path, root))
+  if (isRecord(value)) errors.push(...validateObject(schema, value, path, root))
+  return errors
+}
+
+function validateString(schema: Record<string, unknown>, value: string, path: string): string[] {
+  const errors: string[] = []
+  if (typeof schema.minLength === "number" && value.length < schema.minLength)
+    errors.push(`${path} must have at least ${schema.minLength} characters`)
+  if (typeof schema.maxLength === "number" && value.length > schema.maxLength)
+    errors.push(`${path} must have at most ${schema.maxLength} characters`)
+  if (typeof schema.pattern === "string") {
+    try {
+      if (!new RegExp(schema.pattern).test(value)) errors.push(`${path} must match ${schema.pattern}`)
+    } catch {
+      errors.push(`${path} has an invalid pattern`)
+    }
+  }
+  return errors
+}
+
+function validateNumber(schema: Record<string, unknown>, value: number, path: string): string[] {
+  const errors: string[] = []
+  if (typeof schema.minimum === "number" && value < schema.minimum)
+    errors.push(`${path} must be at least ${schema.minimum}`)
+  if (typeof schema.maximum === "number" && value > schema.maximum)
+    errors.push(`${path} must be at most ${schema.maximum}`)
+  if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum)
+    errors.push(`${path} must be greater than ${schema.exclusiveMinimum}`)
+  if (typeof schema.exclusiveMaximum === "number" && value >= schema.exclusiveMaximum)
+    errors.push(`${path} must be less than ${schema.exclusiveMaximum}`)
+  if (typeof schema.multipleOf === "number" && schema.multipleOf > 0) {
+    const ratio = value / schema.multipleOf
+    if (Math.abs(ratio - Math.round(ratio)) > 1e-9) errors.push(`${path} must be a multiple of ${schema.multipleOf}`)
+  }
+  return errors
+}
+
+function validateArray(schema: Record<string, unknown>, value: unknown[], path: string, root: unknown): string[] {
+  const errors: string[] = []
+  if (typeof schema.minItems === "number" && value.length < schema.minItems)
+    errors.push(`${path} must have at least ${schema.minItems} items`)
+  if (typeof schema.maxItems === "number" && value.length > schema.maxItems)
+    errors.push(`${path} must have at most ${schema.maxItems} items`)
+  if (schema.uniqueItems === true) {
+    for (let index = 0; index < value.length; index += 1)
+      if (value.some((other, at) => at < index && deepEqual(other, value[index])))
+        errors.push(`${path} must not contain duplicate items`)
+  }
+  if (Array.isArray(schema.prefixItems)) {
+    schema.prefixItems.forEach((child, index) => {
+      if (index < value.length) errors.push(...validate(child, value[index], `${path}[${index}]`, root))
+    })
+  }
+  if (Array.isArray(schema.items)) {
+    schema.items.forEach((child, index) => {
+      if (index < value.length) errors.push(...validate(child, value[index], `${path}[${index}]`, root))
+    })
+  } else if (schema.items !== undefined) {
+    value.forEach((item, index) => errors.push(...validate(schema.items, item, `${path}[${index}]`, root)))
+  }
+  return errors
+}
+
+function validateObject(
+  schema: Record<string, unknown>,
+  value: Record<string, unknown>,
+  path: string,
+  root: unknown,
+): string[] {
+  const errors: string[] = []
+  const keys = Object.keys(value)
+  if (typeof schema.minProperties === "number" && keys.length < schema.minProperties)
+    errors.push(`${path} must have at least ${schema.minProperties} properties`)
+  if (typeof schema.maxProperties === "number" && keys.length > schema.maxProperties)
+    errors.push(`${path} must have at most ${schema.maxProperties} properties`)
+  if (Array.isArray(schema.required)) {
+    for (const key of schema.required)
+      if (typeof key === "string" && !(key in value)) errors.push(`${path}.${key} is required`)
+  }
+  const properties = isRecord(schema.properties) ? schema.properties : {}
+  for (const [key, child] of Object.entries(value)) {
+    if (key in properties) errors.push(...validate(properties[key], child, `${path}.${key}`, root))
+    else if (schema.additionalProperties === false) errors.push(`${path}.${key} is not allowed`)
+    else if (isRecord(schema.additionalProperties))
+      errors.push(...validate(schema.additionalProperties, child, `${path}.${key}`, root))
+  }
+  return errors
+}
+
+function matchesType(type: unknown, value: unknown): boolean {
+  const types = Array.isArray(type) ? type : [type]
+  return types.some((entry) => {
+    if (entry === "null") return value === null
+    if (entry === "array") return Array.isArray(value)
+    if (entry === "object") return isRecord(value)
+    if (entry === "integer") return typeof value === "number" && Number.isInteger(value)
+    if (entry === "number") return typeof value === "number" && Number.isFinite(value)
+    if (entry === "string") return typeof value === "string"
+    if (entry === "boolean") return typeof value === "boolean"
+    return true
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) && Array.isArray(right))
+    return left.length === right.length && left.every((item, index) => deepEqual(item, right[index]))
+  if (isRecord(left) && isRecord(right)) {
+    const leftKeys = Object.keys(left)
+    const rightKeys = Object.keys(right)
+    return (
+      leftKeys.length === rightKeys.length && leftKeys.every((key) => key in right && deepEqual(left[key], right[key]))
+    )
+  }
+  return false
+}
+
+function resolveRef(root: unknown, ref: string): unknown {
+  if (!ref.startsWith("#/")) return undefined
+  let current: unknown = root
+  for (const part of ref.slice(2).split("/")) {
+    const key = part.replace(/~1/g, "/").replace(/~0/g, "~")
+    if (!isRecord(current) || !(key in current)) return undefined
+    current = current[key]
+  }
+  return current
+}

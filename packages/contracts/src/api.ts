@@ -11,6 +11,7 @@ import { Auth } from "./auth"
 import { Catalog } from "./catalog"
 import { Connection } from "./connection"
 import { Event } from "./event"
+import { Guardrail } from "./guardrail"
 import { Health } from "./health"
 import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
@@ -570,6 +571,13 @@ export const routes = {
     usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },
     /** MCP servers only: connect with the stored settings and list the tools, without changing anything. */
     test: { method: "POST", path: "/api/registry/:itemID/test", response: Registry.McpTest },
+    /** Guardrails only: evaluate the saved guardrail against sample content without changing anything. */
+    testGuardrail: {
+      method: "POST",
+      path: "/api/registry/:itemID/guardrail/test",
+      body: Guardrail.TestInput,
+      response: Guardrail.TestResult,
+    },
     /** MCP servers only: discovered tool definitions with their approved baseline and review state. */
     reviews: {
       method: "GET",

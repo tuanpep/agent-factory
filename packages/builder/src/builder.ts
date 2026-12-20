@@ -8,6 +8,8 @@ import { Redact } from "@xone/agent/redact"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
+import { Guard } from "@xone/agent/guard"
+import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
@@ -265,6 +267,11 @@ export interface Info extends Host.Info {
     usage(id: string): Registry.Usage | undefined
     /** Connects to an MCP server item and lists its tools. Undefined when there is no such MCP item. */
     test(id: string): Promise<Registry.McpTest | { error: string } | undefined>
+    /** Evaluates a saved guardrail against sample content. Undefined when there is no such guardrail item. */
+    testGuardrail(
+      id: string,
+      input: { content: string; stage?: Guard.Stage },
+    ): Promise<{ action: Guard.Outcome["action"]; content: string; findings: Guard.Finding[] } | undefined>
     categories(): Registry.CategoryCount[]
     /** Attaches a file to a skill. Undefined when there is no such skill. */
     upload(
@@ -295,7 +302,9 @@ export interface Info extends Host.Info {
   /** Persisted platform behavior settings, managed through the admin settings API. */
   settings: {
     get(): Settings.Info
-    update(input: Settings.Info): Promise<Settings.Info | { conflict: Conflict<Settings.Info> }>
+    update(
+      input: Settings.Info,
+    ): Promise<Settings.Info | { errors: FieldError[] } | { conflict: Conflict<Settings.Info> }>
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
   }
@@ -1251,6 +1260,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const item = items.get(id)
           if (!item) return false
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
+          if (state.settings.guardrails.includes(id))
+            return { errors: [{ path: ["id"], message: "Used by the platform guardrails" }] }
           const users = usersOf(id)
           if (users.length) return inUse(["id"], "Used by", users)
           const skillFiles =
@@ -1274,7 +1285,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
       usage(id) {
         if (!items.has(id)) return undefined
-        return { agents: usersOf(id).map(({ id, name }) => ({ id, name })), ceiling: state.ceiling === id }
+        return {
+          agents: usersOf(id).map(({ id, name }) => ({ id, name })),
+          ceiling: state.ceiling === id,
+          ...(state.settings.guardrails.includes(id) ? { platform: true } : {}),
+        }
       },
       async test(id) {
         const item = items.get(id)
@@ -1283,6 +1298,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .test(item)
           .then((tools) => ({ tools: tools.map((tool) => ({ name: tool.name, description: tool.description })) }))
           .catch((cause: unknown) => ({ error: message(cause) }))
+      },
+      async testGuardrail(id, input) {
+        const item = items.get(id)
+        if (item?.kind !== "guardrail") return undefined
+        const guard = Guardrail.compile(item.spec, {
+          id: item.id,
+          version: itemVersions.get(item.id) ?? 1,
+          knownSecrets: () => redactionValues(),
+        })
+        return Guard.evaluate([guard], {
+          stage: input.stage ?? "output",
+          content: input.content,
+          runID: "test",
+        })
       },
       categories() {
         const grouped = Map.groupBy(items.values(), (item) => item.category)
@@ -1412,6 +1441,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const previous = state.settings
           const next = Settings.Info.parse(input)
+          const guardrailErrors = settingGuardrailErrors(next.guardrails)
+          if (guardrailErrors.length) return { errors: guardrailErrors }
           let entry: Revision.Entry<Settings.Info>
           try {
             entry = await options.registry.setSettings(next, state.settingsRevision)
@@ -1962,6 +1993,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions?: Map<string, number>
       agentVersion?: number
       ceiling?: Registry.Item
+      platformGuardrails?: string[]
+      /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
+      guardrails?: string[]
     } = {},
   ) {
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
@@ -2003,27 +2037,54 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if ("errors" in result) return result
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
+    const platformGuardrailIDs = overrides.platformGuardrails ?? state.settings.guardrails
+    const guardrailIDs = overrides.guardrails ?? [...platformGuardrailIDs, ...spec.guardrails]
+    const guardrailEntries: { item: Registry.Of<"guardrail">; version: number }[] = []
+    const seenGuardrails = new Set<string>()
+    const addGuardrail = (id: string) => {
+      if (seenGuardrails.has(id)) return
+      const item = resolveItem(id)
+      if (item?.kind !== "guardrail") return
+      seenGuardrails.add(id)
+      guardrailEntries.push({ item, version: overrides.versions?.get(id) ?? itemVersions.get(id) ?? 1 })
+    }
+    guardrailIDs.forEach(addGuardrail)
+    const guards = guardrailEntries.map(({ item, version }) =>
+      Guardrail.compile(item.spec, { id: item.id, version, knownSecrets: () => redactionValues() }),
+    )
     const parts = partPins(
       spec,
       resolveItem,
       overrides.versions,
       overrides.agentVersion,
       overrides.ceiling?.id ?? state.ceiling,
+      platformGuardrailIDs,
+      overrides.guardrails,
     )
-    return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+    return {
+      ...result,
+      agent: {
+        ...result.agent,
+        ...(guards.length ? { guards } : {}),
+        ...(parts.length ? { parts } : {}),
+      },
+      ceilingSource,
+    }
   }
 
-  /** The exact agent, prompt, skill and policy versions this compilation resolved. */
+  /** The exact agent, prompt, skill, policy and guardrail versions this compilation resolved. */
   function partPins(
     spec: AgentSpecContract.Info,
     resolveItem: (id: string) => Registry.Item | undefined,
     versions?: Map<string, number>,
     agentVersion?: number,
     ceilingID: string | null = state.ceiling,
+    platformGuardrails: readonly string[] = state.settings.guardrails,
+    guardrails?: readonly string[],
   ): Run.PartPin[] {
     const pins: Run.PartPin[] = []
     const seen = new Set<string>()
-    const addItem = (kind: "prompt" | "skill" | "policy", id: string) => {
+    const addItem = (kind: "prompt" | "skill" | "policy" | "guardrail", id: string) => {
       if (seen.has(id)) return
       const item = resolveItem(id)
       const version = versions?.get(id) ?? itemVersions.get(id)
@@ -2039,6 +2100,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     spec.skills.forEach((id) => addItem("skill", id))
     spec.policies.forEach((id) => addItem("policy", id))
     if (ceilingID) addItem("policy", ceilingID)
+    // Guardrail pins follow evaluation order: platform guardrails first, then the agent's own.
+    if (guardrails) guardrails.forEach((id) => addItem("guardrail", id))
+    else {
+      platformGuardrails.forEach((id) => addItem("guardrail", id))
+      spec.guardrails.forEach((id) => addItem("guardrail", id))
+    }
     return pins
   }
 
@@ -5644,6 +5711,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions: resolved.versions,
       ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
       ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
+      ...(resolved.guardrails === undefined ? {} : { guardrails: resolved.guardrails }),
     }
     const base = compile(spec, undefined, overrides)
     if ("errors" in base) return { errors: base.errors }
@@ -5719,6 +5787,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         versions: Map<string, number>
         agentVersion?: number
         ceiling?: Registry.Item
+        guardrails?: string[]
       }
     | { errors: { path: (string | number)[]; message: string }[] }
   > {
@@ -5813,12 +5882,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     // A pinned policy the agent itself does not list is the ceiling policy it ran under.
     const ceilingPin = pins.find((pin) => pin.kind === "policy" && !spec.policies.includes(pin.id))
     const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    // Guardrail pins are recorded in evaluation order, so recovery replays exactly that ordered set.
+    const guardrails = [...new Set(pins.filter((pin) => pin.kind === "guardrail").map((pin) => pin.id))]
     return {
       spec,
       items: pinnedItems,
       versions,
       ...(agentVersion === undefined ? {} : { agentVersion }),
       ...(ceiling === undefined ? {} : { ceiling }),
+      ...(guardrails.length ? { guardrails } : {}),
     }
   }
 
@@ -6247,8 +6319,28 @@ export async function create(config: Config.Resolved, options: Options): Promise
         spec.prompts.includes(id) ||
         spec.skills.includes(id) ||
         spec.policies.includes(id) ||
+        spec.guardrails.includes(id) ||
         spec.tools.some((ref) => "mcp" in ref && ref.mcp === id),
     )
+  }
+
+  function settingGuardrailErrors(ids: readonly string[]): FieldError[] {
+    const errors: FieldError[] = []
+    const seen = new Set<string>()
+    ids.forEach((id, index) => {
+      const item = items.get(id)
+      if (!item || item.kind !== "guardrail") {
+        errors.push({
+          path: ["guardrails", index],
+          message: item ? `'${item.name}' is a ${item.kind}, not a guardrail` : `Unknown guardrail '${id}'`,
+        })
+        return
+      }
+      if (seen.has(id))
+        errors.push({ path: ["guardrails", index], message: `Guardrail '${item.name}' is listed twice` })
+      seen.add(id)
+    })
+    return errors
   }
 
   async function startToolboxMcpVersion(toolboxID: string, version: number, spec: Toolbox.Spec) {

@@ -146,6 +146,7 @@ export const MATRIX: Record<string, Policy> = {
   "registry.remove": "admin",
   "registry.usage": "authenticated",
   "registry.test": "admin",
+  "registry.testGuardrail": "admin",
   "registry.reviews": "authenticated",
   "registry.acceptReview": "admin",
   "registry.categories": "authenticated",

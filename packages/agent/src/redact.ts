@@ -23,6 +23,11 @@ export function text(text: string, secrets: readonly string[]): string {
   return replace(text, ordered(secrets))
 }
 
+/** True when `text` contains any known secret value or one of its URL-encoded forms. */
+export function contains(text: string, secrets: readonly string[]): boolean {
+  return ordered(secrets).some((secret) => text.includes(secret))
+}
+
 /** Redacts every string in a nested value. Object keys stay intact so schemas and records keep their shape. */
 export function value(input: unknown, secrets: readonly string[]): unknown {
   if (typeof input === "string") return text(input, secrets)

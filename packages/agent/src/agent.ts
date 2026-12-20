@@ -6,6 +6,7 @@ import type { Permission } from "@xone/contracts/permission"
 import type { Run } from "@xone/contracts/run"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
+import type { Guard } from "./guard"
 import type { Tool } from "./tool"
 
 /** Limits for one run of the agent. A run that passes one ends as `budget_exceeded`. */
@@ -43,8 +44,10 @@ export interface Info {
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
-  /** The agent, prompt, skill and policy versions compiled into this agent, recorded on its runs. */
+  /** The agent, prompt, skill, policy and guardrail versions compiled into this agent, recorded on its runs. */
   parts?: Run.PartPin[]
+  /** Resolved content guardrails applied to this agent's runs, in evaluation order. */
+  guards?: readonly Guard.Guard[]
 }
 
 export type Input = Omit<Info, "id" | "maxSteps" | "mode"> & Partial<Pick<Info, "id" | "maxSteps" | "mode">>

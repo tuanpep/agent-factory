@@ -123,6 +123,11 @@ type Launch = {
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
 type Ending = { status: Run.Status; answer: string; usage: TokenUsage.Info }
 
+/** Engine-wide guards run first, then the agent's own compiled guardrails. */
+function mergedGuards(engine: readonly Guard.Guard[] | undefined, agent: readonly Guard.Guard[] | undefined) {
+  return [...(engine ?? []), ...(agent ?? [])]
+}
+
 /** What taking an orphan did: started to resume it, found it already final, or closed it. */
 type Taken =
   | { kind: "resumed"; done: Promise<Store.Outcome> }
@@ -629,6 +634,7 @@ export function create(options: Options) {
       },
       { once: true },
     )
+    const guards = mergedGuards(options.guards, agent.guards)
     const systemPrompt = async () => {
       if (!options.memory || agent.memory?.scope === "none") return agent.prompt
       const entries = await options
@@ -689,7 +695,7 @@ export function create(options: Options) {
             ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery, delegated?.children) }
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
-          ...(options.guards ? { guards: options.guards } : {}),
+          ...(guards.length ? { guards } : {}),
           signal: controller.signal,
         }),
       )

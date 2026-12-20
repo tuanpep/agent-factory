@@ -193,6 +193,7 @@ it("validates policy rules, defaults, tags and reports rule issues with custom m
     {
       rules: { tool: "custom tool", duplicate: "custom duplicate" },
       header: DEFAULT_ITEM_FORM_MESSAGES.header,
+      guardrail: DEFAULT_ITEM_FORM_MESSAGES.guardrail,
     },
   );
   expect(missingTool).toEqual({ issues: { "spec.rules": "custom tool" } });
