@@ -21,6 +21,7 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
+import { ErrorBody } from "@xone/contracts/error"
 import { Id } from "@xone/contracts/id"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -1073,6 +1074,195 @@ test("registry history routes expose versions, snapshots and diffs, and keep MCP
   expect((await get(Api.routes.registry.versions, { itemID: "prm_00000000-0000-7000-8000-000000000099" })).status).toBe(
     404,
   )
+})
+
+test("registry release routes publish, promote, deprecate and expose audited releases with policy", async () => {
+  const ctx = await setup([])
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "release-reader@example.test" })
+  const adminID = (await ctx.identity.listUsers()).find((account) => account.role === "admin")!.id
+  const send = (
+    route: { method: string; path: string },
+    params: Record<string, string>,
+    options: { body?: unknown; token?: string } = {},
+  ) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, {
+      method: route.method,
+      headers: {
+        ...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` }),
+        ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+
+  const prompt = await ctx.client.registry.create({ kind: "prompt", name: "release-voice", spec: { body: "One." } })
+
+  const publishResponse = await send(
+    Api.routes.registry.publish,
+    { itemID: prompt.id },
+    { body: { changelog: "No change", expectedDraftRevision: 1 }, token: ctx.token },
+  )
+  expect(publishResponse.status).toBe(200)
+  expect(Api.routes.registry.publish.response.parse(await publishResponse.json())).toMatchObject({
+    itemID: prompt.id,
+    version: 1,
+    spec: { body: "One." },
+  })
+
+  const publishConflict = await send(
+    Api.routes.registry.publish,
+    { itemID: prompt.id },
+    { body: { expectedDraftRevision: 99 }, token: ctx.token },
+  )
+  expect(publishConflict.status).toBe(409)
+  expect(ErrorBody.Info.parse(await publishConflict.json()).error).toMatchObject({
+    code: "conflict",
+    fields: [{ path: ["revision"] }],
+    current: { id: prompt.id, labels: { latest: 1, production: 1 } },
+  })
+
+  const promoted = await send(
+    Api.routes.registry.promote,
+    { itemID: prompt.id, label: "staging" },
+    { body: { version: 1 }, token: ctx.token },
+  )
+  expect(promoted.status).toBe(200)
+  expect(Api.routes.registry.promote.response.parse(await promoted.json())).toMatchObject({
+    labels: { latest: 1, production: 1, staging: 1 },
+  })
+
+  await ctx.client.registry.update(prompt.id, {
+    kind: "prompt",
+    name: "release-voice",
+    spec: { body: "Two." },
+    changelog: "Rewrite",
+  })
+
+  const promoteConflict = await send(
+    Api.routes.registry.promote,
+    { itemID: prompt.id, label: "production" },
+    { body: { version: 1, expectedVersion: 1 }, token: ctx.token },
+  )
+  expect(promoteConflict.status).toBe(409)
+  expect(ErrorBody.Info.parse(await promoteConflict.json()).error).toMatchObject({
+    code: "conflict",
+    current: { labels: { latest: 2, production: 2, staging: 1 } },
+  })
+
+  const rolledBack = await send(
+    Api.routes.registry.promote,
+    { itemID: prompt.id, label: "production" },
+    { body: { version: 1, expectedVersion: 2, reason: "Rollback" }, token: ctx.token },
+  )
+  expect(rolledBack.status).toBe(200)
+  expect(Api.routes.registry.promote.response.parse(await rolledBack.json())).toMatchObject({
+    labels: { latest: 2, production: 1, staging: 1 },
+  })
+
+  const invalidLabel = await send(
+    Api.routes.registry.promote,
+    { itemID: prompt.id, label: "latest" },
+    { body: { version: 1 }, token: ctx.token },
+  )
+  expect(invalidLabel.status).toBe(400)
+  expect(ErrorBody.Info.parse(await invalidLabel.json()).error.message).toContain("latest label is reserved")
+
+  const deprecated = await send(
+    Api.routes.registry.deprecate,
+    { itemID: prompt.id, version: "2" },
+    { body: { reason: "Superseded" }, token: ctx.token },
+  )
+  expect(deprecated.status).toBe(200)
+  expect(Api.routes.registry.deprecate.response.parse(await deprecated.json())).toMatchObject({
+    itemID: prompt.id,
+    version: 2,
+    deprecated: true,
+  })
+
+  const releasesResponse = await send(Api.routes.registry.releases, { itemID: prompt.id }, { token: contributor.token })
+  expect(releasesResponse.status).toBe(200)
+  const releases = Api.routes.registry.releases.response.parse(await releasesResponse.json())
+  expect(releases.map(({ time: _time, ...rest }) => rest)).toEqual([
+    { actor: "system", itemID: prompt.id, action: "published", to: 1 },
+    { actor: "system", itemID: prompt.id, action: "promoted", label: "production", to: 1 },
+    { actor: adminID, itemID: prompt.id, action: "promoted", label: "staging", to: 1 },
+    { actor: "system", itemID: prompt.id, action: "published", from: 1, to: 2 },
+    { actor: "system", itemID: prompt.id, action: "promoted", label: "production", from: 1, to: 2 },
+    {
+      actor: adminID,
+      itemID: prompt.id,
+      action: "rolled_back",
+      label: "production",
+      from: 2,
+      to: 1,
+      reason: "Rollback",
+    },
+    { actor: adminID, itemID: prompt.id, action: "deprecated", to: 2, reason: "Superseded" },
+  ])
+
+  // Reads are authenticated; writes are admin.
+  for (const [route, params, body] of [
+    [Api.routes.registry.publish, { itemID: prompt.id }, {}],
+    [Api.routes.registry.promote, { itemID: prompt.id, label: "staging" }, { version: 2 }],
+    [Api.routes.registry.deprecate, { itemID: prompt.id, version: "2" }, {}],
+  ] as const) {
+    expect((await send(route, params, { body, token: contributor.token })).status).toBe(403)
+  }
+  expect((await send(Api.routes.registry.releases, { itemID: prompt.id }, { token: contributor.token })).status).toBe(
+    200,
+  )
+  expect((await send(Api.routes.registry.releases, { itemID: prompt.id })).status).toBe(401)
+
+  // Invalid versions and missing items.
+  const deprecateRoute = Api.routes.registry.deprecate
+  expect((await send(deprecateRoute, { itemID: prompt.id, version: "0" }, { body: {}, token: ctx.token })).status).toBe(
+    400,
+  )
+  expect(
+    (await send(deprecateRoute, { itemID: prompt.id, version: "abc" }, { body: {}, token: ctx.token })).status,
+  ).toBe(400)
+  expect(
+    (await send(deprecateRoute, { itemID: prompt.id, version: "99" }, { body: {}, token: ctx.token })).status,
+  ).toBe(404)
+  const missingID = "prm_00000000-0000-7000-8000-000000000099"
+  expect((await send(Api.routes.registry.publish, { itemID: missingID }, { body: {}, token: ctx.token })).status).toBe(
+    404,
+  )
+  expect(
+    (
+      await send(
+        Api.routes.registry.promote,
+        { itemID: missingID, label: "staging" },
+        { body: { version: 1 }, token: ctx.token },
+      )
+    ).status,
+  ).toBe(404)
+  expect((await send(deprecateRoute, { itemID: missingID, version: "1" }, { body: {}, token: ctx.token })).status).toBe(
+    404,
+  )
+  expect((await send(Api.routes.registry.releases, { itemID: missingID }, { token: ctx.token })).status).toBe(404)
+
+  // MCP items are never versioned, labelled or release-audited.
+  const remote = httpMcp()
+  cleanup.push(() => remote[Symbol.asyncDispose]())
+  const mcp = await ctx.client.registry.create({
+    kind: "mcp",
+    name: "echo-releases",
+    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  })
+  for (const [route, params, body] of [
+    [Api.routes.registry.publish, { itemID: mcp.id }, {}],
+    [Api.routes.registry.promote, { itemID: mcp.id, label: "production" }, { version: 1 }],
+    [deprecateRoute, { itemID: mcp.id, version: "1" }, {}],
+  ] as const) {
+    const response = await send(route, params, { body, token: ctx.token })
+    expect(response.status).toBe(400)
+    expect(ErrorBody.Info.parse(await response.json()).error.message).toContain(
+      "MCP items are not versioned, labelled or hashed",
+    )
+  }
+  const mcpReleases = await send(Api.routes.registry.releases, { itemID: mcp.id }, { token: ctx.token })
+  expect(mcpReleases.status).toBe(200)
+  expect(await mcpReleases.json()).toEqual([])
 })
 
 test("agent history routes expose versions, snapshots and diffs", async () => {
