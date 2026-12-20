@@ -1,5 +1,7 @@
 export * as Artifacts from "./artifacts"
 
+import { createHmac } from "node:crypto"
+
 import { Tool } from "@xone/agent/tool"
 import type { Artifact } from "@xone/contracts/artifact"
 import { Id } from "@xone/contracts/id"
@@ -8,6 +10,7 @@ import type { Files } from "@xone/tools/files"
 import type { ArtifactStore } from "./artifact-store"
 import { Extract } from "./extract"
 import type { FileStore } from "./file-store"
+import { Tokens } from "./trigger-store/tokens"
 
 const MEDIA_TYPE = "text/plain; charset=utf-8"
 const WRITE_MS = 15_000
@@ -27,9 +30,25 @@ type Diagnostic = Partial<Scope> & {
 }
 
 export interface Service extends Files.Artifacts {
+  list(runID: string, signal?: AbortSignal): Promise<Artifact.Info[]>
   listWorkspace(runID: string, signal?: AbortSignal): Promise<Artifact.Info[]>
   readWorkspace(runID: string, filename: string, signal?: AbortSignal): Promise<string | undefined>
   download(runID: string, id: string, signal?: AbortSignal): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
+  /** Downloads another version of the same filename in the artifact's workspace, anchored by its artifact ID. */
+  downloadVersion(
+    runID: string,
+    id: string,
+    version: number,
+    signal?: AbortSignal,
+  ): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
+  /** Metadata and owning run of a ready artifact, found by its globally unique ID. */
+  lookup(id: string, signal?: AbortSignal): Promise<{ runID: string; info: Artifact.Info } | undefined>
+  /** Downloads a ready artifact by its globally unique ID, for signed public links. */
+  downloadByID(id: string, signal?: AbortSignal): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
+  /** Signs an expiring download token for one artifact; default lifetime is one hour. */
+  link(artifactID: string, expiresInSeconds?: number, now?: number): { token: string; expiresAt: string }
+  /** Verifies a token produced by `link` for this artifact ID and checks that it has not expired. */
+  verifyLink(artifactID: string, token: string, now?: number): boolean
   /** Metadata of a workspace file by ID: a run artifact, a session upload or a session artifact. */
   workspaceInfo(runID: string, id: string, signal?: AbortSignal): Promise<Artifact.Info | undefined>
   /** Metadata of a session workspace file by ID, before a run exists. */
@@ -67,6 +86,10 @@ export function create(options: {
   files: FileStore.Store
   /** Live setting: a boolean or provider; an update applies to later writes without restart. */
   writes: boolean | (() => boolean)
+  /** Optional live age cap in days for stored artifacts and session files; unset keeps them indefinitely. */
+  retentionDays?: number | (() => number | undefined)
+  /** Secret for signed artifact links. Defaults to a random per-process key. */
+  linkSecret?: string | Uint8Array
   /** Resolves the conversation a run belongs to; defaults to the store adapter when it can see runs. */
   sessionOf?: (runID: string) => Promise<string | null | undefined> | string | null | undefined
   report?: (entry: Diagnostic) => void
@@ -76,6 +99,10 @@ export function create(options: {
   sweepMs?: number
 }): Service {
   const { store, files, report } = options
+  const linkKey =
+    typeof options.linkSecret === "string"
+      ? new TextEncoder().encode(options.linkSecret)
+      : (options.linkSecret ?? crypto.getRandomValues(new Uint8Array(32)))
   const writeMs = options.writeMs ?? WRITE_MS
   const list = (runID: string, signal?: AbortSignal) =>
     readWithin(signal, (budget) => readStorage(budget, () => store.list(runID), "index"))
@@ -207,6 +234,55 @@ export function create(options: {
         return (await loadBlob({ ...entry, reportRunID: runID }, budget)).text()
       }),
     download: (runID, id, signal) => readWithin(signal, (budget) => load(runID, id, budget)),
+    downloadVersion: (runID, id, version, signal) =>
+      readWithin(signal, async (budget) => {
+        const anchor = await findArtifact(runID, id, budget)
+        if (!anchor) return undefined
+        const sessionID = await resolveSession(runID)
+        budget.throwIfAborted()
+        const entries = await readStorage(budget, () => workspaceEntries(runID, sessionID), "index")
+        const match = entries.find(
+          (entry) => entry.info.filename === anchor.info.filename && entry.info.version === version,
+        )
+        if (!match) return undefined
+        const blob = await loadBlob({ ...match, reportRunID: runID }, budget)
+        return { info: match.info, blob }
+      }),
+    lookup: (id, signal) =>
+      readWithin(signal, async (budget) => {
+        const found = await readStorage(budget, () => store.locate(id), "index")
+        return found ? { runID: found.runID, info: found.artifact } : undefined
+      }),
+    downloadByID: (id, signal) =>
+      readWithin(signal, async (budget) => {
+        const found = await readStorage(budget, () => store.locate(id), "index")
+        if (!found) return undefined
+        return load(found.runID, id, budget)
+      }),
+    link(artifactID, expiresInSeconds = 3600, now = Date.now()) {
+      const seconds = Math.min(Math.max(Math.floor(expiresInSeconds), 1), 30 * 24 * 60 * 60)
+      const expiresAt = now + seconds * 1000
+      const payload = Buffer.from(JSON.stringify({ id: artifactID, exp: expiresAt })).toString("base64url")
+      const signature = createHmac("sha256", linkKey).update(payload).digest("base64url")
+      return { token: `${payload}.${signature}`, expiresAt: new Date(expiresAt).toISOString() }
+    },
+    verifyLink(artifactID, token, now = Date.now()) {
+      const dot = token.lastIndexOf(".")
+      if (dot <= 0) return false
+      const payload = token.slice(0, dot)
+      const signature = token.slice(dot + 1)
+      const expected = createHmac("sha256", linkKey).update(payload).digest("base64url")
+      if (!Tokens.equal(signature, expected)) return false
+      try {
+        const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+          id?: unknown
+          exp?: unknown
+        }
+        return parsed.id === artifactID && typeof parsed.exp === "number" && parsed.exp > now
+      } catch {
+        return false
+      }
+    },
     workspaceInfo: (runID, id, signal) =>
       readWithin(signal, async (budget) => {
         const entry = await findArtifact(runID, id, budget)
@@ -265,7 +341,8 @@ export function create(options: {
       }
       return info
     },
-    async write({ filename, content }, { runID, step, callID, signal }) {
+    async write(input, { runID, step, callID, signal }) {
+      const { filename } = input
       const allowed = typeof options.writes === "function" ? options.writes() : options.writes
       if (!allowed) throw new Tool.Error("Artifact writes are disabled; no file was saved.")
       const expiresAt = Date.now() + writeMs
@@ -283,7 +360,8 @@ export function create(options: {
         })
         throw cause
       }
-      const bytes = new TextEncoder().encode(content)
+      const bytes = input.encoding === "base64" ? decodeBase64(input.content) : new TextEncoder().encode(input.content)
+      const mediaType = input.mediaType ?? (input.encoding === "base64" ? "application/octet-stream" : MEDIA_TYPE)
       const request = {
         id: Id.create("artifact"),
         runID,
@@ -292,7 +370,7 @@ export function create(options: {
         callID,
         filename,
         sizeBytes: bytes.length,
-        mediaType: MEDIA_TYPE,
+        mediaType,
         digest: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"),
       }
       let artifactID: string | undefined
@@ -317,7 +395,7 @@ export function create(options: {
         if (row.status === "abandoned" || !row.writable) throw new Tool.Error("This artifact reservation has expired.")
 
         category = "upload"
-        await storage(() => files.put(key(scope), bytes, MEDIA_TYPE), "object")
+        await storage(() => files.put(key(scope), bytes, mediaType), "object")
         return { scope, ready: false }
       }
 
@@ -413,6 +491,34 @@ export function create(options: {
         })
       }),
     )
+    await expire()
+  }
+
+  async function expire() {
+    const days = typeof options.retentionDays === "function" ? options.retentionDays() : options.retentionDays
+    if (days === undefined || !(days > 0)) return
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
+    const found = await until(AbortSignal.timeout(options.sweepMs ?? SWEEP_IO_MS), store.expired(cutoff)).catch(() => {
+      report?.({ event: "cleanup_failed", category: "retention" })
+      return undefined
+    })
+    if (!found) return
+    if (found.artifacts.length) {
+      try {
+        await until(AbortSignal.timeout(WRITE_MS), files.remove(found.artifacts.map(key)))
+        await until(AbortSignal.timeout(WRITE_MS), store.remove(found.artifacts))
+      } catch {
+        report?.({ event: "cleanup_failed", category: "retention" })
+      }
+    }
+    if (found.sessionFiles.length) {
+      try {
+        await until(AbortSignal.timeout(WRITE_MS), files.remove(found.sessionFiles.map(sessionKey)))
+        await until(AbortSignal.timeout(WRITE_MS), store.removeSessionFiles(found.sessionFiles))
+      } catch {
+        report?.({ event: "cleanup_failed", category: "retention" })
+      }
+    }
   }
 }
 
@@ -461,6 +567,15 @@ function storage<T>(operation: () => Promise<T>, category: "index" | "object") {
   return operation().catch(() => {
     throw new Unavailable(`Artifact ${category} storage is unavailable.`)
   })
+}
+
+function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
+  if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value))
+    throw new Tool.Error("Content is not valid base64.")
+  const binary = atob(value)
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length))
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }
 
 /** Racing non-abortable storage limits the caller's wait, not the underlying I/O. */

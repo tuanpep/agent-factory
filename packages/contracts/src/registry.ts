@@ -2,16 +2,17 @@ export * as Registry from "./registry"
 
 import { z } from "zod"
 
+import { Guardrail } from "./guardrail"
 import { Id } from "./id"
 import { Permission } from "./permission"
 import { Toolbox } from "./toolbox"
 
 /**
- * Parts that agents reuse instead of defining their own: permission policies, skills, MCP servers and prompt blocks.
- * Each is created once and referenced by ID from any number of agents. Editing one changes every agent that uses it;
- * deleting one is refused while an agent uses it.
+ * Parts that agents reuse instead of defining their own: permission policies, guardrails, skills, MCP servers and
+ * prompt blocks. Each is created once and referenced by ID from any number of agents. Editing one changes every agent
+ * that uses it; deleting one is refused while an agent or platform setting uses it.
  */
-export const Kind = z.enum(["policy", "skill", "mcp", "prompt"])
+export const Kind = z.enum(["policy", "guardrail", "skill", "mcp", "prompt"])
 export type Kind = z.infer<typeof Kind>
 
 const slug = z
@@ -135,6 +136,7 @@ const stamps = { createdAt: z.string(), updatedAt: z.string() }
 
 const inputs = {
   policy: z.object({ kind: z.literal("policy"), ...fields, spec: PolicySpec }),
+  guardrail: z.object({ kind: z.literal("guardrail"), ...fields, spec: Guardrail.Spec }),
   skill: z.object({ kind: z.literal("skill"), ...fields, spec: SkillInputSpec }),
   mcp: z.object({ kind: z.literal("mcp"), ...fields, spec: McpInputSpec }),
   prompt: z.object({ kind: z.literal("prompt"), ...fields, spec: PromptSpec }),
@@ -148,19 +150,32 @@ const changelog = z.string().trim().max(500).optional()
  */
 export const Input = z.discriminatedUnion("kind", [
   inputs.policy.extend({ changelog }),
+  inputs.guardrail.extend({ changelog }),
   inputs.skill.extend({ changelog }),
   inputs.mcp.extend({ changelog }),
   inputs.prompt.extend({ changelog }),
 ])
 export type Input = z.infer<typeof Input>
 
+/** Replace an item only while it is still at the revision the editor read. */
+export const UpdateInput = z.discriminatedUnion("kind", [
+  inputs.policy.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.guardrail.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.skill.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.mcp.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.prompt.extend({ changelog, revision: z.number().int().positive() }),
+])
+export type UpdateInput = z.infer<typeof UpdateInput>
+
 const itemLabels = { labels: Labels.default({}) }
+const itemRevision = { revision: z.number().int().positive().default(1) }
 
 export const Item = z.discriminatedUnion("kind", [
-  inputs.policy.extend({ id: Id.Policy, ...stamps, ...itemLabels }),
-  inputs.skill.extend({ id: Id.Skill, ...stamps, ...itemLabels, spec: SkillSpec }),
-  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec }),
-  inputs.prompt.extend({ id: Id.Prompt, ...stamps, ...itemLabels }),
+  inputs.policy.extend({ id: Id.Policy, ...stamps, ...itemLabels, ...itemRevision }),
+  inputs.guardrail.extend({ id: Id.Guardrail, ...stamps, ...itemLabels, ...itemRevision }),
+  inputs.skill.extend({ id: Id.Skill, ...stamps, ...itemLabels, spec: SkillSpec, ...itemRevision }),
+  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec, ...itemRevision }),
+  inputs.prompt.extend({ id: Id.Prompt, ...stamps, ...itemLabels, ...itemRevision }),
 ])
 export type Item = z.infer<typeof Item>
 export type Of<K extends Kind> = Extract<Item, { kind: K }>
@@ -272,6 +287,8 @@ export const Usage = z.object({
   agents: z.array(UsageEntry),
   /** True when the item is the policy ceiling. */
   ceiling: z.boolean(),
+  /** True when a guardrail is in the platform settings set applied to every run. */
+  platform: z.boolean().optional(),
 })
 export type Usage = z.infer<typeof Usage>
 
@@ -291,6 +308,14 @@ export type McpTest = z.infer<typeof McpTest>
 /** The policy every agent's rules are capped by. `null`: the platform settings `permission`. */
 export const Ceiling = z.object({ policyID: Id.Policy.nullable() })
 export type Ceiling = z.infer<typeof Ceiling>
+
+/** The stored policy ceiling with its optimistic revision. */
+export const CeilingDetail = Ceiling.extend({ revision: z.number().int().nonnegative() })
+export type CeilingDetail = z.infer<typeof CeilingDetail>
+
+/** Set the policy ceiling only while it is still at the revision the editor read. */
+export const CeilingUpdate = Ceiling.extend({ revision: z.number().int().nonnegative() })
+export type CeilingUpdate = z.infer<typeof CeilingUpdate>
 
 /** The text extracted from a skill file. */
 export const FileText = z.object({ text: z.string() })

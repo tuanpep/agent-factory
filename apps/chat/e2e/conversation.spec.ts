@@ -334,6 +334,7 @@ test("master search files tab lists and downloads generated files", async ({
     filename: "report.md",
     mediaType: "text/plain",
     sizeBytes: 8,
+    version: 1,
     createdAt: time,
   };
   await page.route("**/api/**", (route) => {

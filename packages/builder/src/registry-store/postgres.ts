@@ -104,6 +104,12 @@ const STEPS = [
   FROM registry_item AS item
   WHERE item.kind IN ('skill', 'prompt', 'policy');
   DROP FUNCTION xone_registry_canonical(jsonb);`,
+  // The fail-closed default permission is empty (read allow, idempotent/unsafe ask by tool effect). Keep every stored
+  // setting, but rewrite only the old shipped default so migrated installations stop running unsafe tools unasked.
+  `UPDATE setting
+     SET value = jsonb_set(value::jsonb, '{permission}', '{}'::jsonb)::json
+   WHERE key = 'settings'
+     AND value::jsonb -> 'permission' = '{"*":"allow","write_file":"ask"}'::jsonb;`,
   // Labels point at immutable versions; deprecation is a lifecycle mark; releases are an append-only audit trail.
   `ALTER TABLE registry_item_version ADD COLUMN deprecated_at TIMESTAMPTZ;
    CREATE TABLE registry_item_label (

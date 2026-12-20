@@ -60,6 +60,50 @@ test("Run.CreateInput accepts artifact attachments and rejects empty IDs", () =>
   expect(Run.CreateInput.safeParse({ task: "read", attachments: [""] }).success).toBe(false)
 })
 
+describe("Run.Origin", () => {
+  test("requires triggerID on cron/webhook origins and keyID on agent_key origins", () => {
+    for (const kind of ["chat", "api"] as const) {
+      expect(Run.Origin.parse({ kind })).toEqual({ kind })
+    }
+    for (const kind of ["cron", "webhook"] as const) {
+      expect(Run.Origin.parse({ kind, triggerID: "trg_1" })).toEqual({ kind, triggerID: "trg_1" })
+      expect(Run.Origin.safeParse({ kind }).success).toBe(false)
+    }
+    expect(Run.Origin.parse({ kind: "agent_key", keyID: "key_1" })).toEqual({
+      kind: "agent_key",
+      keyID: "key_1",
+    })
+    expect(Run.Origin.safeParse({ kind: "agent_key" }).success).toBe(false)
+    expect(Run.Origin.safeParse({ kind: "other" }).success).toBe(false)
+  })
+
+  test("Run.Info carries an optional origin and rejects malformed values", () => {
+    const info = {
+      id: "run_1",
+      task: "Check the policy",
+      agentID: "agt_1",
+      agent: "researcher",
+      model: "gpt-4.1-mini",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: "2026-12-14T00:00:00.000Z",
+      finishedAt: "2026-12-14T00:00:01.000Z",
+      answer: "Okay",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2 },
+    }
+    expect(Run.Info.parse(info)).not.toHaveProperty("origin")
+    expect(Run.Info.parse({ ...info, origin: { kind: "cron", triggerID: "trg_1" } }).origin).toEqual({
+      kind: "cron",
+      triggerID: "trg_1",
+    })
+    expect(Run.Info.safeParse({ ...info, origin: { kind: "webhook" } }).success).toBe(false)
+  })
+})
+
 describe("Run.PartPin", () => {
   const pin = {
     kind: "skill" as const,

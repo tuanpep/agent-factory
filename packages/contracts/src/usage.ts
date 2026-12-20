@@ -2,6 +2,7 @@ export * as Usage from "./usage"
 
 import { z } from "zod"
 
+import { Run } from "./run"
 import { TokenUsage } from "./token-usage"
 
 /** What `GET /api/usage` groups runs by. */
@@ -10,6 +11,8 @@ export type GroupBy = z.infer<typeof GroupBy>
 
 export const Query = z.object({
   groupBy: GroupBy.default("agent"),
+  /** Only count runs started from this origin. */
+  origin: Run.OriginKind.optional(),
 })
 export type Query = z.infer<typeof Query>
 

@@ -4,6 +4,8 @@ import type { Connection as ConnectionContract } from "@xone/contracts/connectio
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 
+import type { OnAsk } from "./permission"
+
 /** What a tool needs connected before it may continue: one toolbox auth scheme. */
 export interface Need {
   toolboxID: string
@@ -62,6 +64,7 @@ export function create(options: Options): Gate {
     timeoutMs: number,
     userID: string | undefined,
     signal?: AbortSignal,
+    onAsk?: OnAsk,
   ): Promise<Decision> {
     const key = `${input.runID}\u0000${input.toolboxID}\u0000${input.authSchemeID}`
     // One pending ask per run and scheme: a second call waits on the same answer instead of asking twice.
@@ -99,6 +102,8 @@ export function create(options: Options): Gate {
         finished.reject(cause)
         return
       }
+      // An unattended run cannot wait for a person to connect an account.
+      if (onAsk === "reject" && pending.has(request.id)) settle("rejected")
       const resolved = await answered.promise
       await options.publish(input.runID, {
         type: "connection.resolved",
@@ -115,10 +120,10 @@ export function create(options: Options): Gate {
   const gate: Gate = {
     ask: (input, signal) => ask(input, options.timeoutMs, undefined, signal),
 
-    /** The same gate (shared pending asks) with this run's timeout and user. */
-    scoped: (timeoutMs = options.timeoutMs, userID) => ({
+    /** The same gate (shared pending asks) with this run's timeout, user and unattended ask policy. */
+    scoped: (timeoutMs = options.timeoutMs, userID, onAsk) => ({
       ...gate,
-      ask: (input, signal) => ask(input, timeoutMs, userID, signal),
+      ask: (input, signal) => ask(input, timeoutMs, userID, signal, onAsk),
     }),
 
     /** Returns false when no request with that ID is waiting. */
@@ -162,10 +167,10 @@ export interface Gate {
   /** `signal` is the run's (or call's): once aborted, the wait settles as cancelled. */
   ask(input: AskInput, signal?: AbortSignal): Promise<Decision>
   /**
-   * A gate that shares this one's pending asks but uses `timeoutMs` and `userID`. Pending entries remember the
-   * user, so `connected` never satisfies another user's ask.
+   * A gate that shares this one's pending asks but uses `timeoutMs`, `userID` and an unattended ask policy. Pending
+   * entries remember the user, so `connected` never satisfies another user's ask.
    */
-  scoped(timeoutMs?: number, userID?: string): Gate
+  scoped(timeoutMs?: number, userID?: string, onAsk?: OnAsk): Gate
   /** Returns false when no request with that ID is waiting. */
   reply(requestID: string, outcome: ConnectionContract.Outcome, connectionID?: string): boolean
   /** Resolves every pending ask for one toolbox scheme, optionally scoped to its user. */
