@@ -195,6 +195,80 @@ test("effective configuration omits broken specs and separates the configured co
   })
 })
 
+test("stored oversized specs still load with warnings while new saves refuse them", async () => {
+  const store = AgentStore.memory()
+  const stored = AgentSpec.Info.parse({
+    id: Id.agent(),
+    name: "legacy-large",
+    prompt: "x".repeat(AgentSpec.Bounds.prompt + 1),
+  })
+  await store.create(stored)
+  await using ctx = await setup({ agents: store })
+  expect(ctx.builder.agents.get(stored.id)).toMatchObject({
+    spec: { name: "legacy-large" },
+    errors: [],
+    warnings: [
+      {
+        path: ["prompt"],
+        message: `Use a prompt of at most ${AgentSpec.Bounds.prompt} characters`,
+      },
+    ],
+  })
+  expect(ctx.builder.agents.list()).toEqual([
+    expect.objectContaining({
+      spec: expect.objectContaining({ id: stored.id }),
+      warnings: [expect.objectContaining({ path: ["prompt"] })],
+    }),
+  ])
+  const refused = await ctx.builder.agents.create(
+    AgentSpec.Info.parse({
+      id: Id.agent(),
+      name: "too-large",
+      description: "x".repeat(AgentSpec.Bounds.description + 1),
+    }),
+    adminActor,
+  )
+  expect(refused).toEqual({
+    errors: [
+      {
+        path: ["description"],
+        message: `Use a description of at most ${AgentSpec.Bounds.description} characters`,
+      },
+    ],
+  })
+})
+
+test("settings ceilings clamp agent limits at compile with warnings", async () => {
+  await using ctx = await setup()
+  const saved = await agent(ctx.builder, {
+    name: "clamped",
+    limits: { maxSteps: 500, budget: { maxTokens: 2_000_000 } },
+  })
+  const settings = ctx.builder.settings.get()
+  const updated = await ctx.builder.settings.update({
+    ...settings,
+    maxStepsCeiling: 20,
+    maxTokensCeiling: 10_000,
+  })
+  if ("conflict" in updated) throw new Error(JSON.stringify(updated))
+  expect(ctx.builder.agents.get(saved.id)).toMatchObject({
+    errors: [],
+    warnings: [
+      expect.objectContaining({ path: ["limits", "maxSteps"], message: expect.stringContaining("ceiling 20") }),
+      expect.objectContaining({
+        path: ["limits", "budget", "maxTokens"],
+        message: expect.stringContaining("ceiling 10000"),
+      }),
+    ],
+    effective: {
+      maxSteps: { value: 20, source: "agent" },
+      runTokenBudget: { value: 10_000, source: "agent" },
+    },
+  })
+  expect(ctx.builder.engine.agents.get(saved.id)?.maxSteps).toBe(20)
+  expect(ctx.builder.engine.agents.get(saved.id)?.budget?.maxTokens).toBe(10_000)
+})
+
 test("settings updates persist and recompile agent defaults and permissions", async () => {
   const registry = RegistryStore.memory()
   await using ctx = await setup({ registry })

@@ -8,7 +8,9 @@ describe("Settings contracts", () => {
     const settings = Settings.Info.parse({})
     expect(settings).toMatchObject({
       maxSteps: 10,
+      maxStepsCeiling: 100,
       maxTokens: 2048,
+      maxTokensCeiling: 1_000_000,
       workspace: "workspace",
       artifactWrites: false,
       permission: {},
@@ -30,6 +32,17 @@ describe("Settings contracts", () => {
       Settings.Info.parse({ egress: { approvedInternalHosts: [" 127.0.0.1 "] } }).egress.approvedInternalHosts,
     ).toEqual(["127.0.0.1"])
     expect(Settings.Info.safeParse({ egress: { approvedInternalHosts: [""] } }).success).toBe(false)
+  })
+
+  test("limit ceilings must be positive integers", () => {
+    expect(Settings.Info.parse({ maxStepsCeiling: 25, maxTokensCeiling: 5000 })).toMatchObject({
+      maxStepsCeiling: 25,
+      maxTokensCeiling: 5000,
+    })
+    expect(Settings.Info.safeParse({ maxStepsCeiling: 0 }).success).toBe(false)
+    expect(Settings.Info.safeParse({ maxStepsCeiling: 1.5 }).success).toBe(false)
+    expect(Settings.Info.safeParse({ maxTokensCeiling: -1 }).success).toBe(false)
+    expect(Settings.Info.safeParse({ maxTokensCeiling: 1.5 }).success).toBe(false)
   })
 
   test("admin settings routes get and replace the whole persisted document", () => {

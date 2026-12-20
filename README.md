@@ -391,7 +391,10 @@ or a legacy integer build number; see [Toolboxes and versions](#toolboxes-and-ve
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
 `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
-its first model) and `mode`. One provider and API key can serve many models.
+its first model) and `mode`. One provider and API key can serve many models. Platform settings cap step and run-token
+limits at compile: `maxStepsCeiling` (default 100) and `maxTokensCeiling` (default 1000000) clamp larger agent values
+with compile warnings. New saves also bound field sizes and counts (for example a prompt of at most 100000 characters,
+100 tools and 500 tool names per ref); stored specs beyond those bounds still load with warnings instead of failing.
 
 Each pinned toolbox entry may also map its auth scheme IDs to an auth mode in `auth`: `"shared"` (the default) uses
 the org connection, `"per-user"` uses the connection of the user who started the run, and
