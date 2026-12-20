@@ -8,6 +8,16 @@ import { Id } from "./id"
 export const Scope = z.enum(["user", "user_agent", "none"])
 export type Scope = z.infer<typeof Scope>
 
+/** What a run may do with the agent-wide shared memory at `agent:<id>`. */
+export const SharedAccess = z.enum(["none", "read", "read_write"])
+export type SharedAccess = z.infer<typeof SharedAccess>
+
+/** Shared agent memory access. `read_write` lets the model propose entries for maintainer review. */
+export const Shared = z.object({
+  access: SharedAccess.default("none"),
+})
+export type Shared = z.infer<typeof Shared>
+
 /** How memory recall selects entries for a run: relevant to its task or simply the newest entries. */
 export const RecallMode = z.enum(["relevant", "recent"])
 export type RecallMode = z.infer<typeof RecallMode>
@@ -51,6 +61,7 @@ export const DEFAULT_EXTRACTION: Extraction = { enabled: false, topics: [], cons
 export const Settings = z.object({
   scope: Scope.default("user_agent"),
   readOnly: z.boolean().optional(),
+  shared: Shared.default({ access: "none" }),
   /** Recall behavior for prompt injection; omitted uses relevant recall with the default character budget. */
   recall: Recall.optional(),
   /** Background extraction topics and consolidation behavior; omitted disables extraction. */
@@ -58,7 +69,11 @@ export const Settings = z.object({
 })
 export type Settings = z.infer<typeof Settings>
 
-export const DEFAULT_SETTINGS: Settings = { scope: "user_agent", extraction: DEFAULT_EXTRACTION }
+export const DEFAULT_SETTINGS: Settings = {
+  scope: "user_agent",
+  shared: { access: "none" },
+  extraction: DEFAULT_EXTRACTION,
+}
 
 /** Lifecycle of an entry: active entries are used, pending ones await review, invalid ones were forgotten. */
 export const Status = z.enum(["active", "pending", "invalid"])
@@ -83,14 +98,15 @@ export const TOOL_NAMES = {
 
 export const TOOLS: readonly string[] = [TOOL_NAMES.save, TOOL_NAMES.search, TOOL_NAMES.forget, TOOL_NAMES.update]
 
+const textInput = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => value.trim().length > 0, "Use memory text that is not only whitespace")
+
 /** Changes accepted by one memory update. Null clears an optional field. */
 export const UpdateInput = z.object({
-  text: z
-    .string()
-    .min(1)
-    .max(500)
-    .refine((value) => value.trim().length > 0, "Use memory text that is not only whitespace")
-    .optional(),
+  text: textInput.optional(),
   kind: Kind.optional(),
   status: Status.optional(),
   source: Source.optional(),
@@ -98,6 +114,45 @@ export const UpdateInput = z.object({
   expiresAt: z.string().min(1).nullable().optional(),
 })
 export type UpdateInput = z.infer<typeof UpdateInput>
+
+/** What a maintainer may change on one shared memory: content, lifecycle status or expiry. */
+export const SharedUpdateInput = UpdateInput.omit({ source: true })
+export type SharedUpdateInput = z.infer<typeof SharedUpdateInput>
+
+/** Seed shared memory with new text, or promote an existing personal entry by its ID. */
+export const SharedCreateInput = z
+  .object({
+    text: textInput.optional(),
+    kind: Kind.optional(),
+    status: Status.optional(),
+    topic: z.string().min(1).max(200).optional(),
+    expiresAt: z.string().min(1).optional(),
+    /** A personal entry to copy into shared memory; maintainers only. */
+    memoryID: Id.Memory.optional(),
+  })
+  .superRefine((value, ctx) => {
+    const promote = value.memoryID !== undefined
+    const seed = value.text !== undefined
+    if (promote === seed)
+      ctx.addIssue({
+        code: "custom",
+        path: promote ? ["memoryID"] : ["text"],
+        message: promote ? "Provide either text or memoryID, not both" : "Provide text to seed or memoryID to promote",
+      })
+    if (
+      promote &&
+      (value.kind !== undefined ||
+        value.status !== undefined ||
+        value.topic !== undefined ||
+        value.expiresAt !== undefined)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["memoryID"],
+        message: "Promotion keeps the personal entry's kind, status, topic and expiry",
+      })
+  })
+export type SharedCreateInput = z.infer<typeof SharedCreateInput>
 
 /** One stored memory. Namespace is `user:<id>`, `user:<id>/agent:<id>` or `agent:<id>`. */
 export const Info = z.object({
@@ -126,7 +181,12 @@ export function namespace(settings: Settings, ids: { userID?: string; agentID?: 
   if (settings.scope === "none") return undefined
   if (settings.scope === "user") return ids.userID ? `user:${ids.userID}` : undefined
   if (ids.userID && ids.agentID) return `user:${ids.userID}/agent:${ids.agentID}`
-  return ids.agentID ? `agent:${ids.agentID}` : undefined
+  return ids.agentID ? sharedNamespace(ids.agentID) : undefined
+}
+
+/** The single namespace holding an agent's shared memory. */
+export function sharedNamespace(agentID: string) {
+  return `agent:${agentID}`
 }
 
 /** Whether a namespace belongs to this user's memory (shared with agents or per agent). */

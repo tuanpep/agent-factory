@@ -38,14 +38,20 @@ export interface Behavior {
   titles?: boolean
 }
 
-/** Returns remembered texts for an agent run within its character budget, in priority order. */
+/** One remembered text; shared entries are agent-wide and injected before personal ones with a label. */
+export interface MemoryEntry {
+  text: string
+  shared?: boolean
+}
+
+/** Returns remembered entries for an agent run within its character budget, shared entries first. */
 export type MemorySource = (input: {
   agent: Agent.Info
   userID?: string
   task: string
   budgetChars: number
   mode: Memory.RecallMode
-}) => Promise<readonly string[]>
+}) => Promise<readonly (string | MemoryEntry)[]>
 
 export interface Options {
   /** Static snapshot when `settings` is absent (mostly tests). */
@@ -629,11 +635,12 @@ export function create(options: Options) {
       { once: true },
     )
     const systemPrompt = async () => {
-      if (!options.memory || agent.memory?.scope === "none") return agent.prompt
+      const sharedAccess = agent.memory?.shared?.access ?? "none"
+      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return agent.prompt
       const recall = agent.memory?.recall
       const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
       const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
-      const entries = await options
+      const loaded = await options
         .memory({
           agent,
           ...(info.userID === undefined ? {} : { userID: info.userID }),
@@ -645,7 +652,12 @@ export function create(options: Options) {
           console.error(`Could not load memories for agent '${agent.id}':`, cause)
           return []
         })
-      const section = Prompts.memory(entries, budgetChars)
+      const entries = loaded.map((entry) => (typeof entry === "string" ? { text: entry } : entry))
+      const ordered = [...entries.filter((entry) => entry.shared), ...entries.filter((entry) => !entry.shared)]
+      const section = Prompts.memory(
+        ordered.map((entry) => (entry.shared ? `[shared] ${entry.text}` : entry.text)),
+        budgetChars,
+      )
       return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt
     }
     const done = systemPrompt()

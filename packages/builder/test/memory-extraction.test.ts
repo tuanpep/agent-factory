@@ -36,6 +36,7 @@ function agentWith(extraction: Partial<Memory.Extraction> = {}, scope: Memory.Se
     tools: [],
     memory: {
       scope,
+      shared: { access: "none" },
       extraction: { enabled: true, topics: TOPICS, consolidate: true, ...extraction },
     },
   })
@@ -189,14 +190,23 @@ describe("background memory extraction", () => {
       description: "Disabled extraction",
       prompt: "",
       tools: [],
-      memory: { scope: "user_agent", extraction: { enabled: false, topics: TOPICS, consolidate: true } },
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: { enabled: false, topics: TOPICS, consolidate: true },
+      },
     })
     const readOnly = Agent.define({
       name: "read-only",
       description: "Read-only memory",
       prompt: "",
       tools: [],
-      memory: { scope: "user_agent", readOnly: true, extraction: { enabled: true, topics: TOPICS, consolidate: true } },
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        readOnly: true,
+        extraction: { enabled: true, topics: TOPICS, consolidate: true },
+      },
     })
     const ctx = setup({ agents: [agentWith(), disabled, readOnly], script: [] })
     const [enabled, off, read] = ctx.agents
@@ -289,7 +299,11 @@ describe("background memory extraction", () => {
       description: "Add-only extraction",
       prompt: "",
       tools: [],
-      memory: { scope: "user_agent", extraction: { enabled: true, topics: TOPICS, consolidate: false } },
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: { enabled: true, topics: TOPICS, consolidate: false },
+      },
     })
     const registry = Agent.registry([noConsolidate])
     const namespace = `user:usr_bob/agent:${noConsolidate.id}`

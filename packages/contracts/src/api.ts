@@ -244,6 +244,26 @@ export const routes = {
     discard: { method: "POST", path: "/api/memory/:memoryID/discard" },
     remove: { method: "DELETE", path: "/api/memory/:memoryID" },
   },
+  /**
+   * An agent's shared memory at `agent:<id>`, maintained by its maintainers. GET lists every active and pending
+   * entry. POST seeds text or promotes a personal entry by `memoryID`; PATCH edits or approves one; DELETE purges it.
+   */
+  agentMemory: {
+    list: { method: "GET", path: "/api/agents/:agentID/memory", response: z.array(Memory.Info) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/memory",
+      body: Memory.SharedCreateInput,
+      response: Memory.Info,
+    },
+    update: {
+      method: "PATCH",
+      path: "/api/agents/:agentID/memory/:memoryID",
+      body: Memory.SharedUpdateInput,
+      response: Memory.Info,
+    },
+    remove: { method: "DELETE", path: "/api/agents/:agentID/memory/:memoryID" },
+  },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
     create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },

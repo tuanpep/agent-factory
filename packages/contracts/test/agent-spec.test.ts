@@ -50,20 +50,33 @@ describe("AgentSpec.Info", () => {
       subagents: [],
       policies: [],
       permission: {},
-      memory: { scope: "user_agent", extraction: { enabled: false, topics: [], consolidate: true } },
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: { enabled: false, topics: [], consolidate: true },
+      },
       limits: {},
       mode: "primary",
     })
   })
 
-  test("parses memory scope and readOnly, and rejects an unknown scope", () => {
-    expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "none" } }).memory).toEqual({ scope: "none" })
+  test("parses memory scope, readOnly and shared access, and rejects unknown values", () => {
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "none" } }).memory).toEqual({
+      scope: "none",
+      shared: { access: "none" },
+    })
     expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "user", readOnly: true } }).memory).toEqual({
       scope: "user",
       readOnly: true,
+      shared: { access: "none" },
+    })
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { shared: { access: "read_write" } } }).memory).toEqual({
+      scope: "user_agent",
+      shared: { access: "read_write" },
     })
     expect(AgentSpec.Info.parse(minimal).memory.extraction).toEqual({ enabled: false, topics: [], consolidate: true })
     expect(AgentSpec.Info.safeParse({ ...minimal, memory: { scope: "world" } }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, memory: { shared: { access: "write" } } }).success).toBe(false)
   })
 
   test("parses extraction topics with defaults and refuses invalid topics", () => {

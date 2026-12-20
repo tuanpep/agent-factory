@@ -75,7 +75,7 @@ export const emptyDraft = (): AgentDraft => ({
   skills: [],
   subagents: [],
   policies: [],
-  memory: { scope: "user_agent" },
+  memory: { scope: "user_agent", shared: { access: "none" } },
   rules: [],
   maxSteps: "",
   maxTokens: "",
