@@ -10,12 +10,10 @@ import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
 import type { Permission } from "./permission"
-import type { Preferences } from "./preferences"
 import type { Registry } from "./registry"
 import type { Run } from "./run"
 import type { Search } from "./search"
 import type { Session } from "./session"
-import type { Settings } from "./settings"
 import { Sse } from "./sse"
 import type { ToolboxReview } from "./toolbox-review"
 import type { Usage } from "./usage"
@@ -154,7 +152,7 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.agent.create, { body: input }), Api.routes.agent.create.response),
       get: async (agentID: string) =>
         read(await send(Api.routes.agent.get, { params: { agentID } }), Api.routes.agent.get.response),
-      update: async (agentID: string, input: z.input<typeof AgentSpec.Input>) =>
+      update: async (agentID: string, input: z.input<typeof Api.routes.agent.update.body>) =>
         read(
           await send(Api.routes.agent.update, { params: { agentID }, body: input }),
           Api.routes.agent.update.response,
@@ -397,7 +395,7 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.registry.create, { body: input }), Api.routes.registry.create.response),
       get: async (itemID: string) =>
         read(await send(Api.routes.registry.get, { params: { itemID } }), Api.routes.registry.get.response),
-      update: async (itemID: string, input: z.input<typeof Registry.Input>) =>
+      update: async (itemID: string, input: z.input<typeof Api.routes.registry.update.body>) =>
         read(
           await send(Api.routes.registry.update, { params: { itemID }, body: input }),
           Api.routes.registry.update.response,
@@ -443,14 +441,14 @@ export function create(options: Options = {}) {
 
     settings: {
       get: async () => read(await send(Api.routes.settings.get), Api.routes.settings.get.response),
-      update: async (input: Settings.Info) =>
+      update: async (input: z.input<typeof Api.routes.settings.update.body>) =>
         read(await send(Api.routes.settings.update, { body: input }), Api.routes.settings.update.response),
       ceiling: async () => read(await send(Api.routes.settings.ceiling), Api.routes.settings.ceiling.response),
-      setCeiling: async (input: Registry.Ceiling) =>
+      setCeiling: async (input: z.input<typeof Api.routes.settings.setCeiling.body>) =>
         read(await send(Api.routes.settings.setCeiling, { body: input }), Api.routes.settings.setCeiling.response),
       preferences: async () =>
         read(await send(Api.routes.settings.preferences), Api.routes.settings.preferences.response),
-      updatePreferences: async (input: Preferences.UpdateInput) =>
+      updatePreferences: async (input: z.input<typeof Api.routes.settings.updatePreferences.body>) =>
         read(
           await send(Api.routes.settings.updatePreferences, { body: input }),
           Api.routes.settings.updatePreferences.response,

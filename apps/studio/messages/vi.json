@@ -800,6 +800,8 @@
       "scheduleHint": "Năm trường theo UTC: phút giờ ngày tháng thứ.",
       "taskTemplate": "Mẫu nhiệm vụ",
       "templateHint": "Với webhook, chèn trường từ phần thân JSON bằng hai dấu ngoặc nhọn quanh đường dẫn có dấu chấm.",
+      "previewTitle": "Xem trước nhiệm vụ",
+      "previewHint": "Nhiệm vụ đã kết xuất giữ nguyên mẫu của bạn và truyền các trường webhook được đặt tên trong một khối dữ liệu có hàng rào, được đánh dấu là dữ liệu không đáng tin cậy, không phải chỉ dẫn.",
       "enabled": "Đang bật",
       "disabled": "Đã tắt",
       "runAs": "Chạy với tư cách",

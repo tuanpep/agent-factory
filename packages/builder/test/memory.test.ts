@@ -19,7 +19,7 @@ import { MemoryStore } from "../src/memory-store"
 import { PostgresMemoryStore } from "../src/memory-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { ToolboxStore } from "../src/toolbox-store"
-import { publishNative } from "./lib/native"
+import { adminActor, publishNative } from "./lib/native"
 
 describe("memory store contract", () => {
   const databaseURL = process.env.XONE_TEST_DATABASE_URL
@@ -140,7 +140,7 @@ async function setup(script: ScriptedModel.Reply[]) {
 }
 
 async function agent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(AgentSpec.Input.parse(input))
+  const saved = await builder.agents.create(AgentSpec.Input.parse(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }

@@ -99,13 +99,13 @@ async function created(builder: Builder.Info, input: object) {
 }
 
 async function agent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(spec(input))
+  const saved = await builder.agents.create(spec(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
 
 async function legacyAgent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(legacySpec(input))
+  const saved = await builder.agents.create(legacySpec(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
@@ -120,6 +120,7 @@ test("a fresh install has no agents, and a created one is runnable at once", asy
   })
   const saved = await ctx.builder.agents.create(
     spec({ name: "weather", tools: [{ toolbox: web.id, version: web.version }] }),
+    adminActor,
   )
   expect(saved).toMatchObject({ spec: { name: "weather" } })
   expect(ctx.builder.engine.summaries()).toMatchObject([{ name: "weather", tools: ["http_fetch"] }])
@@ -136,6 +137,7 @@ test("a bad definition is refused field by field and stored nowhere", async () =
         { toolbox: clock.id, version: clock.version, tools: ["fly"] },
       ],
     }),
+    adminActor,
   )
   expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
     "tools.0.toolbox",
@@ -161,6 +163,7 @@ test("effective configuration omits broken specs and separates the configured co
   expect(ctx.builder.agents.get(broken.id)).toEqual({
     spec: broken,
     errors: [{ path: ["tools", 0, "toolbox"], message: "Unknown toolbox 'tbx_00000000-0000-7000-8000-000000000099'" }],
+    revision: 1,
   })
   const provider = await ctx.builder.providers.create({
     name: "ready-provider",
@@ -201,7 +204,7 @@ test("settings updates persist and recompile agent defaults and permissions", as
   const updated = await ctx.builder.settings.update({ ...initial, maxSteps: 4, permission: { "*": "ask" } })
   if ("conflict" in updated) throw new Error(JSON.stringify(updated))
   expect(updated).toMatchObject({ maxSteps: 4, permission: { "*": "ask" } })
-  expect(await registry.settings()).toEqual(updated)
+  expect(await registry.settings()).toEqual(Settings.Info.parse(updated))
   expect(ctx.builder.agents.get(saved.id)?.effective?.maxSteps).toEqual({ value: 4, source: "server" })
   expect(ctx.builder.engine.agents.get(saved.id)?.permission?.["*"]).toBe("ask")
 })
@@ -222,7 +225,7 @@ test("agent detail keeps the previous spec and preview until the store accepts a
   })
   const saved = await agent(ctx.builder, { name: "before", limits: { maxSteps: 2 } })
   const before = ctx.builder.agents.get(saved.id)
-  const pending = ctx.builder.agents.update(saved.id, spec({ name: "after", limits: { maxSteps: 5 } }))
+  const pending = ctx.builder.agents.update(saved.id, spec({ name: "after", limits: { maxSteps: 5 } }), adminActor)
   await writing.promise
   const during = ctx.builder.agents.get(saved.id)
   release.resolve()
@@ -243,6 +246,7 @@ test("an agent cannot be looser than the policy ceiling", async () => {
   })
   const saved = await ctx.builder.agents.create(
     spec({ name: "w", tools: [{ toolbox: files.id, version: files.version }], permission: { "*": "allow" } }),
+    adminActor,
   )
   if (!("spec" in saved)) throw new Error("not created")
   expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission?.write_file).toBe("ask")
@@ -259,6 +263,7 @@ test("an explicit platform tool rule can still allow a non-read tool", async () 
   await ctx.builder.settings.update({ ...initial, permission: { write_file: "allow" } })
   const saved = await ctx.builder.agents.create(
     spec({ name: "writer", tools: [{ toolbox: files.id, version: files.version }] }),
+    adminActor,
   )
   if (!("spec" in saved)) throw new Error("not created")
   expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission).toMatchObject({
@@ -281,10 +286,12 @@ test("a wildcard deny from a policy or agent spec beats effect defaults", async 
   const toolRef = [{ toolbox: files.id, version: files.version }]
   const policyDenied = await ctx.builder.agents.create(
     spec({ name: "policy-denied", tools: toolRef, policies: [denyAll.id] }),
+    adminActor,
   )
   if (!("spec" in policyDenied)) throw new Error(JSON.stringify(policyDenied))
   const ownDenied = await ctx.builder.agents.create(
     spec({ name: "own-denied", tools: toolRef, permission: { "*": "deny" } }),
+    adminActor,
   )
   if (!("spec" in ownDenied)) throw new Error(JSON.stringify(ownDenied))
   for (const id of [policyDenied.spec.id, ownDenied.spec.id]) {
@@ -311,10 +318,12 @@ test("a wildcard deny beats an explicit platform tool rule", async () => {
   const toolRef = [{ toolbox: files.id, version: files.version }]
   const policyDenied = await ctx.builder.agents.create(
     spec({ name: "policy-denied", tools: toolRef, policies: [denyAll.id] }),
+    adminActor,
   )
   if (!("spec" in policyDenied)) throw new Error(JSON.stringify(policyDenied))
   const ownDenied = await ctx.builder.agents.create(
     spec({ name: "own-denied", tools: toolRef, permission: { "*": "deny" } }),
+    adminActor,
   )
   if (!("spec" in ownDenied)) throw new Error(JSON.stringify(ownDenied))
   for (const id of [policyDenied.spec.id, ownDenied.spec.id]) {
@@ -331,6 +340,7 @@ test("default permissions fail closed by tool effect and summarize effective ris
   })
   const saved = await ctx.builder.agents.create(
     spec({ name: "defaults", tools: [{ toolbox: files.id, version: files.version }] }),
+    adminActor,
   )
   if (!("spec" in saved)) throw new Error("not created")
   const compiled = ctx.builder.engine.agents.get(saved.spec.id)!
@@ -362,6 +372,7 @@ test("unsafe and idempotent native toolbox operations ask by default while reads
       })
       const saved = await builder.agents.create(
         spec({ name: "notes", tools: [{ toolbox: toolbox.id, version: toolbox.version }] }),
+        adminActor,
       )
       if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
       const compiled = builder.engine.agents.get(saved.spec.id)!
@@ -377,12 +388,12 @@ test("unsafe and idempotent native toolbox operations ask by default while reads
 
 test("names are unique and a used subagent cannot be removed", async () => {
   await using ctx = await setup()
-  const helper = await ctx.builder.agents.create(spec({ name: "helper", mode: "subagent" }))
+  const helper = await ctx.builder.agents.create(spec({ name: "helper", mode: "subagent" }), adminActor)
   if (!("spec" in helper)) throw new Error("not created")
-  await ctx.builder.agents.create(spec({ name: "lead", subagents: [helper.spec.id] }))
-  expect(await ctx.builder.agents.create(spec({ name: "Lead" }))).toHaveProperty("errors")
-  expect(await ctx.builder.agents.remove(helper.spec.id)).toHaveProperty("errors")
-  expect(await ctx.builder.agents.update(helper.spec.id, spec({ name: "helper" }))).toHaveProperty("errors")
+  await ctx.builder.agents.create(spec({ name: "lead", subagents: [helper.spec.id] }), adminActor)
+  expect(await ctx.builder.agents.create(spec({ name: "Lead" }), adminActor)).toHaveProperty("errors")
+  expect(await ctx.builder.agents.remove(helper.spec.id, adminActor)).toHaveProperty("errors")
+  expect(await ctx.builder.agents.update(helper.spec.id, spec({ name: "helper" }), adminActor)).toHaveProperty("errors")
 })
 
 describe("registry", () => {
@@ -453,8 +464,8 @@ describe("registry", () => {
     expect(await ctx.builder.registry.remove(voice.id)).toEqual({
       errors: [{ path: ["id"], message: "Used by: a, b" }],
     })
-    await ctx.builder.agents.remove(a.id)
-    await ctx.builder.agents.remove(b.id)
+    await ctx.builder.agents.remove(a.id, adminActor)
+    await ctx.builder.agents.remove(b.id, adminActor)
     expect(await ctx.builder.registry.remove(voice.id)).toBe(true)
   })
 
@@ -468,6 +479,7 @@ describe("registry", () => {
         policies: [voice.id.replace("prm_", "pol_")],
         tools: [{ toolbox: "tbx_00000000-0000-7000-8000-000000000000", version: 1 }],
       }),
+      adminActor,
     )
     expect("errors" in saved && saved.errors.map((error) => error.path.join("."))).toEqual([
       "skills.0",
@@ -517,7 +529,7 @@ describe("registry", () => {
       get_current_time: "allow",
       memory_save: "ask",
     })
-    expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id })
+    expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id, revision: 1 })
     const capped = ctx.builder.engine.agents.get(open.id)!
     expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow" })
     expect(capped.noRemember).toEqual(["memory_save"])
@@ -556,6 +568,7 @@ describe("registry", () => {
     }
     const missing = await ctx.builder.agents.create(
       legacySpec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }),
+      adminActor,
     )
     expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'ping-server' has no tool ping_nope")
     const renamed = { kind: "mcp", name: "ping", spec: { prefix: "other", transport } }
@@ -600,6 +613,7 @@ describe("registry", () => {
     expect(ctx.builder.agents.get(parent.id)).toEqual({
       spec: parent,
       errors: [{ path: ["subagents", 0], message: "Subagent 'child' cannot run" }],
+      revision: 1,
     })
   })
 
@@ -666,7 +680,10 @@ describe("registry", () => {
       }),
     )
     await using ctx = await setup({ registry, env: { TOKEN: "s3cret" } })
-    const refused = await ctx.builder.agents.create(legacySpec({ name: "user", tools: [{ mcp: serverID }] }))
+    const refused = await ctx.builder.agents.create(
+      legacySpec({ name: "user", tools: [{ mcp: serverID }] }),
+      adminActor,
+    )
     expect(refused).toMatchObject({
       errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("not allowed") }],
     })
@@ -679,7 +696,9 @@ describe("registry", () => {
       ["ping_add", "pending"],
       ["ping_ping", "pending"],
     ])
-    expect(await ctx.builder.agents.create(legacySpec({ name: "user", tools: [{ mcp: serverID }] }))).toMatchObject({
+    expect(
+      await ctx.builder.agents.create(legacySpec({ name: "user", tools: [{ mcp: serverID }] }), adminActor),
+    ).toMatchObject({
       errors: expect.arrayContaining([
         expect.objectContaining({
           path: ["tools", 0, "mcp"],
@@ -734,6 +753,7 @@ describe("registry", () => {
     expect(await Bun.file(marker).exists()).toBe(false)
     const saved = await ctx.builder.agents.create(
       legacySpec({ name: "u", tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }] }),
+      adminActor,
     )
     expect("errors" in saved && saved.errors[0]?.message).toBe(
       "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
@@ -974,6 +994,7 @@ test("resumed runs recompile parts from their pinned versions", async () => {
         skills: [skill.id],
         policies: [policy.id],
       }),
+      adminActor,
     ),
   ).toHaveProperty("spec")
 
@@ -1095,7 +1116,7 @@ describe("skill files", () => {
     // Editing the skill keeps its files; removing the skill removes them from the store.
     await ctx.builder.registry.update(skill.id, item({ kind: "skill", name: "travel-policy", spec: { body: "New." } }))
     expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { body: "New.", files: [{ id: saved.file.id }] } })
-    await ctx.builder.agents.remove(booker.id)
+    await ctx.builder.agents.remove(booker.id, adminActor)
     expect(await ctx.builder.registry.remove(skill.id)).toBe(true)
     expect(await files.get(`skills/${skill.id}/${saved.file.id}/original`)).toBeUndefined()
   })
@@ -1458,13 +1479,17 @@ describe("version history", () => {
     expect(same).toMatchObject({ spec: { prompt: "First." } })
     expect(await ctx.builder.agents.versions(worker.id)).toEqual(versions)
 
-    await ctx.builder.agents.update(worker.id, spec({ name: "worker", prompt: "Second.", changelog: "Rewrite" }))
+    await ctx.builder.agents.update(
+      worker.id,
+      spec({ name: "worker", prompt: "Second.", changelog: "Rewrite" }),
+      persona,
+    )
     const updatedVersions = (await ctx.builder.agents.versions(worker.id))!
     expect(updatedVersions.map((entry) => entry.version)).toEqual([1, 2])
     expect(updatedVersions[1]).toMatchObject({
       hash: Hash.sha256({ ...worker, prompt: "Second." }),
       changelog: "Rewrite",
-      author: "system",
+      author: persona.id,
     })
     expect(await ctx.builder.agents.version(worker.id, 2)).toMatchObject({ spec: { prompt: "Second." } })
     expect(await ctx.builder.agents.diff(worker.id, 1, 2)).toEqual({
@@ -2123,7 +2148,7 @@ test.skipIf(!url)(
     }
     try {
       const first = await openBuilder()
-      const createdAgent = await first.agents.create(spec({ name: "shared-agent", prompt: "Before" }))
+      const createdAgent = await first.agents.create(spec({ name: "shared-agent", prompt: "Before" }), adminActor)
       if (!("spec" in createdAgent)) throw new Error(JSON.stringify(createdAgent))
       const agentID = createdAgent.spec.id
       const createdItem = await first.registry.create(
@@ -2142,9 +2167,17 @@ test.skipIf(!url)(
       expect(await first.secrets.put(ownerID, "SHARED_SECRET", "shared-secret-value")).toHaveProperty("secret")
       const second = await openBuilder()
 
-      const updatedAgent = await first.agents.update(agentID, spec({ name: "shared-agent", prompt: "After" }))
+      const updatedAgent = await first.agents.update(
+        agentID,
+        spec({ name: "shared-agent", prompt: "After" }),
+        adminActor,
+      )
       expect(updatedAgent).toHaveProperty("spec")
-      const staleAgent = await second.agents.update(agentID, spec({ name: "shared-agent", prompt: "Stale" }))
+      const staleAgent = await second.agents.update(
+        agentID,
+        spec({ name: "shared-agent", prompt: "Stale" }),
+        adminActor,
+      )
       expect(staleAgent).toEqual({
         conflict: {
           fields: [{ path: ["revision"], message: expect.any(String) }],
@@ -2152,7 +2185,11 @@ test.skipIf(!url)(
         },
       })
       expect(second.agents.get(agentID)?.spec).toMatchObject({ prompt: "After" })
-      const retriedAgent = await second.agents.update(agentID, spec({ name: "shared-agent", prompt: "Second" }))
+      const retriedAgent = await second.agents.update(
+        agentID,
+        spec({ name: "shared-agent", prompt: "Second" }),
+        adminActor,
+      )
       expect(retriedAgent).toHaveProperty("spec")
 
       const updatedItem = await first.registry.update(

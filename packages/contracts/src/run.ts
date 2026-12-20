@@ -63,6 +63,8 @@ export const Info = z.object({
    * approvals or cancel it. Absent on runs stored before this was recorded, which only admins may act on.
    */
   userID: z.string().optional(),
+  /** The trigger that started this run, used to enforce per-trigger concurrency limits. */
+  triggerID: z.string().optional(),
   /** Tool definitions the run resolved, kept so recovery can recompile them. */
   pins: z.array(Toolbox.ToolPin).optional(),
   /** The agent, skills, prompts and policies the run resolved, with their exact versions and hashes. */

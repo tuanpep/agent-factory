@@ -245,7 +245,7 @@ export const routes = {
       path: "/api/agents/:agentID",
       response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
     },
-    update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.Input, response: AgentSpec.Info },
+    update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.UpdateInput, response: AgentSpec.Info },
     versions: {
       method: "GET",
       path: "/api/agents/:agentID/versions",
@@ -283,7 +283,9 @@ export const routes = {
     rotate: { method: "POST", path: "/api/agents/:agentID/triggers/:triggerID/rotate", response: Trigger.Result },
     /**
      * Public route: the trigger's secret in `Trigger.WEBHOOK_SECRET_HEADER` authenticates the call, and the JSON
-     * object body is rendered into the trigger's task template.
+     * object body is rendered into the trigger's task template. Unknown triggers and bad secrets both answer 404.
+     * Bodies are capped at `Trigger.WEBHOOK_MAX_BODY_BYTES`; signed triggers also require the timestamp and HMAC
+     * signature headers, and each trigger enforces its rate and concurrency limits.
      */
     webhook: {
       method: "POST",
@@ -303,14 +305,14 @@ export const routes = {
     revoke: { method: "POST", path: "/api/agents/:agentID/keys/:keyID/revoke", response: Trigger.Key },
   },
   provider: {
-    list: { method: "GET", path: "/api/providers", response: z.array(Provider.Info) },
-    create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Info },
-    get: { method: "GET", path: "/api/providers/:providerID", response: Provider.Info },
+    list: { method: "GET", path: "/api/providers", response: z.array(Provider.Detail) },
+    create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Detail },
+    get: { method: "GET", path: "/api/providers/:providerID", response: Provider.Detail },
     update: {
       method: "PUT",
       path: "/api/providers/:providerID",
       body: Provider.UpdateInput,
-      response: Provider.Info,
+      response: Provider.Detail,
     },
     remove: { method: "DELETE", path: "/api/providers/:providerID" },
   },
@@ -549,7 +551,7 @@ export const routes = {
     create: { method: "POST", path: "/api/registry", body: Registry.Input, response: Registry.Item },
     get: { method: "GET", path: "/api/registry/:itemID", response: Registry.Item },
     /** Refused when `kind` or an MCP server's `prefix` changes. */
-    update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.Input, response: Registry.Item },
+    update: { method: "PUT", path: "/api/registry/:itemID", body: Registry.UpdateInput, response: Registry.Item },
     versions: {
       method: "GET",
       path: "/api/registry/:itemID/versions",
@@ -599,17 +601,22 @@ export const routes = {
     get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
   },
   settings: {
-    get: { method: "GET", path: "/api/settings", response: Settings.Info },
-    update: { method: "PUT", path: "/api/settings", body: Settings.Info, response: Settings.Info },
-    ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.Ceiling },
+    get: { method: "GET", path: "/api/settings", response: Settings.Detail },
+    update: { method: "PUT", path: "/api/settings", body: Settings.UpdateInput, response: Settings.Detail },
+    ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.CeilingDetail },
     /** Recompiles every agent; runs already going keep their rules. */
-    setCeiling: { method: "PUT", path: "/api/settings/ceiling", body: Registry.Ceiling, response: Registry.Ceiling },
-    preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Info },
+    setCeiling: {
+      method: "PUT",
+      path: "/api/settings/ceiling",
+      body: Registry.CeilingUpdate,
+      response: Registry.CeilingDetail,
+    },
+    preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Detail },
     updatePreferences: {
       method: "PATCH",
       path: "/api/settings/preferences",
       body: Preferences.UpdateInput,
-      response: Preferences.Info,
+      response: Preferences.Detail,
     },
   },
   artifact: {

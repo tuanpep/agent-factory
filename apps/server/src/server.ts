@@ -16,6 +16,7 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
 import { Registry } from "@xone/contracts/registry"
+import { Trigger } from "@xone/contracts/trigger"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { logger } from "hono/logger"
@@ -53,11 +54,20 @@ const MAX_BODY_BYTES = 1024 * 1024
 export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads, the routes whose body is not JSON. */
 const UPLOAD = /^\/api\/(registry\/[^/]+\/files|sessions\/[^/]+\/files)$/
+/** Inbound webhook calls get a much smaller JSON body cap than the rest of the API. */
+const WEBHOOK = /^\/api\/triggers\/webhook\/[^/]+$/
 
 const limit = (maxSize: number) =>
   bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES))
+const webhookLimit = limit(Trigger.WEBHOOK_MAX_BODY_BYTES)
+const routeLimit = (method: string, path: string) =>
+  method === "POST" && UPLOAD.test(path)
+    ? uploadLimit
+    : method === "POST" && WEBHOOK.test(path)
+      ? webhookLimit
+      : jsonLimit
 
 type Application = {
   builder: Builder.Info
@@ -180,6 +190,7 @@ export async function compose(
     audit,
     secretStore,
     secretKeyring,
+    rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
     attachments,
@@ -220,7 +231,7 @@ export function create(
       })
       .use(secureHeaders())
       .use(options.log ? logger() : async (_, next) => next())
-      .use((c, next) => (c.req.method === "POST" && UPLOAD.test(c.req.path) ? uploadLimit : jsonLimit)(c, next))
+      .use((c, next) => routeLimit(c.req.method, c.req.path)(c, next))
       // Authenticated API responses default to no-store; SSE and attachment routes keep their own Cache-Control.
       .use(async (c, next) => {
         await next()

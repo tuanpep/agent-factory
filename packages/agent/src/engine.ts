@@ -94,6 +94,8 @@ export interface StartInput {
   parentRunID?: string
   /** The signed-in user starting it. Ignored for a subagent run, which carries its parent's. */
   userID?: string
+  /** The trigger starting it, recorded so per-trigger concurrency limits can count running runs. */
+  triggerID?: string
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
 }
@@ -513,6 +515,7 @@ export function create(options: Options) {
       model: settings.model.id,
       owner,
       ...(userID ? { userID } : {}),
+      ...(input.triggerID ? { triggerID: input.triggerID } : {}),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
     }

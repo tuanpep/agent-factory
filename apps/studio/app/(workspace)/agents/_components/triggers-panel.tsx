@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Code,
   Group,
   Select,
   Stack,
@@ -21,13 +22,14 @@ import { useAuth } from "@/app/_components/auth/auth-context";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
-import { errorMessage } from "@/app/_lib/errors";
+import { errorMessage, mapError } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
 import {
   emptyTriggerDraft,
   toKeyInput,
   toTriggerInput,
   webhookPath,
+  webhookPreview,
   type DraftIssues,
   type TriggerDraft,
 } from "../_lib/triggers";
@@ -97,13 +99,13 @@ export function TriggersPanel({
 
   async function act(
     work: () => Promise<void>,
-    onError: (message: string) => void,
+    onError: (cause: unknown) => void,
   ) {
     setPending(true);
     try {
       await work();
     } catch (cause) {
-      onError(errorMessage(cause));
+      onError(cause);
     } finally {
       setPending(false);
     }
@@ -127,7 +129,11 @@ export function TriggersPanel({
         );
         triggers.reload();
       },
-      (message) => setTriggerError(message),
+      (cause) => {
+        const mapped = mapError(cause);
+        setTriggerError(mapped.message);
+        setTriggerIssues(mapped.issues);
+      },
     );
   }
 
@@ -143,7 +149,7 @@ export function TriggersPanel({
         );
         triggers.reload();
       },
-      (message) => setTriggerError(message),
+      (cause) => setTriggerError(errorMessage(cause)),
     );
   }
 
@@ -154,7 +160,7 @@ export function TriggersPanel({
         await client.trigger.remove(agentID, triggerID);
         triggers.reload();
       },
-      (message) => setTriggerError(message),
+      (cause) => setTriggerError(errorMessage(cause)),
     );
   }
 
@@ -173,7 +179,11 @@ export function TriggersPanel({
         setKeyName("");
         keys.reload();
       },
-      (message) => setKeyError(message),
+      (cause) => {
+        const mapped = mapError(cause);
+        setKeyError(mapped.message);
+        setKeyIssue(mapped.issues.name ?? mapped.issues.form);
+      },
     );
   }
 
@@ -184,9 +194,12 @@ export function TriggersPanel({
         await client.agentKey.revoke(agentID, keyID);
         keys.reload();
       },
-      (message) => setKeyError(message),
+      (cause) => setKeyError(errorMessage(cause)),
     );
   }
+
+  const templatePreview =
+    draft.kind === "webhook" ? webhookPreview(draft.taskTemplate) : undefined;
 
   return (
     <Stack gap="xl">
@@ -317,6 +330,23 @@ export function TriggersPanel({
               minRows={3}
               onKeyDown={stopEnterSubmit}
             />
+            {templatePreview !== undefined && (
+              <Stack gap={4}>
+                <Text size="sm" fw={500}>
+                  {t("previewTitle")}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {t("previewHint")}
+                </Text>
+                <Code
+                  block
+                  data-testid="trigger-template-preview"
+                  style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                >
+                  {templatePreview}
+                </Code>
+              </Stack>
+            )}
             <Switch
               label={t("enabled")}
               checked={draft.enabled}

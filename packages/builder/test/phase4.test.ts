@@ -258,7 +258,7 @@ describe("per-user secrets and env fallback", () => {
       expect(put).toMatchObject({ secret: { name: "ORDERS_TOKEN", updatedAt: expect.any(String) } })
       expect(JSON.stringify(put)).not.toContain("user-orders-secret")
       expect(await ctx.builder.secrets.list(contributorA.id)).toEqual([
-        { name: "ORDERS_TOKEN", updatedAt: expect.any(String) },
+        { name: "ORDERS_TOKEN", updatedAt: expect.any(String), revision: 1 },
       ])
       expect(JSON.stringify(await ctx.builder.secrets.list(contributorA.id))).not.toContain("user-orders-secret")
       expect(JSON.stringify(await secretStore.all())).not.toContain("user-orders-secret")
@@ -556,6 +556,7 @@ describe("toolbox ownership and review workflow", () => {
           name: "reader",
           tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
         }),
+        admin,
       )
       if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
       const run = await ctx.builder.engine.run({ task: "read", agentID: agent.spec.id })
@@ -904,10 +905,12 @@ describe("secret scoping and redaction regressions", () => {
           name: "pinned",
           tools: [{ toolbox: box.id, version: 2, tools: ["get_order"] }],
         }),
+        admin,
       )
       if (!("spec" in pinned)) throw new Error(JSON.stringify(pinned))
       const plain = await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "plain", prompt: "Help.", tools: [] }),
+        admin,
       )
       if (!("spec" in plain)) throw new Error(JSON.stringify(plain))
 
