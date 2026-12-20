@@ -43,9 +43,16 @@ function real(target: string, depth = 0): string {
     : real(path.resolve(real(parent, depth), link), depth + 1)
 }
 
-/** Visible file names at the top of the workspace. */
-export async function list(workspaceDir: string) {
-  const entries = await readdir(workspaceDir, { withFileTypes: true })
+/**
+ * Visible file names at the top of the optional read-only local source. A missing or empty source has no files
+ * instead of failing, so an operator can mount a folder only when they have shared inputs.
+ */
+export async function list(workspaceDir: string | undefined) {
+  if (!workspaceDir) return []
+  const entries = await readdir(workspaceDir, { withFileTypes: true }).catch((cause: unknown) => {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw cause
+  })
   return entries
     .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
     .map((entry) => entry.name)

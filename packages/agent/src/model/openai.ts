@@ -12,19 +12,31 @@ export interface Options {
   maxTokens: number
   /** Retries done by the SDK itself. Default 0: wrap the model in `RetryModel.wrap` instead. */
   maxRetries?: number
+  /** Whether the model accepts image and file content parts. Defaults to a name check. */
+  vision?: boolean
+}
+
+/** Whether a provider model name is known to accept image and file inputs. Unknown names are treated as vision. */
+export function supportsVision(model: string): boolean {
+  const id = model.toLowerCase()
+  if (/(^|[-_/])(embedding|whisper|tts|moderation|text-|davinci|babbage|curie|ada)([-_/]|$)/.test(id)) return false
+  if (/gpt-3\.5|gpt-4($|-(0|3|5|1|2|preview))|o1-(mini|preview)/.test(id)) return false
+  return true
 }
 
 /** The real model: an OpenAI-compatible Chat Completions endpoint. */
 export function create(options: Options): Model.Info {
   const client = new OpenAI({ apiKey: options.apiKey, baseURL: options.baseURL, maxRetries: options.maxRetries ?? 0 })
+  const vision = options.vision ?? supportsVision(options.model)
   return {
     id: options.model,
     async generate(request) {
+      const messages = await Promise.all(request.messages.map((message) => toWire(message, request, vision)))
       const response = await client.chat.completions
         .create(
           {
             model: options.model,
-            messages: request.messages.map(toWire),
+            messages,
             max_completion_tokens: options.maxTokens,
             ...(request.tools?.length ? { tools: request.tools.map(toolToWire) } : {}),
           },
@@ -38,24 +50,20 @@ export function create(options: Options): Model.Info {
       return {
         message: fromWire(choice.message),
         finishReason: choice.finish_reason ?? null,
-        usage: response.usage
-          ? {
-              input: response.usage.prompt_tokens,
-              output: response.usage.completion_tokens,
-              total: response.usage.total_tokens,
-            }
-          : null,
+        usage: response.usage ? fromUsage(response.usage) : null,
       }
     },
     async stream(request, onDelta) {
+      const messages = await Promise.all(request.messages.map((message) => toWire(message, request, vision)))
       const content: string[] = []
       const calls: { id: string; name: string; arguments: string; extraContent?: Record<string, unknown> }[] = []
+      const extra: Record<string, unknown> = {}
       const state: { finishReason: string | null; usage: Model.Usage | null } = { finishReason: null, usage: null }
       await (async () => {
         const chunks = await client.chat.completions.create(
           {
             model: options.model,
-            messages: request.messages.map(toWire),
+            messages,
             max_completion_tokens: options.maxTokens,
             stream: true,
             stream_options: { include_usage: true },
@@ -64,13 +72,7 @@ export function create(options: Options): Model.Info {
           { signal: request.signal },
         )
         for await (const chunk of chunks) {
-          if (chunk.usage) {
-            state.usage = {
-              input: chunk.usage.prompt_tokens,
-              output: chunk.usage.completion_tokens,
-              total: chunk.usage.total_tokens,
-            }
-          }
+          if (chunk.usage) state.usage = fromUsage(chunk.usage)
           const choice = chunk.choices[0]
           if (!choice) continue
           state.finishReason = choice.finish_reason ?? state.finishReason
@@ -78,17 +80,17 @@ export function create(options: Options): Model.Info {
             content.push(choice.delta.content)
             onDelta(choice.delta.content)
           }
+          mergeExtra(extra, choice.delta)
           for (const part of choice.delta.tool_calls ?? []) {
-            const matched =
-              part.index ?? calls.findIndex((call) => part.id !== undefined && call.id === part.id)
+            const matched = part.index ?? calls.findIndex((call) => part.id !== undefined && call.id === part.id)
             const index =
               matched >= 0 ? matched : part.id === undefined && calls.length > 0 ? calls.length - 1 : calls.length
             const call = (calls[index] ??= { id: "", name: "", arguments: "" })
             call.id = part.id ?? call.id
             call.name += part.function?.name ?? ""
             call.arguments += part.function?.arguments ?? ""
-            const extra = (part as { extra_content?: Record<string, unknown> }).extra_content
-            if (extra) call.extraContent = extra
+            const toolExtra = (part as { extra_content?: Record<string, unknown> }).extra_content
+            if (toolExtra) call.extraContent = toolExtra
           }
         }
       })().catch((cause: unknown) => {
@@ -101,6 +103,7 @@ export function create(options: Options): Model.Info {
           role: "assistant",
           content: text || (done.length ? null : ""),
           ...(done.length ? { toolCalls: done } : {}),
+          ...(Object.keys(extra).length ? { extraContent: extra } : {}),
         },
         finishReason: state.finishReason,
         usage: state.usage,
@@ -109,12 +112,26 @@ export function create(options: Options): Model.Info {
   }
 }
 
-function toWire(message: Model.Message): OpenAI.Chat.ChatCompletionMessageParam {
+const EXTRA_FIELDS = ["extra_content", "reasoning_content", "reasoning", "reasoning_details"] as const
+const RESERVED_FIELDS = new Set(["role", "content", "tool_calls", "tool_call_id", "name"])
+
+async function toWire(
+  message: Model.Message,
+  request: Model.Request,
+  vision: boolean,
+): Promise<OpenAI.Chat.ChatCompletionMessageParam> {
+  if (message.role === "system") return { role: "system", content: message.content }
   if (message.role === "tool") return { role: "tool", tool_call_id: message.callID, content: message.content }
-  if (message.role !== "assistant") return message
+  if (message.role === "user")
+    return {
+      role: "user",
+      content:
+        typeof message.content === "string" ? message.content : await partsToWire(message.content, request, vision),
+    }
   return {
     role: "assistant",
     content: message.content,
+    ...wireExtra(message.extraContent),
     ...(message.toolCalls?.length
       ? {
           tool_calls: message.toolCalls.map((call) => ({
@@ -125,7 +142,70 @@ function toWire(message: Model.Message): OpenAI.Chat.ChatCompletionMessageParam 
           })),
         }
       : {}),
+  } as OpenAI.Chat.ChatCompletionMessageParam
+}
+
+async function partsToWire(
+  parts: Model.Part[],
+  request: Model.Request,
+  vision: boolean,
+): Promise<OpenAI.Chat.ChatCompletionContentPart[]> {
+  return Promise.all(
+    parts.map(async (part): Promise<OpenAI.Chat.ChatCompletionContentPart> => {
+      if (part.type === "text") return { type: "text", text: part.text }
+      const attachment = await request.attachments?.read(part.artifactID)
+      if (!attachment)
+        throw new Model.Error("bad_request", `Attachment '${part.artifactID}' is unavailable in this workspace.`)
+      if (part.type === "image") {
+        if (vision) return { type: "image_url", image_url: { url: dataURL(attachment) } }
+        return { type: "text", text: extractedText(attachment, "Image") }
+      }
+      if (vision) return { type: "file", file: { filename: attachment.filename, file_data: dataURL(attachment) } }
+      return { type: "text", text: extractedText(attachment, "File") }
+    }),
+  )
+}
+
+function dataURL(attachment: Model.Attachment) {
+  return `data:${attachment.mediaType || "application/octet-stream"};base64,${Buffer.from(attachment.bytes).toString("base64")}`
+}
+
+function extractedText(attachment: Model.Attachment, kind: "Image" | "File") {
+  const label = `[${kind}: ${attachment.filename} (${attachment.mediaType})]`
+  const text = attachment.text?.trim()
+  return text ? `${label}\n${text}` : `${label}\nNo text could be extracted.`
+}
+
+function wireExtra(extra?: Record<string, unknown>) {
+  if (!extra) return {}
+  return Object.fromEntries(Object.entries(extra).filter(([key]) => !RESERVED_FIELDS.has(key)))
+}
+
+function extraFields(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object") return undefined
+  const record = value as Record<string, unknown>
+  const extra = Object.fromEntries(
+    EXTRA_FIELDS.flatMap((field) =>
+      record[field] === undefined || record[field] === null ? [] : [[field, record[field]]],
+    ),
+  )
+  return Object.keys(extra).length ? extra : undefined
+}
+
+function mergeExtra(target: Record<string, unknown>, source: unknown) {
+  const extra = extraFields(source)
+  if (!extra) return
+  for (const [field, value] of Object.entries(extra)) {
+    const current = target[field]
+    if (typeof value === "string" && typeof current === "string") target[field] = current + value
+    else if (Array.isArray(value) && Array.isArray(current)) target[field] = [...current, ...value]
+    else if (isRecord(value) && isRecord(current)) target[field] = { ...current, ...value }
+    else target[field] = value
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 function toolToWire(tool: Model.ToolDefinition): OpenAI.Chat.ChatCompletionFunctionTool {
@@ -147,7 +227,28 @@ function fromWire(message: OpenAI.Chat.ChatCompletionMessage): Model.AssistantMe
       },
     ]
   })
-  return { role: "assistant", content: message.content, ...(calls.length ? { toolCalls: calls } : {}) }
+  const extra = extraFields(message)
+  return {
+    role: "assistant",
+    content: message.content,
+    ...(calls.length ? { toolCalls: calls } : {}),
+    ...(extra ? { extraContent: extra } : {}),
+  }
+}
+
+function fromUsage(usage: {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  prompt_tokens_details?: { cached_tokens?: number | null } | null
+}): Model.Usage {
+  const cached = usage.prompt_tokens_details?.cached_tokens
+  return {
+    input: usage.prompt_tokens,
+    output: usage.completion_tokens,
+    total: usage.total_tokens,
+    cached: typeof cached === "number" && cached >= 0 ? cached : 0,
+  }
 }
 
 function toModelError(cause: unknown) {

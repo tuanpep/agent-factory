@@ -9,6 +9,7 @@ import {
   joinReviewQueue,
   parseReviewFilter,
   queueDecisionInput,
+  reviewHref,
   reviewQueueQuery,
   reviewToolbox,
   toReviewSearch,
@@ -196,5 +197,13 @@ describe("toolbox summary joins", () => {
     expect(rows[1]?.toolbox.name).toBe(MISSING_ID);
     expect(rows[1]?.toolbox.prefix).toBeNull();
     expect(rows[1]?.review.toolboxID).toBe(MISSING_ID);
+  });
+
+  it("links draft reviews to Versions and change request reviews to Changes", () => {
+    expect(reviewHref(review())).toBe(`/toolboxes/${ORDERS_ID}?tab=versions`);
+    const changeID = "crq_01900000-0000-7000-8000-000000000001";
+    expect(reviewHref(review({ changeID, revision: 2 }))).toBe(
+      `/toolboxes/${ORDERS_ID}?tab=changes&change=${changeID}`,
+    );
   });
 });

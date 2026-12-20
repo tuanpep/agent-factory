@@ -1,8 +1,10 @@
 import { Audit } from "@xone/contracts/audit";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { Run } from "@xone/contracts/run";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { AdminOnly } from "@/app/_components/auth/admin-only";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { AuditPage } from "./audit-page";
@@ -19,12 +21,16 @@ vi.mock("next/navigation", () => ({
 
 const mocks = vi.hoisted(() => ({
   toolboxCalls: vi.fn(),
+  runGet: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
     audit: {
       toolboxCalls: (...args: unknown[]) => mocks.toolboxCalls(...args),
+    },
+    run: {
+      get: (...args: unknown[]) => mocks.runGet(...args),
     },
   },
 }));
@@ -82,6 +88,27 @@ function auditExport(overrides: Partial<Audit.Export> = {}): Audit.Export {
   });
 }
 
+function runInfo(overrides: Partial<Run.Info> = {}): Run.Info {
+  return Run.Info.parse({
+    id: "run_1",
+    task: "Task",
+    agentID: "agt_01900000-0000-7000-8000-000000000004",
+    agent: "Assistant",
+    model: "test/model",
+    parentRunID: null,
+    sessionID: null,
+    status: "completed",
+    createdAt: STAMP,
+    finishedAt: STAMP,
+    answer: "Done",
+    steps: 1,
+    toolCalls: 1,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0 },
+    ...overrides,
+  });
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -108,7 +135,9 @@ beforeEach(() => {
       ? url.slice(url.indexOf("?") + 1)
       : "";
   });
+  clearClientCache();
   mocks.toolboxCalls.mockReset();
+  mocks.runGet.mockReset().mockResolvedValue(runInfo());
 });
 
 afterEach(() => {
@@ -291,6 +320,65 @@ describe("AuditPage", () => {
     const text = await blob.text();
     expect(text).toContain("orders_get");
     expect(text).not.toContain("SECRET-");
+  });
+
+  it("shows resolved part pins for each run and not recorded for old runs", async () => {
+    const policyPin: Run.PartPin = {
+      kind: "policy",
+      id: "pol_01900000-0000-7000-8000-000000000010",
+      version: 2,
+      label: "production",
+      hash: "b".repeat(64),
+    };
+    const skillPin: Run.PartPin = {
+      kind: "skill",
+      id: "skl_01900000-0000-7000-8000-000000000011",
+      version: 1,
+      hash: "c".repeat(64),
+    };
+    mocks.toolboxCalls.mockResolvedValue(
+      auditExport({
+        items: [
+          call(),
+          call({ runID: "run_2", seq: 2, callID: "call_2" }),
+          call({ runID: "run_2", seq: 3, callID: "call_3" }),
+        ],
+      }),
+    );
+    mocks.runGet.mockImplementation((runID: string) =>
+      Promise.resolve(
+        runID === "run_1"
+          ? runInfo({ id: runID, parts: [policyPin, skillPin] })
+          : runInfo({ id: runID }),
+      ),
+    );
+    renderPage(admin);
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate export" }));
+
+    const resolved = await screen.findByRole("table", {
+      name: "Resolved part pins for run_1",
+    });
+    expect(within(resolved).getByText("Policy")).toBeInTheDocument();
+    expect(
+      within(resolved).getByText("pol_01900000-0000-7000-8000-000000000010"),
+    ).toBeInTheDocument();
+    expect(within(resolved).getByText("v2")).toBeInTheDocument();
+    expect(within(resolved).getByText("production")).toBeInTheDocument();
+    expect(within(resolved).getByText("b".repeat(64))).toBeInTheDocument();
+    expect(within(resolved).getByText("Skill")).toBeInTheDocument();
+    expect(within(resolved).getByText("—")).toBeInTheDocument();
+
+    expect(
+      screen.getByRole("heading", { name: "Resolved" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Not recorded")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("table", { name: "Resolved part pins for run_2" }),
+    ).toBeNull();
+    expect(mocks.runGet).toHaveBeenCalledWith("run_1");
+    expect(mocks.runGet).toHaveBeenCalledWith("run_2");
+    expect(mocks.runGet).toHaveBeenCalledTimes(2);
   });
 
   it("shows an empty state when no calls match", async () => {

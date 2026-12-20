@@ -38,6 +38,18 @@ const baseUrl = z
     }
   }, "Use an http or https URL with a host and no credentials, query or fragment")
 
+/** Optional US-dollar prices per million tokens for one model. */
+export const Price = z.object({
+  inputPerMTok: z.number().nonnegative(),
+  outputPerMTok: z.number().nonnegative(),
+  /** Cached prompt tokens; when unset they are charged at `inputPerMTok`. */
+  cachedPerMTok: z.number().nonnegative().optional(),
+})
+export type Price = z.infer<typeof Price>
+
+/** Model prices keyed by model name; models without an entry are largely unpriced (cost 0). */
+const pricing = z.record(z.string().trim().min(1), Price)
+
 /** A Studio-managed model provider; one endpoint and key shared by its models. The API key is write-only. */
 export const Info = z.object({
   id: Id.Provider,
@@ -45,6 +57,8 @@ export const Info = z.object({
   /** Models this provider's key can call; the first is the default. */
   models,
   baseUrl: baseUrl.optional(),
+  /** Optional per-model token prices used for cost tracking and budgets. */
+  pricing: pricing.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -55,6 +69,7 @@ export const Input = z.object({
   name,
   models,
   baseUrl: baseUrl.optional(),
+  pricing: pricing.optional(),
 })
 export type Input = z.infer<typeof Input>
 

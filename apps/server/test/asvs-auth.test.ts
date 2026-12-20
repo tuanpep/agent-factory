@@ -61,11 +61,33 @@ async function setup() {
   )
   const url = server.url.origin
   const admin = await adminSession(url, identity)
-  return { app, config, identity, url, admin }
+  const publicClient = Client.create({ baseUrl: url })
+  return { app, config, identity, url, admin, public: publicClient }
 }
+
+type Ctx = Awaited<ReturnType<typeof setup>>
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
 const ADMIN_CREDENTIALS = { email: ADMIN.email, password: ADMIN.password }
+
+function tokenFromLink(link: string) {
+  const token = new URL(link).searchParams.get("token")
+  if (!token) throw new Error("The link has no token")
+  return token
+}
+
+async function createUser(
+  ctx: Ctx,
+  input: { email: string; name?: string; role?: Auth.Role; password: string },
+) {
+  const invited = await ctx.admin.client.user.invite({
+    email: input.email,
+    name: input.name ?? "User",
+    role: input.role ?? "contributor",
+  })
+  await ctx.public.auth.acceptInvite({ token: tokenFromLink(invited.link), password: input.password })
+  return invited.user
+}
 
 function signIn(
   url: string,
@@ -78,18 +100,6 @@ function signIn(
   return fetch(`${url}/api/auth/login`, {
     method: "POST",
     headers,
-    body: JSON.stringify(credentials),
-  })
-}
-
-function tokenExchange(
-  url: string,
-  credentials: { email: string; password: string },
-  headers: Record<string, string> = {},
-) {
-  return fetch(`${url}/api/auth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(credentials),
   })
 }
@@ -111,8 +121,14 @@ function median(values: number[]) {
 
 test("session fixation: login rotates a pre-set cookie session and returns no token in the body", async () => {
   const ctx = await setup()
+  const attackerJar = cookieJar(ctx.url)
   const attacker = await seedUser(ctx.identity, { email: "attacker@example.test", password: "attacker-password-1" })
-  const attackerToken = await tokenFor(ctx.url, attacker.account.email, attacker.password)
+  const attackerLogin = await attackerJar.request("/api/auth/login", {
+    body: { email: attacker.account.email, password: attacker.password },
+    origin: ctx.url,
+  })
+  expect(attackerLogin.status).toBe(200)
+  const attackerToken = attackerJar.cookie("xone_session")!
   expect((await ctx.identity.session(Session.hashToken(attackerToken)))?.userID).toBe(attacker.account.id)
 
   const response = await signIn(ctx.url, ADMIN_CREDENTIALS, {
@@ -205,13 +221,13 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
 
 test("sign-in failures are indistinguishable across unknown, wrong-password and disabled accounts", async () => {
   const ctx = await setup()
-  const active = await ctx.admin.client.user.create({
+  const active = await createUser(ctx, {
     email: "known@example.test",
     name: "Known",
     role: "contributor",
     password: "known-password-123",
   })
-  const disabled = await ctx.admin.client.user.create({
+  const disabled = await createUser(ctx, {
     email: "disabled@example.test",
     name: "Disabled",
     role: "contributor",
@@ -220,21 +236,15 @@ test("sign-in failures are indistinguishable across unknown, wrong-password and 
   await ctx.admin.client.user.update(disabled.id, { disabled: true })
 
   const cases = [
-    { path: "/api/auth/login", email: active.email, password: "wrong-password-123" },
-    { path: "/api/auth/login", email: "unknown@example.test", password: "wrong-password-123" },
-    { path: "/api/auth/login", email: disabled.email, password: "disabled-password-123" },
-    { path: "/api/auth/login", email: disabled.email, password: "wrong-password-123" },
-    { path: "/api/auth/token", email: active.email, password: "wrong-password-123" },
-    { path: "/api/auth/token", email: "unknown@example.test", password: "wrong-password-123" },
-    { path: "/api/auth/token", email: disabled.email, password: "disabled-password-123" },
+    { email: active.email, password: "wrong-password-123" },
+    { email: "unknown@example.test", password: "wrong-password-123" },
+    { email: disabled.email, password: "disabled-password-123" },
+    { email: disabled.email, password: "wrong-password-123" },
   ]
   for (const entry of cases) {
-    const response =
-      entry.path === "/api/auth/login"
-        ? await signIn(ctx.url, { email: entry.email, password: entry.password })
-        : await tokenExchange(ctx.url, { email: entry.email, password: entry.password })
-    expect(response.status, `${entry.path} ${entry.email}`).toBe(401)
-    expect(response.headers.get("set-cookie"), `${entry.path} ${entry.email}`).toBeNull()
+    const response = await signIn(ctx.url, entry)
+    expect(response.status, entry.email).toBe(401)
+    expect(response.headers.get("set-cookie"), entry.email).toBeNull()
     const body = (await response.json()) as { error: { code: string; message: string } }
     expect(body).toEqual({ error: { code: "unauthorized", message: "Invalid email or password" } })
     expect(JSON.stringify(body)).not.toContain(entry.password)
@@ -244,7 +254,7 @@ test("sign-in failures are indistinguishable across unknown, wrong-password and 
 test("sign-in timing does not reveal whether an account exists (dummy hash verify)", async () => {
   const ctx = await setup()
   // Created through the API so the stored hash uses production argon2id parameters, like the dummy hash.
-  const known = await ctx.admin.client.user.create({
+  const known = await createUser(ctx, {
     email: "timing-known@example.test",
     name: "Timing",
     role: "contributor",
@@ -282,60 +292,70 @@ test("sign-in timing does not reveal whether an account exists (dummy hash verif
   expect(ratio).toBeLessThan(4)
 })
 
-test("no forgot-password, MFA or OIDC/IdP routes exist; unknown requests cannot link or overwrite accounts", async () => {
+test("public recovery, MFA and SSO routes fail closed and cannot link or overwrite accounts", async () => {
   const ctx = await setup()
-  const existing = await ctx.admin.client.user.create({
+  const existing = await createUser(ctx, {
     email: "link@example.test",
     name: "Link",
     role: "contributor",
     password: "link-password-123",
   })
-  const before = await ctx.identity.listUsers()
-  expect(Object.keys(Api.routes.auth).toSorted()).toEqual(["login", "logout", "me", "password", "token"])
-  expect(
-    Policy.all()
-      .filter((route) => Policy.MATRIX[route.key] === "public")
-      .map((route) => route.key)
-      .toSorted(),
-  ).toEqual(["auth.login", "auth.token", "health.get"])
+  const before = (await ctx.identity.listUsers()).map((account) => ({ ...account }))
 
-  const endpoints = [
-    "/api/auth/forgot-password",
-    "/api/auth/password/reset",
-    "/api/auth/reset-password",
-    "/api/auth/mfa",
-    "/api/auth/mfa/verify",
-    "/api/auth/oidc/callback",
-    "/api/auth/oauth/callback",
-    "/api/auth/callback",
-  ]
-  for (const endpoint of endpoints) {
-    for (const email of [existing.email, "nobody@example.test"]) {
-      const response = await fetch(`${ctx.url}${endpoint}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: ctx.url },
-        body: JSON.stringify({
-          email,
-          password: "attacker-password-123",
-          code: "123456",
-          state: "state",
-          id_token: "x",
-        }),
-      })
-      expect(response.status, `${endpoint} ${email}`).toBe(404)
-      expect(response.headers.get("set-cookie"), `${endpoint} ${email}`).toBeNull()
-      expect(await response.json()).toEqual({ error: { code: "not_found", message: "Not found" } })
-    }
+  expect(Object.keys(Api.routes.auth)).not.toContain("token")
+  expect(await (await fetch(`${ctx.url}/api/auth/sso/providers`)).json()).toEqual([])
+
+  const forgotKnown = await fetch(`${ctx.url}/api/auth/forgot-password`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ctx.url },
+    body: JSON.stringify({ email: existing.email }),
+  })
+  expect(forgotKnown.status).toBe(200)
+  expect(await forgotKnown.json()).toEqual({ ok: true })
+  expect(forgotKnown.headers.get("set-cookie")).toBeNull()
+  const forgotUnknown = await fetch(`${ctx.url}/api/auth/forgot-password`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ctx.url },
+    body: JSON.stringify({ email: "nobody@example.test" }),
+  })
+  expect(forgotUnknown.status).toBe(200)
+  expect(await forgotUnknown.json()).toEqual({ ok: true })
+  expect(forgotUnknown.headers.get("set-cookie")).toBeNull()
+
+  const bogusChallenge = await fetch(`${ctx.url}/api/auth/mfa/verify`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ctx.url },
+    body: JSON.stringify({ challenge: "unknown-challenge", code: "123456" }),
+  })
+  expect(bogusChallenge.status).toBe(401)
+  expect(bogusChallenge.headers.get("set-cookie")).toBeNull()
+  expect(await bogusChallenge.json()).toMatchObject({ error: { code: "unauthorized" } })
+
+  const sessionsBefore = await ctx.identity.listSessionsForUser(existing.id)
+  const bogusCallback = await fetch(`${ctx.url}/api/auth/sso/callback?state=unknown&code=attacker`, {
+    headers: { cookie: "xone_sso=attacker" },
+  })
+  expect(bogusCallback.status).toBe(401)
+  expect(bogusCallback.headers.get("set-cookie") ?? "").not.toContain("xone_session=")
+  expect(await ctx.identity.listSessionsForUser(existing.id)).toEqual(sessionsBefore)
+
+  for (const endpoint of ["/api/auth/oidc/callback", "/api/auth/oauth/callback", "/api/auth/callback"]) {
+    const response = await fetch(`${ctx.url}${endpoint}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ctx.url },
+      body: JSON.stringify({ email: existing.email, state: "state", id_token: "x" }),
+    })
+    expect(response.status, endpoint).toBe(404)
+    expect(response.headers.get("set-cookie"), endpoint).toBeNull()
+    expect(await response.json()).toEqual({ error: { code: "not_found", message: "Not found" } })
   }
-  expect((await ctx.identity.listUsers()).map((account) => ({ ...account }))).toEqual(before)
 
-  // No email-based account linking or overwrite: duplicate emails conflict and leave the original password intact.
+  // No email-based account linking or overwrite: duplicate invites conflict and leave the original password intact.
   const duplicate = await ctx.admin.client.user
-    .create({
+    .invite({
       email: existing.email.toUpperCase(),
       name: "Linked Attacker",
       role: "admin",
-      password: "attacker-password-123",
     })
     .catch((cause: unknown) => cause)
   expect(duplicate).toMatchObject({ status: 409 })
@@ -344,13 +364,13 @@ test("no forgot-password, MFA or OIDC/IdP routes exist; unknown requests cannot 
   expect(after.find((account) => account.id === existing.id)?.passwordHash).toBe(
     before.find((account) => account.id === existing.id)?.passwordHash,
   )
-  expect((await tokenExchange(ctx.url, { email: existing.email, password: "link-password-123" })).status).toBe(200)
-  expect((await tokenExchange(ctx.url, { email: existing.email, password: "attacker-password-123" })).status).toBe(401)
+  expect((await signIn(ctx.url, { email: existing.email, password: "link-password-123" })).status).toBe(200)
+  expect((await signIn(ctx.url, { email: existing.email, password: "attacker-password-123" })).status).toBe(401)
 })
 
-test("both session-creating paths share sign-in controls and no request without credentials creates a session", async () => {
+test("password sign-in is the only credential exchange; empty requests never create a session", async () => {
   const ctx = await setup()
-  const contributor = await ctx.admin.client.user.create({
+  const contributor = await createUser(ctx, {
     email: "paths@example.test",
     name: "Paths",
     role: "contributor",
@@ -360,49 +380,36 @@ test("both session-creating paths share sign-in controls and no request without 
 
   const login = await signIn(ctx.url, credentials)
   expect(login.status).toBe(200)
-  const cookieToken = cookieValue(login)
-  expect(cookieToken).toBeTruthy()
+  expect(cookieValue(login)).toBeTruthy()
   const loginBody = (await login.json()) as Record<string, unknown>
   expect(loginBody).not.toHaveProperty("token")
 
-  const tokenResponse = await tokenExchange(ctx.url, credentials)
-  expect(tokenResponse.status).toBe(200)
-  expect(tokenResponse.headers.get("set-cookie")).toBeNull()
-  const tokenBody = (await tokenResponse.json()) as Auth.TokenResult
-  const bearerToken = tokenBody.token
-  expect(bearerToken).not.toBe(cookieToken)
-  expect(bearerToken).toMatch(/^[A-Za-z0-9_-]{43}$/)
-  expect(Buffer.from(bearerToken, "base64url")).toHaveLength(32)
-  expect(bearerToken).not.toContain(".")
-  expect(tokenBody.user).not.toHaveProperty("passwordHash")
-  expect((await ctx.identity.session(Session.hashToken(bearerToken)))?.userID).toBe(contributor.id)
-  expect(await ctx.identity.session(bearerToken)).toBeUndefined()
+  // The old password-for-bearer-session grant is gone; tokens come only from POST /api/tokens for signed-in callers.
+  const removedGrant = await fetch(`${ctx.url}/api/auth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(credentials),
+  })
+  expect(removedGrant.status).toBe(404)
+  expect(removedGrant.headers.get("set-cookie")).toBeNull()
 
-  // The two session-creating paths share the per-email throttle: switching endpoints cannot bypass it.
-  const throttleUser = await ctx.admin.client.user.create({
+  const throttleUser = await createUser(ctx, {
     email: "paths-throttle@example.test",
     name: "Throttle",
     role: "contributor",
     password: "throttle-password-123",
   })
-  const throttleCredentials = { email: throttleUser.email, password: "wrong-password-123" }
-  for (const attempt of [0, 1, 2]) {
-    expect((await signIn(ctx.url, throttleCredentials)).status, `login failure ${attempt}`).toBe(401)
-  }
-  for (const attempt of [0, 1]) {
-    expect((await tokenExchange(ctx.url, throttleCredentials)).status, `token failure ${attempt}`).toBe(401)
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    expect(
+      (await signIn(ctx.url, { email: throttleUser.email, password: "wrong-password-123" })).status,
+      `login failure ${attempt}`,
+    ).toBe(401)
   }
   const blockedLogin = await signIn(ctx.url, { email: throttleUser.email, password: "throttle-password-123" })
   expect(blockedLogin.status).toBe(429)
   expect(blockedLogin.headers.get("set-cookie")).toBeNull()
   expect(await blockedLogin.json()).toMatchObject({
-    error: { code: "unauthorized", message: "Too many sign-in attempts. Try again later." },
-  })
-  const blockedToken = await tokenExchange(ctx.url, { email: throttleUser.email, password: "throttle-password-123" })
-  expect(blockedToken.status).toBe(429)
-  expect(blockedToken.headers.get("set-cookie")).toBeNull()
-  expect(await blockedToken.json()).toMatchObject({
-    error: { code: "unauthorized", message: "Too many sign-in attempts. Try again later." },
+    error: { code: "rate_limited", message: "Too many sign-in attempts. Try again later." },
   })
 
   // Explicit user action is required: unauthenticated/safe requests and failed bodies never create a session.
@@ -416,19 +423,16 @@ test("both session-creating paths share sign-in controls and no request without 
   })
   expect(emptyLogin.status).toBe(400)
   expect(emptyLogin.headers.get("set-cookie")).toBeNull()
-  const emptyToken = await fetch(`${ctx.url}/api/auth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  })
-  expect(emptyToken.status).toBe(400)
-  expect(emptyToken.headers.get("set-cookie")).toBeNull()
 })
 
 test("session tokens are 256-bit opaque reference tokens stored only as digests with a seven-day absolute lifetime", async () => {
   const ctx = await setup()
-  const first = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
-  const second = await tokenFor(ctx.url, ADMIN.email, ADMIN.password)
+  const firstLogin = await signIn(ctx.url)
+  const secondLogin = await signIn(ctx.url)
+  expect(firstLogin.status).toBe(200)
+  expect(secondLogin.status).toBe(200)
+  const first = cookieValue(firstLogin)!
+  const second = cookieValue(secondLogin)!
   expect(first).not.toBe(second)
   for (const token of [first, second]) {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
@@ -442,66 +446,58 @@ test("session tokens are 256-bit opaque reference tokens stored only as digests 
   expect(session).toBeDefined()
   expect(session!.tokenHash).toBe(hash)
   expect(Date.parse(session!.expiresAt) - Date.parse(session!.createdAt)).toBe(Session.MAX_AGE_SECONDS * 1000)
+  expect(Date.parse(session!.idleExpiresAt) - Date.parse(session!.createdAt)).toBe(Session.IDLE_TIMEOUT_SECONDS * 1000)
   expect(Session.MAX_AGE_SECONDS).toBe(7 * 24 * 60 * 60)
 })
 
 test("logout revokes only the current session; password change, reset and disable revoke every session", async () => {
   const ctx = await setup()
-  const created = await ctx.admin.client.user.create({
+  const created = await createUser(ctx, {
     email: "sessions@example.test",
     name: "Sessions",
     role: "contributor",
     password: "sessions-password-123",
   })
   const credentials = { email: created.email, password: "sessions-password-123" }
-  const token1 = await tokenFor(ctx.url, credentials.email, credentials.password)
-  const token2 = await tokenFor(ctx.url, credentials.email, credentials.password)
-  const jar = cookieJar(ctx.url)
-  const login = await jar.request("/api/auth/login", { body: credentials, origin: ctx.url })
-  expect(login.status).toBe(200)
-  const cookieSessionToken = jar.cookie("xone_session")!
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token1}` } })).status).toBe(200)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token2}` } })).status).toBe(200)
-  expect(
-    (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${cookieSessionToken}` } })).status,
-  ).toBe(200)
 
-  // Logout through a bearer token revokes that token only; the other sessions stay valid.
-  const bearerLogout = await fetch(`${ctx.url}/api/auth/logout`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token1}` },
-  })
-  expect(bearerLogout.status).toBe(204)
-  expect(await bearerLogout.text()).toBe("")
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token1}` } })).status).toBe(401)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token2}` } })).status).toBe(200)
-  expect(
-    (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${cookieSessionToken}` } })).status,
-  ).toBe(200)
+  const jar1 = cookieJar(ctx.url)
+  const jar2 = cookieJar(ctx.url)
+  expect((await jar1.request("/api/auth/login", { body: credentials, origin: ctx.url })).status).toBe(200)
+  expect((await jar2.request("/api/auth/login", { body: credentials, origin: ctx.url })).status).toBe(200)
+  const session1 = jar1.cookie("xone_session")!
+  const session2 = jar2.cookie("xone_session")!
+  const personalToken = await tokenFor(ctx.url, credentials.email, credentials.password)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session1}` } })).status).toBe(200)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(200)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
+    200,
+  )
 
-  // Cookie logout revokes the cookie session and clears the cookie; the remaining bearer session stays valid.
-  const cookieLogout = await jar.request("/api/auth/logout", { method: "POST", origin: ctx.url })
+  // Cookie logout revokes the cookie session and clears the cookie; the other session and token stay valid.
+  const cookieLogout = await jar1.request("/api/auth/logout", { method: "POST", origin: ctx.url })
   expect(cookieLogout.status).toBe(204)
   expect(cookieLogout.headers.get("set-cookie")).toContain("Max-Age=0")
-  expect(
-    (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${cookieSessionToken}` } })).status,
-  ).toBe(401)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token2}` } })).status).toBe(200)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session1}` } })).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(200)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
+    200,
+  )
 
-  // Password change requires the current password and policy; a successful change revokes every session.
-  const token3 = await tokenFor(ctx.url, credentials.email, credentials.password)
-  const client = Client.create({ baseUrl: ctx.url, token: token2 })
+  // Password change requires the current password and policy; a successful change revokes every session and token.
+  const client = Client.create({ baseUrl: ctx.url, token: personalToken })
   await expect(
     client.auth.password({ currentPassword: "wrong-current-password", newPassword: "new-sessions-pass-456" }),
   ).rejects.toMatchObject({ status: 401 })
   await expect(
     client.auth.password({ currentPassword: credentials.password, newPassword: "short" }),
   ).rejects.toMatchObject({ status: 400 })
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token2}` } })).status).toBe(200)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
+    200,
+  )
 
   const changedResponse = await fetch(`${ctx.url}/api/auth/password`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${personalToken}`, "content-type": "application/json" },
     body: JSON.stringify({ currentPassword: credentials.password, newPassword: "new-sessions-pass-456" }),
   })
   expect(changedResponse.status).toBe(200)
@@ -509,78 +505,82 @@ test("logout revokes only the current session; password change, reset and disabl
   expect(jsonKeys(changed)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "updatedAt"])
   expect(JSON.stringify(changed)).not.toContain("new-sessions-pass-456")
   expect(JSON.stringify(changed)).not.toContain("passwordHash")
-  expect(changedResponse.headers.get("set-cookie")).toContain("Max-Age=0")
-  for (const token of [token2, token3]) {
-    expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401)
-  }
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
+    401,
+  )
   await expect(tokenFor(ctx.url, credentials.email, credentials.password)).rejects.toThrow()
-  const token4 = await tokenFor(ctx.url, credentials.email, "new-sessions-pass-456")
-  expect(token4).toBeTruthy()
+  const secondToken = await tokenFor(ctx.url, credentials.email, "new-sessions-pass-456")
+  expect(secondToken).toBeTruthy()
 
-  // Admin password reset revokes every session and never returns the new password.
-  const reset = await ctx.admin.client.user.resetPassword(created.id, { password: "reset-sessions-pass-789" })
+  // Admin reset link revokes every session and never returns the new password.
+  const issued = await ctx.admin.client.user.resetLink(created.id)
+  const reset = await ctx.public.auth.acceptReset({
+    token: tokenFromLink(issued.link),
+    password: "reset-sessions-pass-789",
+  })
   expect(reset.email).toBe(created.email)
   expect(JSON.stringify(reset)).not.toContain("reset-sessions-pass-789")
   expect(JSON.stringify(reset)).not.toContain("passwordHash")
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token4}` } })).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${secondToken}` } })).status).toBe(
+    401,
+  )
   await expect(tokenFor(ctx.url, credentials.email, "new-sessions-pass-456")).rejects.toThrow()
-  const token5 = await tokenFor(ctx.url, credentials.email, "reset-sessions-pass-789")
-  expect(token5).toBeTruthy()
+  const thirdToken = await tokenFor(ctx.url, credentials.email, "reset-sessions-pass-789")
+  expect(thirdToken).toBeTruthy()
 
   // Disabling the account revokes bearer and cookie sessions alike.
-  const jar2 = cookieJar(ctx.url)
-  const login2 = await jar2.request("/api/auth/login", {
+  const jar3 = cookieJar(ctx.url)
+  const login3 = await jar3.request("/api/auth/login", {
     body: { email: credentials.email, password: "reset-sessions-pass-789" },
     origin: ctx.url,
   })
-  expect(login2.status).toBe(200)
-  const sealedCookieToken = jar2.cookie("xone_session")!
+  expect(login3.status).toBe(200)
+  const sealedCookieToken = jar3.cookie("xone_session")!
   await ctx.admin.client.user.update(created.id, { disabled: true })
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${token5}` } })).status).toBe(401)
+  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${thirdToken}` } })).status).toBe(
+    401,
+  )
   expect(
     (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${sealedCookieToken}` } })).status,
   ).toBe(401)
   expect((await signIn(ctx.url, { email: credentials.email, password: "reset-sessions-pass-789" })).status).toBe(401)
-  expect((await tokenExchange(ctx.url, { email: credentials.email, password: "reset-sessions-pass-789" })).status).toBe(
-    401,
-  )
 })
 
 test("password policy accepts any composition and 64+ characters, preserves exact input, and rejects short passwords", async () => {
   const ctx = await setup()
   const longSimple = "a".repeat(64)
-  const user = await ctx.admin.client.user.create({
+  const user = await createUser(ctx, {
     email: "policy@example.test",
     name: "Policy",
     role: "contributor",
     password: longSimple,
   })
   expect(user.email).toBe("policy@example.test")
-  expect((await tokenExchange(ctx.url, { email: user.email, password: longSimple })).status).toBe(200)
-  expect((await tokenExchange(ctx.url, { email: user.email, password: "a".repeat(63) })).status).toBe(401)
+  expect((await signIn(ctx.url, { email: user.email, password: longSimple })).status).toBe(200)
+  expect((await signIn(ctx.url, { email: user.email, password: "a".repeat(63) })).status).toBe(401)
 
   const spaced = "Case-Sensitive Passphrase 123!"
-  const exact = await ctx.admin.client.user.create({
+  const exact = await createUser(ctx, {
     email: "exact@example.test",
     name: "Exact",
     role: "contributor",
     password: spaced,
   })
   expect(exact.email).toBe("exact@example.test")
-  expect((await tokenExchange(ctx.url, { email: exact.email, password: spaced })).status).toBe(200)
-  expect((await tokenExchange(ctx.url, { email: exact.email, password: spaced.toLowerCase() })).status).toBe(401)
-  expect((await tokenExchange(ctx.url, { email: exact.email, password: ` ${spaced}` })).status).toBe(401)
+  expect((await signIn(ctx.url, { email: exact.email, password: spaced })).status).toBe(200)
+  expect((await signIn(ctx.url, { email: exact.email, password: spaced.toLowerCase() })).status).toBe(401)
+  expect((await signIn(ctx.url, { email: exact.email, password: ` ${spaced}` })).status).toBe(401)
 
   for (const shortPassword of ["12345678", "12345678901"]) {
-    const created = await ctx.admin.client.user
-      .create({
-        email: `short-${shortPassword.length}@example.test`,
-        name: "Short",
-        role: "contributor",
-        password: shortPassword,
-      })
-      .catch((cause: unknown) => cause)
-    expect(created).toMatchObject({ status: 400 })
+    const invited = await ctx.admin.client.user.invite({
+      email: `short-${shortPassword.length}@example.test`,
+      name: "Short",
+      role: "contributor",
+    })
+    await expect(
+      ctx.public.auth.acceptInvite({ token: tokenFromLink(invited.link), password: shortPassword }),
+    ).rejects.toMatchObject({ status: 400 })
   }
 
   // Password change and admin reset accept 64+ characters and reject short ones.
@@ -592,14 +592,19 @@ test("password policy accepts any composition and 64+ characters, preserves exac
   )
   const changed = await client.auth.password({ currentPassword: longSimple, newPassword: longNew })
   expect(changed.email).toBe(user.email)
-  expect((await tokenExchange(ctx.url, { email: user.email, password: longNew })).status).toBe(200)
-  expect((await tokenExchange(ctx.url, { email: user.email, password: longSimple })).status).toBe(401)
-  await expect(ctx.admin.client.user.resetPassword(user.id, { password: "12345678901" })).rejects.toMatchObject({
-    status: 400,
+  expect((await signIn(ctx.url, { email: user.email, password: longNew })).status).toBe(200)
+  expect((await signIn(ctx.url, { email: user.email, password: longSimple })).status).toBe(401)
+  const shortReset = await ctx.admin.client.user.resetLink(user.id)
+  await expect(
+    ctx.public.auth.acceptReset({ token: tokenFromLink(shortReset.link), password: "12345678901" }),
+  ).rejects.toMatchObject({ status: 400 })
+  const reset = await ctx.admin.client.user.resetLink(user.id)
+  const accepted = await ctx.public.auth.acceptReset({
+    token: tokenFromLink(reset.link),
+    password: "c".repeat(64),
   })
-  const reset = await ctx.admin.client.user.resetPassword(user.id, { password: "c".repeat(64) })
-  expect(reset.email).toBe(user.email)
-  expect((await tokenExchange(ctx.url, { email: user.email, password: "c".repeat(64) })).status).toBe(200)
+  expect(accepted.email).toBe(user.email)
+  expect((await signIn(ctx.url, { email: user.email, password: "c".repeat(64) })).status).toBe(200)
 })
 
 test("session tokens and credentials never leak in auth, user, error or audit responses", async () => {
@@ -620,16 +625,22 @@ test("session tokens and credentials never leak in auth, user, error or audit re
   expect(setCookie).toContain("SameSite=Lax")
   expect(setCookie).not.toContain("Domain")
 
-  const tokenResponse = await tokenExchange(ctx.url, ADMIN_CREDENTIALS)
-  expect(tokenResponse.status).toBe(200)
-  expect(tokenResponse.headers.get("set-cookie")).toBeNull()
+  const tokenResponse = await fetch(`${ctx.url}/api/tokens`, {
+    method: "POST",
+    headers: {
+      cookie: jar.header(),
+      origin: ctx.url,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ name: "asvs-leak-check", scopes: ["read", "write", "admin"] }),
+  })
+  expect(tokenResponse.status).toBe(201)
   const tokenText = await tokenResponse.text()
-  const tokenBody = JSON.parse(tokenText) as Auth.TokenResult
+  const tokenBody = JSON.parse(tokenText) as Auth.CreatedToken
   const bearerToken = tokenBody.token
   expect(tokenText).not.toContain(ADMIN.password)
   expect(tokenText).not.toContain("passwordHash")
-  expect(tokenBody.user).not.toHaveProperty("passwordHash")
-  expect(jsonKeys(tokenBody)).toEqual(["expiresAt", "token", "user"])
+  expect(jsonKeys(tokenBody)).toEqual(["createdAt", "expiresAt", "id", "lastUsedAt", "name", "scopes", "token"])
 
   const sessionHeaders: Record<string, string>[] = [
     { cookie: `xone_session=${cookieToken}` },
@@ -655,30 +666,24 @@ test("session tokens and credentials never leak in auth, user, error or audit re
     expect(usersText).not.toContain(secret)
   }
 
-  const createdResponse = await fetch(`${ctx.url}/api/users`, {
+  const invitedResponse = await fetch(`${ctx.url}/api/users/invite`, {
     method: "POST",
     headers: { authorization: `Bearer ${ctx.admin.token}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: "leak@example.test",
-      name: "Leak",
-      role: "contributor",
-      password: "leak-password-123",
-    }),
+    body: JSON.stringify({ email: "leak@example.test", name: "Leak", role: "contributor" }),
   })
-  expect(createdResponse.status).toBe(201)
-  const createdText = await createdResponse.text()
-  for (const secret of ["leak-password-123", "passwordHash", "$argon2", bearerToken, cookieToken]) {
-    expect(createdText).not.toContain(secret)
+  expect(invitedResponse.status).toBe(201)
+  const invitedText = await invitedResponse.text()
+  for (const secret of ["passwordHash", "$argon2", bearerToken, cookieToken]) {
+    expect(invitedText).not.toContain(secret)
   }
-  const created = JSON.parse(createdText) as Auth.User
-  const resetText = await (
-    await fetch(`${ctx.url}/api/users/${created.id}/password`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${ctx.admin.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ password: "leak-reset-456" }),
-    })
-  ).text()
-  for (const secret of ["leak-password-123", "leak-reset-456", "passwordHash", "$argon2", bearerToken, cookieToken]) {
+  const invited = JSON.parse(invitedText) as Auth.IssuedLink
+  const resetResponse = await fetch(`${ctx.url}/api/users/${invited.user.id}/reset-link`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${ctx.admin.token}` },
+  })
+  expect(resetResponse.status).toBe(200)
+  const resetText = await resetResponse.text()
+  for (const secret of ["passwordHash", "$argon2", bearerToken, cookieToken]) {
     expect(resetText).not.toContain(secret)
   }
 
@@ -701,10 +706,7 @@ test("session tokens and credentials never leak in auth, user, error or audit re
     expect(auditText).not.toContain(secret)
   }
 
-  const logout = await fetch(`${ctx.url}/api/auth/logout`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${bearerToken}` },
-  })
+  const logout = await jar.request("/api/auth/logout", { method: "POST", origin: ctx.url })
   expect(logout.status).toBe(204)
   expect(await logout.text()).toBe("")
 })
@@ -721,11 +723,14 @@ test("auth contracts contain no password hints, knowledge-based answers or store
   ])
   const schemas = {
     LoginInput: Auth.LoginInput,
-    CreateUserInput: Auth.CreateUserInput,
+    InviteUserInput: Auth.InviteUserInput,
     UpdateUserInput: Auth.UpdateUserInput,
     PasswordInput: Auth.PasswordInput,
-    ResetPasswordInput: Auth.ResetPasswordInput,
-    TokenResult: Auth.TokenResult,
+    AcceptInviteInput: Auth.AcceptInviteInput,
+    AcceptResetInput: Auth.AcceptResetInput,
+    ReauthInput: Auth.ReauthInput,
+    ForgotPasswordInput: Auth.ForgotPasswordInput,
+    CreateTokenInput: Auth.CreateTokenInput,
   }
   for (const [name, schema] of Object.entries(schemas)) {
     const keys = Object.keys(schema.shape)

@@ -6,7 +6,7 @@ import { sessionPage } from "./api";
 import { en } from "./messages";
 
 const time = "2026-01-01T00:00:00.000Z";
-const usage = { input: 0, output: 0, total: 0 };
+const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 };
 const agent = {
   id: "agent_1",
   name: "Assistant",

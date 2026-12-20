@@ -21,6 +21,7 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
+import { Id } from "@xone/contracts/id"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Native } from "@xone/tools/native"
@@ -36,6 +37,9 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
+/** Legacy stored agents may still carry registry MCP refs, which API input refuses. */
+const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
+
 /** The real server on a free port, driven by the real client, with a scripted model. */
 async function setup(
   script: ScriptedModel.Reply[],
@@ -45,7 +49,8 @@ async function setup(
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   const config = await Config.load({ directory })
   const files = backing?.files ?? FileStore.memory()
-  const artifacts = Artifacts.create({ store: backing?.artifacts ?? ArtifactStore.memory(), files, writes: true })
+  const store = backing?.artifacts ?? ArtifactStore.memory()
+  const artifacts = Artifacts.create({ store, files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
@@ -73,7 +78,15 @@ async function setup(
     sources: [
       {
         type: "native",
-        tools: ["list_files", "read_file", "write_file", "save_note", "read_notes", "get_current_time"],
+        tools: [
+          "list_files",
+          "read_file",
+          "write_file",
+          "memory_save",
+          "memory_search",
+          "memory_forget",
+          "get_current_time",
+        ],
       },
     ],
   })
@@ -90,6 +103,8 @@ async function setup(
     app,
     application,
     config,
+    files,
+    store,
     stop,
     assistantID: assistant.spec.id,
     url: server.url.origin,
@@ -235,6 +250,47 @@ test("a run starts at once, streams, and a permission reply lets the write happe
   expect((await ctx.client.run.list()).map((item) => item.id)).toEqual([run.id])
 })
 
+test("ask_user waits for an answer posted to the run input route", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "ask_user", arguments: { question: "Proceed?", choices: ["yes", "no"] } }] },
+    { text: "Done." },
+  ])
+  const run = await ctx.client.run.create({ task: "ask me" })
+  const events: Event.Streamed[] = []
+  await ctx.client.run.events(run.id, {
+    onEvent(event) {
+      events.push(event)
+      if (event.type === "input.requested")
+        void ctx.client.run.input(run.id, { requestID: event.request.id, answer: "yes" })
+    },
+  })
+  expect(events.find((event) => event.type === "input.requested")).toMatchObject({
+    request: { question: "Proceed?", choices: ["yes", "no"] },
+  })
+  expect(events.find((event) => event.type === "input.replied")).toMatchObject({ answer: "yes", timedOut: false })
+  expect(events.find((event) => event.type === "run.finished")).toMatchObject({ status: "completed", answer: "Done." })
+  await expect(ctx.client.run.input(run.id, { requestID: "inp_missing", answer: "yes" })).rejects.toMatchObject({
+    status: 404,
+  })
+})
+
+test("a permission edit replaces the call's arguments and records original and edited", async () => {
+  const ctx = await setup(writeScript())
+  const run = await ctx.client.run.create({ task: "write an edited report" })
+  const edited = JSON.stringify({ filename: "r.md", content: "# edited" })
+  const events = await follow(ctx.client, run.id, 0, (event) => {
+    if (event.type === "permission.asked")
+      void ctx.client.permission.reply(event.request.id, "once", undefined, undefined, { arguments: edited })
+    return event.type === "run.finished"
+  })
+  expect(events.find((event) => event.type === "permission.replied")).toMatchObject({
+    reply: "once",
+    edit: { original: JSON.stringify({ filename: "r.md", content: "# hi" }), edited },
+  })
+  const [artifact] = await ctx.client.run.artifacts(run.id)
+  expect(await (await ctx.client.run.download(run.id, artifact!.id)).text()).toBe("# edited")
+})
+
 test("artifact HTTP: tool reads and listings are isolated by run and survive a later model failure", async () => {
   const ctx = await setup([writeScript()[0]!])
   const first = await ctx.client.run.create({ task: "save a report and fail" })
@@ -302,6 +358,30 @@ test("always with remember saves a rule that can be listed and forgotten", async
   await expect(ctx.client.permission.forget(rules[0]!.id)).rejects.toMatchObject({ status: 404 })
 })
 
+test("memory API lists and deletes only the signed-in user's memories", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "memory_save", arguments: { text: "Prefers window seats" } }] },
+    { text: "Saved." },
+  ])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-memory@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob-memory@example.test" })
+  const run = await alice.client.run.create({ task: "Remember my seat" })
+  await follow(alice.client, run.id, 0, (event) => event.type === "run.finished")
+
+  const memories = await alice.client.memory.list()
+  expect(memories).toMatchObject([
+    {
+      namespace: `user:${alice.account.id}/agent:${ctx.assistantID}`,
+      text: "Prefers window seats",
+    },
+  ])
+  expect(await bob.client.memory.list()).toEqual([])
+  await expect(bob.client.memory.remove(memories[0]!.id)).rejects.toMatchObject({ status: 404 })
+  await alice.client.memory.remove(memories[0]!.id)
+  expect(await alice.client.memory.list()).toEqual([])
+  await expect(alice.client.memory.remove(memories[0]!.id)).rejects.toMatchObject({ status: 404 })
+})
+
 test("only the run's user or an admin may see, answer or cancel its approvals and saved rules", async () => {
   const ctx = await setup([...writeScript(), ...writeScript()])
   const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
@@ -338,6 +418,220 @@ test("only the run's user or an admin may see, answer or cancel its approvals an
 
   await alice.client.permission.forget(rule!.id)
   expect(await ctx.client.permission.rules()).toEqual([])
+})
+
+test("only the run's user or an admin may read its run, session, events, artifacts and search hits", async () => {
+  const ctx = await setup([...writeScript(), ...writeScript()])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test" })
+  const start = async (client: Client.Client, title: string, task: string) => {
+    const session = await client.session.create({ title })
+    const run = await client.run.create({ task, sessionID: session.id })
+    await client.run.events(run.id, {
+      onEvent(event) {
+        if (event.type === "permission.asked") void client.permission.reply(event.request.id, "once")
+      },
+    })
+    const [artifact] = await client.run.artifacts(run.id)
+    if (!artifact) throw new Error("The run did not save an artifact")
+    return { session, run, artifact }
+  }
+  const a = await start(alice.client, "Alice report", "write alice report")
+  const b = await start(bob.client, "Bob report", "write bob report")
+  expect(a.session.userID).toBe(alice.account.id)
+  expect(a.run.userID).toBe(alice.account.id)
+
+  expect((await alice.client.run.list()).map((run) => run.id)).toEqual([a.run.id])
+  expect((await alice.client.session.list()).items.map((session) => session.id)).toEqual([a.session.id])
+  expect((await alice.client.artifact.list()).items.map((item) => item.id)).toEqual([a.artifact.id])
+  expect((await alice.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([a.artifact.id])
+  expect((await alice.client.search.query({ q: "Alice report" })).conversations.map((session) => session.id)).toEqual([
+    a.session.id,
+  ])
+  expect((await alice.client.run.get(a.run.id)).id).toBe(a.run.id)
+  expect((await alice.client.session.get(a.session.id)).runs.map((run) => run.id)).toEqual([a.run.id])
+  const events: Event.Streamed[] = []
+  await alice.client.run.events(a.run.id, { onEvent: (event) => events.push(event) })
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
+  expect(await (await alice.client.run.download(a.run.id, a.artifact.id)).text()).toBe("# hi")
+
+  expect((await bob.client.run.list()).map((run) => run.id)).toEqual([b.run.id])
+  await expect(bob.client.run.get(a.run.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.events(a.run.id, { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.artifacts(a.run.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.download(a.run.id, a.artifact.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.run.create({ task: "continue", sessionID: a.session.id })).rejects.toMatchObject({
+    status: 404,
+  })
+  expect((await bob.client.session.list()).items.map((session) => session.id)).toEqual([b.session.id])
+  await expect(bob.client.session.get(a.session.id)).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.session.update(a.session.id, { title: "stolen" })).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.session.remove(a.session.id)).rejects.toMatchObject({ status: 404 })
+  expect((await bob.client.artifact.list()).items.map((item) => item.id)).toEqual([b.artifact.id])
+  expect((await bob.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([b.artifact.id])
+  expect((await bob.client.search.query({ q: "Alice report" })).conversations).toEqual([])
+
+  expect((await ctx.client.run.list()).map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  expect((await ctx.client.session.list()).items.map((session) => session.id).sort()).toEqual(
+    [a.session.id, b.session.id].sort(),
+  )
+  expect((await ctx.client.run.get(a.run.id)).id).toBe(a.run.id)
+  expect((await ctx.client.session.get(a.session.id)).session.id).toBe(a.session.id)
+  expect((await ctx.client.artifact.list()).total).toBe(2)
+  expect((await ctx.client.search.query({ q: "r.md" })).files.map((item) => item.id).sort()).toEqual(
+    [a.artifact.id, b.artifact.id].sort(),
+  )
+  expect((await ctx.client.run.download(a.run.id, a.artifact.id)).status).toBe(200)
+})
+
+test("usage groups runs by user, agent and model, and contributors see only their own", async () => {
+  const ctx = await setup([{ text: "one" }, { text: "two" }, { text: "three" }])
+  for (const task of ["one", "two"]) {
+    const run = await ctx.client.run.create({ task })
+    await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  }
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const aliceRun = await alice.client.run.create({ task: "three" })
+  await follow(alice.client, aliceRun.id, 0, (event) => event.type === "run.finished")
+
+  const byModel = await ctx.client.usage.get({ groupBy: "model" })
+  expect(byModel.groupBy).toBe("model")
+  expect(byModel.rows).toEqual([
+    expect.objectContaining({
+      key: "scripted",
+      runs: 3,
+      usage: expect.objectContaining({ input: 30, output: 15, total: 45 }),
+    }),
+  ])
+  expect(byModel.totals).toMatchObject({ input: 30, output: 15, total: 45 })
+
+  const byAgent = await ctx.client.usage.get({ groupBy: "agent" })
+  expect(byAgent.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, label: "assistant", runs: 3 })])
+  const byUser = await ctx.client.usage.get({ groupBy: "user" })
+  expect(byUser.rows.map((row) => [row.key, row.runs]).toSorted()).toEqual(
+    [
+      [(await ctx.client.auth.me()).id, 2],
+      [alice.account.id, 1],
+    ].toSorted(),
+  )
+
+  const own = await alice.client.usage.get({ groupBy: "agent" })
+  expect(own.rows).toEqual([expect.objectContaining({ key: ctx.assistantID, runs: 1 })])
+  expect(own.totals.total).toBe(15)
+})
+
+test("usage counts delegated runs on the child agent and model once", async () => {
+  const ctx = await setup([])
+  const store = ctx.app.engine.store
+  const finish = (
+    id: string,
+    owner: string,
+    usage: { input: number; output: number; total: number; cached: number; cost: number },
+  ) =>
+    store.finish(id, owner, {
+      status: "completed",
+      answer: "ok",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage,
+      messages: [],
+    })
+  const owner = "proc_seed"
+  await store.create({ id: "run_lead", task: "t", agentID: "agent_lead", agent: "Lead", model: "model_lead", owner })
+  await store.create({
+    id: "run_child",
+    task: "t",
+    agentID: "agent_child",
+    agent: "Researcher",
+    model: "model_child",
+    owner,
+    parentRunID: "run_lead",
+  })
+  await finish("run_child", owner, { input: 10, output: 5, total: 15, cached: 2, cost: 0.5 })
+  // A parent's recorded usage already includes its child's.
+  await finish("run_lead", owner, { input: 30, output: 15, total: 45, cached: 2, cost: 1.5 })
+
+  const byAgent = await ctx.client.usage.get({ groupBy: "agent" })
+  expect(byAgent.groupBy).toBe("agent")
+  expect(byAgent.rows).toEqual([
+    { key: "agent_lead", label: "Lead", runs: 1, usage: { input: 20, output: 10, total: 30, cached: 0, cost: 1 } },
+    {
+      key: "agent_child",
+      label: "Researcher",
+      runs: 1,
+      usage: { input: 10, output: 5, total: 15, cached: 2, cost: 0.5 },
+    },
+  ])
+  expect(byAgent.totals).toEqual({ input: 30, output: 15, total: 45, cached: 2, cost: 1.5 })
+
+  const byModel = await ctx.client.usage.get({ groupBy: "model" })
+  expect(byModel.rows.map((row) => [row.key, row.usage])).toEqual([
+    ["model_lead", { input: 20, output: 10, total: 30, cached: 0, cost: 1 }],
+    ["model_child", { input: 10, output: 5, total: 15, cached: 2, cost: 0.5 }],
+  ])
+})
+
+test("legacy runs and sessions without an owner are admin-only", async () => {
+  const ctx = await setup([])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
+  const store = ctx.app.engine.store
+  await store.createSession({
+    id: "session_legacy",
+    agentID: ctx.assistantID,
+    agent: "assistant",
+    title: "Legacy session",
+  })
+  await store.create({
+    id: "run_legacy",
+    task: "legacy task",
+    agentID: ctx.assistantID,
+    agent: "assistant",
+    model: "scripted",
+    owner: "proc_legacy",
+    sessionID: "session_legacy",
+  })
+  await store.finish("run_legacy", "proc_legacy", {
+    status: "completed",
+    answer: "done",
+    steps: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    messages: [],
+  })
+
+  expect(await alice.client.run.list()).toEqual([])
+  await expect(alice.client.run.get("run_legacy")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.events("run_legacy", { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.artifacts("run_legacy")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.download("run_legacy", "art_missing")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.run.create({ task: "continue", sessionID: "session_legacy" })).rejects.toMatchObject({
+    status: 404,
+  })
+  expect(await alice.client.session.list()).toEqual({
+    items: [],
+    total: 0,
+    counts: { active: 0, archived: 0 },
+  })
+  await expect(alice.client.session.get("session_legacy")).rejects.toMatchObject({ status: 404 })
+  await expect(alice.client.session.update("session_legacy", { title: "stolen" })).rejects.toMatchObject({
+    status: 404,
+  })
+  await expect(alice.client.session.remove("session_legacy")).rejects.toMatchObject({ status: 404 })
+  expect((await alice.client.search.query({ q: "legacy" })).conversations).toEqual([])
+  expect((await alice.client.artifact.list()).total).toBe(0)
+
+  expect((await ctx.client.run.list()).map((run) => run.id)).toEqual(["run_legacy"])
+  expect((await ctx.client.run.get("run_legacy")).id).toBe("run_legacy")
+  expect((await ctx.client.session.list()).items.map((session) => session.id)).toEqual(["session_legacy"])
+  expect((await ctx.client.session.get("session_legacy")).session.id).toBe("session_legacy")
+  expect((await ctx.client.search.query({ q: "legacy" })).conversations.map((session) => session.id)).toEqual([
+    "session_legacy",
+  ])
+  await ctx.client.session.update("session_legacy", { title: "Admin renamed" })
+  await ctx.client.session.remove("session_legacy")
+  await expect(ctx.client.session.get("session_legacy")).rejects.toMatchObject({ status: 404 })
 })
 
 test("a rejection with a message reaches the permission.replied event", async () => {
@@ -415,7 +709,7 @@ test("a run records the agent it ran, and an unknown agent is a 400", async () =
   expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
 })
 
-test("an agent can be given tools from a registry MCP server", async () => {
+test("new agents refuse registry MCP refs, while stored legacy MCP agents still run", async () => {
   const remote = httpMcp()
   cleanup.push(() => remote[Symbol.asyncDispose]())
   const ctx = await setup([])
@@ -424,8 +718,13 @@ test("an agent can be given tools from a registry MCP server", async () => {
     name: "echo",
     spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
   })
-  const agent = await ctx.client.agent.create({ name: "mcp-user", tools: [{ mcp: server.id }] })
-  expect((await ctx.client.agent.get(agent.id)).effective?.tools).toEqual(
+  await expect(ctx.client.agent.create({ name: "mcp-user", tools: [{ mcp: server.id }] })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("MCP refs are read-only"),
+  })
+  const legacy = await ctx.app.agents.create(legacySpec({ name: "legacy-mcp-user", tools: [{ mcp: server.id }] }))
+  if (!("spec" in legacy)) throw new Error(JSON.stringify(legacy))
+  expect((await ctx.client.agent.get(legacy.spec.id)).effective?.tools).toEqual(
     expect.arrayContaining(["echo_add", "echo_ping"]),
   )
 })
@@ -450,7 +749,7 @@ test("a session continues its history across runs and reports its runs", async (
   expect((await ctx.client.session.list()).items.map((item) => item.id)).toEqual([session.id])
 })
 
-test("session errors: unknown session is 404, agent mismatch and a running previous run are 400", async () => {
+test("session errors: unknown session is 404, agent mismatch is 400, and a running run queues messages", async () => {
   const ctx = await setup(writeScript())
   await expect(ctx.client.session.get("session_missing")).rejects.toMatchObject({ status: 404 })
   await expect(ctx.client.run.create({ task: "hi", sessionID: "session_missing" })).rejects.toMatchObject({
@@ -466,13 +765,11 @@ test("session errors: unknown session is 404, agent mismatch and a running previ
   ).rejects.toMatchObject({
     status: 400,
   })
-  // The first run waits for permission, so it is still running.
+  // The first run waits for permission, so it is still running and accepts queued messages.
   const run = await ctx.client.run.create({ task: "write", sessionID: session.id })
   await follow(ctx.client, run.id, 0, (event) => event.type === "permission.asked")
-  await expect(ctx.client.run.create({ task: "again", sessionID: session.id })).rejects.toMatchObject({
-    status: 400,
-    message: expect.stringContaining("wait for the previous run"),
-  })
+  const queued = await ctx.client.run.create({ task: "again", sessionID: session.id })
+  expect(queued.id).toBe(run.id)
   await ctx.client.run.cancel(run.id)
 })
 
@@ -642,13 +939,17 @@ test("registry items are created once and reused by agents through the API", asy
   })
   expect((await ctx.client.registry.test(server.id)).tools.map((tool) => tool.name)).toContain("echo_add")
 
-  const booker = await ctx.client.agent.create({
-    name: "booker",
-    category: "travel",
-    tools: [{ mcp: server.id, tools: ["add"] }],
-    skills: [skill.id],
-    policies: [policy.id],
-  })
+  const savedBooker = await ctx.app.agents.create(
+    legacySpec({
+      name: "booker",
+      category: "travel",
+      tools: [{ mcp: server.id, tools: ["add"] }],
+      skills: [skill.id],
+      policies: [policy.id],
+    }),
+  )
+  if (!("spec" in savedBooker)) throw new Error(JSON.stringify(savedBooker))
+  const booker = savedBooker.spec
   const listed = (await ctx.client.agent.list()).find((agent) => agent.id === booker.id)
   expect(listed?.tools).toEqual(["echo_add", "skill"])
   expect(await ctx.client.registry.usage(skill.id)).toEqual({
@@ -677,6 +978,172 @@ test("registry items are created once and reused by agents through the API", asy
   await expect(ctx.client.registry.get("skl_00000000-0000-7000-8000-000000000000")).rejects.toMatchObject({
     status: 404,
   })
+})
+
+test("registry history routes expose versions, snapshots and diffs, and keep MCP unversioned", async () => {
+  const ctx = await setup([])
+  const get = (route: { path: string }, params: Record<string, string>) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, { headers: { authorization: `Bearer ${ctx.token}` } })
+
+  const prompt = await ctx.client.registry.create({ kind: "prompt", name: "intro", spec: { body: "One." } })
+  await ctx.client.registry.update(prompt.id, {
+    kind: "prompt",
+    name: "intro",
+    spec: { body: "Two." },
+    changelog: "Rewrite",
+  })
+  const promptVersionsResponse = await get(Api.routes.registry.versions, { itemID: prompt.id })
+  expect(promptVersionsResponse.status).toBe(200)
+  const promptVersions = Api.routes.registry.versions.response.parse(await promptVersionsResponse.json())
+  expect(promptVersions.map((entry) => [entry.version, entry.changelog])).toEqual([
+    [1, null],
+    [2, "Rewrite"],
+  ])
+  expect(
+    promptVersions.every((entry) => entry.itemID === prompt.id && entry.hash.length > 0 && entry.author.length > 0),
+  ).toBe(true)
+  const firstResponse = await get(Api.routes.registry.version, { itemID: prompt.id, version: "1" })
+  expect(firstResponse.status).toBe(200)
+  expect(Api.routes.registry.version.response.parse(await firstResponse.json())).toMatchObject({
+    version: 1,
+    hash: promptVersions[0]!.hash,
+    spec: { body: "One." },
+  })
+  const diffResponse = await get(Api.routes.registry.diff, { itemID: prompt.id, from: "1", to: "2" })
+  expect(diffResponse.status).toBe(200)
+  expect(Api.routes.registry.diff.response.parse(await diffResponse.json())).toEqual({
+    fields: [{ path: "body", before: "One.", after: "Two." }],
+    files: [],
+  })
+
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "ask" }, noRemember: ["echo_add"] },
+  })
+  await ctx.client.registry.update(policy.id, {
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "deny" }, noRemember: ["echo_add"] },
+    changelog: "Tighten",
+  })
+  const policyVersions = Api.routes.registry.versions.response.parse(
+    await (await get(Api.routes.registry.versions, { itemID: policy.id })).json(),
+  )
+  expect(policyVersions.map((entry) => [entry.version, entry.changelog])).toEqual([
+    [1, null],
+    [2, "Tighten"],
+  ])
+  const policyDiff = Api.routes.registry.diff.response.parse(
+    await (await get(Api.routes.registry.diff, { itemID: policy.id, from: "1", to: "2" })).json(),
+  )
+  expect(policyDiff.fields).toContainEqual({ path: "rules.*", before: "ask", after: "deny" })
+
+  const skill = await ctx.client.registry.create({
+    kind: "skill",
+    name: "guide",
+    description: "A guide.",
+    spec: { body: "Read." },
+  })
+  await ctx.client.registry.upload(skill.id, new Blob(["Notes"], { type: "text/plain" }), "notes.txt")
+  const skillVersions = Api.routes.registry.versions.response.parse(
+    await (await get(Api.routes.registry.versions, { itemID: skill.id })).json(),
+  )
+  expect(skillVersions.map((entry) => entry.version)).toEqual([1, 2])
+  const skillDiff = Api.routes.registry.diff.response.parse(
+    await (await get(Api.routes.registry.diff, { itemID: skill.id, from: "1", to: "2" })).json(),
+  )
+  expect(skillDiff).toEqual({ fields: [], files: [{ name: "notes.txt", before: null, after: expect.any(String) }] })
+
+  const remote = httpMcp()
+  cleanup.push(() => remote[Symbol.asyncDispose]())
+  const mcp = await ctx.client.registry.create({
+    kind: "mcp",
+    name: "echo-history",
+    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  })
+  const mcpVersionsResponse = await get(Api.routes.registry.versions, { itemID: mcp.id })
+  expect(mcpVersionsResponse.status).toBe(200)
+  expect(await mcpVersionsResponse.json()).toEqual([])
+  expect((await get(Api.routes.registry.version, { itemID: mcp.id, version: "1" })).status).toBe(404)
+  expect((await get(Api.routes.registry.diff, { itemID: mcp.id, from: "1", to: "2" })).status).toBe(404)
+
+  expect((await get(Api.routes.registry.version, { itemID: prompt.id, version: "0" })).status).toBe(400)
+  expect((await get(Api.routes.registry.diff, { itemID: prompt.id, from: "abc", to: "2" })).status).toBe(400)
+  expect((await get(Api.routes.registry.versions, { itemID: "prm_00000000-0000-7000-8000-000000000099" })).status).toBe(
+    404,
+  )
+})
+
+test("agent history routes expose versions, snapshots and diffs", async () => {
+  const ctx = await setup([])
+  const get = (route: { path: string }, params: Record<string, string>) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, { headers: { authorization: `Bearer ${ctx.token}` } })
+
+  const created = await ctx.client.agent.create({ name: "historian", prompt: "First." })
+  await ctx.client.agent.update(created.id, { ...created, prompt: "Second.", changelog: "Tweak" })
+  const versionsResponse = await get(Api.routes.agent.versions, { agentID: created.id })
+  expect(versionsResponse.status).toBe(200)
+  const versions = Api.routes.agent.versions.response.parse(await versionsResponse.json())
+  expect(versions.map((entry) => [entry.version, entry.changelog])).toEqual([
+    [1, null],
+    [2, "Tweak"],
+  ])
+  expect(
+    versions.every((entry) => entry.agentID === created.id && entry.hash.length > 0 && entry.author.length > 0),
+  ).toBe(true)
+  const firstResponse = await get(Api.routes.agent.version, { agentID: created.id, version: "1" })
+  expect(firstResponse.status).toBe(200)
+  expect(Api.routes.agent.version.response.parse(await firstResponse.json())).toMatchObject({
+    version: 1,
+    hash: versions[0]!.hash,
+    spec: { id: created.id, name: "historian", prompt: "First." },
+  })
+  const diffResponse = await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "2" })
+  expect(diffResponse.status).toBe(200)
+  expect(Api.routes.agent.diff.response.parse(await diffResponse.json())).toEqual({
+    fields: [{ path: "prompt", before: "First.", after: "Second." }],
+    files: [],
+  })
+
+  expect((await get(Api.routes.agent.version, { agentID: created.id, version: "1.5" })).status).toBe(400)
+  expect((await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "0" })).status).toBe(400)
+  expect((await get(Api.routes.agent.versions, { agentID: "agt_00000000-0000-7000-8000-000000000099" })).status).toBe(
+    404,
+  )
+  expect((await get(Api.routes.agent.diff, { agentID: created.id, from: "1", to: "99" })).status).toBe(404)
+})
+
+test("run detail responses include part pins", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const prompt = await ctx.client.registry.create({ kind: "prompt", name: "voice", spec: { body: "Be brief." } })
+  const skill = await ctx.client.registry.create({ kind: "skill", name: "guide", spec: { body: "Read it." } })
+  const policy = await ctx.client.registry.create({
+    kind: "policy",
+    name: "rules",
+    spec: { rules: { "*": "ask" } },
+  })
+  const agent = await ctx.client.agent.create({
+    name: "pinned",
+    prompts: [prompt.id],
+    skills: [skill.id],
+    policies: [policy.id],
+  })
+  const run = await ctx.client.run.create({ task: "go", agentID: agent.id })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  const detail = await ctx.client.run.get(run.id)
+  expect(detail.parts?.map((pin) => [pin.kind, pin.id, pin.version])).toEqual([
+    ["agent", agent.id, 1],
+    ["prompt", prompt.id, 1],
+    ["skill", skill.id, 1],
+    ["policy", policy.id, 1],
+  ])
+  expect(detail.parts?.every((pin) => pin.hash.length > 0)).toBe(true)
+  const raw = await fetch(`${ctx.url}${Api.path(Api.routes.run.get.path, { runID: run.id })}`, {
+    headers: { authorization: `Bearer ${ctx.token}` },
+  })
+  expect(raw.status).toBe(200)
+  expect(Api.routes.run.get.response.parse(await raw.json()).parts).toEqual(detail.parts)
 })
 
 test("session list supports search, filters and pagination; search matches sessions and agents", async () => {
@@ -983,6 +1450,56 @@ test("deleting a session removes its ready artifacts and index rows", async () =
   await ctx.client.session.remove(session.id)
   expect((await ctx.client.artifact.list()).items.filter((item) => item.runID === run.id)).toEqual([])
   await expect(ctx.client.run.artifacts(run.id)).rejects.toMatchObject({ status: 404 })
+})
+
+test("deleting a session removes uploaded session files even when its runs produced no artifacts", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const session = await ctx.client.session.create({})
+  const run = await ctx.client.run.create({ task: "no files", sessionID: session.id })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect((await ctx.client.artifact.list()).items.filter((item) => item.runID === run.id)).toEqual([])
+  const uploaded = await ctx.application.artifacts.upload(session.id, { filename: "input.csv", content: "a,b\n" })
+  expect(await ctx.store.listSessionFiles(session.id)).toHaveLength(1)
+  expect(await ctx.files.get(`sessions/${session.id}/${uploaded.id}`)).toBeDefined()
+  await ctx.client.session.remove(session.id)
+  expect(await ctx.store.listSessionFiles(session.id)).toEqual([])
+  expect(await ctx.files.get(`sessions/${session.id}/${uploaded.id}`)).toBeUndefined()
+})
+
+test("session files upload to the workspace and become run attachment content parts", async () => {
+  const scripted = ScriptedModel.create([{ text: "Seen." }])
+  const ctx = await setup([], scripted.model)
+  const session = await ctx.client.session.create({})
+  const notes = await ctx.client.session.upload(session.id, new Blob(["hello"], { type: "text/plain" }), "notes.txt")
+  expect(notes).toMatchObject({ filename: "notes.txt", mediaType: expect.stringContaining("text/plain"), sizeBytes: 5 })
+  const image = await ctx.client.session.upload(
+    session.id,
+    new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }),
+    "pixel.png",
+  )
+  const run = await ctx.client.run.create({
+    task: "look",
+    sessionID: session.id,
+    attachments: [notes.id, image.id],
+  })
+  await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect(scripted.requests[0]!.messages.at(-1)).toMatchObject({
+    role: "user",
+    content: [
+      { type: "text", text: "look" },
+      { type: "file", artifactID: notes.id, filename: "notes.txt", mediaType: expect.stringContaining("text/plain") },
+      { type: "image", artifactID: image.id, filename: "pixel.png", mediaType: "image/png" },
+    ],
+  })
+
+  await expect(
+    ctx.client.run.create({ task: "missing", sessionID: session.id, attachments: ["art_missing"] }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not in this session workspace") })
+  await expect(ctx.client.run.create({ task: "no session", attachments: [notes.id] })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("session workspace"),
+  })
+  await expect(ctx.client.session.upload(session.id, new Blob([]), "empty.txt")).rejects.toMatchObject({ status: 400 })
 })
 
 test("invalid SSE after cursors are refused with 400 before replaying events", async () => {

@@ -4,15 +4,19 @@ import { readParam } from "@/app/_lib/list-search";
 
 export const MAX_TOOL_PARAM_LENGTH = 200;
 
+export type CatalogSourceKind = "" | "toolbox" | "mcp";
+
 export type CatalogSearch = {
   q: string;
   category: string;
+  source: CatalogSourceKind;
   tool: string;
 };
 
 export const EMPTY_CATALOG_SEARCH: CatalogSearch = {
   q: "",
   category: "",
+  source: "",
   tool: "",
 };
 
@@ -39,11 +43,17 @@ function parseToolParam(raw: string | undefined): string {
     : "";
 }
 
+function parseSourceParam(raw: string | undefined): CatalogSourceKind {
+  const value = raw?.trim();
+  return value === "toolbox" || value === "mcp" ? value : "";
+}
+
 /** Validates catalog URL params, ignoring unknown keys and applying safe defaults. */
 export function parseCatalogSearch(params: URLSearchParams): CatalogSearch {
   return {
     q: parseQueryText(readParam(params, "q"), "q", true),
     category: parseQueryText(readParam(params, "category"), "category", false),
+    source: parseSourceParam(readParam(params, "source")),
     tool: parseToolParam(readParam(params, "tool")),
   };
 }
@@ -54,6 +64,7 @@ export function toCatalogSearch(search: CatalogSearch): string {
   if (search.q.trim() !== "") params.set("q", search.q);
   const category = search.category.trim();
   if (category !== "") params.set("category", category);
+  if (search.source !== "") params.set("source", search.source);
   const tool = search.tool.trim();
   if (tool !== "") params.set("tool", tool);
   return params.toString();
@@ -80,8 +91,20 @@ export function catalogToolsKey(search: CatalogSearch): string {
 
 export function activeCatalogFilterCount(search: CatalogSearch): number {
   const query = catalogToolsQuery(search);
-  return [query.q !== undefined, query.category !== undefined].filter(Boolean)
-    .length;
+  return [
+    query.q !== undefined,
+    query.category !== undefined,
+    search.source !== "",
+  ].filter(Boolean).length;
+}
+
+/** Applies the client-side source-kind filter on top of the server-filtered tool list. */
+export function filterCatalogTools(
+  tools: readonly Catalog.Tool[],
+  search: Pick<CatalogSearch, "source">,
+): Catalog.Tool[] {
+  if (search.source === "") return [...tools];
+  return tools.filter((tool) => tool.source.type === search.source);
 }
 
 export function sourceKey(source: Catalog.Source): string {
@@ -100,6 +123,10 @@ export function sourceHref(source: Catalog.Source): string {
   return source.type === "toolbox"
     ? `/toolboxes/${source.toolboxID}`
     : `/registry/${source.mcpID}`;
+}
+
+export function isCatalogSourceKind(value: string): value is CatalogSourceKind {
+  return value === "toolbox" || value === "mcp";
 }
 
 export function sourceName(source: Catalog.Source): string {
@@ -148,11 +175,13 @@ export function totalCategoryCount(
 /** Detail route for a compiled tool, keeping list filters on the query string. */
 export function catalogToolHref(
   name: string,
-  search: Pick<CatalogSearch, "q" | "category">,
+  search: Pick<CatalogSearch, "q" | "category"> &
+    Partial<Pick<CatalogSearch, "source">>,
 ): string {
   const query = toCatalogSearch({
     q: search.q,
     category: search.category,
+    source: search.source ?? "",
     tool: "",
   });
   const path = `/catalog/${encodeURIComponent(name)}`;
@@ -161,11 +190,13 @@ export function catalogToolHref(
 
 /** List URL that restores catalog filters after leaving a detail route. */
 export function catalogListHref(
-  search: Pick<CatalogSearch, "q" | "category">,
+  search: Pick<CatalogSearch, "q" | "category"> &
+    Partial<Pick<CatalogSearch, "source">>,
 ): string {
   const query = toCatalogSearch({
     q: search.q,
     category: search.category,
+    source: search.source ?? "",
     tool: "",
   });
   return query ? `/catalog?${query}` : "/catalog";

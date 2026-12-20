@@ -6,6 +6,7 @@ import { AgentSpec } from "@xone/contracts/agent-spec"
 import { SQL } from "bun"
 
 import type { AgentStore } from "../agent-store"
+import { Hash } from "../hash"
 import { Revision } from "../revision"
 
 /** The first step predates versions, so it may find its tables in place. */
@@ -21,6 +22,128 @@ const STEPS = [
   // Keep the stored order on conversion, and keep author order for new writes. JSONB cannot recover old author order.
   `ALTER TABLE agent ALTER COLUMN spec TYPE JSON USING spec::json;`,
   `ALTER TABLE agent ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
+  // Immutable agent versions; every existing agent becomes version 1 from its current spec.
+  `CREATE TABLE agent_version (
+      agent_id    TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      version     INTEGER NOT NULL CHECK (version >= 1),
+      spec        JSON NOT NULL,
+      hash        TEXT NOT NULL,
+      changelog   TEXT,
+      author      TEXT NOT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (agent_id, version)
+    );
+  CREATE OR REPLACE FUNCTION xone_agent_canonical(value jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $fn$
+  DECLARE
+    result text;
+  BEGIN
+    IF value IS NULL THEN
+      RETURN 'null';
+    END IF;
+    CASE jsonb_typeof(value)
+      WHEN 'array' THEN
+        SELECT '[' || COALESCE(string_agg(xone_agent_canonical(entry), ',' ORDER BY idx), '') || ']'
+        INTO result
+        FROM jsonb_array_elements(value) WITH ORDINALITY AS items(entry, idx);
+        RETURN result;
+      WHEN 'object' THEN
+        SELECT '{' || COALESCE(string_agg(
+          to_json(fields.key)::text || ':' || xone_agent_canonical(fields.item),
+          ',' ORDER BY fields.key COLLATE "C"), '') || '}'
+        INTO result
+        FROM jsonb_each(value) AS fields(key, item);
+        RETURN result;
+      ELSE
+        RETURN value::text;
+    END CASE;
+  END
+  $fn$;
+  INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author)
+  SELECT
+    agent.id,
+    1,
+    agent.spec,
+    encode(sha256(convert_to(xone_agent_canonical(agent.spec::jsonb), 'UTF8')), 'hex'),
+    NULL,
+    'system'
+  FROM agent;
+  DROP FUNCTION xone_agent_canonical(jsonb);`,
+  // Legacy registry McpRefs become exact ToolboxRefs for a migrated toolbox (same UUIDv7 under `tbx_`, published
+  // as version 1), keeping every other field and key order in the spec. Only servers with at least one approved
+  // review row and no changed rows were migrated to toolboxes, so refs to others (including drifted servers) stay
+  // legacy (the builder still seeds and compiles them); if the review table does not exist yet on a direct upgrade,
+  // no MCP item has baseline rows and every ref stays legacy. Legacy `tools` entries are the sanitized suffix of the
+  // tool name after `<prefix>_`, while ToolboxRef selects raw remote operation names, so each entry is mapped through
+  // the approved baseline definition the migrated toolbox snapshots.
+  `DO $migration$
+  DECLARE
+    agent_row RECORD;
+    tool_row RECORD;
+    entry RECORD;
+    tool JSON;
+    rewritten TEXT;
+    tools_text TEXT;
+    mapped_tools TEXT;
+    spec_text TEXT;
+    changed BOOLEAN;
+  BEGIN
+    IF to_regclass('mcp_tool_review') IS NULL THEN
+      RETURN;
+    END IF;
+    FOR agent_row IN SELECT id, spec FROM agent LOOP
+      IF agent_row.spec->'tools' IS NULL THEN
+        CONTINUE;
+      END IF;
+      changed := false;
+      tools_text := '[';
+      FOR tool_row IN SELECT value FROM json_array_elements(agent_row.spec->'tools') LOOP
+        tool := tool_row.value;
+        IF tool->'mcp' IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM mcp_tool_review review
+            WHERE review.server_id = tool->>'mcp' AND review.state = 'approved'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM mcp_tool_review review
+            WHERE review.server_id = tool->>'mcp' AND review.state = 'changed'
+          ) THEN
+          changed := true;
+          rewritten := '{"toolbox":' || to_json('tbx_' || substr(tool->>'mcp', 5))::text || ',"version":1';
+          IF tool->'tools' IS NOT NULL THEN
+            SELECT '[' || coalesce(string_agg(to_json(coalesce(
+                (SELECT coalesce(review.baseline->>'remoteName', review.remote_name)
+                  FROM mcp_tool_review review
+                  WHERE review.server_id = tool->>'mcp'
+                    AND review.state = 'approved'
+                    AND substr(review.tool_name, strpos(review.tool_name, '_') + 1) = allowed.value
+                  ORDER BY review.tool_name
+                  LIMIT 1),
+                allowed.value))::text, ',' ORDER BY allowed.ordinality), '') || ']'
+              INTO mapped_tools
+              FROM json_array_elements_text(tool->'tools') WITH ORDINALITY AS allowed(value, ordinality);
+            rewritten := rewritten || ',"tools":' || mapped_tools;
+          END IF;
+          rewritten := rewritten || '}';
+        ELSE
+          rewritten := tool::text;
+        END IF;
+        tools_text := tools_text || CASE WHEN tools_text = '[' THEN '' ELSE ',' END || rewritten;
+      END LOOP;
+      tools_text := tools_text || ']';
+      IF NOT changed THEN
+        CONTINUE;
+      END IF;
+      spec_text := '{';
+      FOR entry IN SELECT key, value FROM json_each(agent_row.spec) LOOP
+        spec_text := spec_text || CASE WHEN spec_text = '{' THEN '' ELSE ',' END ||
+          to_json(entry.key)::text || ':' ||
+          CASE WHEN entry.key = 'tools' THEN tools_text ELSE entry.value::text END;
+      END LOOP;
+      spec_text := spec_text || '}';
+      UPDATE agent SET spec = spec_text::json WHERE id = agent_row.id;
+    END LOOP;
+  END
+  $migration$;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -34,6 +157,28 @@ export async function open(url: string): Promise<AgentStore.Store> {
   })
   return { ...connect(sql), close: () => sql.close() }
 }
+
+interface VersionRow {
+  agent_id: string
+  version: number
+  spec: string
+  hash: string
+  changelog: string | null
+  author: string
+  created_at: Date | string
+}
+
+const iso = (value: Date | string): string => new Date(value).toISOString()
+
+const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
+  agentID: row.agent_id,
+  version: row.version,
+  spec: AgentSpec.Info.parse(JSON.parse(row.spec)),
+  hash: row.hash,
+  changelog: row.changelog,
+  author: row.author,
+  createdAt: iso(row.created_at),
+})
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): AgentStore.Store {
@@ -69,6 +214,47 @@ export function connect(sql: SQL): AgentStore.Store {
     async remove(id) {
       await sql`DELETE FROM agent WHERE id = ${id}`
     },
+    async versions(agentID) {
+      const rows: VersionRow[] =
+        await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at
+          FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
+      return rows.map(readVersion)
+    },
+    async version(agentID, version) {
+      const rows: VersionRow[] =
+        await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at
+          FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
+      return rows[0] ? readVersion(rows[0]) : undefined
+    },
+    publish: (agentID, options) =>
+      sql.begin(async (tx) => {
+        const rows: { spec: string; revision: number }[] =
+          await tx`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${agentID} FOR UPDATE`
+        const row = rows[0]
+        if (!row) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+        const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
+        if (options.expectedRevision !== undefined && row.revision !== options.expectedRevision) {
+          throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, {
+            value: spec,
+            revision: row.revision,
+          })
+        }
+        const [latest]: { version: number }[] = await tx`SELECT COALESCE(MAX(version), 0)::int AS version
+          FROM agent_version WHERE agent_id = ${agentID}`
+        const record: AgentStore.VersionRecord = {
+          agentID,
+          version: (latest?.version ?? 0) + 1,
+          spec: structuredClone(spec),
+          hash: Hash.sha256(spec),
+          changelog: options.changelog ?? null,
+          author: options.author,
+          createdAt: new Date().toISOString(),
+        }
+        await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at)
+          VALUES (${record.agentID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
+            ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
+        return record
+      }) as Promise<AgentStore.VersionRecord>,
     close: async () => {},
   }
 }

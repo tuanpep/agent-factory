@@ -43,16 +43,45 @@ it("saves an untouched stored agent unchanged, including ordered references and 
         tools: ["get_order"],
         discover: true,
       },
-      { mcp: MCP_ID, tools: ["read_file"] },
-      { mcp: MCP_ID_2 },
+      {
+        toolbox: TOOLBOX_ID_2,
+        version: 1,
+        tools: ["get_customer"],
+      },
     ],
     permission: { "*": "allow", write_file: { "*": "ask" } },
-    limits: { maxSteps: 5, budget: { maxTokens: 1000 } },
+    limits: { maxSteps: 5, budget: { maxTokens: 1000, maxCost: 2.5 } },
   });
   const { id: _, ...input } = spec;
   expect(toDraft(spec).prompts).toEqual([PROMPT_ID, PROMPT_ID]);
   expect(toDraft(spec).policies).toEqual([POLICY_ID]);
   expect(toInput(toDraft(spec))).toEqual({ input });
+});
+
+it("round-trips per-scheme auth modes including the shared fallback form", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "authed",
+    tools: [
+      {
+        toolbox: TOOLBOX_ID,
+        version: 2,
+        auth: {
+          orders_key: "shared",
+          orders_oauth: "per-user",
+          orders_client: { mode: "per-user", allowShared: true },
+        },
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  expect(draft.tools[0]?.auth).toEqual({
+    orders_key: "shared",
+    orders_oauth: "per-user",
+    orders_client: "per-user-shared",
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(draft)).toEqual({ input });
 });
 
 it("fills in the default category and leaves unset limits out", () => {
@@ -71,8 +100,6 @@ it("maps tool refs, keeps discover only when on and omits empty tool lists", () 
     ...emptyDraft(),
     name: "a",
     tools: [
-      { source: "mcp", ref: MCP_ID, tools: [] },
-      { source: "mcp", ref: MCP_ID_2, tools: ["read_file"] },
       {
         source: "toolbox",
         ref: TOOLBOX_ID,
@@ -92,8 +119,6 @@ it("maps tool refs, keeps discover only when on and omits empty tool lists", () 
   expect(result).toHaveProperty("input");
   if ("input" in result) {
     expect(result.input.tools).toEqual([
-      { mcp: MCP_ID },
-      { mcp: MCP_ID_2, tools: ["read_file"] },
       {
         toolbox: TOOLBOX_ID,
         version: 2,
@@ -102,6 +127,20 @@ it("maps tool refs, keeps discover only when on and omits empty tool lists", () 
       },
       { toolbox: TOOLBOX_ID_2, version: 1 },
     ]);
+  }
+
+  const legacyMcp = toInput({
+    ...emptyDraft(),
+    name: "a",
+    tools: [
+      { source: "mcp", ref: MCP_ID, tools: [] },
+      { source: "mcp", ref: MCP_ID_2, tools: ["read_file"] },
+    ],
+  });
+  expect(legacyMcp).toHaveProperty("issues");
+  if ("issues" in legacyMcp) {
+    expect(legacyMcp.issues["tools.0"]).toContain("MCP refs are read-only");
+    expect(legacyMcp.issues["tools.1"]).toContain("MCP refs are read-only");
   }
 
   const missingVersion = toInput({
@@ -132,16 +171,27 @@ it("validates limits with empty strings as unset", () => {
     });
   }
 
+  const cost = toInput({
+    ...emptyDraft(),
+    name: "a",
+    maxCost: "1.5",
+  });
+  if ("input" in cost) {
+    expect(cost.input.limits).toEqual({ budget: { maxCost: 1.5 } });
+  }
+
   const invalid = toInput({
     ...emptyDraft(),
     name: "a",
     maxSteps: "abc",
     maxTokens: "0",
+    maxCost: "-1",
   });
   expect(invalid).toHaveProperty("issues");
   if ("issues" in invalid) {
     expect(invalid.issues["limits.maxSteps"]).toBeDefined();
     expect(invalid.issues["limits.budget.maxTokens"]).toBeDefined();
+    expect(invalid.issues["limits.budget.maxCost"]).toBeDefined();
   }
 });
 

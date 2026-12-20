@@ -31,6 +31,7 @@ import { client } from "@/app/_lib/client";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery } from "@/app/_lib/list-search";
 import { useAction } from "@/app/_lib/use-request";
+import { ResolvedRunParts } from "./run-parts";
 import {
   callRowKey,
   emptyFilters,
@@ -46,6 +47,7 @@ import {
   type FilterDraft,
   type FilterKey,
 } from "../_lib/filters";
+import { AuditTabs } from "./audit-tabs";
 
 /** Write the redacted export as a JSON attachment and release its object URL. */
 export function downloadExport(data: Audit.Export): void {
@@ -244,6 +246,7 @@ export function AuditPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <PageHeader title={t("title")} />
+        <AuditTabs active="toolbox" />
         <form noValidate onSubmit={(event) => void generate(event)}>
           <FormSection title={t("filters.title")} description={t("hint")}>
             <FieldIssueSummary issues={issues} id="audit-issues" />
@@ -369,6 +372,9 @@ export function AuditPage() {
                 minWidth={900}
               />
             )}
+            <ResolvedRunParts
+              runIDs={[...new Set(exported.items.map((item) => item.runID))]}
+            />
           </Stack>
         )}
       </Stack>

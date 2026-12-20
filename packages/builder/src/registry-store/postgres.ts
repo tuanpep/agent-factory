@@ -8,6 +8,7 @@ import { Settings } from "@xone/contracts/settings"
 import { SQL } from "bun"
 
 import type { RegistryStore } from "../registry-store"
+import { versionHash, versionSnapshot } from "../registry-store"
 import { Revision } from "../revision"
 
 const CEILING = "ceiling_policy_id"
@@ -33,6 +34,75 @@ const STEPS = [
   `ALTER TABLE setting ALTER COLUMN value TYPE JSON USING value::json;`,
   `ALTER TABLE registry_item ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
    ALTER TABLE setting ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
+  // Immutable item versions. MCP servers are never versioned; every existing versioned item becomes version 1.
+  `CREATE TABLE registry_item_version (
+      item_id     TEXT NOT NULL REFERENCES registry_item (id) ON DELETE CASCADE,
+      version     INTEGER NOT NULL CHECK (version >= 1),
+      spec        JSON NOT NULL,
+      hash        TEXT NOT NULL,
+      changelog   TEXT,
+      author      TEXT NOT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (item_id, version)
+    );
+  CREATE OR REPLACE FUNCTION xone_registry_canonical(value jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $fn$
+  DECLARE
+    result text;
+  BEGIN
+    IF value IS NULL THEN
+      RETURN 'null';
+    END IF;
+    CASE jsonb_typeof(value)
+      WHEN 'array' THEN
+        SELECT '[' || COALESCE(string_agg(xone_registry_canonical(entry), ',' ORDER BY idx), '') || ']'
+        INTO result
+        FROM jsonb_array_elements(value) WITH ORDINALITY AS items(entry, idx);
+        RETURN result;
+      WHEN 'object' THEN
+        SELECT '{' || COALESCE(string_agg(
+          to_json(fields.key)::text || ':' || xone_registry_canonical(fields.item),
+          ',' ORDER BY fields.key COLLATE "C"), '') || '}'
+        INTO result
+        FROM jsonb_each(value) AS fields(key, item);
+        RETURN result;
+      ELSE
+        RETURN value::text;
+    END CASE;
+  END
+  $fn$;
+  INSERT INTO registry_item_version (item_id, version, spec, hash, changelog, author)
+  SELECT
+    item.id,
+    1,
+    (CASE WHEN item.kind = 'skill' THEN
+      jsonb_build_object(
+        'description', COALESCE(item.item::jsonb ->> 'description', ''),
+        'body', COALESCE(item.item::jsonb -> 'spec' ->> 'body', ''),
+        'files', COALESCE(item.item::jsonb -> 'spec' -> 'files', '[]'::jsonb)
+      )
+    ELSE
+      item.item::jsonb -> 'spec'
+    END)::json,
+    CASE WHEN item.kind = 'skill' THEN
+      encode(sha256(convert_to(xone_registry_canonical(jsonb_build_object(
+        'description', COALESCE(item.item::jsonb ->> 'description', ''),
+        'body', COALESCE(item.item::jsonb -> 'spec' ->> 'body', ''),
+        'files', COALESCE((
+          SELECT jsonb_agg(jsonb_build_object(
+            'name', files.entry ->> 'name',
+            'hash', encode(sha256(convert_to(xone_registry_canonical(files.entry), 'UTF8')), 'hex')
+          ) ORDER BY (files.entry ->> 'name') COLLATE "C")
+          FROM jsonb_array_elements(COALESCE(item.item::jsonb -> 'spec' -> 'files', '[]'::jsonb)) AS files(entry)
+        ), '[]'::jsonb)
+      )), 'UTF8')), 'hex')
+    ELSE
+      encode(sha256(convert_to(xone_registry_canonical(item.item::jsonb -> 'spec'), 'UTF8')), 'hex')
+    END,
+    NULL,
+    'system'
+  FROM registry_item AS item
+  WHERE item.kind IN ('skill', 'prompt', 'policy');
+  DROP FUNCTION xone_registry_canonical(jsonb);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -52,6 +122,28 @@ interface SettingRow {
   value: string
   revision: number
 }
+
+interface VersionRow {
+  item_id: string
+  version: number
+  spec: string
+  hash: string
+  changelog: string | null
+  author: string
+  created_at: Date | string
+}
+
+const iso = (value: Date | string): string => new Date(value).toISOString()
+
+const readVersion = (row: VersionRow): RegistryStore.VersionRecord => ({
+  itemID: row.item_id,
+  version: row.version,
+  spec: JSON.parse(row.spec) as Record<string, unknown>,
+  hash: row.hash,
+  changelog: row.changelog,
+  author: row.author,
+  createdAt: iso(row.created_at),
+})
 
 const readCeiling = (text: string): string | null => {
   const parsed = JSON.parse(text) as { policyID?: string | null }
@@ -142,6 +234,49 @@ export function connect(sql: SQL): RegistryStore.Store {
     async remove(id) {
       await sql`DELETE FROM registry_item WHERE id = ${id}`
     },
+    async versions(itemID) {
+      const rows: VersionRow[] =
+        await sql`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at
+          FROM registry_item_version WHERE item_id = ${itemID} ORDER BY version`
+      return rows.map(readVersion)
+    },
+    async version(itemID, version) {
+      const rows: VersionRow[] =
+        await sql`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at
+          FROM registry_item_version WHERE item_id = ${itemID} AND version = ${version}`
+      return rows[0] ? readVersion(rows[0]) : undefined
+    },
+    publish: (itemID, options) =>
+      sql.begin(async (tx) => {
+        const rows: { item: string; revision: number }[] =
+          await tx`SELECT item::text AS item, revision::int AS revision FROM registry_item
+            WHERE id = ${itemID} FOR UPDATE`
+        const row = rows[0]
+        if (!row) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
+        const item = Registry.Item.parse(JSON.parse(row.item))
+        if (options.expectedRevision !== undefined && row.revision !== options.expectedRevision) {
+          throw new Revision.ConflictError(`Registry item ${itemID} changed while saving`, {
+            value: item,
+            revision: row.revision,
+          })
+        }
+        if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
+        const [latest]: { version: number }[] = await tx`SELECT COALESCE(MAX(version), 0)::int AS version
+          FROM registry_item_version WHERE item_id = ${itemID}`
+        const record: RegistryStore.VersionRecord = {
+          itemID,
+          version: (latest?.version ?? 0) + 1,
+          spec: versionSnapshot(item),
+          hash: versionHash(item),
+          changelog: options.changelog ?? null,
+          author: options.author,
+          createdAt: new Date().toISOString(),
+        }
+        await tx`INSERT INTO registry_item_version (item_id, version, spec, hash, changelog, author, created_at)
+          VALUES (${record.itemID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
+            ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
+        return record
+      }) as Promise<RegistryStore.VersionRecord>,
     async ceiling() {
       const rows: { policy_id: string | null }[] =
         await sql`SELECT value->>'policyID' AS policy_id FROM setting WHERE key = ${CEILING}`

@@ -606,12 +606,12 @@ describe("Deferred toolbox discovery end to end", () => {
       expect(run.answer).toBe("Done.")
       const definitions = (index: number) =>
         (ctx.scripted.requests[index]?.tools ?? []).map((definition) => definition.name)
-      expect(definitions(0)).toEqual(["tool_search"])
-      expect(definitions(1)).toEqual(["tool_search"])
-      expect(definitions(2)).toEqual(["tool_search", "box_read_0_orders"])
+      expect(definitions(0)).toEqual(["tool_search", "ask_user"])
+      expect(definitions(1)).toEqual(["tool_search", "ask_user"])
+      expect(definitions(2)).toEqual(["tool_search", "box_read_0_orders", "ask_user"])
       expect(definitions(2)).not.toContain("box_create_order")
-      expect(definitions(3)).toEqual(["tool_search", "box_read_0_orders"])
-      expect(definitions(4)).toEqual(["tool_search", "box_read_0_orders", "box_create_order"])
+      expect(definitions(3)).toEqual(["tool_search", "box_read_0_orders", "ask_user"])
+      expect(definitions(4)).toEqual(["tool_search", "box_read_0_orders", "box_create_order", "ask_user"])
 
       expect(ctx.scripted.requests[1]?.messages.at(-1)).toMatchObject({
         role: "tool",
@@ -652,7 +652,7 @@ describe("Deferred toolbox discovery end to end", () => {
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       })
       const recovered = await ctx.builder.engine.recover({ resume: true })
       expect(recovered.resumed).toContain("run_deferred_recover")
@@ -715,5 +715,185 @@ describe("Catalog search, categories and categories endpoint", () => {
       { name: "finance", count: 1 },
       { name: "travel", count: 1 },
     ])
+  })
+})
+
+describe("OpenAPI sources with stored documents and Overlay 1.0 curation", () => {
+  const fileID = "fil_00000000-0000-7000-8000-000000000001"
+
+  test("stores a document with its hash and refuses missing, tampered or invalid files", async () => {
+    const files = FileStore.memory()
+    const document = documentFixture()
+    const ref = await FileStore.putOpenApiDocument(files, document)
+    expect(ref.fileID).toMatch(/^fil_/)
+    expect(ref.hash).toMatch(/^[0-9a-f]{64}$/)
+    const loaded = await FileStore.getOpenApiDocument(files, ref)
+    expect(loaded).toMatchObject({ document: documentFixture() })
+    expect(await FileStore.getOpenApiDocument(files, { ...ref, fileID: fileID as typeof ref.fileID })).toEqual({
+      error: "missing",
+    })
+    expect(await FileStore.getOpenApiDocument(files, { ...ref, hash: "0".repeat(64) })).toEqual({
+      error: "hash_mismatch",
+    })
+    const invalidRef = await FileStore.putOpenApiDocument(files, "{not json")
+    expect(await FileStore.getOpenApiDocument(files, invalidRef)).toEqual({ error: "invalid_json" })
+  })
+
+  test("compiles included operations through the importer after applying x-xone-* overlay curation", async () => {
+    const files = FileStore.memory()
+    const ref = await FileStore.putOpenApiDocument(files, documentFixture())
+    const source = Toolbox.OpenApiSource.parse({
+      type: "openapi",
+      id: "orders",
+      name: "Orders API",
+      baseUrl: "https://orders.example/api",
+      document: ref,
+      overlay: {
+        overlay: "1.0.0",
+        actions: [
+          {
+            target: "$.paths['/orders'].get",
+            update: {
+              "x-xone-name": "fetch_orders",
+              "x-xone-risk": "write",
+              "x-xone-select": ["id", "status"],
+            },
+          },
+          {
+            target: "$.paths['/orders'].post",
+            update: { "x-xone-include": false },
+          },
+          {
+            target: "$.paths['/orders/{id}'].delete",
+            update: { "x-xone-include": false },
+          },
+          {
+            target: "$.paths['/orders/{id}'].parameters[0]",
+            update: { description: "Order identifier." },
+          },
+        ],
+      },
+    })
+    const compiled = await ToolboxOpenApi.compileSource(files, source)
+    if ("errors" in compiled) throw new Error(JSON.stringify(compiled.errors))
+    expect(compiled.source).toMatchObject({
+      type: "api",
+      id: "orders",
+      name: "Orders API",
+      baseUrl: "https://orders.example/api",
+    })
+    expect(compiled.operations.map((operation) => operation.name)).toEqual(["fetch_orders", "get_order"])
+    const list = compiled.operations[0]!
+    expect(list).toMatchObject({
+      method: "GET",
+      path: "/orders",
+      risk: "write",
+      response: { select: ["id", "status"] },
+      parameters: {
+        properties: { status: { enum: ["open", "paid"] } },
+      },
+    })
+    expect(compiled.warnings.some((warning) => warning.message.includes("skipped"))).toBe(true)
+    expect(compiled.source.operations).toEqual(compiled.operations)
+  })
+
+  test("curates with x-xone-include and reports bad documents, overlays and selections", async () => {
+    const files = FileStore.memory()
+    const ref = await FileStore.putOpenApiDocument(files, documentFixture())
+    const base = {
+      type: "openapi",
+      baseUrl: "https://orders.example/api",
+      document: ref,
+    } as const
+    const included = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({
+        ...base,
+        overlay: {
+          actions: [
+            { target: "$.paths['/orders'].get", update: { "x-xone-include": true } },
+            { target: "$.paths['/orders'].post", update: { "x-xone-include": false } },
+          ],
+        },
+      }),
+    )
+    if ("errors" in included) throw new Error(JSON.stringify(included.errors))
+    expect(included.operations.map((operation) => operation.name)).toEqual(["list_orders", "get_order", "delete_order"])
+
+    const incompatible = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({
+        ...base,
+        overlay: {
+          actions: [{ target: "$.paths['/orders/search'].post", update: { "x-xone-include": true } }],
+        },
+      }),
+    )
+    expect(incompatible).toMatchObject({
+      errors: [{ path: ["operations", "POST /orders/search"], message: expect.stringContaining("incompatible") }],
+    })
+
+    const missingTarget = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({
+        ...base,
+        overlay: { actions: [{ target: "$.paths['/nope'].get", update: { "x-xone-include": true } }] },
+      }),
+    )
+    expect(missingTarget).toMatchObject({
+      errors: [{ path: ["overlay", "actions", 0, "target"], message: expect.stringContaining("matches nothing") }],
+    })
+
+    const badTarget = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({
+        ...base,
+        overlay: { actions: [{ target: "paths./orders", update: { "x-xone-include": true } }] },
+      }),
+    )
+    expect(badTarget).toMatchObject({
+      errors: [{ path: ["overlay", "actions", 0, "target"], message: expect.stringContaining("JSONPath") }],
+    })
+
+    const unknownKey = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({
+        ...base,
+        overlay: { actions: [{ target: "$.paths['/orders'].get", update: { "x-xone-bogus": true } }] },
+      }),
+    )
+    expect(unknownKey).toMatchObject({
+      errors: [
+        { path: ["overlay", "actions", 0, "update", "x-xone-bogus"], message: expect.stringContaining("Unknown") },
+      ],
+    })
+
+    const duplicateName = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({
+        ...base,
+        overlay: {
+          actions: [
+            { target: "$.paths['/orders'].get", update: { "x-xone-name": "same_name" } },
+            { target: "$.paths['/orders/{id}'].get", update: { "x-xone-name": "same_name" } },
+          ],
+        },
+      }),
+    )
+    expect(duplicateName).toMatchObject({
+      errors: [{ message: expect.stringContaining("listed twice") }],
+    })
+
+    const tampered = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({ ...base, document: { ...ref, hash: "0".repeat(64) } }),
+    )
+    expect(tampered).toMatchObject({ errors: [{ path: ["document"], message: expect.stringContaining("hash") }] })
+
+    const missing = await ToolboxOpenApi.compileSource(
+      files,
+      Toolbox.OpenApiSource.parse({ ...base, document: { ...ref, fileID } }),
+    )
+    expect(missing).toMatchObject({ errors: [{ path: ["document"], message: expect.stringContaining("missing") }] })
   })
 })

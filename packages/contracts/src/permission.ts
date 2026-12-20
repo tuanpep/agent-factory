@@ -29,16 +29,59 @@ export type Request = z.infer<typeof Request>
 export const Reply = z.enum(["once", "always", "reject"])
 export type Reply = z.infer<typeof Reply>
 
+/** New arguments for a call, approved in place of the ones the model asked for. */
+export const Edit = z.object({
+  /** JSON arguments string that replaces the original. */
+  arguments: z.string(),
+})
+export type Edit = z.infer<typeof Edit>
+
 /**
  * With `reject`, an optional `message` goes back to the model in place of the plain rejection. With `always`,
- * `remember` keeps the grant beyond this run, as a saved rule for the run's agent.
+ * `remember` keeps the grant beyond this run, as a saved rule for the run's agent. With `once` or `always`, `edit`
+ * replaces the call's arguments before it runs; `permission.replied` records both the original and the edited values.
  */
 export const ReplyInput = z.object({
   reply: Reply,
   message: z.string().trim().min(1).max(2000).optional(),
   remember: z.boolean().optional(),
+  edit: Edit.optional(),
 })
 export type ReplyInput = z.infer<typeof ReplyInput>
+
+/** A question from the built-in `ask_user` tool waiting for an answer. */
+export const Question = z.object({
+  id: z.string(),
+  runID: z.string(),
+  callID: z.string(),
+  question: z.string(),
+  choices: z.array(z.string()).optional(),
+})
+export type Question = z.infer<typeof Question>
+
+/** The answer to a question, or a timeout with no answer. */
+export const Answer = z.object({
+  requestID: z.string(),
+  callID: z.string(),
+  answer: z.string().nullable(),
+  timedOut: z.boolean(),
+})
+export type Answer = z.infer<typeof Answer>
+
+/**
+ * The body of `POST /api/runs/:runID/input`: an answer to a pending question, or a follow-up message queued for
+ * the run to append before its next step.
+ */
+export const Input = z.union([
+  z.object({
+    requestID: z.string().min(1),
+    answer: z.string().trim().min(1).max(4000),
+  }),
+  z.object({
+    message: z.string().trim().min(1, "Write a message").max(4000),
+  }),
+])
+export type Input = z.infer<typeof Input>
 
 /**
  * An allow the person asked to keep. It lifts `ask` to `allow` for one tool and one resource pattern (`*` for the

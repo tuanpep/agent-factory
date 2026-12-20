@@ -8,12 +8,13 @@ import {
   Button,
   Stack,
   Text,
+  Textarea,
 } from "@mantine/core";
 import { Registry } from "@xone/contracts/registry";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -27,14 +28,19 @@ import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
+  fieldAnchorId,
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
+import { SectionTabs } from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
+import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction } from "@/app/_lib/use-request";
+import { parseRegistryEditorTab } from "../_lib/history";
 import {
   emptyDraft,
   isLegacyStdio,
@@ -44,6 +50,7 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
@@ -53,6 +60,7 @@ import {
   UsageSection,
 } from "./registry-sections";
 import { SkillFilesSection } from "./skill-files-section";
+import { RegistryVersionsPanel } from "./versions-panel";
 
 export type RegistryEditorProps = {
   kind?: Registry.Kind;
@@ -78,14 +86,22 @@ export function RegistryEditor({
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const searchString = searchParams.toString();
   const id = detail?.id;
   const legacy = isLegacyStdio(detail);
+  const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
+  const locked = readOnly || mcpReadOnly;
+  const versioned = detail !== undefined && detail.kind !== "mcp";
+  const tab = parseRegistryEditorTab(searchParams.get("tab"), versioned);
   const [draft, setDraft] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
   const [baseline, setBaseline] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
+  const [changelog, setChangelog] = useState("");
   const [files, setFiles] = useState<Registry.SkillFile[]>(() =>
     detail?.kind === "skill" ? detail.spec.files : [],
   );
@@ -102,9 +118,11 @@ export function RegistryEditor({
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
-  const guard = useDirtyGuard(draft, baseline, {
-    disabled: readOnly || legacy,
-  });
+  const guard = useDirtyGuard(
+    { draft, changelog },
+    { draft: baseline, changelog: "" },
+    { disabled: locked || legacy },
+  );
 
   useEffect(() => {
     if (!focusRequest.current) return;
@@ -124,6 +142,18 @@ export function RegistryEditor({
     setSaveError(undefined);
   }
 
+  function updateChangelog(next: string) {
+    setChangelog(next);
+    setSaved(false);
+    setSaveError(undefined);
+  }
+
+  function changeTab(next: string) {
+    const params = new URLSearchParams(searchString);
+    const query = writeParam(params, "tab", next === "editor" ? null : next);
+    router.replace(withQuery(pathname, query), { scroll: false });
+  }
+
   const formMessages = {
     rules: {
       tool: tRules("issues.tool"),
@@ -138,8 +168,8 @@ export function RegistryEditor({
   const labels = { labels: { transport: t("mcp.transport") } };
 
   async function submit() {
-    if (readOnly || pending || conflict || legacy) return;
-    const found = toInput(draft, formMessages);
+    if (locked || pending || conflict || legacy) return;
+    const found = toInput(draft, formMessages, changelog);
     if ("issues" in found) {
       focusRequest.current = true;
       setIssues(found.issues);
@@ -175,6 +205,7 @@ export function RegistryEditor({
     const next = toDraft(savedItem);
     setDraft(next);
     setBaseline(next);
+    setChangelog("");
     if (savedItem.kind === "skill") setFiles(savedItem.spec.files);
     setSaved(true);
     setConflict(undefined);
@@ -230,6 +261,7 @@ export function RegistryEditor({
     setConflict(undefined);
     setIssues({});
     setSaveError(undefined);
+    setChangelog("");
     setSaved(false);
     onReload?.();
     return true;
@@ -248,7 +280,7 @@ export function RegistryEditor({
         ? t("usage.agentsHint", { count: usage.agents.length })
         : undefined;
 
-  const fieldDisabled = readOnly || pending || legacy;
+  const fieldDisabled = locked || pending || legacy;
   const saveState: SaveState = pending
     ? "saving"
     : saveError || conflict
@@ -259,6 +291,81 @@ export function RegistryEditor({
           ? "saved"
           : "clean";
   const title = draft.name.trim() || detail?.name || t("newTitle");
+
+  const editorFields = (
+    <>
+      <BasicsSection
+        draft={draft}
+        kind={draft.kind}
+        onChange={updateCommon}
+        issues={issues}
+        disabled={fieldDisabled}
+      />
+      {draft.kind === "policy" && (
+        <PolicySection
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          disabled={fieldDisabled}
+        />
+      )}
+      {draft.kind === "skill" && (
+        <>
+          <SkillFields
+            draft={draft}
+            onChange={updateDraft}
+            issues={issues}
+            disabled={fieldDisabled}
+          />
+          <SkillFilesSection
+            itemID={id}
+            files={files}
+            onFilesChange={setFiles}
+            readOnly={locked}
+            disabled={pending}
+          />
+        </>
+      )}
+      {draft.kind === "prompt" && (
+        <PromptFields
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          disabled={fieldDisabled}
+        />
+      )}
+      {draft.kind === "mcp" && (
+        <McpSection
+          itemID={id}
+          legacy={legacy}
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          readOnly={locked}
+          pending={pending}
+        />
+      )}
+      {!locked && draft.kind !== "mcp" && (
+        <FormSection
+          id="changelog"
+          title={t("changelog.title")}
+          description={t("changelog.hint")}
+        >
+          <Textarea
+            id={fieldAnchorId("changelog")}
+            label={t("changelog.label")}
+            value={changelog}
+            onChange={(event) => updateChangelog(event.currentTarget.value)}
+            error={issues.changelog}
+            maxLength={500}
+            autosize
+            minRows={2}
+            disabled={fieldDisabled}
+          />
+        </FormSection>
+      )}
+    </>
+  );
 
   return (
     <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
@@ -283,7 +390,7 @@ export function RegistryEditor({
           </Badge>
         }
         actions={
-          id && detail && !readOnly ? (
+          id && detail && !locked ? (
             <Button
               type="button"
               variant="subtle"
@@ -304,7 +411,8 @@ export function RegistryEditor({
         <EditorGrid
           main={
             <Stack gap="xl">
-              {readOnly && (
+              {mcpReadOnly && <McpMigrationNotice />}
+              {readOnly && !mcpReadOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
                 </Alert>
@@ -333,56 +441,28 @@ export function RegistryEditor({
                 </Alert>
               )}
               <FieldIssueSummary issues={issues} labels={labels} />
-              <BasicsSection
-                draft={draft}
-                kind={draft.kind}
-                onChange={updateCommon}
-                issues={issues}
-                disabled={fieldDisabled}
-              />
-              {draft.kind === "policy" && (
-                <PolicySection
-                  draft={draft}
-                  onChange={updateDraft}
-                  issues={issues}
-                  disabled={fieldDisabled}
+              {versioned ? (
+                <SectionTabs
+                  ariaLabel={t("tabs.label")}
+                  value={tab}
+                  onChange={changeTab}
+                  items={[
+                    {
+                      value: "editor",
+                      label: t("tabs.editor"),
+                      content: <Stack gap="xl">{editorFields}</Stack>,
+                    },
+                    {
+                      value: "versions",
+                      label: t("tabs.versions"),
+                      content: id ? (
+                        <RegistryVersionsPanel itemID={id} />
+                      ) : null,
+                    },
+                  ]}
                 />
-              )}
-              {draft.kind === "skill" && (
-                <>
-                  <SkillFields
-                    draft={draft}
-                    onChange={updateDraft}
-                    issues={issues}
-                    disabled={fieldDisabled}
-                  />
-                  <SkillFilesSection
-                    itemID={id}
-                    files={files}
-                    onFilesChange={setFiles}
-                    readOnly={readOnly}
-                    disabled={pending}
-                  />
-                </>
-              )}
-              {draft.kind === "prompt" && (
-                <PromptFields
-                  draft={draft}
-                  onChange={updateDraft}
-                  issues={issues}
-                  disabled={fieldDisabled}
-                />
-              )}
-              {draft.kind === "mcp" && (
-                <McpSection
-                  itemID={id}
-                  legacy={legacy}
-                  draft={draft}
-                  onChange={updateDraft}
-                  issues={issues}
-                  readOnly={readOnly}
-                  pending={pending}
-                />
+              ) : (
+                editorFields
               )}
             </Stack>
           }
@@ -395,7 +475,7 @@ export function RegistryEditor({
             />
           }
         />
-        {!readOnly && !legacy && (
+        {!locked && !legacy && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}
