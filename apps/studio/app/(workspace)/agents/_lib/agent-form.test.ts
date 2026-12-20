@@ -7,6 +7,11 @@ import {
   DEFAULT_RULE_MESSAGES,
   emptyDraft,
   moveItem,
+  subagentAgentID,
+  subagentLabel,
+  subagentMode,
+  subagentRef,
+  subagentVersion,
   toDraft,
   toInput,
 } from "./agent-form";
@@ -268,6 +273,25 @@ it("round-trips a selected provider and model and clears them when unset", () =>
     expect(cleared.input).not.toHaveProperty("provider");
     expect(cleared.input).not.toHaveProperty("model");
   }
+});
+
+it("reads and writes subagent refs that follow a label or pin a version", () => {
+  expect(subagentAgentID(SUBAGENT_ID)).toBe(SUBAGENT_ID);
+  expect(subagentMode(SUBAGENT_ID)).toBe("label");
+  expect(subagentLabel(SUBAGENT_ID)).toBe("production");
+  expect(subagentVersion(SUBAGENT_ID)).toBeUndefined();
+  expect(subagentRef(SUBAGENT_ID, "label", "production")).toBe(SUBAGENT_ID);
+
+  const staged = { agent: SUBAGENT_ID, label: "staging" } as const;
+  expect(subagentMode(staged)).toBe("label");
+  expect(subagentLabel(staged)).toBe("staging");
+  expect(subagentRef(SUBAGENT_ID, "label", "staging")).toEqual(staged);
+
+  const pinned = { agent: SUBAGENT_ID, version: 3 } as const;
+  expect(subagentMode(pinned)).toBe("version");
+  expect(subagentVersion(pinned)).toBe(3);
+  expect(subagentLabel(pinned)).toBe("production");
+  expect(subagentRef(SUBAGENT_ID, "version", "3")).toEqual(pinned);
 });
 
 it("reorders ordered items without mutating the input", () => {
