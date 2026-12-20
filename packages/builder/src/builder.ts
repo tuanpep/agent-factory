@@ -811,8 +811,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
   })
 
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
-    const groupBy = Usage.Query.parse(query ?? {}).groupBy
-    const source = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
+    const parsed = Usage.Query.parse(query ?? {})
+    const { groupBy } = parsed
+    const all = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
+    const source = parsed.origin === undefined ? all : all.filter((run) => run.origin?.kind === parsed.origin)
     const own = Store.ownUsage(source)
     const buckets = new Map<string, Usage.Row>()
     for (const run of source) {
@@ -1188,6 +1190,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               agentID: trigger.agentID,
               userID: trigger.runAs,
               triggerID: trigger.id,
+              origin: { kind: "cron", triggerID: trigger.id },
             })
             started.push(info.id)
           } catch (cause) {
@@ -1232,6 +1235,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               agentID: trigger.agentID,
               userID: trigger.runAs,
               triggerID,
+              origin: { kind: "webhook", triggerID },
             })
             return { run }
           } catch (cause) {

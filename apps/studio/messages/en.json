@@ -437,11 +437,13 @@
       "to": "To (ISO time)",
       "toolboxID": "Toolbox ID",
       "runID": "Run ID",
+      "origin": "Origin",
       "limit": "Limit (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
       "toolboxIDPlaceholder": "tbx_...",
       "runIDPlaceholder": "run_...",
+      "originPlaceholder": "chat, api, cron, webhook, agent_key",
       "limitPlaceholder": "1000"
     },
     "generate": "Generate export",
@@ -2184,6 +2186,15 @@
     "title": "Usage",
     "hint": "Token and cost usage across runs. Contributors see only their own runs.",
     "groupBy": "Group by",
+    "origin": "Origin",
+    "origins": {
+      "all": "All origins",
+      "chat": "Chat",
+      "api": "API",
+      "cron": "Cron",
+      "webhook": "Webhook",
+      "agent_key": "Agent key"
+    },
     "groups": {
       "user": "User",
       "agent": "Agent",

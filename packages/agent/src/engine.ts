@@ -28,6 +28,8 @@ export interface Behavior {
   model: Model.Info
   ruleset: PermissionContract.Ruleset
   permissionTimeoutMs: number
+  /** What an unattended run does when a tool asks for approval or a question. Defaults to `reject`. */
+  unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
@@ -52,6 +54,7 @@ export interface Options {
   /** The base rules. An agent's own rules are layered over them. */
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
+  unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
@@ -96,6 +99,8 @@ export interface StartInput {
   userID?: string
   /** The trigger starting it, recorded so per-trigger concurrency limits can count running runs. */
   triggerID?: string
+  /** Where the run started from. Server-set; a subagent run inherits its parent's origin. */
+  origin?: Run.Origin
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
 }
@@ -472,6 +477,7 @@ export function create(options: Options) {
           }
     const parentRun = input.parentRunID === undefined ? undefined : await options.store.get(input.parentRunID)
     const userID = input.parentRunID === undefined ? input.userID : parentRun?.userID
+    const origin = input.parentRunID === undefined ? input.origin : parentRun?.origin
     const sessionID = mode?.handoff ? (input.sessionID ?? parentRun?.sessionID ?? undefined) : input.sessionID
     const session = sessionID === undefined ? undefined : await options.store.getSession(sessionID)
     if (sessionID !== undefined && !session) throw new UnknownError(`Unknown session '${sessionID}'`)
@@ -516,6 +522,7 @@ export function create(options: Options) {
       owner,
       ...(userID ? { userID } : {}),
       ...(input.triggerID ? { triggerID: input.triggerID } : {}),
+      ...(origin ? { origin } : {}),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
     }
@@ -604,6 +611,7 @@ export function create(options: Options) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
+    const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
     rulesets.set(info.id, rules)
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
@@ -646,8 +654,15 @@ export function create(options: Options) {
           ...(agent.memory === undefined ? {} : { memory: agent.memory }),
           model: settings.model,
           tools,
-          permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),
-          connection: connection.scoped(settings.permissionTimeoutMs, info.userID),
+          permission: permission.scoped(
+            rules,
+            agent.id,
+            agent.noRemember,
+            settings.permissionTimeoutMs,
+            info.userID,
+            unattendedOnAsk,
+          ),
+          connection: connection.scoped(settings.permissionTimeoutMs, info.userID, unattendedOnAsk),
           maxSteps: agent.maxSteps,
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
@@ -1026,6 +1041,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     model: options.model,
     ruleset: options.ruleset,
     permissionTimeoutMs: options.permissionTimeoutMs,
+    unattendedOnAsk: options.unattendedOnAsk,
     compaction: options.compaction,
     toolOutputMaxChars: options.toolOutputMaxChars,
     repeatLimit: options.repeatLimit,
@@ -1034,6 +1050,11 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     maxResumes: options.maxResumes,
     titles: options.titles,
   }
+}
+
+/** Runs from cron, webhook or agent-key origins have no person waiting to answer a pause. */
+function isUnattendedOrigin(origin: Run.Origin | undefined): boolean {
+  return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
 }
 
 /** The registry with one more tool that is not part of the engine's pool. */

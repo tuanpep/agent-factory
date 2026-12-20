@@ -16,7 +16,14 @@ describe("Settings contracts", () => {
       egress: { approvedInternalHosts: [] },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
+      unattended: { onAsk: "reject" },
     })
+  })
+
+  test("unattended ask policy defaults to reject and accepts wait", () => {
+    expect(Settings.Info.parse({}).unattended).toEqual({ onAsk: "reject" })
+    expect(Settings.Info.parse({ unattended: { onAsk: "wait" } }).unattended).toEqual({ onAsk: "wait" })
+    expect(Settings.Info.safeParse({ unattended: { onAsk: "block" } }).success).toBe(false)
   })
 
   test("validates registry environment names and egress hosts", () => {

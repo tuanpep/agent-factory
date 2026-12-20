@@ -3,6 +3,7 @@ export * as Audit from "./audit"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { Run } from "./run"
 
 export const Approval = z.enum(["allowed", "denied", "rejected", "none"])
 export type Approval = z.infer<typeof Approval>
@@ -17,6 +18,8 @@ export const Call = z.object({
   toolboxID: Id.Toolbox.optional(),
   toolboxVersion: z.number().int().positive().optional(),
   definitionHash: z.string().optional(),
+  /** Origin of the run that made the call; absent on legacy runs stored before origins were recorded. */
+  origin: Run.Origin.optional(),
   targets: z.array(z.string()),
   approval: Approval,
   outcome: z.enum(["ok", "error"]),
@@ -37,6 +40,8 @@ export const Query = z.object({
   to: z.string().optional(),
   toolboxID: Id.Toolbox.optional(),
   runID: z.string().min(1).optional(),
+  /** Only include calls made by runs started from this origin. */
+  origin: Run.OriginKind.optional(),
   limit: z.coerce.number().int().min(1).max(10000).optional(),
 })
 export type Query = z.infer<typeof Query>

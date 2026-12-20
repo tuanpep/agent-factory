@@ -62,6 +62,8 @@ export const Info = z.discriminatedUnion("type", [
     reply: Permission.Reply,
     /** True when nobody answered in time and the request was rejected for them. */
     timedOut: z.boolean(),
+    /** True when the run is unattended and asked policy rejected immediately instead of waiting for a person. */
+    unattended: z.boolean().optional(),
     /** The person's feedback on a `reject`, passed to the model. */
     message: z.string().optional(),
     /** True when an `always` was saved as a rule that outlives the run. */

@@ -106,6 +106,15 @@ export const Info = z.object({
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /**
+   * What an unattended run (cron, webhook or agent API key) does when a tool asks for approval or a question.
+   * `reject` answers immediately with feedback for the model; `wait` waits for a reply or the permission timeout.
+   */
+  unattended: z
+    .object({
+      onAsk: z.enum(["reject", "wait"]).default("reject"),
+    })
+    .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
   /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */

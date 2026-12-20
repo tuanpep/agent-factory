@@ -11,7 +11,7 @@ import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
 import type { Connection } from "./connection"
 import { Model } from "./model"
-import type { Permission } from "./permission"
+import { Permission } from "./permission"
 import { Prompts } from "./prompts"
 import type { Store } from "./store"
 import { Tool } from "./tool"
@@ -762,9 +762,11 @@ function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Ou
       output:
         result.answer !== null
           ? result.answer
-          : result.timedOut
-            ? "No answer: the user did not respond in time."
-            : "No answer: the question was cancelled.",
+          : result.unattended
+            ? Permission.UNATTENDED_ANSWER
+            : result.timedOut
+              ? "No answer: the user did not respond in time."
+              : "No answer: the question was cancelled.",
       isError: false,
     }))
 }
