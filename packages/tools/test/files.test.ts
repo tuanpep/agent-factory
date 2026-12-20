@@ -156,7 +156,7 @@ describe("memory tools", () => {
   const context = {
     userID: "usr_alice",
     agentID: "agt_assistant",
-    memory: { scope: "user_agent" as const },
+    memory: { scope: "user_agent" as const, shared: { access: "none" as const } },
   }
 
   test("saves, searches and forgets inside one user and agent namespace", async () => {
@@ -292,23 +292,70 @@ describe("memory tools", () => {
     expect(memory.entries().find((entry) => entry.text === "Trusted fact")).toMatchObject({ status: "active" })
   })
 
+  test("reads shared memory with a label, and proposes pending shared entries on read_write", async () => {
+    const memory = memoryStore()
+    const events: unknown[] = []
+    const tools = Notes.tools({ store: memory.store })
+    const sharedNS = "agent:agt_assistant"
+    const sharedContext = {
+      ...context,
+      memory: { scope: "user_agent" as const, shared: { access: "read" as const } },
+      publish: (event: unknown) => void events.push(event),
+    }
+    await memory.store.save(sharedNS, "Shared rule", { source: { by: "maintainer", userID: "usr_admin" } })
+    await call(tools, "memory_save", { text: "Personal fact" }, context)
+
+    const read = await call(tools, "memory_search", {}, sharedContext)
+    expect(read.output).toContain("[shared]")
+    expect(read.output).toContain("Shared rule")
+    expect(read.output.indexOf("Shared rule")).toBeLessThan(read.output.indexOf("Personal fact"))
+    expect((await call(tools, "memory_save", { text: "Nope" }, sharedContext)).isError).toBe(false)
+    expect(memory.entries().find((entry) => entry.text === "Nope")?.namespace).toBe(
+      "user:usr_alice/agent:agt_assistant",
+    )
+
+    const writing = {
+      ...context,
+      memory: { scope: "user_agent" as const, shared: { access: "read_write" as const } },
+      publish: (event: unknown) => void events.push(event),
+    }
+    const proposed = await call(tools, "memory_save", { text: "Proposed shared rule" }, writing)
+    expect(proposed.output).toContain("pending review")
+    expect(memory.entries().find((entry) => entry.text === "Proposed shared rule")).toMatchObject({
+      namespace: sharedNS,
+      status: "pending",
+      source: { by: "agent", runID: "run_1", callID: "c1", userID: "usr_alice" },
+    })
+    expect(events.at(-1)).toMatchObject({ type: "memory.saved", namespace: sharedNS, status: "pending" })
+    expect((await call(tools, "memory_search", {}, writing)).output).not.toContain("Proposed shared rule")
+    const sharedID = memory.entries().find((entry) => entry.text === "Shared rule")!.id
+    expect((await call(tools, "memory_forget", { id: sharedID }, writing)).isError).toBe(true)
+  })
+
   test("reads only, shares across agents and turns off as configured", async () => {
     const memory = memoryStore()
     const tools = Notes.tools({ store: memory.store })
     await call(tools, "memory_save", { text: "Window seats" }, context)
-    const shared = { ...context, agentID: "agt_other", memory: { scope: "user" as const } }
+    const shared = {
+      ...context,
+      agentID: "agt_other",
+      memory: { scope: "user" as const, shared: { access: "none" as const } },
+    }
     await call(tools, "memory_save", { text: "Shared fact" }, shared)
     expect((await call(tools, "memory_search", { query: "shared" }, shared)).output).toContain("Shared fact")
     expect((await call(tools, "memory_search", { query: "window" }, shared)).output).toBe("No matching memories.")
     expect((await call(tools, "memory_search", { query: "shared" }, context)).output).toBe("No matching memories.")
     expect(memory.entries().map((entry) => entry.namespace)).toContain("user:usr_alice")
 
-    const readOnly = { ...context, memory: { scope: "user" as const, readOnly: true } }
+    const readOnly = {
+      ...context,
+      memory: { scope: "user" as const, readOnly: true, shared: { access: "none" as const } },
+    }
     expect((await call(tools, "memory_save", { text: "No" }, readOnly)).output).toContain("read-only")
     expect((await call(tools, "memory_forget", { id: memory.entries()[0]!.id }, readOnly)).output).toContain(
       "read-only",
     )
-    const off = { ...context, memory: { scope: "none" as const } }
+    const off = { ...context, memory: { scope: "none" as const, shared: { access: "none" as const } } }
     expect((await call(tools, "memory_search", {}, off)).output).toContain("turned off")
   })
 })

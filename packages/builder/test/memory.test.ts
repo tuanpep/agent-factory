@@ -8,6 +8,7 @@ import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import { Registry } from "@xone/contracts/registry"
 
@@ -79,13 +80,14 @@ describe("memory store contract", () => {
           expect((await store.list("user:usr_a/agent:agt_1", { limit: 1 }))[0]?.text).toBe("Prefers window seats")
           expect(await store.list("user:usr_b/agent:agt_1")).toMatchObject([{ text: "Bob's budget" }])
 
+          expect(await store.get(saved.id)).toMatchObject({ id: saved.id, text: "Budget is 1,000 USD" })
+          expect(await store.get("mem_00000000-0000-7000-8000-000000000000")).toBeUndefined()
           expect(await store.remove("user:usr_b/agent:agt_1", saved.id)).toBe(false)
           expect(await store.remove("user:usr_a/agent:agt_1", saved.id)).toBe(true)
           expect(await store.remove("user:usr_a/agent:agt_1", saved.id)).toBe(false)
           expect((await store.list("user:usr_a/agent:agt_1")).map((record) => record.text)).toEqual([
             "Prefers window seats",
           ])
-
           expect((await store.listOwned("usr_a")).map((record) => record.text)).toEqual([
             "Shared across agents",
             "Prefers window seats",
@@ -335,7 +337,10 @@ describe("agent memory", () => {
     await ctx.builder.engine.run({ task: "Which seat?", userID: "usr_alice" })
     expect(ctx.scripted.requests[2]!.messages[0]?.content).toContain("Likes aisle seats")
 
-    expect(ctx.builder.engine.agents.get(sharedA.id)?.memory).toEqual({ scope: "user" })
+    expect(ctx.builder.engine.agents.get(sharedA.id)?.memory).toEqual({
+      scope: "user",
+      shared: { access: "none" },
+    })
     expect(ctx.builder.engine.agents.get(off.id)?.tools.map((tool) => tool.name)).toEqual([])
     expect(ctx.builder.engine.agents.get(readOnly.id)?.tools.map((tool) => tool.name)).toEqual(["memory_search"])
   })
@@ -386,6 +391,114 @@ describe("agent memory", () => {
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+
+  test("maintainers seed, edit, promote and purge shared agent memory; contributors are refused", async () => {
+    await using ctx = await setup([])
+    const spec = await agent(ctx.builder, { name: "shared" })
+    const admin: Auth.Actor = {
+      id: Id.create("user"),
+      email: "admin@example.test",
+      name: "Admin",
+      role: "admin",
+    }
+    const contributor: Auth.Actor = {
+      id: Id.create("user"),
+      email: "contributor@example.test",
+      name: "Contributor",
+      role: "contributor",
+    }
+    const namespace = `agent:${spec.id}`
+
+    const seeded = await ctx.builder.memory.createShared(spec.id, { text: "Shared rule" }, admin)
+    expect(seeded).toMatchObject({
+      namespace,
+      text: "Shared rule",
+      status: "active",
+      source: { by: "maintainer", userID: admin.id },
+    })
+    await expect(ctx.builder.memory.listShared(spec.id, contributor)).rejects.toThrow("Only an agent maintainer")
+    await expect(ctx.builder.memory.createShared(spec.id, { text: "Nope" }, contributor)).rejects.toThrow(
+      "Only an agent maintainer",
+    )
+    expect((await ctx.builder.memory.listShared(spec.id, admin)).map((entry) => entry.text)).toEqual(["Shared rule"])
+
+    const edited = await ctx.builder.memory.updateShared(
+      spec.id,
+      seeded!.id,
+      { text: "Edited shared rule", kind: "instruction" },
+      admin,
+    )
+    expect(edited).toMatchObject({
+      id: seeded!.id,
+      text: "Edited shared rule",
+      kind: "instruction",
+      revision: 2,
+      source: { by: "maintainer", userID: admin.id },
+    })
+
+    const personal = await ctx.memoryStore.save(`user:usr_alice/agent:${spec.id}`, "Personal fact", {
+      source: { by: "user", userID: "usr_alice" },
+    })
+    await expect(ctx.builder.memory.createShared(spec.id, { memoryID: personal.id }, contributor)).rejects.toThrow(
+      "Only an agent maintainer",
+    )
+    const promoted = await ctx.builder.memory.createShared(spec.id, { memoryID: personal.id }, admin)
+    expect(promoted).toMatchObject({
+      namespace,
+      text: "Personal fact",
+      status: "active",
+      source: { by: "maintainer", userID: admin.id },
+    })
+    expect(await ctx.builder.memory.createShared(spec.id, { memoryID: edited!.id }, admin)).toBeUndefined()
+
+    await expect(ctx.builder.memory.removeShared(spec.id, promoted!.id, contributor)).rejects.toThrow(
+      "Only an agent maintainer",
+    )
+    expect(await ctx.builder.memory.removeShared(spec.id, promoted!.id, admin)).toBe(true)
+    expect((await ctx.builder.memory.listShared(spec.id, admin)).map((entry) => entry.text)).toEqual([
+      "Edited shared rule",
+    ])
+  })
+
+  test("injects labelled shared entries before personal ones and holds read_write writes pending", async () => {
+    await using ctx = await setup([
+      { calls: [{ name: "memory_save", arguments: { text: "Model proposal" } }] },
+      { text: "Saved." },
+      { text: "Done." },
+    ])
+    const spec = await agent(ctx.builder, {
+      name: "shared-reader",
+      memory: { scope: "user_agent", shared: { access: "read_write" } },
+      tools: [{ toolbox: ctx.toolbox.id, version: ctx.toolbox.version }],
+    })
+    const sharedNS = `agent:${spec.id}`
+    const personalNS = `user:usr_alice/agent:${spec.id}`
+    await ctx.memoryStore.save(sharedNS, "Shared rule", { source: { by: "maintainer", userID: "usr_admin" } })
+    await ctx.memoryStore.save(personalNS, "Personal rule", { source: { by: "user", userID: "usr_alice" } })
+
+    const first = await ctx.builder.engine.run({ task: "Remember a shared rule", userID: "usr_alice" })
+    expect(first.status).toBe("completed")
+    const prompt = ctx.scripted.requests[0]!.messages[0]!.content as string
+    expect(prompt).toContain("[shared] Shared rule")
+    expect(prompt).toContain("Personal rule")
+    expect(prompt.indexOf("[shared] Shared rule")).toBeLessThan(prompt.indexOf("Personal rule"))
+
+    const pending = (await ctx.memoryStore.list(sharedNS, { status: "pending" })).find(
+      (entry) => entry.text === "Model proposal",
+    )
+    expect(pending).toMatchObject({
+      namespace: sharedNS,
+      status: "pending",
+      source: { by: "agent", runID: first.runID, userID: "usr_alice" },
+    })
+    expect(await ctx.memoryStore.list(sharedNS, { query: "Model proposal", status: "active" })).toEqual([])
+    expect(await ctx.memoryStore.list(personalNS, { query: "Model proposal" })).toEqual([])
+
+    await ctx.builder.engine.run({ task: "What is shared?", userID: "usr_alice" })
+    const nextPrompt = ctx.scripted.requests[2]!.messages[0]!.content as string
+    expect(nextPrompt).toContain("[shared] Shared rule")
+    expect(nextPrompt).not.toContain("Model proposal")
   })
 
   test("maps legacy notes tool rules and noRemember from agents, policies, settings and the ceiling", async () => {

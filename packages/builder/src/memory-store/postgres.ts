@@ -131,6 +131,10 @@ export function connect(sql: SQL): Store {
         ${record.expiresAt ?? null}::timestamptz, ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
   }
   return {
+    async get(id) {
+      const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory WHERE id = ${id}`
+      return rows[0] ? readMemory(rows[0]) : undefined
+    },
     async save(namespace, raw, options = {}) {
       const text = Memory.redact(raw)
       const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory

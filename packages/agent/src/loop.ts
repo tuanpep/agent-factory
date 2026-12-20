@@ -25,7 +25,11 @@ export interface Options {
   /** Signed-in user who started the run, when there is one. */
   userID?: string
   /** Effective long-term memory settings for the running agent. */
-  memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
+  memory?: {
+    scope: "user" | "user_agent" | "none"
+    readOnly?: boolean
+    shared: { access: "none" | "read" | "read_write" }
+  }
   task: string
   /** Artifact IDs attached to the task, included in the first user message as content parts. */
   attachmentIDs?: readonly string[]

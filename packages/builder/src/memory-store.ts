@@ -55,6 +55,8 @@ export interface RecallOptions {
 
 /** The long-term memory port: stored per namespace, readable only inside that namespace. */
 export interface Store {
+  /** One entry by ID when it exists, regardless of namespace; for maintainer review and promotion. */
+  get(id: string): Promise<Record | undefined>
   save(namespace: string, text: string, options?: SaveOptions): Promise<Record>
   /** Applies changes to one entry in this namespace, incrementing its revision and keeping the previous version. */
   update(namespace: string, id: string, input: UpdateInput): Promise<Record | undefined>
@@ -110,6 +112,10 @@ export function memory(): Store {
     versions.set(record.id, history)
   }
   return {
+    async get(id) {
+      const record = records.get(id)
+      return record && clone(record)
+    },
     async save(namespace, raw, options = {}) {
       const text = Memory.redact(raw)
       const duplicate = [...records.values()].find(

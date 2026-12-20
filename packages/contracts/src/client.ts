@@ -152,6 +152,23 @@ export function create(options: Options = {}) {
       remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
     },
 
+    agentMemory: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentMemory.list, { params: { agentID } }), Api.routes.agentMemory.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentMemory.create.body>) =>
+        read(
+          await send(Api.routes.agentMemory.create, { params: { agentID }, body: input }),
+          Api.routes.agentMemory.create.response,
+        ),
+      update: async (agentID: string, memoryID: string, input: z.input<typeof Api.routes.agentMemory.update.body>) =>
+        read(
+          await send(Api.routes.agentMemory.update, { params: { agentID, memoryID }, body: input }),
+          Api.routes.agentMemory.update.response,
+        ),
+      remove: async (agentID: string, memoryID: string) =>
+        void (await send(Api.routes.agentMemory.remove, { params: { agentID, memoryID } })),
+    },
+
     agent: {
       list: async () => read(await send(Api.routes.agent.list), Api.routes.agent.list.response),
       /** Fields left out take the spec's defaults. */
