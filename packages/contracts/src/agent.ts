@@ -2,6 +2,7 @@ export * as Agent from "./agent"
 
 import { z } from "zod"
 import { Id } from "./id"
+import { Inputs } from "./inputs"
 
 /** `primary` agents take tasks from people; `subagent` agents only run when another agent delegates to them. */
 export const Mode = z.enum(["primary", "subagent", "all"])
@@ -16,6 +17,8 @@ export const Summary = z.object({
   mode: Mode,
   model: z.string(),
   tools: z.array(z.string()),
+  /** Declared run input fields and accepted files, so clients can render a form and file picker. */
+  input: Inputs.Spec.optional(),
 })
 export type Summary = z.infer<typeof Summary>
 
@@ -52,6 +55,7 @@ export const Effective = z.object({
       z.object({ kind: z.literal("block"), id: Id.Prompt, name: z.string() }),
       z.object({ kind: z.literal("agent") }),
       z.object({ kind: z.literal("skills") }),
+      z.object({ kind: z.literal("knowledge") }),
       z.object({ kind: z.literal("tools") }),
     ]),
   ),

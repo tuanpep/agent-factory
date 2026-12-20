@@ -1,3 +1,4 @@
+import { Toolbox } from "@xone/contracts/toolbox";
 import { mergeMessages, messageKeys } from "@xone/ui/i18n/messages";
 import sharedEn from "@xone/ui/messages/en.json";
 import sharedVi from "@xone/ui/messages/vi.json";
@@ -9,6 +10,17 @@ import vi from "./vi.json";
 
 it("keeps both message catalogs aligned", () => {
   expect(messageKeys(vi).sort()).toEqual(messageKeys(en).sort());
+});
+
+it.each([
+  ["en", mergeMessages(sharedEn, en)],
+  ["vi", mergeMessages(sharedVi, vi)],
+])("describes every native tool in %s", (locale, messages) => {
+  const nativeTools = (messages as { Toolboxes?: { nativeTools?: Record<string, string> } }).Toolboxes?.nativeTools;
+  expect(nativeTools).toBeDefined();
+  for (const tool of Toolbox.NATIVE_TOOLS) {
+    expect(nativeTools?.[tool], `${locale} Toolboxes.nativeTools.${tool}`).toBeTruthy();
+  }
 });
 
 it.each([

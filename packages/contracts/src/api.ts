@@ -12,6 +12,7 @@ import { Catalog } from "./catalog"
 import { Connection } from "./connection"
 import { Event } from "./event"
 import { Health } from "./health"
+import { Knowledge } from "./knowledge"
 import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
@@ -245,6 +246,55 @@ export const routes = {
     /** Memories owned by the signed-in user, across their user and user-agent namespaces. */
     list: { method: "GET", path: "/api/memory", response: z.array(Memory.Info) },
     remove: { method: "DELETE", path: "/api/memory/:memoryID" },
+  },
+  knowledge: {
+    /** Knowledge bases the signed-in user can read: their own, org-visible ones and, for admins, all. */
+    list: { method: "GET", path: "/api/knowledge", response: z.array(Knowledge.Info) },
+    create: { method: "POST", path: "/api/knowledge", body: Knowledge.Input, response: Knowledge.Info },
+    /** Hybrid (keyword plus vector) search over readable knowledge bases, optionally one base. Declared before `get` because the paths overlap. */
+    search: {
+      method: "GET",
+      path: "/api/knowledge/search",
+      query: Knowledge.SearchQuery,
+      response: z.array(Knowledge.Hit),
+    },
+    /** Owner or admin: embeds chunks missing vectors for the configured embedding model in one base. */
+    reindex: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/reindex",
+      response: Knowledge.ReindexResult,
+    },
+    get: { method: "GET", path: "/api/knowledge/:knowledgeBaseID", response: Knowledge.Info },
+    update: {
+      method: "PUT",
+      path: "/api/knowledge/:knowledgeBaseID",
+      body: Knowledge.Input,
+      response: Knowledge.Info,
+    },
+    remove: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID" },
+    documents: {
+      method: "GET",
+      path: "/api/knowledge/:knowledgeBaseID/documents",
+      response: z.array(Knowledge.Document),
+    },
+    /** Uploads a document (raw body, `X-File-Name` header, at most `Knowledge.MAX_DOCUMENT_BYTES`); its text is extracted and indexed. */
+    upload: { method: "POST", path: "/api/knowledge/:knowledgeBaseID/documents", response: Knowledge.Document },
+    /** Copies one ready artifact the caller can read into a knowledge base as a new indexed document. */
+    promote: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/documents/from-artifact",
+      body: Knowledge.PromoteInput,
+      response: Knowledge.Document,
+    },
+    /** Answers with the original uploaded bytes. */
+    download: { method: "GET", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/download" },
+    /** The extracted text stored for one document. */
+    documentText: {
+      method: "GET",
+      path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/text",
+      response: Knowledge.DocumentText,
+    },
+    removeDocument: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID" },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
@@ -641,13 +691,30 @@ export const routes = {
       query: Artifact.ListQuery,
       response: Artifact.Page,
     },
+    /** Creates a signed, expiring download link for one artifact the caller may see. */
+    link: {
+      method: "POST",
+      path: "/api/artifacts/:artifactID/links",
+      body: Artifact.LinkInput,
+      response: Artifact.Link,
+    },
+    /** Public: redeems a signed link token; no session or Origin is required. */
+    download: {
+      method: "GET",
+      path: "/api/artifacts/:artifactID/download",
+      query: Artifact.DownloadQuery,
+    },
   },
   run: {
     list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
     create: { method: "POST", path: "/api/runs", body: Run.CreateInput, response: Run.Info },
     get: { method: "GET", path: "/api/runs/:runID", response: Run.Info },
     artifacts: { method: "GET", path: "/api/runs/:runID/artifacts", response: z.array(Artifact.Info) },
-    download: { method: "GET", path: "/api/runs/:runID/artifacts/:artifactID/download" },
+    download: {
+      method: "GET",
+      path: "/api/runs/:runID/artifacts/:artifactID/download",
+      query: Artifact.VersionQuery,
+    },
     /**
      * Replays stored events after `?after=<seq>` (or Last-Event-ID), then follows live ones until the run finishes.
      * A missing cursor starts at 0; an invalid one answers `400 bad_request`.

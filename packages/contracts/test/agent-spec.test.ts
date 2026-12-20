@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test"
 
 import { AgentSpec } from "../src/agent-spec"
 import { Api } from "../src/api"
+import { Artifact } from "../src/artifact"
 import { Id } from "../src/id"
+import { Run } from "../src/run"
 
 describe("Id", () => {
   test("agent makes IDs the schema accepts", () => {
@@ -217,6 +219,73 @@ describe("AgentSpec.Info", () => {
       { path: ["prompt"], message: `Use a prompt of at most ${Bounds.prompt} characters` },
       { path: ["tools", 0, "tools"], message: `Use at most ${Bounds.toolNames} tool names` },
     ])
+  })
+
+  test("declares structured output schemas and expected files, rejecting unsafe names and media types", () => {
+    const io = {
+      output: {
+        schema: { type: "object", properties: { total: { type: "number" } }, required: ["total"] },
+        files: [{ name: "report.csv", mediaType: "text/csv", required: true }],
+      },
+    }
+    expect(AgentSpec.Info.parse({ ...minimal, io }).io).toEqual(io)
+    expect(
+      AgentSpec.Input.safeParse({ name: "researcher", io: { output: { files: [{ name: "a/b" }] } } }).success,
+    ).toBe(false)
+    expect(
+      AgentSpec.Input.safeParse({
+        name: "researcher",
+        io: { output: { files: [{ name: "a.csv", mediaType: "bad" }] } },
+      }).success,
+    ).toBe(false)
+  })
+})
+
+describe("artifact, run and share contracts", () => {
+  test("artifacts carry a positive version and links carry expiry", () => {
+    const info = {
+      id: "art_1",
+      filename: "report.md",
+      mediaType: "text/plain",
+      sizeBytes: 3,
+      version: 2,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }
+    expect(Artifact.Info.parse(info).version).toBe(2)
+    expect(Artifact.Info.safeParse({ ...info, version: 0 }).success).toBe(false)
+    expect(Artifact.Link.parse({ url: "/api/artifacts/art_1/download?token=x", expiresAt: info.createdAt }).url).toBe(
+      "/api/artifacts/art_1/download?token=x",
+    )
+    expect(Artifact.LinkInput.safeParse({ expiresInSeconds: 0 }).success).toBe(false)
+    expect(Artifact.DownloadQuery.safeParse({}).success).toBe(false)
+    expect(Api.routes.artifact.link).toMatchObject({ method: "POST", path: "/api/artifacts/:artifactID/links" })
+    expect(Api.routes.artifact.download).toMatchObject({ method: "GET", path: "/api/artifacts/:artifactID/download" })
+    expect(Api.routes.run.download.query).toBe(Artifact.VersionQuery)
+  })
+
+  test("run info carries an optional structured output and warnings", () => {
+    const info = {
+      id: "run_1",
+      task: "t",
+      agentID: "agt_1",
+      agent: "a",
+      model: "m",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:01.000Z",
+      answer: "ok",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2 },
+    }
+    expect(Run.Info.parse({ ...info, output: { total: 2 }, warnings: ["missing report.csv"] })).toMatchObject({
+      output: { total: 2 },
+      warnings: ["missing report.csv"],
+    })
+    expect(Run.Info.parse(info)).not.toHaveProperty("output")
   })
 })
 

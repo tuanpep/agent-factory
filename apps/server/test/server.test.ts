@@ -415,6 +415,172 @@ test("artifact list returns ready artifacts with their run and conversation", as
   expect((await fetch(`${ctx.url}/api/artifacts`)).status).toBe(401)
 })
 
+async function createAgent(ctx: Awaited<ReturnType<typeof setup>>, name: string, input: object) {
+  const saved = await ctx.app.agents.create(
+    AgentSpec.Input.parse({
+      name,
+      tools: [{ toolbox: ctx.core.id, version: ctx.core.version }],
+      ...input,
+    }),
+    adminActor,
+  )
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  return saved.spec
+}
+
+test("the server validates declared run inputs and accepted files at the boundary", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const input = {
+    schema: {
+      type: "object",
+      properties: {
+        from: { type: "string", format: "date" },
+        region: { type: "string", enum: ["EU", "US"] },
+      },
+      required: ["from", "region"],
+      additionalProperties: false,
+    },
+    files: { accept: ["text/csv"], min: 1, max: 2 },
+  }
+  const agent = await createAgent(ctx, "analyst", { io: { input } })
+  expect((await ctx.client.agent.list()).find((item) => item.id === agent.id)?.input).toEqual(input)
+  const session = await ctx.client.session.create({ agentID: agent.id })
+  const csv = await ctx.client.session.upload(session.id, new Blob(["a,b\n"], { type: "text/csv" }), "data.csv")
+  const run = await ctx.client.run.create({
+    inputs: { from: "2026-01-01", region: "EU" },
+    sessionID: session.id,
+    attachments: [csv.id],
+  })
+  expect(run.inputs).toEqual({ from: "2026-01-01", region: "EU" })
+  expect(run.task).toContain("Run inputs provided as data")
+  const events = await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
+
+  await expect(
+    ctx.client.run.create({
+      inputs: { from: "2026-01-01", region: "APAC" },
+      sessionID: session.id,
+      attachments: [csv.id],
+    }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("region") })
+  await expect(ctx.client.run.create({ task: "Check", sessionID: session.id })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("inputs"),
+  })
+  await expect(
+    ctx.client.run.create({ inputs: { from: "2026-01-01", region: "EU" }, sessionID: session.id }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("at least 1 file") })
+  const pdf = await ctx.client.session.upload(session.id, new Blob(["%PDF"], { type: "application/pdf" }), "doc.pdf")
+  await expect(
+    ctx.client.run.create({
+      inputs: { from: "2026-01-01", region: "EU" },
+      sessionID: session.id,
+      attachments: [pdf.id],
+    }),
+  ).rejects.toMatchObject({ status: 400, message: expect.stringContaining("not accepted") })
+})
+
+test("a structured output schema offers submit_result and records the validated output on the run", async () => {
+  const ctx = await setup([{ text: "Totals ready.", calls: [{ name: "submit_result", arguments: { total: 42 } }] }])
+  const agent = await createAgent(ctx, "reporter", {
+    io: {
+      output: {
+        schema: {
+          type: "object",
+          properties: { total: { type: "number" } },
+          required: ["total"],
+          additionalProperties: false,
+        },
+      },
+    },
+  })
+  const run = await ctx.client.run.create({ task: "sum", agentID: agent.id })
+  const events = await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed", output: { total: 42 } })
+  expect(events.find((event) => event.type === "tool.called")).toMatchObject({ tool: "submit_result" })
+  expect(await ctx.client.run.get(run.id)).toMatchObject({
+    status: "completed",
+    answer: "Totals ready.",
+    output: { total: 42 },
+  })
+})
+
+test("write_file saves base64 binary files, lists versions and downloads a requested version", async () => {
+  const write = (content: string) => ({
+    calls: [
+      {
+        name: "write_file",
+        arguments: { filename: "data.csv", content, encoding: "base64", mediaType: "text/csv" },
+      },
+    ],
+  })
+  const ctx = await setup([write("YSxiCg=="), write("eCx5Cg=="), { text: "Done." }])
+  const run = await ctx.client.run.create({ task: "write versions" })
+  await follow(ctx.client, run.id, 0, (event) => {
+    if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
+  const items = await ctx.client.run.artifacts(run.id)
+  expect(items.map((item) => [item.filename, item.mediaType, item.version])).toEqual([
+    ["data.csv", "text/csv", 1],
+    ["data.csv", "text/csv", 2],
+  ])
+  expect(await (await ctx.client.run.download(run.id, items[0]!.id)).text()).toBe("a,b\n")
+  expect(await (await ctx.client.run.download(run.id, items[0]!.id, { version: 2 })).text()).toBe("x,y\n")
+  expect(await (await ctx.client.run.download(run.id, items[1]!.id, { version: 1 })).text()).toBe("a,b\n")
+})
+
+test("signed artifact links download publicly and reject tampered or expired tokens", async () => {
+  const ctx = await setup(writeScript())
+  const run = await ctx.client.run.create({ task: "write a report" })
+  await follow(ctx.client, run.id, 0, (event) => {
+    if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
+  const [artifact] = await ctx.client.run.artifacts(run.id)
+  const link = await ctx.client.artifact.link(artifact!.id, { expiresInSeconds: 120 })
+  expect(link.url).toStartWith(`/api/artifacts/${artifact!.id}/download?token=`)
+  expect(Date.parse(link.expiresAt)).toBeGreaterThan(Date.now())
+  const shared = await fetch(`${ctx.url}${link.url}`)
+  expect(shared.status).toBe(200)
+  expect(await shared.text()).toBe("# hi")
+  expect(shared.headers.get("Content-Disposition")).toBe("attachment; filename*=UTF-8''r.md")
+  expect((await fetch(`${ctx.url}${link.url}x`)).status).toBe(401)
+  const expired = ctx.application.artifacts.link(artifact!.id, 60, Date.now() - 120_000)
+  const expiredUrl = `/api/artifacts/${artifact!.id}/download?token=${encodeURIComponent(expired.token)}`
+  expect((await fetch(`${ctx.url}${expiredUrl}`)).status).toBe(401)
+  expect(
+    (
+      await fetch(`${ctx.url}/api/artifacts/${artifact!.id}/download?token=invalid`, {
+        headers: { Authorization: `Bearer ${ctx.token}` },
+      })
+    ).status,
+  ).toBe(401)
+  const anonymous = await fetch(`${ctx.url}/api/artifacts/${artifact!.id}/links`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  })
+  expect(anonymous.status).toBe(401)
+})
+
+test("a missing required output file is nudged once and then recorded as a warning on the run", async () => {
+  const ctx = await setup([{ text: "Done." }, { text: "Still done." }])
+  const agent = await createAgent(ctx, "file-reporter", {
+    io: { output: { files: [{ name: "report.csv", mediaType: "text/csv", required: true }] } },
+  })
+  const run = await ctx.client.run.create({ task: "report", agentID: agent.id })
+  const events = await follow(ctx.client, run.id, 0, (event) => event.type === "run.finished")
+  expect(events.at(-1)).toMatchObject({
+    type: "run.finished",
+    status: "completed",
+    warnings: ["Required output file 'report.csv' is missing."],
+  })
+  expect(await ctx.client.run.get(run.id)).toMatchObject({
+    warnings: ["Required output file 'report.csv' is missing."],
+  })
+})
+
 test("always with remember saves a rule that can be listed and forgotten", async () => {
   const ctx = await setup([...writeScript(), ...writeScript()])
   const run = await ctx.client.run.create({ task: "write" })

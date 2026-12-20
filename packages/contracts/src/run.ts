@@ -2,6 +2,7 @@ export * as Run from "./run"
 
 import { z } from "zod"
 
+import { Knowledge } from "./knowledge"
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
@@ -21,15 +22,23 @@ export const Status = z.enum([
 ])
 export type Status = z.infer<typeof Status>
 
-export const CreateInput = z.object({
-  task: z.string().trim().min(1, "Describe a task"),
-  /** The ID of the agent that runs the task. The server's default agent when left out. */
-  agentID: z.string().min(1).optional(),
-  /** Continue this session: the run starts from the session's history and uses the session's agent. */
-  sessionID: z.string().min(1).optional(),
-  /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
-  attachments: z.array(z.string().trim().min(1)).max(20).optional(),
-})
+export const CreateInput = z
+  .object({
+    /** Free-text task. Optional when declared `inputs` satisfy the agent's input schema. */
+    task: z.string().trim().min(1, "Describe a task").optional(),
+    /** Values validated against the agent's `io.input.schema` at the HTTP boundary. */
+    inputs: z.record(z.string(), z.unknown()).optional(),
+    /** The ID of the agent that runs the task. The server's default agent when left out. */
+    agentID: z.string().min(1).optional(),
+    /** Continue this session: the run starts from the session's history and uses the session's agent. */
+    sessionID: z.string().min(1).optional(),
+    /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
+    attachments: z.array(z.string().trim().min(1)).max(20).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.task === undefined && value.inputs === undefined)
+      ctx.addIssue({ code: "custom", path: ["task"], message: "Describe a task or provide inputs" })
+  })
 export type CreateInput = z.infer<typeof CreateInput>
 
 /** Where a run was started from. Server-set; a client's `Run.CreateInput` cannot choose it. */
@@ -67,6 +76,8 @@ export type PartPin = z.infer<typeof PartPin>
 export const Info = z.object({
   id: z.string(),
   task: z.string(),
+  /** The declared input values the run started with, when it passed any. */
+  inputs: z.record(z.string(), z.unknown()).optional(),
   /** The agent that ran it. Survives renames. */
   agentID: z.string(),
   /** The agent's name when the run started, for display. */
@@ -95,6 +106,12 @@ export const Info = z.object({
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   answer: z.string().nullable(),
+  /** The validated structured result when the agent declares `io.output.schema`. */
+  output: z.unknown().optional(),
+  /** Source passages the run's knowledge tools returned, oldest first, without duplicates. */
+  citations: z.array(Knowledge.Citation).optional(),
+  /** Run-level warnings, such as a required declared output file that was still missing at the end. */
+  warnings: z.array(z.string()).optional(),
   presentation: Presentation.Optional,
   steps: z.number().int(),
   toolCalls: z.number().int(),

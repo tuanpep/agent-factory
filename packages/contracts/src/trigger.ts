@@ -262,10 +262,114 @@ const taskTemplate = z
 
 export const TaskTemplate = taskTemplate
 
+/** Values a scheduled trigger computes when it starts a run. */
+export const Computed = z.enum(["now", "today", "lastRunAt"])
+export type Computed = z.infer<typeof Computed>
+
+export const ComputedValue = z.strictObject({ computed: Computed })
+export type ComputedValue = z.infer<typeof ComputedValue>
+
+/** One configured trigger input: a literal JSON value or a computed value. */
+export const InputValue = z.union([
+  ComputedValue,
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.array(z.unknown()),
+  z.record(z.string(), z.unknown()),
+])
+export type InputValue = z.infer<typeof InputValue>
+
+const POINTER = /^(?:\/(?:[^~]|~[01])*)*$/
+
+/** Explains a malformed RFC 6901 JSON Pointer, or undefined when it is valid. */
+export function pointerError(pointer: string): string | undefined {
+  return POINTER.test(pointer) ? undefined : "Use a JSON Pointer such as /order/id"
+}
+
+/** Reads the value at an RFC 6901 JSON Pointer, if the body has it. */
+export function resolvePointer(body: unknown, pointer: string): { found: true; value: unknown } | { found: false } {
+  if (!POINTER.test(pointer)) return { found: false }
+  if (pointer === "") return { found: true, value: body }
+  let current = body
+  for (const raw of pointer.slice(1).split("/")) {
+    const token = raw.replaceAll("~1", "/").replaceAll("~0", "~")
+    if (Array.isArray(current)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(token)) return { found: false }
+      const index = Number(token)
+      if (index >= current.length) return { found: false }
+      current = current[index]
+      continue
+    }
+    if (current === null || typeof current !== "object") return { found: false }
+    if (!Object.prototype.hasOwnProperty.call(current, token)) return { found: false }
+    current = (current as Record<string, unknown>)[token]
+  }
+  return { found: true, value: current }
+}
+
+/** Maps a webhook body onto run inputs using field-to-JSON-Pointer entries. */
+export function mapBody(
+  body: Record<string, unknown>,
+  map: Record<string, string>,
+): { inputs: Record<string, unknown> } | { error: string } {
+  const inputs: Record<string, unknown> = {}
+  const problems: string[] = []
+  for (const [key, pointer] of Object.entries(map)) {
+    const found = resolvePointer(body, pointer)
+    if (!found.found) {
+      problems.push(`Missing field at '${pointer}' in the webhook body for input '${key}'`)
+      continue
+    }
+    inputs[key] = found.value
+  }
+  return problems.length > 0 ? { error: problems.join("; ") } : { inputs }
+}
+
+function computed(value: unknown): value is ComputedValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const keys = Object.keys(value)
+  return (
+    keys.length === 1 &&
+    keys[0] === "computed" &&
+    Computed.safeParse((value as { computed?: unknown }).computed).success
+  )
+}
+
+export interface Clock {
+  /** ISO timestamp when the trigger fires. */
+  now: string
+  /** The trigger's previous run time, or null before its first run. */
+  lastRunAt?: string | null
+}
+
+/** Replaces `{ computed }` entries with values computed from the clock; literals pass through. */
+export function resolveInputs(
+  inputs: Record<string, unknown> | undefined,
+  clock: Clock,
+): Record<string, unknown> | undefined {
+  if (inputs === undefined) return undefined
+  return Object.fromEntries(
+    Object.entries(inputs).map(([key, value]) => {
+      if (!computed(value)) return [key, value]
+      if (value.computed === "now") return [key, clock.now]
+      if (value.computed === "today") return [key, clock.now.slice(0, 10)]
+      return [key, clock.lastRunAt ?? null]
+    }),
+  )
+}
+
+const inputMap = z.record(z.string().trim().min(1).max(200), z.string())
+
 const fields = {
   kind: Kind,
   schedule: Schedule.optional(),
-  taskTemplate,
+  taskTemplate: taskTemplate.optional(),
+  /** Webhook body JSON Pointer map: each key is an input field name and each value a pointer into the body. */
+  inputMap: inputMap.optional(),
+  /** Literal or computed values sent as the run's declared inputs. */
+  inputs: z.record(z.string().trim().min(1).max(200), InputValue).optional(),
   /** The user the started runs belong to: their approvals, cancellation and history ownership. */
   runAs: Id.User,
   enabled: z.boolean().default(true),
@@ -296,7 +400,14 @@ const storedFields = {
 }
 
 function refine(
-  value: { kind: Kind; schedule?: string; taskTemplate: string; requireSignature?: boolean },
+  value: {
+    kind: Kind
+    schedule?: string
+    taskTemplate?: string
+    inputMap?: Record<string, string>
+    inputs?: Record<string, unknown>
+    requireSignature?: boolean
+  },
   ctx: z.RefinementCtx,
 ) {
   if (value.kind === "cron" && value.schedule === undefined)
@@ -309,10 +420,30 @@ function refine(
       path: ["requireSignature"],
       message: "Only webhook triggers can require a signature",
     })
-  if (value.kind === "webhook") {
+  if (value.kind === "webhook" && value.taskTemplate !== undefined) {
     const error = templateError(value.taskTemplate)
     if (error) ctx.addIssue({ code: "custom", path: ["taskTemplate"], message: error })
   }
+  if (value.kind === "cron" && value.inputMap !== undefined)
+    ctx.addIssue({
+      code: "custom",
+      path: ["inputMap"],
+      message: "A cron trigger does not map a webhook body; use inputs",
+    })
+  if (value.inputMap !== undefined) {
+    for (const [key, pointer] of Object.entries(value.inputMap)) {
+      const error = pointerError(pointer)
+      if (error) ctx.addIssue({ code: "custom", path: ["inputMap", key], message: error })
+    }
+  }
+  const hasTask = value.taskTemplate !== undefined
+  const hasInputs = Object.keys(value.inputMap ?? {}).length > 0 || Object.keys(value.inputs ?? {}).length > 0
+  if (!hasTask && !hasInputs)
+    ctx.addIssue({
+      code: "custom",
+      path: ["taskTemplate"],
+      message: "Describe the task or map trigger inputs",
+    })
 }
 
 /** A stored trigger. Webhook secrets are write-only and never part of this record. */
