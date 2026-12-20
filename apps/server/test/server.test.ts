@@ -366,7 +366,10 @@ test("memory API lists and deletes only the signed-in user's memories", async ()
   const alice = await userSession(ctx.url, ctx.identity, { email: "alice-memory@example.test" })
   const bob = await userSession(ctx.url, ctx.identity, { email: "bob-memory@example.test" })
   const run = await alice.client.run.create({ task: "Remember my seat" })
-  await follow(alice.client, run.id, 0, (event) => event.type === "run.finished")
+  await follow(alice.client, run.id, 0, (event) => {
+    if (event.type === "permission.asked") void alice.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
 
   const memories = await alice.client.memory.list()
   expect(memories).toMatchObject([
@@ -897,6 +900,11 @@ test("only agent detail adds the server-resolved saved configuration", async () 
     policies: [],
     ownRules: false,
     ceiling: { source: "server" },
+    riskSummary: {
+      read: { allow: 1, ask: 0, deny: 0 },
+      write: { allow: 0, ask: 1, deny: 0 },
+      destructive: { allow: 0, ask: 0, deny: 0 },
+    },
   }
   expect(detail).toMatchObject({ effective })
   // Check the wire shape too: the client schema could strip accidentally exposed data.

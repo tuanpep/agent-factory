@@ -32,6 +32,7 @@ import { client } from "@/app/_lib/client";
 import { mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
   blankProvider,
   draftOf,
@@ -116,6 +117,11 @@ function SsoSettingsForm({
   return (
     <form ref={formRef} onSubmit={submit} noValidate>
       <Stack gap="xl">
+        {hasPermissiveWildcard(settings.permission) && (
+          <Alert color="yellow" title={t("permissionWarning.title")} role="status">
+            <Text size="sm">{t("permissionWarning.hint")}</Text>
+          </Alert>
+        )}
         <FormSection
           id="sso-settings"
           title={t("sso.title")}

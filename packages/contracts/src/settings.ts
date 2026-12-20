@@ -71,7 +71,11 @@ export const Info = z.object({
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
-  permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
+  /**
+   * Platform permission rules layered over every agent. Empty means fail closed by tool effect: `read` tools allow,
+   * `idempotent` and `unsafe` tools ask. Explicit rules override those defaults and cap agent rules.
+   */
+  permission: Permission.Ruleset.default({}),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.

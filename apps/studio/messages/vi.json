@@ -779,7 +779,11 @@
       "policies": "Nguồn chính sách, theo thứ tự: {names}",
       "ownRules": "Quy tắc riêng của trợ lý",
       "ceiling": "Giới hạn quyền: {name}",
-      "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
+      "riskSummaryTitle": "Tóm tắt rủi ro hiệu lực",
+      "riskSummaryRead": "Công cụ đọc: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "riskSummaryWrite": "Công cụ ghi: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "riskSummaryDestructive": "Công cụ phá hủy: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không; mẫu tài nguyên có thể hỏi, cho phép hoặc từ chối theo từng lần gọi.",
       "none": "Không có"
     },
     "triggers": {
@@ -2079,6 +2083,10 @@
     "roles": {
       "admin": "Quản trị",
       "contributor": "Cộng tác viên"
+    },
+    "permissionWarning": {
+      "title": "Quyền đã lưu cho phép mọi công cụ",
+      "hint": "Cài đặt nền tảng vẫn chứa quy tắc cho phép đại diện. Hãy xem lại các quy tắc quyền đã lưu và thắt chặt theo mặc định đóng an toàn (đọc cho phép; idempotent và unsafe hỏi)."
     },
     "save": "Lưu cài đặt",
     "failed": "Không thể lưu cài đặt.",

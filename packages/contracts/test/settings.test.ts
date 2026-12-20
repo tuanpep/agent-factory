@@ -11,7 +11,7 @@ describe("Settings contracts", () => {
       maxTokens: 2048,
       workspace: "workspace",
       artifactWrites: false,
-      permission: { "*": "allow", write_file: "ask" },
+      permission: {},
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },

@@ -8,6 +8,7 @@ import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
+import { Tool } from "@xone/agent/tool"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
@@ -30,6 +31,7 @@ import { PostgresSecretStore } from "../src/secret-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { PostgresRegistryStore } from "../src/registry-store/postgres"
 import { SecretBox } from "../src/secret-box"
+import { ToolboxStore } from "../src/toolbox-store"
 import { document } from "./lib/documents"
 import { httpMcp } from "./lib/http-mcp"
 import { adminActor, publishNative } from "./lib/native"
@@ -181,6 +183,11 @@ test("effective configuration omits broken specs and separates the configured co
     promptComponents: [],
     policies: [],
     ownRules: false,
+    riskSummary: {
+      read: { allow: 0, ask: 0, deny: 0 },
+      write: { allow: 0, ask: 0, deny: 0 },
+      destructive: { allow: 0, ask: 0, deny: 0 },
+    },
     ceiling: { source: "server" },
   })
 })
@@ -239,6 +246,133 @@ test("an agent cannot be looser than the policy ceiling", async () => {
   )
   if (!("spec" in saved)) throw new Error("not created")
   expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission?.write_file).toBe("ask")
+})
+
+test("an explicit platform tool rule can still allow a non-read tool", async () => {
+  const registry = RegistryStore.memory()
+  await using ctx = await setup({ registry })
+  const files = await publishNative(ctx.builder, {
+    name: "files",
+    tools: ["read_file", "write_file"],
+  })
+  const initial = ctx.builder.settings.get()
+  await ctx.builder.settings.update({ ...initial, permission: { write_file: "allow" } })
+  const saved = await ctx.builder.agents.create(
+    spec({ name: "writer", tools: [{ toolbox: files.id, version: files.version }] }),
+  )
+  if (!("spec" in saved)) throw new Error("not created")
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission).toMatchObject({
+    read_file: "allow",
+    write_file: "allow",
+  })
+})
+
+test("a wildcard deny from a policy or agent spec beats effect defaults", async () => {
+  await using ctx = await setup()
+  const files = await publishNative(ctx.builder, {
+    name: "files",
+    tools: ["list_files", "read_file", "write_file"],
+  })
+  const denyAll = await created(ctx.builder, {
+    kind: "policy",
+    name: "deny-all",
+    spec: { rules: { "*": "deny" } },
+  })
+  const toolRef = [{ toolbox: files.id, version: files.version }]
+  const policyDenied = await ctx.builder.agents.create(
+    spec({ name: "policy-denied", tools: toolRef, policies: [denyAll.id] }),
+  )
+  if (!("spec" in policyDenied)) throw new Error(JSON.stringify(policyDenied))
+  const ownDenied = await ctx.builder.agents.create(
+    spec({ name: "own-denied", tools: toolRef, permission: { "*": "deny" } }),
+  )
+  if (!("spec" in ownDenied)) throw new Error(JSON.stringify(ownDenied))
+  for (const id of [policyDenied.spec.id, ownDenied.spec.id]) {
+    const compiled = ctx.builder.engine.agents.get(id)!
+    expect(compiled.permission).toMatchObject({ list_files: "deny", read_file: "deny", write_file: "deny" })
+    expect(PermissionPolicy.evaluate(compiled.permission ?? {}, "list_files")).toBe("deny")
+    expect(PermissionPolicy.evaluate(compiled.permission ?? {}, "write_file")).toBe("deny")
+  }
+})
+
+test("a wildcard deny beats an explicit platform tool rule", async () => {
+  await using ctx = await setup()
+  const files = await publishNative(ctx.builder, {
+    name: "files",
+    tools: ["list_files", "read_file", "write_file"],
+  })
+  const initial = ctx.builder.settings.get()
+  await ctx.builder.settings.update({ ...initial, permission: { write_file: "allow" } })
+  const denyAll = await created(ctx.builder, {
+    kind: "policy",
+    name: "deny-all",
+    spec: { rules: { "*": "deny" } },
+  })
+  const toolRef = [{ toolbox: files.id, version: files.version }]
+  const policyDenied = await ctx.builder.agents.create(
+    spec({ name: "policy-denied", tools: toolRef, policies: [denyAll.id] }),
+  )
+  if (!("spec" in policyDenied)) throw new Error(JSON.stringify(policyDenied))
+  const ownDenied = await ctx.builder.agents.create(
+    spec({ name: "own-denied", tools: toolRef, permission: { "*": "deny" } }),
+  )
+  if (!("spec" in ownDenied)) throw new Error(JSON.stringify(ownDenied))
+  for (const id of [policyDenied.spec.id, ownDenied.spec.id]) {
+    const compiled = ctx.builder.engine.agents.get(id)!
+    expect(compiled.permission).toMatchObject({ list_files: "deny", read_file: "deny", write_file: "deny" })
+  }
+})
+
+test("default permissions fail closed by tool effect and summarize effective risk in detail", async () => {
+  await using ctx = await setup()
+  const files = await publishNative(ctx.builder, {
+    name: "files",
+    tools: ["list_files", "read_file", "write_file"],
+  })
+  const saved = await ctx.builder.agents.create(
+    spec({ name: "defaults", tools: [{ toolbox: files.id, version: files.version }] }),
+  )
+  if (!("spec" in saved)) throw new Error("not created")
+  const compiled = ctx.builder.engine.agents.get(saved.spec.id)!
+  expect(compiled.permission).toMatchObject({ list_files: "allow", read_file: "allow", write_file: "ask" })
+  expect(ctx.builder.agents.get(saved.spec.id)?.effective?.riskSummary).toEqual({
+    read: { allow: 2, ask: 0, deny: 0 },
+    write: { allow: 0, ask: 1, deny: 0 },
+    destructive: { allow: 0, ask: 0, deny: 0 },
+  })
+})
+
+test("unsafe and idempotent native toolbox operations ask by default while reads allow", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
+  try {
+    const builder = await Builder.create(await Config.load({ directory }), {
+      agents: AgentStore.memory(),
+      registry: RegistryStore.memory(),
+      files: FileStore.memory(),
+      toolboxes: ToolboxStore.memory(),
+      env: {},
+      native: { workspaceDir: path.join(directory, "workspace") },
+      runs: Store.memory(),
+      model: ScriptedModel.create([]).model,
+    })
+    try {
+      const toolbox = await publishNative(builder, {
+        name: "memory",
+        tools: ["memory_save", "memory_search"],
+      })
+      const saved = await builder.agents.create(
+        spec({ name: "notes", tools: [{ toolbox: toolbox.id, version: toolbox.version }] }),
+      )
+      if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+      const compiled = builder.engine.agents.get(saved.spec.id)!
+      expect(compiled.permission).toMatchObject({ memory_save: "ask", memory_search: "allow" })
+      expect(Tool.effectOf(compiled.tools.find((tool) => tool.name === "memory_save")!)).toBe("unsafe")
+    } finally {
+      await builder.close()
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test("names are unique and a used subagent cannot be removed", async () => {
@@ -379,10 +513,13 @@ describe("registry", () => {
       ],
       permission: { "*": "allow" },
     })
-    expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
+    expect(ctx.builder.engine.agents.get(open.id)?.permission).toMatchObject({
+      get_current_time: "allow",
+      memory_save: "ask",
+    })
     expect(await ctx.builder.ceiling.set({ policyID: strict.id })).toEqual({ policyID: strict.id })
     const capped = ctx.builder.engine.agents.get(open.id)!
-    expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow", write_file: "ask" })
+    expect(capped.permission).toMatchObject({ "*": "ask", get_current_time: "allow" })
     expect(capped.noRemember).toEqual(["memory_save"])
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "registry", name: "strict" })
     expect(ctx.builder.registry.usage(strict.id)?.ceiling).toBe(true)
@@ -391,7 +528,10 @@ describe("registry", () => {
       "errors",
     )
     await ctx.builder.ceiling.set({ policyID: null })
-    expect(ctx.builder.engine.agents.get(open.id)?.permission?.["*"]).toBe("allow")
+    expect(ctx.builder.engine.agents.get(open.id)?.permission).toMatchObject({
+      get_current_time: "allow",
+      memory_save: "ask",
+    })
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "server" })
   })
 
@@ -1749,6 +1889,38 @@ test.skipIf(!url)("PostgreSQL upgrades v1 agent and registry rules with their or
     await sql.close()
   }
 })
+
+test.skipIf(!url)(
+  "PostgreSQL registry migration keeps stored settings and rewrites only the old wildcard default permission",
+  async () => {
+    const cases = [
+      {
+        permission: { "*": "allow", write_file: "ask" },
+        expected: {},
+      },
+      {
+        permission: { write_file: "ask", "*": { "*": "allow", "secret.txt": "deny" } },
+        expected: { write_file: "ask", "*": { "*": "allow", "secret.txt": "deny" } },
+      },
+    ]
+    for (const entry of cases) {
+      await using database = await tmpDatabase()
+      const sql = new SQL(database.url)
+      try {
+        const steps = PostgresRegistryStore.migration.steps
+        await Migrations.applyAll(sql, [{ scope: "registry", steps: steps.slice(0, -1) }])
+        const stored = Settings.Info.parse({ maxSteps: 7, permission: entry.permission })
+        await sql`INSERT INTO setting (key, value)
+          VALUES ('settings', ${JSON.stringify(stored)}::text::json)`
+        await Migrations.applyAll(sql, [PostgresRegistryStore.migration])
+        const registry = PostgresRegistryStore.connect(sql)
+        expect(await registry.settings()).toMatchObject({ maxSteps: 7, permission: entry.expected })
+      } finally {
+        await sql.close()
+      }
+    }
+  },
+)
 
 test.skipIf(!url)(
   "PostgreSQL backfills v1 versions for existing skill, prompt, policy and agent rows but not MCP",

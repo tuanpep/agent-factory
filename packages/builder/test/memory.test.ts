@@ -118,6 +118,11 @@ async function setup(script: ScriptedModel.Reply[]) {
     native: { workspaceDir: path.join(directory, "workspace") },
     model: scripted.model,
   })
+  builder.engine.subscribeAll((event) => {
+    if (event.type !== "permission.asked") return
+    if (event.request.tool === "memory_save" || event.request.tool === "memory_forget")
+      void builder.engine.permission.reply(event.request.id, "once")
+  })
   const toolbox = await publishNative(builder, {
     name: "memory",
     tools: ["memory_save", "memory_search", "memory_forget"],

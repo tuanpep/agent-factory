@@ -149,6 +149,11 @@ const effective = Agent.Effective.parse({
   policies: ["Safety"],
   ownRules: true,
   ceiling: { source: "registry", name: "Ceiling policy" },
+  riskSummary: {
+    read: { allow: 1, ask: 0, deny: 0 },
+    write: { allow: 0, ask: 1, deny: 0 },
+    destructive: { allow: 0, ask: 0, deny: 1 },
+  },
 });
 
 function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
@@ -366,6 +371,16 @@ it("shows compile errors and saved effective configuration in the aside", () => 
   ).toBeInTheDocument();
   expect(
     screen.getByText("Policy ceiling: Ceiling policy"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Effective risk summary")).toBeInTheDocument();
+  expect(
+    screen.getByText("Read tools: 1 (1 allow, 0 ask, 0 deny)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Write tools: 1 (0 allow, 1 ask, 0 deny)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Destructive tools: 1 (0 allow, 0 ask, 1 deny)"),
   ).toBeInTheDocument();
 });
 

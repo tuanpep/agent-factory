@@ -2,23 +2,36 @@ export * as PermissionPolicy from "./policy"
 
 import type { Permission } from "@xone/contracts/permission"
 
+import type { Tool } from "../tool"
+
 /**
  * Decides one tool call on one resource. The tool's own key beats `*`. Within a pattern map the
- * last matching pattern wins; a map with no match asks, so a gap never silently allows.
+ * last matching pattern wins; a map with no match asks, so a gap never silently allows. With no rule at all,
+ * the tool's effect decides: `read` allows, `idempotent` and `unsafe` ask.
  */
-export function evaluate(ruleset: Permission.Ruleset, tool: string, resource?: string): Permission.Action {
+export function evaluate(
+  ruleset: Permission.Ruleset,
+  tool: string,
+  resource?: string,
+  effect?: Tool.Effect,
+): Permission.Action {
   const rule = ruleset[tool] ?? ruleset["*"]
-  if (rule === undefined) return "ask"
+  if (rule === undefined) return effect === "read" ? "allow" : "ask"
   if (typeof rule === "string") return rule
   const match = Object.entries(rule).findLast((entry) => matches(entry[0], resource ?? ""))
   return match?.[1] ?? "ask"
 }
 
 /** The strictest decision over every resource a call touches. */
-export function evaluateAll(ruleset: Permission.Ruleset, tool: string, resources: string[]): Permission.Action {
+export function evaluateAll(
+  ruleset: Permission.Ruleset,
+  tool: string,
+  resources: string[],
+  effect?: Tool.Effect,
+): Permission.Action {
   const actions = resources.length
-    ? resources.map((resource) => evaluate(ruleset, tool, resource))
-    : [evaluate(ruleset, tool)]
+    ? resources.map((resource) => evaluate(ruleset, tool, resource, effect))
+    : [evaluate(ruleset, tool, undefined, effect)]
   if (actions.includes("deny")) return "deny"
   if (actions.includes("ask")) return "ask"
   return "allow"
@@ -36,6 +49,7 @@ export function evaluateSaved(
   tool: string,
   resources: string[],
   userID?: string,
+  effect?: Tool.Effect,
 ): Permission.Action {
   const covered = (resource?: string) =>
     saved.some(
@@ -47,7 +61,7 @@ export function evaluateSaved(
         (rule.pattern === "*" || rule.pattern === resource),
     )
   const decide = (resource?: string) => {
-    const action = evaluate(ruleset, tool, resource)
+    const action = evaluate(ruleset, tool, resource, effect)
     return action === "ask" && covered(resource) ? "allow" : action
   }
   const actions = resources.length ? resources.map(decide) : [decide()]

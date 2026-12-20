@@ -321,6 +321,7 @@ async function retryUnsafe(options: Options, state: State, step: number, call: M
       tool: prepared.tool.name,
       resources: prepared.resources,
       arguments: call.arguments,
+      effect: options.effectOf?.(prepared) ?? Tool.effectOf(prepared.tool),
     },
     options.signal,
   )
@@ -679,6 +680,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       tool: prepared.tool.name,
       resources: prepared.resources,
       arguments: call.arguments,
+      effect: options.effectOf?.(prepared) ?? Tool.effectOf(prepared.tool),
     },
     options.signal,
   )
