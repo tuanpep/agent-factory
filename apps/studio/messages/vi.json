@@ -509,7 +509,8 @@
     },
     "tabs": {
       "toolbox": "Lần gọi hộp công cụ",
-      "auth": "Sự kiện xác thực"
+      "auth": "Sự kiện xác thực",
+      "config": "Cấu hình"
     },
     "auth": {
       "title": "Kiểm toán xác thực",
@@ -578,6 +579,83 @@
         "token": {
           "created": "Tạo token",
           "revoked": "Thu hồi token"
+        }
+      }
+    },
+    "config": {
+      "title": "Kiểm toán cấu hình",
+      "hint": "Các thay đổi trợ lý, bộ kích hoạt, khóa, nhà cung cấp, cài đặt, giới hạn và bí mật, không gồm giá trị bí mật.",
+      "none": "—",
+      "filters": {
+        "title": "Bộ lọc",
+        "actor": "ID người thực hiện",
+        "actorPlaceholder": "usr_...",
+        "target": "Đích",
+        "targetPlaceholder": "agt_..., trg_..., settings",
+        "type": "Loại sự kiện",
+        "allTypes": "Tất cả loại sự kiện",
+        "from": "Từ (thời gian ISO)",
+        "to": "Đến (thời gian ISO)",
+        "limit": "Giới hạn (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Tạo bản xuất",
+      "generating": "Đang tạo…",
+      "failed": "Không tạo được bản xuất kiểm toán cấu hình",
+      "download": "Tải JSON",
+      "summary": {
+        "title": "Bản xuất đã sẵn sàng",
+        "items": "{count} thay đổi",
+        "generated": "Đã tạo {value}"
+      },
+      "truncated": "Bản xuất đã đạt giới hạn; các thay đổi cũ hơn bị bỏ qua.",
+      "empty": {
+        "title": "Chưa ghi nhận thay đổi cấu hình nào",
+        "description": "Không có thay đổi cấu hình nào khớp bộ lọc, hoặc chưa có gì được ghi nhận."
+      },
+      "table": {
+        "caption": "Các sự kiện kiểm toán cấu hình"
+      },
+      "columns": {
+        "time": "Thời gian",
+        "type": "Sự kiện",
+        "actor": "Người thực hiện",
+        "target": "Đích",
+        "version": "Phiên bản",
+        "hash": "Mã băm"
+      },
+      "types": {
+        "agent": {
+          "created": "Tạo trợ lý",
+          "updated": "Cập nhật trợ lý",
+          "removed": "Xóa trợ lý"
+        },
+        "trigger": {
+          "created": "Tạo bộ kích hoạt",
+          "updated": "Cập nhật bộ kích hoạt",
+          "removed": "Xóa bộ kích hoạt",
+          "secret_rotated": "Xoay bí mật webhook"
+        },
+        "key": {
+          "created": "Tạo khóa trợ lý",
+          "revoked": "Thu hồi khóa trợ lý"
+        },
+        "provider": {
+          "created": "Tạo nhà cung cấp",
+          "updated": "Cập nhật nhà cung cấp",
+          "removed": "Xóa nhà cung cấp"
+        },
+        "settings": {
+          "updated": "Cập nhật cài đặt"
+        },
+        "ceiling": {
+          "updated": "Cập nhật giới hạn"
+        },
+        "secret": {
+          "set": "Lưu bí mật",
+          "removed": "Xóa bí mật"
         }
       }
     }

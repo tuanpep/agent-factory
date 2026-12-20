@@ -394,6 +394,8 @@ export function create(options: Options = {}) {
         ),
       auth: async (query: Audit.AuthQuery = {}) =>
         read(await send(Api.routes.audit.auth, { query: definedNumbers(query) }), Api.routes.audit.auth.response),
+      config: async (query: Audit.ConfigQuery = {}) =>
+        read(await send(Api.routes.audit.config, { query: definedNumbers(query) }), Api.routes.audit.config.response),
     },
 
     registry: {

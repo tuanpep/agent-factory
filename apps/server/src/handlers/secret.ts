@@ -12,17 +12,14 @@ export function secretHandlers(app: Builder.Info) {
     .put(Api.routes.secret.put.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.secret.put.body)
       if ("response" in input) return input.response
-      const saved = await secrets.put(
-        Middleware.actorOf(c).id,
-        c.req.param("name"),
-        input.data.value,
-        input.data.revision,
-      )
+      const actor = Middleware.actorOf(c)
+      const saved = await secrets.put(actor.id, c.req.param("name"), input.data.value, input.data.revision, actor)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.secret)
     })
     .delete(Api.routes.secret.remove.path, async (c) => {
-      const removed = await secrets.remove(Middleware.actorOf(c).id, c.req.param("name"))
+      const actor = Middleware.actorOf(c)
+      const removed = await secrets.remove(actor.id, c.req.param("name"), actor)
       return removed ? Http.empty() : Http.error("not_found", "No secret with that name")
     })
 }

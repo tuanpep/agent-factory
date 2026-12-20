@@ -140,6 +140,7 @@ export const MATRIX: Record<string, Policy> = {
 
   "audit.toolboxCalls": "admin",
   "audit.auth": "admin",
+  "audit.config": "admin",
 
   "registry.list": "authenticated",
   "registry.create": "admin-recent",

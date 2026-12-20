@@ -509,7 +509,8 @@
     },
     "tabs": {
       "toolbox": "Toolbox calls",
-      "auth": "Auth events"
+      "auth": "Auth events",
+      "config": "Configuration"
     },
     "auth": {
       "title": "Auth audit",
@@ -578,6 +579,83 @@
         "token": {
           "created": "Token created",
           "revoked": "Token revoked"
+        }
+      }
+    },
+    "config": {
+      "title": "Configuration audit",
+      "hint": "Agent, trigger, key, provider, settings, ceiling and secret changes without secret values.",
+      "none": "—",
+      "filters": {
+        "title": "Filters",
+        "actor": "Actor user ID",
+        "actorPlaceholder": "usr_...",
+        "target": "Target",
+        "targetPlaceholder": "agt_..., trg_..., settings",
+        "type": "Event type",
+        "allTypes": "All event types",
+        "from": "From (ISO time)",
+        "to": "To (ISO time)",
+        "limit": "Limit (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Generate export",
+      "generating": "Generating…",
+      "failed": "Could not generate the configuration audit export",
+      "download": "Download JSON",
+      "summary": {
+        "title": "Export ready",
+        "items": "{count, plural, one {# change} other {# changes}}",
+        "generated": "Generated {value}"
+      },
+      "truncated": "The export reached its limit; older changes are omitted.",
+      "empty": {
+        "title": "No configuration changes recorded",
+        "description": "No configuration changes match these filters, or nothing has been recorded yet."
+      },
+      "table": {
+        "caption": "Configuration audit events"
+      },
+      "columns": {
+        "time": "Time",
+        "type": "Event",
+        "actor": "Actor",
+        "target": "Target",
+        "version": "Version",
+        "hash": "Hash"
+      },
+      "types": {
+        "agent": {
+          "created": "Agent created",
+          "updated": "Agent updated",
+          "removed": "Agent removed"
+        },
+        "trigger": {
+          "created": "Trigger created",
+          "updated": "Trigger updated",
+          "removed": "Trigger removed",
+          "secret_rotated": "Webhook secret rotated"
+        },
+        "key": {
+          "created": "Agent key created",
+          "revoked": "Agent key revoked"
+        },
+        "provider": {
+          "created": "Provider created",
+          "updated": "Provider updated",
+          "removed": "Provider removed"
+        },
+        "settings": {
+          "updated": "Settings updated"
+        },
+        "ceiling": {
+          "updated": "Ceiling updated"
+        },
+        "secret": {
+          "set": "Secret saved",
+          "removed": "Secret removed"
         }
       }
     }

@@ -224,6 +224,7 @@ export interface Info extends Host.Info {
     get(id: string): Provider.Detail | undefined
     create(
       input: Provider.CreateInput,
+      actor?: Auth.Actor,
     ): Promise<
       { provider: Provider.Detail } | { errors: Provider.FieldError[] } | { conflict: Conflict<Provider.Detail> }
     >
@@ -231,6 +232,7 @@ export interface Info extends Host.Info {
     update(
       id: string,
       input: Provider.Input & { apiKey?: string; revision?: number },
+      actor?: Auth.Actor,
     ): Promise<
       | { provider: Provider.Detail }
       | { errors: Provider.FieldError[] }
@@ -238,7 +240,7 @@ export interface Info extends Host.Info {
       | undefined
     >
     /** False when there is no such provider; errors when an agent uses it. */
-    remove(id: string): Promise<boolean | { errors: Provider.FieldError[] }>
+    remove(id: string, actor?: Auth.Actor): Promise<boolean | { errors: Provider.FieldError[] }>
   }
   /** Cron and webhook triggers that start runs for an agent. */
   triggers: {
@@ -315,6 +317,7 @@ export interface Info extends Host.Info {
     get(): Registry.CeilingDetail
     set(
       input: Registry.Ceiling & { revision?: number },
+      actor?: Auth.Actor,
     ): Promise<Registry.CeilingDetail | { errors: FieldError[] } | { conflict: Conflict<Registry.CeilingDetail> }>
   }
   /** Chat preferences stored on the server, so every browser sees the same pins. */
@@ -330,6 +333,7 @@ export interface Info extends Host.Info {
     get(): Settings.Detail
     update(
       input: Settings.Info & { revision?: number },
+      actor?: Auth.Actor,
     ): Promise<Settings.Detail | { conflict: Conflict<Settings.Detail> }>
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
@@ -347,8 +351,9 @@ export interface Info extends Host.Info {
       name: string,
       value: string,
       revision?: number,
+      actor?: Auth.Actor,
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
-    remove(ownerID: string, name: string): Promise<boolean>
+    remove(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean>
   }
   /** Personal and shared auth connections, OAuth authorization-code attempts and org client registrations. */
   connections: {
@@ -466,6 +471,8 @@ export interface Info extends Host.Info {
   auditToolboxLifecycle(): AuditReport.LifecycleEntry[]
   /** Admin auth audit export from the append-only auth audit store. */
   auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
+  /** Admin configuration audit export from the append-only audit store. */
+  auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   /** Operator review of discovered MCP tool definition changes. */
   mcpReviews: {
     /** Undefined when there is no such MCP server. */
@@ -485,6 +492,13 @@ export interface Info extends Host.Info {
 
 export async function create(config: Config.Resolved, options: Options): Promise<Info> {
   const auditStore = options.audit ?? AuditStore.memory()
+  const recordConfig = (
+    type: Audit.ConfigType,
+    actor: string | null,
+    target: string,
+    version: number | null,
+    hash: string | null,
+  ) => auditStore.appendConfig({ type, actor, target, version, hash })
   const agentEntries = await options.agents.entries()
   const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
   const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
@@ -913,16 +927,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const expectedRevision = input.revision ?? specRevisions.get(id) ?? 0
           return saveAgent(input, { id, expectedRevision }, actor)
         }),
-      remove: (id, _actor) =>
+      remove: (id, actor) =>
         serialize(async () => {
           if (!specs.has(id)) return false
           const users = [...specs.values()].filter((spec) => spec.id !== id && spec.subagents.includes(id))
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
+          const latest = (await options.agents.versions(id)).at(-1)
           await options.agents.remove(id)
           await triggerStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
           refresh()
+          await recordConfig("config.agent.removed", actor.id, id, latest?.version ?? null, latest?.hash ?? null)
           return true
         }),
       versions: async (id) =>
@@ -951,7 +967,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const record = providerRecords.get(id)
         return record ? { ...structuredClone(record.info), revision: providerRevisions.get(id) ?? 1 } : undefined
       },
-      create: (input) =>
+      create: (input, actor) =>
         serialize(async () => {
           const parsed = Provider.CreateInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -989,9 +1005,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
           providerKeys.set(id, data.apiKey)
           providerKeyErrors.delete(id)
           refresh()
+          await recordConfig(
+            "config.provider.created",
+            actor?.id ?? null,
+            id,
+            entry.revision,
+            Hash.sha256({ info, apiKey: true }),
+          )
           return { provider: { ...structuredClone(info), revision: entry.revision } }
         }),
-      update: (id, input) =>
+      update: (id, input, actor) =>
         serialize(async () => {
           const previous = providerRecords.get(id)
           if (!previous) return undefined
@@ -1060,19 +1083,35 @@ export async function create(config: Config.Resolved, options: Options): Promise
             providerKeyErrors.delete(id)
           }
           refresh()
+          await recordConfig(
+            "config.provider.updated",
+            actor?.id ?? null,
+            id,
+            entry.revision,
+            Hash.sha256({ info, apiKeyUpdated: data.apiKey !== undefined }),
+          )
           return { provider: { ...structuredClone(info), revision: entry.revision } }
         }),
-      remove: (id) =>
+      remove: (id, actor) =>
         serialize(async () => {
-          if (!providerRecords.has(id)) return false
+          const previous = providerRecords.get(id)
+          if (!previous) return false
           const users = [...specs.values()].filter((spec) => spec.provider === id)
           if (users.length) return inUse(["id"], "Used by agents", users)
+          const revision = providerRevisions.get(id) ?? null
           await providerStore.remove(id)
           providerRecords.delete(id)
           providerRevisions.delete(id)
           providerKeys.delete(id)
           providerKeyErrors.delete(id)
           refresh()
+          await recordConfig(
+            "config.provider.removed",
+            actor?.id ?? null,
+            id,
+            revision,
+            Hash.sha256({ info: previous.info, apiKey: true }),
+          )
           return true
         }),
     },
@@ -1104,6 +1143,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             secretHash: secret === undefined ? null : Tokens.digest(secret),
             nextRunAt,
           })
+          await recordConfig(
+            "config.trigger.created",
+            actor.id,
+            trigger.id,
+            entry.revision,
+            Hash.sha256(entry.value.trigger),
+          )
           return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
         }),
       update: (agentID, triggerID, input, actor) =>
@@ -1142,6 +1188,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           })
           try {
             const entry = await triggerStore.update({ trigger, secretHash, nextRunAt }, current.revision)
+            await recordConfig(
+              "config.trigger.updated",
+              actor.id,
+              trigger.id,
+              entry.revision,
+              Hash.sha256(entry.value.trigger),
+            )
             return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
@@ -1159,7 +1212,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
           Access.requireAdmin(actor)
           const current = await triggerStore.record(triggerID)
           if (!current || current.value.trigger.agentID !== agentID) return false
-          return triggerStore.remove(triggerID)
+          const removed = await triggerStore.remove(triggerID)
+          if (!removed) return false
+          await recordConfig(
+            "config.trigger.removed",
+            actor.id,
+            triggerID,
+            current.revision,
+            Hash.sha256(current.value.trigger),
+          )
+          return true
         }),
       rotateSecret: (agentID, triggerID, actor) =>
         serialize(async () => {
@@ -1173,6 +1235,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             const entry = await triggerStore.update(
               { ...current.value, trigger, secretHash: Tokens.digest(secret) },
               current.revision,
+            )
+            await recordConfig(
+              "config.trigger.secret_rotated",
+              actor.id,
+              trigger.id,
+              entry.revision,
+              Hash.sha256(entry.value.trigger),
             )
             return { trigger: entry.value.trigger, secret }
           } catch (cause) {
@@ -1301,12 +1370,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
             revokedAt: null,
           })
           await triggerStore.createKey(info, Tokens.digest(key))
+          await recordConfig("config.key.created", actor.id, info.id, null, Hash.sha256(info))
           return { key, info }
         }),
       revoke: (agentID, keyID, actor) =>
         serialize(async () => {
           Access.requireAdmin(actor)
-          return triggerStore.revokeKey(agentID, keyID, new Date().toISOString())
+          const at = new Date().toISOString()
+          const revoked = await triggerStore.revokeKey(agentID, keyID, at)
+          if (revoked && revoked.revokedAt === at)
+            await recordConfig("config.key.revoked", actor.id, revoked.id, null, Hash.sha256(revoked))
+          return revoked
         }),
       authenticate: async (token) => {
         if (!token.startsWith("xak_")) return undefined
@@ -1465,7 +1539,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     ceiling: {
       get: () => ({ policyID: state.ceiling, revision: state.ceilingRevision }),
-      set: (input) =>
+      set: (input, actor) =>
         serialize(async () => {
           if (input.policyID !== null && items.get(input.policyID)?.kind !== "policy")
             return { errors: [{ path: ["policyID"], message: `Unknown policy '${input.policyID}'` }] }
@@ -1491,6 +1565,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           state.ceiling = entry.value
           state.ceilingRevision = entry.revision
           refresh()
+          await recordConfig(
+            "config.ceiling.updated",
+            actor?.id ?? null,
+            entry.value ?? "none",
+            entry.revision,
+            Hash.sha256({ policyID: entry.value }),
+          )
           return { policyID: state.ceiling, revision: state.ceilingRevision }
         }),
     },
@@ -1524,7 +1605,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     settings: {
       get: () => ({ ...structuredClone(state.settings), revision: state.settingsRevision }),
-      update: (input) =>
+      update: (input, actor) =>
         serialize(async () => {
           const previous = state.settings
           const next = Settings.Info.parse(input)
@@ -1555,6 +1636,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             await reconnectToolboxMcp()
           }
           refresh()
+          await recordConfig(
+            "config.settings.updated",
+            actor?.id ?? null,
+            "settings",
+            entry.revision,
+            Hash.sha256(entry.value),
+          )
           return { ...structuredClone(entry.value), revision: entry.revision }
         }),
       current: () => structuredClone(state.settings),
@@ -1569,8 +1657,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt,
             revision: secretRevisions.get(secretKey(owner, name)) ?? 1,
           })),
-      put: (ownerID, name, value, revision) => serialize(() => putSecret(ownerID, name, value, revision)),
-      remove: (ownerID, name) => serialize(() => removeSecret(ownerID, name)),
+      put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
+      remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
     },
     connections: {
       list: (actor) => listConnections(actor),
@@ -1921,6 +2009,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     auditToolboxLifecycle: () => structuredClone(lifecycleAudit),
     auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
+    auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     close: async () => {
       unwatchConnections()
       await mcp.closeAll()
@@ -1960,6 +2049,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
     const latest = (await options.agents.versions(entry.value.id)).at(-1)
+    let currentVersion = latest
     if (latest?.hash !== Hash.agent(entry.value)) {
       try {
         const published = await options.agents.publish(entry.value.id, {
@@ -1968,11 +2058,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
           expectedRevision: entry.revision,
         })
         agentVersions.set(entry.value.id, published.version)
+        currentVersion = published
       } catch (cause) {
         return agentConflict(cause, entry.value.id)
       }
     } else if (latest) agentVersions.set(entry.value.id, latest.version)
     refresh()
+    await recordConfig(
+      existing === undefined ? "config.agent.created" : "config.agent.updated",
+      actor.id,
+      entry.value.id,
+      currentVersion?.version ?? null,
+      currentVersion?.hash ?? null,
+    )
     return { spec: entry.value }
   }
 
@@ -2470,6 +2568,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     rawName: string,
     rawValue: string,
     requestedRevision?: number,
+    actor?: Auth.Actor,
   ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }> {
     const parsedName = Secret.Name.safeParse(rawName)
     if (!parsedName.success)
@@ -2499,6 +2598,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ? await secretStore.create(record)
           : await secretStore.update(record, expectedRevision)
       await rememberSecret(entry, parsedValue.data.value)
+      await recordConfig(
+        "config.secret.set",
+        actor?.id ?? null,
+        secretKey(ownerID, parsedName.data),
+        entry.revision,
+        Hash.sha256({ ownerID, name: parsedName.data }),
+      )
       return {
         secret: { name: parsedName.data, updatedAt: entry.value.updatedAt, revision: entry.revision },
       }
@@ -2524,14 +2630,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  async function removeSecret(ownerID: string, name: string): Promise<boolean> {
-    const removed = await secretStore.remove(ownerID, name)
+  async function removeSecret(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean> {
     const key = secretKey(ownerID, name)
+    const revision = secretRevisions.get(key) ?? null
+    const removed = await secretStore.remove(ownerID, name)
     secretRevisions.delete(key)
     secretCreated.delete(key)
     secretPlaintexts.delete(key)
     secretErrors.delete(key)
     secretMetadata.delete(key)
+    if (removed)
+      await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
     return removed
   }
 
