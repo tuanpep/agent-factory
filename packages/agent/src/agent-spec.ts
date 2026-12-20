@@ -279,7 +279,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const repeated = reserved.filter((name, index) => reserved.indexOf(name) !== index)
   if (repeated.length) errors.push({ path: ["tools"], message: `Tool name collision: ${repeated.join(", ")}` })
 
-  const subagents = spec.subagents.flatMap((id, index) => {
+  const subagents = spec.subagents.flatMap((ref, index) => {
+    const id = typeof ref === "string" ? ref : ref.agent
     const found = catalog.agent(id)
     if (found && found.mode !== "primary") return [id]
     const message = found ? `'${found.name}' has mode 'primary', so it cannot be a subagent` : `Unknown agent '${id}'`
