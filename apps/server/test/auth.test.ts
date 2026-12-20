@@ -539,7 +539,7 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     (
       await jar.request("/api/settings/preferences", {
         method: "PATCH",
-        body: { pinnedAgentIDs: [] },
+        body: { pinnedAgentIDs: [], revision: 0 },
       })
     ).status,
   ).toBe(403)
@@ -547,7 +547,7 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     (
       await jar.request("/api/settings/preferences", {
         method: "PATCH",
-        body: { pinnedAgentIDs: [] },
+        body: { pinnedAgentIDs: [], revision: 0 },
         origin: "http://evil.example",
       })
     ).status,
@@ -556,12 +556,14 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     (
       await jar.request("/api/settings/preferences", {
         method: "PATCH",
-        body: { pinnedAgentIDs: [] },
+        body: { pinnedAgentIDs: [], revision: 0 },
         origin: ctx.url,
       })
     ).status,
   ).toBe(200)
-  expect((await ctx.admin.client.settings.updatePreferences({ pinnedAgentIDs: [] })).pinnedAgentIDs).toEqual([])
+  expect(
+    (await ctx.admin.client.settings.updatePreferences({ pinnedAgentIDs: [], revision: 1 })).pinnedAgentIDs,
+  ).toEqual([])
   const logoutResponse = await fetch(`${ctx.url}/api/auth/logout`, {
     method: "POST",
     headers: { cookie: `__Host-xone_session=${token}`, origin: ctx.url },
@@ -968,7 +970,7 @@ test("per-user secrets are write-only, isolated, keyring-gated and redacted", as
   expect(put).toMatchObject({ name: "ORDERS_TOKEN", updatedAt: expect.any(String) })
   expect(JSON.stringify(put)).not.toContain(secretValue)
   const listed = await alice.client.secret.list()
-  expect(listed).toEqual([{ name: "ORDERS_TOKEN", updatedAt: put.updatedAt }])
+  expect(listed).toEqual([{ name: "ORDERS_TOKEN", updatedAt: put.updatedAt, revision: 1 }])
   expect(JSON.stringify(listed)).not.toContain(secretValue)
   expect(await bob.client.secret.list()).toEqual([])
   await bob.client.secret.put("ORDERS_TOKEN", { value: "bob-private-token" })
@@ -1047,6 +1049,7 @@ test("admin manages model providers, agents can select them and API keys stay wr
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
     models: ["provider-model-2"],
+    revision: created.revision,
   })
   expect(updated).toMatchObject({ id: created.id, name: "OpenAI updated", models: ["provider-model-2"] })
   expect(updated).not.toHaveProperty("baseUrl")
@@ -1057,7 +1060,9 @@ test("admin manages model providers, agents can select them and API keys stay wr
   await expect(
     alice.client.provider.create({ name: "Other", models: ["m"], apiKey: "sk-contributor-secret" }),
   ).rejects.toMatchObject({ status: 403 })
-  await expect(alice.client.provider.update(created.id, { name: "Other", models: ["m"] })).rejects.toMatchObject({
+  await expect(
+    alice.client.provider.update(created.id, { name: "Other", models: ["m"], revision: updated.revision }),
+  ).rejects.toMatchObject({
     status: 403,
   })
   await expect(alice.client.provider.remove(created.id)).rejects.toMatchObject({ status: 403 })

@@ -857,7 +857,7 @@ test("agents are created, changed and removed through the API, and run at once",
   await follow(ctx.client, first.id, 0, (event) => event.type === "run.finished")
 
   // A rename keeps the agent's sessions and runs: they refer to its ID.
-  await ctx.client.agent.update(created.id, { ...created, name: "forecast" })
+  await ctx.client.agent.update(created.id, { ...created, name: "forecast", revision: 1 })
   expect((await ctx.client.agent.get(created.id)).spec.name).toBe("forecast")
   const second = await ctx.client.run.create({ task: "Hue?", sessionID: session.id })
   expect(second).toMatchObject({ agentID: created.id, agent: "forecast" })
@@ -906,7 +906,7 @@ test("only agent detail adds the server-resolved saved configuration", async () 
   expect(detail).toMatchObject({ effective })
   // Check the wire shape too: the client schema could strip accidentally exposed data.
   const raw = await fetch(`${ctx.url}${detailPath}`, { headers: { authorization: `Bearer ${ctx.token}` } })
-  expect(await raw.json()).toEqual({ spec: saved, errors: [], effective })
+  expect(await raw.json()).toEqual({ spec: saved, errors: [], effective, revision: 1 })
   for (const route of [Api.routes.agent.list, Api.routes.agent.specs]) {
     const response = await fetch(`${ctx.url}${route.path}`, { headers: { authorization: `Bearer ${ctx.token}` } })
     const entries: Record<string, unknown>[] = await response.json()
@@ -914,7 +914,11 @@ test("only agent detail adds the server-resolved saved configuration", async () 
     expect(entries.every((entry) => !("effective" in entry))).toBe(true)
   }
 
-  await ctx.client.agent.update(saved.id, { ...saved, limits: { maxSteps: 3, budget: { maxTokens: 500 } } })
+  await ctx.client.agent.update(saved.id, {
+    ...saved,
+    limits: { maxSteps: 3, budget: { maxTokens: 500 } },
+    revision: 1,
+  })
   expect(await ctx.client.agent.get(saved.id)).toMatchObject({
     effective: { maxSteps: { value: 3, source: "agent" }, runTokenBudget: { value: 500, source: "agent" } },
   })
@@ -978,8 +982,11 @@ test("registry items are created once and reused by agents through the API", asy
     message: "skills.0: Unknown skill 'skl_00000000-0000-7000-8000-000000000000'",
   })
 
-  expect(await ctx.client.settings.ceiling()).toEqual({ policyID: null })
-  expect(await ctx.client.settings.setCeiling({ policyID: policy.id })).toEqual({ policyID: policy.id })
+  expect(await ctx.client.settings.ceiling()).toEqual({ policyID: null, revision: 0 })
+  expect(await ctx.client.settings.setCeiling({ policyID: policy.id, revision: 0 })).toEqual({
+    policyID: policy.id,
+    revision: 1,
+  })
   await expect(ctx.client.registry.remove(policy.id)).rejects.toMatchObject({ status: 400 })
   await expect(ctx.client.registry.get("skl_00000000-0000-7000-8000-000000000000")).rejects.toMatchObject({
     status: 404,
@@ -997,6 +1004,7 @@ test("registry history routes expose versions, snapshots and diffs, and keep MCP
     name: "intro",
     spec: { body: "Two." },
     changelog: "Rewrite",
+    revision: prompt.revision,
   })
   const promptVersionsResponse = await get(Api.routes.registry.versions, { itemID: prompt.id })
   expect(promptVersionsResponse.status).toBe(200)
@@ -1032,6 +1040,7 @@ test("registry history routes expose versions, snapshots and diffs, and keep MCP
     name: "rules",
     spec: { rules: { "*": "deny" }, noRemember: ["echo_add"] },
     changelog: "Tighten",
+    revision: policy.revision,
   })
   const policyVersions = Api.routes.registry.versions.response.parse(
     await (await get(Api.routes.registry.versions, { itemID: policy.id })).json(),
@@ -1087,7 +1096,7 @@ test("agent history routes expose versions, snapshots and diffs", async () => {
     fetch(`${ctx.url}${Api.path(route.path, params)}`, { headers: { authorization: `Bearer ${ctx.token}` } })
 
   const created = await ctx.client.agent.create({ name: "historian", prompt: "First." })
-  await ctx.client.agent.update(created.id, { ...created, prompt: "Second.", changelog: "Tweak" })
+  await ctx.client.agent.update(created.id, { ...created, prompt: "Second.", changelog: "Tweak", revision: 1 })
   const versionsResponse = await get(Api.routes.agent.versions, { agentID: created.id })
   expect(versionsResponse.status).toBe(200)
   const versions = Api.routes.agent.versions.response.parse(await versionsResponse.json())
@@ -1268,11 +1277,14 @@ test("http_fetch reads egress approvals live from the admin setting", async () =
 
 test("Chat preferences persist pinned agents through the API", async () => {
   const ctx = await setup([])
-  expect(await ctx.client.settings.preferences()).toEqual({ pinnedAgentIDs: [] })
-  const updated = await ctx.client.settings.updatePreferences({ pinnedAgentIDs: [ctx.assistantID] })
-  expect(updated).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
-  expect(await ctx.client.settings.preferences()).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
-  expect(await ctx.client.settings.updatePreferences({})).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
+  expect(await ctx.client.settings.preferences()).toEqual({ pinnedAgentIDs: [], revision: 0 })
+  const updated = await ctx.client.settings.updatePreferences({ pinnedAgentIDs: [ctx.assistantID], revision: 0 })
+  expect(updated).toEqual({ pinnedAgentIDs: [ctx.assistantID], revision: 1 })
+  expect(await ctx.client.settings.preferences()).toEqual({ pinnedAgentIDs: [ctx.assistantID], revision: 1 })
+  expect(await ctx.client.settings.updatePreferences({ revision: updated.revision })).toEqual({
+    pinnedAgentIDs: [ctx.assistantID],
+    revision: 2,
+  })
 })
 
 test("a request with a Host the server does not know is refused", async () => {

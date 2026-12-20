@@ -45,7 +45,7 @@ function SsoSettingsForm({
   settings,
   onReload,
 }: {
-  settings: Settings.Info;
+  settings: Settings.Detail;
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
@@ -89,8 +89,16 @@ function SsoSettingsForm({
     setIssues({});
     setSaveState("saving");
     const result = await runDetailed(async () => {
+      const secrets = await client.secret.list();
+      const revisions = new Map(
+        secrets.map((secret) => [secret.name, secret.revision]),
+      );
       for (const secret of parsed.secrets) {
-        await client.secret.put(secret.name, { value: secret.value });
+        const revision = revisions.get(secret.name);
+        await client.secret.put(secret.name, {
+          value: secret.value,
+          ...(revision === undefined ? {} : { revision }),
+        });
       }
       return client.settings.update({
         ...settings,
@@ -324,7 +332,7 @@ function SsoSettingsForm({
 /** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
-  const resource = useResource<Settings.Info>("settings.info", loadSettings);
+  const resource = useResource<Settings.Detail>("settings.info", loadSettings);
 
   return (
     <PageContainer variant="form">

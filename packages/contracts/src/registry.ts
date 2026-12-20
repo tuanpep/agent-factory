@@ -139,11 +139,20 @@ export const Input = z.discriminatedUnion("kind", [
 ])
 export type Input = z.infer<typeof Input>
 
+/** Replace an item only while it is still at the revision the editor read. */
+export const UpdateInput = z.discriminatedUnion("kind", [
+  inputs.policy.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.skill.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.mcp.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.prompt.extend({ changelog, revision: z.number().int().positive() }),
+])
+export type UpdateInput = z.infer<typeof UpdateInput>
+
 export const Item = z.discriminatedUnion("kind", [
-  inputs.policy.extend({ id: Id.Policy, ...stamps }),
-  inputs.skill.extend({ id: Id.Skill, ...stamps, spec: SkillSpec }),
-  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec }),
-  inputs.prompt.extend({ id: Id.Prompt, ...stamps }),
+  inputs.policy.extend({ id: Id.Policy, ...stamps, revision: z.number().int().positive().default(1) }),
+  inputs.skill.extend({ id: Id.Skill, ...stamps, spec: SkillSpec, revision: z.number().int().positive().default(1) }),
+  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec, revision: z.number().int().positive().default(1) }),
+  inputs.prompt.extend({ id: Id.Prompt, ...stamps, revision: z.number().int().positive().default(1) }),
 ])
 export type Item = z.infer<typeof Item>
 export type Of<K extends Kind> = Extract<Item, { kind: K }>
@@ -230,6 +239,14 @@ export type McpTest = z.infer<typeof McpTest>
 /** The policy every agent's rules are capped by. `null`: the platform settings `permission`. */
 export const Ceiling = z.object({ policyID: Id.Policy.nullable() })
 export type Ceiling = z.infer<typeof Ceiling>
+
+/** The stored policy ceiling with its optimistic revision. */
+export const CeilingDetail = Ceiling.extend({ revision: z.number().int().nonnegative() })
+export type CeilingDetail = z.infer<typeof CeilingDetail>
+
+/** Set the policy ceiling only while it is still at the revision the editor read. */
+export const CeilingUpdate = Ceiling.extend({ revision: z.number().int().nonnegative() })
+export type CeilingUpdate = z.infer<typeof CeilingUpdate>
 
 /** The text extracted from a skill file. */
 export const FileText = z.object({ text: z.string() })

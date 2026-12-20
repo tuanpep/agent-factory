@@ -36,13 +36,13 @@ describe("Settings contracts", () => {
     expect(Api.routes.settings.get).toMatchObject({
       method: "GET",
       path: "/api/settings",
-      response: Settings.Info,
+      response: Settings.Detail,
     })
     expect(Api.routes.settings.update).toMatchObject({
       method: "PUT",
       path: "/api/settings",
-      body: Settings.Info,
-      response: Settings.Info,
+      body: Settings.UpdateInput,
+      response: Settings.Detail,
     })
     expect(Api.routes.settings).not.toHaveProperty("egress")
     expect(Api.routes.settings).not.toHaveProperty("updateEgress")

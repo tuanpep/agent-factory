@@ -38,7 +38,7 @@ test("agent versions record the signed-in actor as author on create and update",
   try {
     const admin = await adminSession(server.url.origin, identity)
     const created = await admin.client.agent.create({ name: "author-test", prompt: "First." })
-    await admin.client.agent.update(created.id, { ...created, prompt: "Second." })
+    await admin.client.agent.update(created.id, { ...created, prompt: "Second.", revision: 1 })
     const response = await fetch(
       `${server.url.origin}${Api.path(Api.routes.agent.versions.path, { agentID: created.id })}`,
       { headers: { authorization: `Bearer ${admin.token}` } },

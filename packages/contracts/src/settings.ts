@@ -173,3 +173,11 @@ export const Info = z.object({
     .prefault({}),
 })
 export type Info = z.infer<typeof Info>
+
+/** The stored platform settings with the optimistic revision used by updates. */
+export const Detail = Info.extend({ revision: z.number().int().nonnegative() })
+export type Detail = z.infer<typeof Detail>
+
+/** Replace the platform settings only while they are still at the revision the editor read. */
+export const UpdateInput = Info.extend({ revision: z.number().int().nonnegative() })
+export type UpdateInput = z.infer<typeof UpdateInput>

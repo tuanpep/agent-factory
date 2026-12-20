@@ -557,6 +557,7 @@ test("MCP review routes gate new agent selection and expose provenance in the ca
     kind: "mcp",
     name: "echo",
     spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+    revision: created.revision,
   })
   const changed = (await ctx.client.registry.reviews(created.id)).find((record) => record.toolName === "echo_ping")!
   expect(changed.state).toBe("changed")

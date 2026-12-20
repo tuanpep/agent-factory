@@ -105,6 +105,9 @@ export function AgentEditor({
     detail ? toDraft(detail.spec) : emptyDraft(),
   );
   const [changelog, setChangelog] = useState("");
+  const [revision, setRevision] = useState<number | undefined>(
+    detail?.revision,
+  );
   const [issues, setIssues] = useState<Issues>({});
   const [saveError, setSaveError] = useState<string>();
   const [conflict, setConflict] = useState<{
@@ -163,7 +166,10 @@ export function AgentEditor({
     setSaveError(undefined);
     const result = await runDetailed(() =>
       id
-        ? client.agent.update(id, found.input)
+        ? client.agent.update(id, {
+            ...found.input,
+            revision: revision ?? detail?.revision ?? 1,
+          })
         : client.agent.create(found.input),
     );
     if ("failure" in result) {
@@ -189,6 +195,7 @@ export function AgentEditor({
       const next = toDraft(savedInfo);
       setDraft(next);
       setBaseline(next);
+      setRevision((last) => (last ?? detail?.revision ?? 0) + 1);
       setChangelog("");
       setSaved(true);
       setConflict(undefined);
@@ -227,10 +234,11 @@ export function AgentEditor({
 
   async function applyReload(): Promise<boolean> {
     let current = conflict?.current;
-    if (!current && id) {
+    if (id) {
       try {
         const fresh = await client.agent.get(id);
         current = fresh.spec;
+        setRevision(fresh.revision);
       } catch (cause) {
         setSaveError(errorMessage(cause));
         return false;

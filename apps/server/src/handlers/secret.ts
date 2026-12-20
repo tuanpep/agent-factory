@@ -13,7 +13,12 @@ export function secretHandlers(app: Builder.Info) {
     .put(Api.routes.secret.put.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.secret.put.body)
       if ("response" in input) return input.response
-      const saved = await secrets.put(Middleware.actorOf(c).id, c.req.param("name"), input.data.value)
+      const saved = await secrets.put(
+        Middleware.actorOf(c).id,
+        c.req.param("name"),
+        input.data.value,
+        input.data.revision,
+      )
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? invalid(saved.errors) : Http.json(saved.secret)
     })
