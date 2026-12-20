@@ -41,7 +41,11 @@ describe("workspace sandbox", () => {
     await using project = await tmpWorkspace()
     const dir = project.workspaceDir
     await mkdir(path.join(dir, "real"))
-    await symlink(path.join(dir, "real"), path.join(dir, "alias"), process.platform === "win32" ? "junction" : undefined)
+    await symlink(
+      path.join(dir, "real"),
+      path.join(dir, "alias"),
+      process.platform === "win32" ? "junction" : undefined,
+    )
     expect(Workspace.resolve(dir, "alias/new.md")).toBe(path.join(realpathSync(dir), "real", "new.md"))
     expect(Workspace.resolve(dir, "a/b.md")).toBe(path.join(realpathSync(dir), "a", "b.md"))
   })
@@ -186,6 +190,81 @@ describe("memory tools", () => {
       id,
       namespace: "user:usr_alice/agent:agt_assistant",
     })
+  })
+
+  test("updates entries, dedupes saves, invalidates on forget and redacts text", async () => {
+    const memory = memoryStore()
+    const events: unknown[] = []
+    const tools = Notes.tools({ store: memory.store, knownSecrets: ["known-secret-value"] })
+    const run = { ...context, publish: (event: unknown) => void events.push(event) }
+
+    const saved = await call(
+      tools,
+      "memory_save",
+      { text: "Prefers  aisle\tseats", kind: "preference", topic: "seat", expiresAt: "2027-01-01T00:00:00.000Z" },
+      run,
+    )
+    expect(saved.output).toBe("ok")
+    const [entry] = memory.entries()
+    expect(entry).toMatchObject({
+      text: "Prefers aisle seats",
+      kind: "preference",
+      status: "active",
+      source: { by: "agent", runID: "run_1", callID: "c1", userID: "usr_alice" },
+      revision: 1,
+      topic: "seat",
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    })
+    expect(events.at(-1)).toMatchObject({
+      type: "memory.saved",
+      kind: "preference",
+      status: "active",
+      text: "Prefers aisle seats",
+    })
+
+    await call(tools, "memory_save", { text: "prefers aisle seats" }, run)
+    expect(memory.entries()).toHaveLength(1)
+    expect(memory.entries()[0]?.revision).toBe(1)
+
+    const updated = await call(
+      tools,
+      "memory_update",
+      { id: entry!.id, text: "Prefers window seats", kind: "instruction", status: "pending", topic: null },
+      run,
+    )
+    expect(updated.output).toBe("ok")
+    expect(memory.entries()[0]).toMatchObject({
+      id: entry!.id,
+      text: "Prefers window seats",
+      kind: "instruction",
+      status: "pending",
+      revision: 2,
+    })
+    expect(memory.entries()[0]).not.toHaveProperty("topic")
+    expect(events.at(-1)).toMatchObject({
+      type: "memory.updated",
+      id: entry!.id,
+      text: "Prefers window seats",
+      kind: "instruction",
+      status: "pending",
+      revision: 2,
+    })
+
+    expect((await call(tools, "memory_search", {}, run)).output).toBe("No matching memories.")
+    expect((await call(tools, "memory_forget", { id: entry!.id }, run)).output).toBe("ok")
+    expect(memory.entries()[0]).toMatchObject({ status: "invalid", revision: 3 })
+    expect(events.at(-1)).toEqual({
+      type: "memory.forgotten",
+      id: entry!.id,
+      namespace: "user:usr_alice/agent:agt_assistant",
+    })
+
+    await call(tools, "memory_save", { text: "Key is known-secret-value and sk-1234567890abcdefgh" }, run)
+    const secretEntry = memory.entries().find((item) => item.text.includes("Key is"))!
+    expect(secretEntry.text).not.toContain("known-secret-value")
+    expect(secretEntry.text).not.toContain("sk-1234567890abcdefgh")
+    expect(secretEntry.text).toContain("***")
+    expect(events.at(-1)).toMatchObject({ type: "memory.saved", text: secretEntry.text })
   })
 
   test("reads only, shares across agents and turns off as configured", async () => {

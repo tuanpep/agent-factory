@@ -264,6 +264,7 @@
     "loopNudged": "Repeated the same tool calls {repeats} times; asked to change approach",
     "loopStopped": "Repeated the same tool calls {repeats} times; run stopped",
     "memorySaved": "Remembered: {text}",
+    "memoryUpdated": "Updated memory: {text}",
     "memoryForgotten": "Forgot a saved memory",
     "memory": "Memory",
     "noMemories": "No saved memories",

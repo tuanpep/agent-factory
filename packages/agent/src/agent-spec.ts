@@ -174,7 +174,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const memory = spec.memory ?? Memory.DEFAULT_SETTINGS
   const memoryAllowed = (name: string) => {
     if (name === Memory.TOOL_NAMES.search) return memory.scope !== "none"
-    if (name === Memory.TOOL_NAMES.save || name === Memory.TOOL_NAMES.forget)
+    if (name === Memory.TOOL_NAMES.save || name === Memory.TOOL_NAMES.forget || name === Memory.TOOL_NAMES.update)
       return memory.scope !== "none" && !memory.readOnly
     return true
   }

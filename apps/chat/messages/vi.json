@@ -264,6 +264,7 @@
     "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",
     "loopStopped": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; lượt chạy đã dừng",
     "memorySaved": "Đã ghi nhớ: {text}",
+    "memoryUpdated": "Đã cập nhật bộ nhớ: {text}",
     "memoryForgotten": "Đã quên một bộ nhớ",
     "memory": "Bộ nhớ",
     "noMemories": "Chưa có bộ nhớ nào được lưu",

@@ -17,20 +17,60 @@ export type Settings = z.infer<typeof Settings>
 
 export const DEFAULT_SETTINGS: Settings = { scope: "user_agent" }
 
+/** What kind of long-term entry this is. */
+export const Kind = z.enum(["fact", "preference", "episode", "instruction"])
+export type Kind = z.infer<typeof Kind>
+
+/** Lifecycle of an entry: active entries are used, pending ones await review, invalid ones were forgotten. */
+export const Status = z.enum(["active", "pending", "invalid"])
+export type Status = z.infer<typeof Status>
+
+/** Who wrote or changed an entry, with the run and user that made the change when known. */
+export const Source = z.object({
+  by: z.enum(["agent", "extractor", "user", "maintainer"]),
+  runID: z.string().min(1).optional(),
+  callID: z.string().min(1).optional(),
+  userID: z.string().min(1).optional(),
+})
+export type Source = z.infer<typeof Source>
+
 /** Core memory tool names. They are fixed because permission rules key on them. */
 export const TOOL_NAMES = {
   save: "memory_save",
   search: "memory_search",
   forget: "memory_forget",
+  update: "memory_update",
 } as const
 
-export const TOOLS: readonly string[] = [TOOL_NAMES.save, TOOL_NAMES.search, TOOL_NAMES.forget]
+export const TOOLS: readonly string[] = [TOOL_NAMES.save, TOOL_NAMES.search, TOOL_NAMES.forget, TOOL_NAMES.update]
+
+/** Changes accepted by one memory update. Null clears an optional field. */
+export const UpdateInput = z.object({
+  text: z
+    .string()
+    .min(1)
+    .max(500)
+    .refine((value) => value.trim().length > 0, "Use memory text that is not only whitespace")
+    .optional(),
+  kind: Kind.optional(),
+  status: Status.optional(),
+  source: Source.optional(),
+  topic: z.string().min(1).max(200).nullable().optional(),
+  expiresAt: z.string().min(1).nullable().optional(),
+})
+export type UpdateInput = z.infer<typeof UpdateInput>
 
 /** One stored memory. Namespace is `user:<id>`, `user:<id>/agent:<id>` or `agent:<id>`. */
 export const Info = z.object({
   id: Id.Memory,
   namespace: z.string().min(1).max(200),
   text: z.string().min(1).max(500),
+  kind: Kind.default("fact"),
+  status: Status.default("active"),
+  source: Source.default({ by: "agent" }),
+  revision: z.number().int().positive().default(1),
+  topic: z.string().min(1).max(200).optional(),
+  expiresAt: z.string().min(1).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -47,4 +87,41 @@ export function namespace(settings: Settings, ids: { userID?: string; agentID?: 
 /** Whether a namespace belongs to this user's memory (shared with agents or per agent). */
 export function ownedNamespace(namespace: string, userID: string) {
   return namespace === `user:${userID}` || namespace.startsWith(`user:${userID}/`)
+}
+
+const REDACTED = "***"
+
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /\b((?:sk|rk|pk)-[A-Za-z0-9_-]{16,})\b/g,
+  /\b((?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,})\b/g,
+  /\b(AKIA[0-9A-Z]{16})\b/g,
+  /\b(xox[baprs]-[A-Za-z0-9-]{10,})\b/g,
+  /\b(AIza[0-9A-Za-z_-]{30,})\b/g,
+  /\b(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi,
+  /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/gi,
+  /\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token)\s*([:=])\s*([^\s,;]+)/gi,
+]
+
+/** Redacts common credential shapes and known secret values from memory text before storing or emitting it. */
+export function redact(text: string, known: readonly string[] = []) {
+  const withValues = known
+    .filter((secret) => secret.length > 0)
+    .toSorted((a, b) => b.length - a.length)
+    .reduce((value, secret) => value.replaceAll(secret, REDACTED), text)
+  return SECRET_PATTERNS.reduce((value, pattern) => {
+    if (pattern.source.startsWith("\\b([a-z]")) {
+      // URL credentials: keep the scheme and user, hide the password.
+      return value.replace(pattern, (_match, scheme: string, user: string) => `${scheme}${user}:${REDACTED}@`)
+    }
+    if (pattern.source.startsWith("\\b(Bearer")) {
+      return value.replace(pattern, (_match, prefix: string) => `${prefix}${REDACTED}`)
+    }
+    if (pattern.source.startsWith("\\b(password")) {
+      return value.replace(pattern, (_match, key: string, separator: string, secret: string) =>
+        secret === REDACTED ? `${key}${separator}${secret}` : `${key}${separator}${REDACTED}`,
+      )
+    }
+    return value.replace(pattern, REDACTED)
+  }, withValues)
 }

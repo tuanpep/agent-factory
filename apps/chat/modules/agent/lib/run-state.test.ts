@@ -761,6 +761,29 @@ describe("memory events", () => {
       },
     ]);
   });
+
+  it("folds an updated memory into the trace", () => {
+    const updated = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "memory.updated",
+      id: "mem_00000000-0000-7000-8000-000000000001",
+      namespace: "user:usr_alice/agent:agt_assistant",
+      text: "Prefers aisle seats",
+      kind: "preference",
+      status: "active",
+      revision: 2,
+    });
+    expect(updated.trace).toEqual([
+      {
+        kind: "memory",
+        action: "updated",
+        id: "mem_00000000-0000-7000-8000-000000000001",
+        namespace: "user:usr_alice/agent:agt_assistant",
+        text: "Prefers aisle seats",
+      },
+    ]);
+  });
 });
 
 describe("human input events", () => {
