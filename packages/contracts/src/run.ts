@@ -9,12 +9,14 @@ import { Toolbox } from "./toolbox"
 
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
- * repeated the same tool calls until the loop guard stopped it.
+ * repeated the same tool calls until the loop guard stopped it. `blocked` means a content guardrail
+ * stopped the run.
  */
 export const Status = z.enum([
   "completed",
   "max_steps",
   "looped",
+  "blocked",
   "budget_exceeded",
   "aborted",
   "failed",
@@ -59,11 +61,11 @@ export const Origin = z.discriminatedUnion("kind", [
 export type Origin = z.infer<typeof Origin>
 
 /**
- * One resolved part the run used: the agent, a skill, a prompt block or a policy. The exact version and content hash
- * are recorded so a later promotion cannot change what a paused run recompiles.
+ * One resolved part the run used: the agent, a skill, a prompt block, a policy or a guardrail. The exact version and
+ * content hash are recorded so a later promotion cannot change what a paused run recompiles.
  */
 export const PartPin = z.object({
-  kind: z.enum(["agent", "skill", "prompt", "policy"]),
+  kind: z.enum(["agent", "skill", "prompt", "policy", "guardrail"]),
   id: z.string(),
   version: z.number().int().positive(),
   /** The label it was resolved through, if any. */

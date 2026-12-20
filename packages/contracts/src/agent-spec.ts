@@ -133,6 +133,8 @@ export const Info = z.object({
   subagents: z.array(Id.Agent).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
   policies: z.array(Id.Policy).default([]),
+  /** Guardrails from the registry, evaluated after the platform set in this order. */
+  guardrails: z.array(Id.Guardrail).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
   /** Long-term memory scope for this agent; default per-user and per-agent. */

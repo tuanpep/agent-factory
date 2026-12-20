@@ -108,6 +108,7 @@ export const emptyDraft = (): AgentDraft => ({
   skills: [],
   subagents: [],
   policies: [],
+  guardrails: [],
   memory: { scope: "user_agent" },
   rules: [],
   maxSteps: "",
@@ -627,6 +628,7 @@ export type NamedItem = { id: string; name: string };
 export type AgentLabelSources = {
   prompts?: readonly NamedItem[];
   policies?: readonly NamedItem[];
+  guardrails?: readonly NamedItem[];
   skills?: readonly NamedItem[];
   subagents?: readonly NamedItem[];
   toolboxes?: readonly NamedItem[];
@@ -661,6 +663,9 @@ export function agentPathLabels(
   });
   draft.policies.forEach((id, index) => {
     items[`policies.${index}`] = sourceName(sources.policies, id);
+  });
+  draft.guardrails.forEach((id, index) => {
+    items[`guardrails.${index}`] = sourceName(sources.guardrails, id);
   });
   draft.rules.forEach((row, index) => {
     items[`rules.${index}`] = ruleLabel(row, `Rule ${index + 1}`);

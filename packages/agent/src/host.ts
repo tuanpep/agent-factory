@@ -7,6 +7,7 @@ import { Model } from "./model"
 import type { Agent } from "./agent"
 import type { Config } from "./config"
 import { Engine } from "./engine"
+import type { Guard } from "./guard"
 import type { Store } from "./store"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
@@ -44,6 +45,10 @@ export interface Options {
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
   memory?: Engine.MemorySource
+  /** Content guards applied by the engine at each stage. */
+  guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
   /** Files currently in a run's session workspace, for declared output file checks. */
@@ -122,6 +127,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     agents,
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.guards ? { guards: options.guards } : {}),
+    ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),
     ...(options.workspaceFiles ? { workspaceFiles: options.workspaceFiles } : {}),
     redactEphemeral: options.redactEphemeral,

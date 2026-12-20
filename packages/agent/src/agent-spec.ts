@@ -205,6 +205,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   const prompts = spec.prompts.flatMap((id, index) => resolve("prompt", id, ["prompts", index]))
   const skills = spec.skills.flatMap((id, index) => resolve("skill", id, ["skills", index]))
   const policies = spec.policies.flatMap((id, index) => resolve("policy", id, ["policies", index]))
+  spec.guardrails.forEach((id, index) => resolve("guardrail", id, ["guardrails", index]))
   const knowledgeBases = (spec.knowledgeBases ?? []).flatMap((id, index) => {
     const found = catalog.knowledge?.(id)
     if (found) return [found]

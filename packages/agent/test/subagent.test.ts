@@ -36,7 +36,7 @@ function setup(
   // One model for the engine: the child's requests (its system prompt) go to the child's script.
   const routed: Model.Info = {
     id: "scripted",
-    generate: (request) => (request.messages[0]?.content === "Research." ? child : parent).model.generate(request),
+    generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
   }
   const lead: Template = parentTemplate ?? {
     name: "lead",
@@ -650,7 +650,7 @@ describe("subagents", () => {
     const child = ScriptedModel.create([{ text: "Child resumed.", usage: { input: 50, output: 5, total: 55 } }])
     const routed: Model.Info = {
       id: "scripted",
-      generate: (request) => (request.messages[0]?.content === "Research." ? child : parent).model.generate(request),
+      generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
     }
     const engine = Engine.create({
       model: routed,
@@ -755,7 +755,7 @@ describe("subagents", () => {
     expect((await ctx.engine.getSession(session.id))?.lastRunID).toBe(started.childRunID)
     expect(ctx.child.requests).toHaveLength(1)
     const messages = ctx.child.requests[0]!.messages
-    expect(messages[0]).toMatchObject({ role: "system", content: "Research." })
+    expect(messages[0]).toMatchObject({ role: "system", content: expect.stringContaining("Research.") })
     expect(messages.filter((message) => message.role === "user").map((message) => message.content)).toEqual([
       "Earlier question",
       "Take over now",
@@ -845,7 +845,7 @@ describe("subagents", () => {
     const child = ScriptedModel.create([{ text: "Child resumed." }])
     const routed: Model.Info = {
       id: "scripted",
-      generate: (request) => (request.messages[0]?.content === "Research." ? child : parent).model.generate(request),
+      generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
     }
     const engine = Engine.create({
       model: routed,
@@ -966,7 +966,7 @@ describe("subagents", () => {
     const child = ScriptedModel.create([])
     const routed: Model.Info = {
       id: "scripted",
-      generate: (request) => (request.messages[0]?.content === "Research." ? child : parent).model.generate(request),
+      generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
     }
     const engine = Engine.create({
       model: routed,

@@ -50,6 +50,7 @@ it.each([
       current: "x",
       tool: "x",
       date: "x",
+      action: "redact",
       allow: 1,
       ask: 1,
       deny: 1,

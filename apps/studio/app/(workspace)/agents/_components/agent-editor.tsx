@@ -264,6 +264,7 @@ export function AgentEditor({
   const labels = agentPathLabels(draft, {
     prompts: ofKind("prompt"),
     policies: ofKind("policy"),
+    guardrails: ofKind("guardrail"),
     skills: ofKind("skill"),
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,

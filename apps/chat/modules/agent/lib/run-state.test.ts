@@ -449,6 +449,47 @@ describe("new events", () => {
     expect(run.answer).toBe("The run failed: connection lost");
   });
 
+  it("folds guardrail.tripped into the trace and keeps the blocked status", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "guardrail.tripped",
+        stage: "tool.input",
+        guardrailID: "dlp",
+        version: 2,
+        action: "trip",
+        reason: "secret detected",
+        callID: "c1",
+      },
+      {
+        ...base,
+        seq: 2,
+        type: "run.finished",
+        status: "blocked",
+        answer: "Blocked by guardrail: secret detected",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+      },
+    ];
+    const run = events.reduce(applyEvent, start);
+    expect(run.trace).toEqual([
+      {
+        kind: "guard",
+        stage: "tool.input",
+        guardrailID: "dlp",
+        version: 2,
+        action: "trip",
+        reason: "secret detected",
+        callID: "c1",
+      },
+    ]);
+    expect(run.status).toBe("blocked");
+    expect(run.answer).toBe("Blocked by guardrail: secret detected");
+  });
+
   it("records budget.exceeded with the budget_exceeded status", () => {
     const events = [
       {

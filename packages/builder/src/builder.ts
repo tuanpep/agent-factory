@@ -4,13 +4,17 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { isIP } from "node:net"
 
 import type { Agent } from "@xone/agent/agent"
+import { Redact } from "@xone/agent/redact"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
+import { Guard } from "@xone/agent/guard"
+import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
+import { RetryModel } from "@xone/agent/model/retry"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -41,6 +45,7 @@ import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
 import { Egress } from "@xone/tools/egress"
 import { HttpOperation } from "@xone/tools/http-operation"
+import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
@@ -99,6 +104,8 @@ export interface Options {
   rateLimit?: RateLimit.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
+  /** Server-level secret references (admin-owned sealed secrets), such as guardrail HTTP credentials. */
+  resolveSecret?: (name: string) => Promise<string | undefined> | string | undefined
   /** Encrypted per-user secret storage. Defaults to memory. */
   secretStore?: SecretStore.Store
   /** Shared org and per-user auth connections. Defaults to memory. */
@@ -312,6 +319,11 @@ export interface Info extends Host.Info {
     usage(id: string): Registry.Usage | undefined
     /** Connects to an MCP server item and lists its tools. Undefined when there is no such MCP item. */
     test(id: string): Promise<Registry.McpTest | { error: string } | undefined>
+    /** Evaluates a saved guardrail against sample content. Undefined when there is no such guardrail item. */
+    testGuardrail(
+      id: string,
+      input: { content: string; stage?: Guard.Stage },
+    ): Promise<{ action: Guard.Outcome["action"]; content: string; findings: Guard.Finding[] } | undefined>
     categories(): Registry.CategoryCount[]
     /** Attaches a file to a skill. Undefined when there is no such skill. */
     upload(
@@ -349,7 +361,7 @@ export interface Info extends Host.Info {
     update(
       input: Settings.Info & { revision?: number },
       actor?: Auth.Actor,
-    ): Promise<Settings.Detail | { conflict: Conflict<Settings.Detail> }>
+    ): Promise<Settings.Detail | { errors: FieldError[] } | { conflict: Conflict<Settings.Detail> }>
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
   }
@@ -761,6 +773,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
   const providerKeyErrors = new Map<string, string>()
+  const classifierModels = new Map<string, Model.Info>()
+  /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
+  const guardrailSecrets = new Map<string, string>()
   const rememberProvider = async (record: ProviderStore.Record) => {
     providerRecords.set(record.info.id, record)
     providerKeys.delete(record.info.id)
@@ -919,7 +934,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   })
   const redactionValues = () =>
-    [...new Set([...secrets.values(), ...providerKeys.values()])]
+    [...new Set([...secrets.values(), ...providerKeys.values(), ...guardrailSecrets.values()])]
       .filter((value) => value.length > 0)
       .toSorted((a, b) => b.length - a.length)
   const mcp = McpServers.pool(
@@ -954,46 +969,46 @@ export async function create(config: Config.Resolved, options: Options): Promise
     create: async (input) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
-      return options.runs.create(redactValue(input, values) as Store.CreateInput)
+      return options.runs.create(Redact.value(input, values) as Store.CreateInput)
     },
     continueSession: async (input, previousRunID, title) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
       return options.runs.continueSession(
-        redactValue(input, values) as Parameters<Store.Store["continueSession"]>[0],
+        Redact.value(input, values) as Parameters<Store.Store["continueSession"]>[0],
         previousRunID,
-        title === undefined ? undefined : redactText(title, values),
+        title === undefined ? undefined : Redact.text(title, values),
       )
     },
     append: async (runID, input) => {
       const values = await runSecretValues(runID)
-      return options.runs.append(runID, redactValue(input, values) as Event.Input)
+      return options.runs.append(runID, Redact.value(input, values) as Event.Input)
     },
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
-      return options.runs.finish(runID, owner, redactValue(outcome, values) as Store.Outcome)
+      return options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
     },
     checkpoint: async (runID, snapshot) => {
       const values = await runSecretValues(runID)
-      return options.runs.checkpoint(runID, redactValue(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
+      return options.runs.checkpoint(runID, Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
     },
     createSession: (input) => {
       const values = redactionValues()
-      return options.runs.createSession(redactValue(input, values) as Parameters<Store.Store["createSession"]>[0])
+      return options.runs.createSession(Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0])
     },
     updateSession: (sessionID, input) => {
       const values = redactionValues()
       return options.runs.updateSession(
         sessionID,
-        redactValue(input, values) as Parameters<Store.Store["updateSession"]>[1],
+        Redact.value(input, values) as Parameters<Store.Store["updateSession"]>[1],
       )
     },
     renameSession: (sessionID, from, to) => {
       const values = redactionValues()
-      return options.runs.renameSession(sessionID, redactText(from, values), redactText(to, values))
+      return options.runs.renameSession(sessionID, Redact.text(from, values), Redact.text(to, values))
     },
   }
-  const ephemeral = createEphemeralRedactor((runID) => runSecrets.get(runID) ?? redactionValues())
+  const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
@@ -1033,6 +1048,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     },
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    knownSecrets: () => redactionValues(),
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
@@ -1473,6 +1489,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!previous) return false
           const users = [...specs.values()].filter((spec) => spec.provider === id)
           if (users.length) return inUse(["id"], "Used by agents", users)
+          const guardrails = [...items.values()].filter(
+            (item): item is Registry.Of<"guardrail"> =>
+              item.kind === "guardrail" && item.spec.type === "classifier" && item.spec.provider === id,
+          )
+          if (guardrails.length) return inUse(["id"], "Used by guardrails", guardrails)
           const revision = providerRevisions.get(id) ?? null
           await providerStore.remove(id)
           providerRecords.delete(id)
@@ -1733,6 +1754,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               userID: trigger.runAs,
               triggerID,
               origin: { kind: "webhook", triggerID },
+              tainted: true,
             })
             return { run }
           } catch (cause) {
@@ -1841,6 +1863,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const item = items.get(id)
           if (!item) return false
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
+          if (state.settings.guardrails.includes(id))
+            return { errors: [{ path: ["id"], message: "Used by the platform guardrails" }] }
           const users = usersOf(id)
           if (users.length) return inUse(["id"], "Used by", users)
           const skillFiles =
@@ -1864,7 +1888,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
       usage(id) {
         if (!items.has(id)) return undefined
-        return { agents: usersOf(id).map(({ id, name }) => ({ id, name })), ceiling: state.ceiling === id }
+        return {
+          agents: usersOf(id).map(({ id, name }) => ({ id, name })),
+          ceiling: state.ceiling === id,
+          ...(state.settings.guardrails.includes(id) ? { platform: true } : {}),
+        }
       },
       async test(id) {
         const item = items.get(id)
@@ -1873,6 +1901,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .test(item)
           .then((tools) => ({ tools: tools.map((tool) => ({ name: tool.name, description: tool.description })) }))
           .catch((cause: unknown) => ({ error: message(cause) }))
+      },
+      async testGuardrail(id, input) {
+        const item = items.get(id)
+        if (item?.kind !== "guardrail") return undefined
+        const guard = compileGuardrail(item, itemVersions.get(item.id) ?? 1)
+        const outcome = await Guard.evaluate([guard], {
+          stage: input.stage ?? "output",
+          content: input.content,
+          runID: "test",
+        })
+        const values = redactionValues()
+        return values.length ? (Redact.value(outcome, values) as typeof outcome) : outcome
       },
       categories() {
         const grouped = Map.groupBy(items.values(), (item) => item.category)
@@ -2011,6 +2051,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const previous = state.settings
           const next = Settings.Info.parse(input)
+          const guardrailErrors = settingGuardrailErrors(next.guardrails)
+          if (guardrailErrors.length) return { errors: guardrailErrors }
           const expectedRevision = input.revision ?? state.settingsRevision
           let entry: Revision.Entry<Settings.Info>
           try {
@@ -2371,7 +2413,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             state: "approved",
             changedAt: null,
             reviewedAt: new Date().toISOString(),
-            note: input.note === undefined ? null : redactText(input.note, knownSecrets()),
+            note: input.note === undefined ? null : Redact.text(input.note, knownSecrets()),
           }
           await toolboxStore.saveMcpDefinition(accepted)
           const storedKey = mcpKey(found.serverID, found.toolName)
@@ -2545,6 +2587,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
     if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
       return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    if (fields.kind === "guardrail") {
+      const errors = guardrailReferenceErrors(fields.spec)
+      if (errors.length) return { errors }
+    }
     if (fields.kind === "mcp") {
       if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
@@ -2587,6 +2633,108 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
   }
 
+  /** Resolves a classifier guardrail's Studio provider and model through the Model port. */
+  function classifierModel(target: Guardrail.ClassifierTarget): Model.Info {
+    if (options.model) return options.model
+    const record = providerRecords.get(target.provider)
+    if (!record) throw new Error(`Unknown model provider '${target.provider}'.`)
+    const apiKey = providerKeys.get(target.provider)
+    if (apiKey === undefined)
+      throw new Error(
+        providerKeyErrors.get(target.provider) ??
+          `The API key for model provider '${record.info.name}' is unavailable.`,
+      )
+    const modelName = target.model ?? record.info.models[0]
+    if (modelName === undefined) throw new Error(`Model provider '${record.info.name}' has no models.`)
+    if (!record.info.models.includes(modelName))
+      throw new Error(`Model '${modelName}' is not available in provider '${record.info.name}'.`)
+    const key = JSON.stringify([
+      target.provider,
+      apiKey,
+      modelName,
+      record.info.baseUrl,
+      state.settings.maxTokens,
+      state.settings.retry,
+    ])
+    const cached = classifierModels.get(key)
+    if (cached) return cached
+    const base = OpenAIModel.create({
+      apiKey,
+      model: modelName,
+      maxTokens: state.settings.maxTokens,
+      ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+    })
+    const built = RetryModel.wrap(base, state.settings.retry)
+    classifierModels.set(key, built)
+    return built
+  }
+
+  /** Posts a guardrail subject through the shared transport, which inspects and pins every hop with Egress. */
+  async function guardrailHttp(request: Guardrail.HttpRequest): Promise<Guardrail.HttpResponse> {
+    const url = new URL(request.url)
+    const response = await HttpRequest.send({
+      url,
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: request.body,
+      auth: request.credential
+        ? [
+            {
+              hosts: [url.host],
+              scheme: url.protocol === "https:" ? "https" : "http",
+              in: "header",
+              name: request.credential.header,
+              value: request.credential.value,
+            },
+          ]
+        : [],
+      policy: {
+        allowHosts: [url.hostname],
+        approvedInternalHosts: state.settings.egress.approvedInternalHosts,
+      },
+      timeoutMs: 10_000,
+      maxBytes: 64 * 1024,
+      maxRedirects: 2,
+      overflow: "error",
+    })
+    return { status: response.status, body: response.body }
+  }
+
+  async function resolveGuardrailSecret(name: string): Promise<string | undefined> {
+    if (!options.resolveSecret) return undefined
+    const value = await options.resolveSecret(name)
+    if (value === undefined || value.length === 0) guardrailSecrets.delete(name)
+    else guardrailSecrets.set(name, value)
+    return value
+  }
+
+  function compileGuardrail(item: Registry.Of<"guardrail">, version: number): Guard.Guard {
+    return Guardrail.compile(item.spec, {
+      id: item.id,
+      version,
+      knownSecrets: () => redactionValues(),
+      model: (target) => classifierModel(target),
+      http: (request) => guardrailHttp(request),
+      ...(options.resolveSecret ? { resolveSecret: resolveGuardrailSecret } : {}),
+    })
+  }
+
+  function guardrailReferenceErrors(spec: Registry.Of<"guardrail">["spec"]): FieldError[] {
+    if (spec.type !== "classifier") return []
+    const record = providerRecords.get(spec.provider)
+    if (!record) return [{ path: ["spec", "provider"], message: `Unknown model provider '${spec.provider}'` }]
+    const keyError = providerKeyErrors.get(spec.provider)
+    if (keyError) return [{ path: ["spec", "provider"], message: keyError }]
+    if (spec.model !== undefined && !record.info.models.includes(spec.model))
+      return [
+        {
+          path: ["spec", "model"],
+          message: `Model '${spec.model}' is not available in provider '${record.info.name}'`,
+        },
+      ]
+    return []
+  }
+
   /** Resolved tool risk and default permission counts for the agent editor summary. */
   function riskSummary(agent: Agent.Info): AgentContract.RiskSummary {
     const counts = () => ({ allow: 0, ask: 0, deny: 0 })
@@ -2610,6 +2758,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions?: Map<string, number>
       agentVersion?: number
       ceiling?: Registry.Item
+      platformGuardrails?: string[]
+      /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
+      guardrails?: string[]
     } = {},
   ) {
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
@@ -2660,27 +2811,52 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if ("errors" in result) return result
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
+    const platformGuardrailIDs = overrides.platformGuardrails ?? state.settings.guardrails
+    const guardrailIDs = overrides.guardrails ?? [...platformGuardrailIDs, ...spec.guardrails]
+    const guardrailEntries: { item: Registry.Of<"guardrail">; version: number }[] = []
+    const seenGuardrails = new Set<string>()
+    const addGuardrail = (id: string) => {
+      if (seenGuardrails.has(id)) return
+      const item = resolveItem(id)
+      if (item?.kind !== "guardrail") return
+      seenGuardrails.add(id)
+      guardrailEntries.push({ item, version: overrides.versions?.get(id) ?? itemVersions.get(id) ?? 1 })
+    }
+    guardrailIDs.forEach(addGuardrail)
+    const guards = guardrailEntries.map(({ item, version }) => compileGuardrail(item, version))
     const parts = partPins(
       spec,
       resolveItem,
       overrides.versions,
       overrides.agentVersion,
       overrides.ceiling?.id ?? state.ceiling,
+      platformGuardrailIDs,
+      overrides.guardrails,
     )
-    return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+    return {
+      ...result,
+      agent: {
+        ...result.agent,
+        ...(guards.length ? { guards } : {}),
+        ...(parts.length ? { parts } : {}),
+      },
+      ceilingSource,
+    }
   }
 
-  /** The exact agent, prompt, skill and policy versions this compilation resolved. */
+  /** The exact agent, prompt, skill, policy and guardrail versions this compilation resolved. */
   function partPins(
     spec: AgentSpecContract.Info,
     resolveItem: (id: string) => Registry.Item | undefined,
     versions?: Map<string, number>,
     agentVersion?: number,
     ceilingID: string | null = state.ceiling,
+    platformGuardrails: readonly string[] = state.settings.guardrails,
+    guardrails?: readonly string[],
   ): Run.PartPin[] {
     const pins: Run.PartPin[] = []
     const seen = new Set<string>()
-    const addItem = (kind: "prompt" | "skill" | "policy", id: string) => {
+    const addItem = (kind: "prompt" | "skill" | "policy" | "guardrail", id: string) => {
       if (seen.has(id)) return
       const item = resolveItem(id)
       const version = versions?.get(id) ?? itemVersions.get(id)
@@ -2696,6 +2872,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     spec.skills.forEach((id) => addItem("skill", id))
     spec.policies.forEach((id) => addItem("policy", id))
     if (ceilingID) addItem("policy", ceilingID)
+    // Guardrail pins follow evaluation order: platform guardrails first, then the agent's own.
+    if (guardrails) guardrails.forEach((id) => addItem("guardrail", id))
+    else {
+      platformGuardrails.forEach((id) => addItem("guardrail", id))
+      spec.guardrails.forEach((id) => addItem("guardrail", id))
+    }
     return pins
   }
 
@@ -2893,8 +3075,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: change.baseVersion,
       revision: change.revision,
       state: change.state,
-      title: redactText(change.title, values),
-      description: redactText(change.description, values),
+      title: Redact.text(change.title, values),
+      description: Redact.text(change.description, values),
       spec: redactSpec(structuredClone(change.spec), ownerID, envFallback, scope),
       hash: change.hash,
       authorID: change.authorID as Toolbox.ChangeRequest["authorID"],
@@ -3356,7 +3538,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   async function runSecretValues(runID: string): Promise<string[]> {
     const cached = runSecrets.get(runID)
-    if (cached) return cached
+    if (cached) {
+      return [...new Set([...cached, ...guardrailSecrets.values()])]
+        .filter((value) => value.length > 0)
+        .toSorted((a, b) => b.length - a.length)
+    }
     const run = await options.runs.get(runID)
     const values = await secretValuesForPins(run?.pins, run?.userID ?? null)
     runSecrets.set(runID, values)
@@ -3371,7 +3557,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scope: RedactionScope = {},
   ): T {
     const values = knownSecrets(spec, ownerID, envFallback, scope)
-    return values.length ? (redactValue(value, values) as T) : value
+    return values.length ? (Redact.value(value, values) as T) : value
   }
 
   function redactSpec(
@@ -3387,22 +3573,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!values.length) return tool
     const next: Tool.Info = {
       ...tool,
-      name: redactText(tool.name, values),
-      description: redactText(tool.description, values),
-      parameters: redactValue(tool.parameters, values) as Record<string, unknown>,
+      name: Redact.text(tool.name, values),
+      description: Redact.text(tool.description, values),
+      parameters: Redact.value(tool.parameters, values) as Record<string, unknown>,
     }
-    if (tool.remoteName !== undefined) next.remoteName = redactText(tool.remoteName, values)
+    if (tool.remoteName !== undefined) next.remoteName = Redact.text(tool.remoteName, values)
     if (tool.outputSchema !== undefined)
-      next.outputSchema = redactValue(tool.outputSchema, values) as Record<string, unknown>
+      next.outputSchema = Redact.value(tool.outputSchema, values) as Record<string, unknown>
     if (tool.annotations !== undefined)
-      next.annotations = redactValue(tool.annotations, values) as Record<string, unknown>
+      next.annotations = Redact.value(tool.annotations, values) as Record<string, unknown>
     if (tool.resources !== undefined) {
       const resources = tool.resources
-      next.resources = (input) => (resources(input) ?? []).map((resource) => redactText(resource, values))
+      next.resources = (input) => (resources(input) ?? []).map((resource) => Redact.text(resource, values))
     }
     if (tool.rebindRemote !== undefined) {
       const rebind = tool.rebindRemote
-      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(redactText(remoteName, values)), values)
+      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(Redact.text(remoteName, values)), values)
     }
     return next
   }
@@ -3412,7 +3598,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     changed: boolean
   } {
     const values = redactionValues()
-    const scrubbed = values.length ? (redactValue(record, values) as ToolboxStore.McpDefinitionRecord) : record
+    const scrubbed = values.length ? (Redact.value(record, values) as ToolboxStore.McpDefinitionRecord) : record
     const baselineHash = Hash.sha256(scrubbed.baseline)
     const currentHash = Hash.sha256(scrubbed.current)
     let state = scrubbed.state
@@ -4999,7 +5185,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = safe?.sources[0]
     const baseRequest: Toolbox.TestRequest = {
       method: "GET",
-      url: redactText(source?.type === "api" ? source.baseUrl : "", values),
+      url: Redact.text(source?.type === "api" ? source.baseUrl : "", values),
       headers: {},
     }
     if (!draft || !source || source.type !== "api") {
@@ -5042,7 +5228,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         confirmationRequired: false,
         operation: input.operation,
         request: { ...baseRequest, method: operation.method },
-        error: redactText(message(cause), values),
+        error: Redact.text(message(cause), values),
       }
       await recordTest(head, draft.version, input, result, actor)
       return result
@@ -5211,8 +5397,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
       version,
       operation: input.operation,
-      input: redactValue(input.arguments, values) as Record<string, unknown>,
-      result: redactValue(result, values) as Toolbox.TestResult,
+      input: Redact.value(input.arguments, values) as Record<string, unknown>,
+      result: Redact.value(result, values) as Toolbox.TestResult,
       passed: result.passed,
       createdAt: new Date().toISOString(),
     }
@@ -5328,7 +5514,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id,
       users: [actor.id],
     })
-    const note = input.note === undefined ? null : redactText(input.note, values)
+    const note = input.note === undefined ? null : Redact.text(input.note, values)
     return publishVersion(head, draft, note, null, undefined, { requestedBump: input.bump })
   }
 
@@ -5679,7 +5865,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       submitterID: actor.id,
       submitterName: actor.name,
       state: "pending",
-      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       decisionNote: null,
       reviewerID: null,
       reviewerName: null,
@@ -5719,7 +5905,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const updated = ToolboxReview.Record.parse({
       ...review,
       state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       reviewerID: actor.id,
       reviewerName: actor.name,
       decidedAt: now,
@@ -5773,7 +5959,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id,
       users: [actor.id],
     })
-    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
   }
 
@@ -5816,8 +6002,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: base.version,
       revision: 1,
       state: "open",
-      title: redactText(parsed.data.title ?? "", values),
-      description: redactText(parsed.data.description ?? "", values),
+      title: Redact.text(parsed.data.title ?? "", values),
+      description: Redact.text(parsed.data.description ?? "", values),
       spec,
       hash: Hash.sha256(spec),
       authorID: actor.id,
@@ -5876,9 +6062,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: change.baseVersion,
       revision: change.revision + 1,
       state: change.state === "rejected" ? "open" : change.state,
-      title: parsed.data.title === undefined ? change.title : redactText(parsed.data.title, values),
+      title: parsed.data.title === undefined ? change.title : Redact.text(parsed.data.title, values),
       description:
-        parsed.data.description === undefined ? change.description : redactText(parsed.data.description, values),
+        parsed.data.description === undefined ? change.description : Redact.text(parsed.data.description, values),
       spec,
       hash: Hash.sha256(spec),
       authorID: change.authorID,
@@ -5923,7 +6109,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       submitterID: actor.id,
       submitterName: actor.name,
       state: "pending",
-      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       decisionNote: null,
       reviewerID: null,
       reviewerName: null,
@@ -6005,7 +6191,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       head.envFallback,
       changeScope(head.id, [head.ownerID, change.authorID, actor.id]),
     )
-    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
     const target: ToolboxStore.VersionRecord = {
       id: head.id,
       version: change.baseVersion,
@@ -6076,7 +6262,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const updated = ToolboxReview.Record.parse({
       ...review,
       state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       reviewerID: actor.id,
       reviewerName: actor.name,
       decidedAt: now,
@@ -6319,6 +6505,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions: resolved.versions,
       ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
       ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
+      ...(resolved.guardrails === undefined ? {} : { guardrails: resolved.guardrails }),
     }
     const base = compile(spec, undefined, overrides)
     if ("errors" in base) return { errors: base.errors }
@@ -6394,6 +6581,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         versions: Map<string, number>
         agentVersion?: number
         ceiling?: Registry.Item
+        guardrails?: string[]
       }
     | { errors: { path: (string | number)[]; message: string }[] }
   > {
@@ -6488,12 +6676,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     // A pinned policy the agent itself does not list is the ceiling policy it ran under.
     const ceilingPin = pins.find((pin) => pin.kind === "policy" && !spec.policies.includes(pin.id))
     const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    // Guardrail pins are recorded in evaluation order, so recovery replays exactly that ordered set.
+    const guardrails = [...new Set(pins.filter((pin) => pin.kind === "guardrail").map((pin) => pin.id))]
     return {
       spec,
       items: pinnedItems,
       versions,
       ...(agentVersion === undefined ? {} : { agentVersion }),
       ...(ceiling === undefined ? {} : { ceiling }),
+      ...(guardrails.length ? { guardrails } : {}),
     }
   }
 
@@ -6946,8 +7137,28 @@ export async function create(config: Config.Resolved, options: Options): Promise
         spec.prompts.includes(id) ||
         spec.skills.includes(id) ||
         spec.policies.includes(id) ||
+        spec.guardrails.includes(id) ||
         spec.tools.some((ref) => "mcp" in ref && ref.mcp === id),
     )
+  }
+
+  function settingGuardrailErrors(ids: readonly string[]): FieldError[] {
+    const errors: FieldError[] = []
+    const seen = new Set<string>()
+    ids.forEach((id, index) => {
+      const item = items.get(id)
+      if (!item || item.kind !== "guardrail") {
+        errors.push({
+          path: ["guardrails", index],
+          message: item ? `'${item.name}' is a ${item.kind}, not a guardrail` : `Unknown guardrail '${id}'`,
+        })
+        return
+      }
+      if (seen.has(id))
+        errors.push({ path: ["guardrails", index], message: `Guardrail '${item.name}' is listed twice` })
+      seen.add(id)
+    })
+    return errors
   }
 
   async function startToolboxMcpVersion(toolboxID: string, version: number, spec: Toolbox.Spec) {
@@ -7115,86 +7326,5 @@ function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknow
     destructiveHint: operation.risk === "destructive",
     idempotentHint: operation.idempotent === true,
     openWorldHint: true,
-  }
-}
-
-function redactText(text: string, secrets: readonly string[]) {
-  return secrets
-    .filter((secret) => secret.length > 0)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
-}
-
-function redactValue(value: unknown, secrets: readonly string[]): unknown {
-  if (typeof value === "string") return redactText(value, secrets)
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets))
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
-    )
-  return value
-}
-
-/**
- * Redacts live streamed deltas without leaking a secret split across chunks. It holds back at most the longest
- * secret's length minus one character and flushes the rest when the run closes.
- */
-function createEphemeralRedactor(knownSecrets: (runID: string) => readonly string[]) {
-  const buffers = new Map<string, { step: number; text: string }>()
-  const ordered = (secrets: readonly string[]) =>
-    secrets.filter((secret) => secret.length > 0).toSorted((a, b) => b.length - a.length)
-  const drain = (text: string, secrets: readonly string[]) => {
-    if (!secrets.length) return { output: text, rest: "" }
-    const max = secrets[0]!.length
-    let output = ""
-    let rest = text
-    while (rest.length >= max) {
-      const match = secrets.find((secret) => rest.startsWith(secret))
-      if (match) {
-        output += "***"
-        rest = rest.slice(match.length)
-      } else {
-        output += rest[0]
-        rest = rest.slice(1)
-      }
-    }
-    return { output, rest }
-  }
-  return {
-    redact(runID: string, event: Event.EphemeralInput): Event.EphemeralInput | Event.EphemeralInput[] | undefined {
-      if (event.type !== "text.delta") return redactValue(event, knownSecrets(runID)) as Event.EphemeralInput
-      const secrets = ordered(knownSecrets(runID))
-      const previous = buffers.get(runID)
-      const events: Event.EphemeralInput[] = []
-      if (previous && (!secrets.length || previous.step !== event.step)) {
-        if (previous.text) {
-          events.push({
-            type: "text.delta",
-            step: previous.step,
-            delta: secrets.length ? redactText(previous.text, secrets) : previous.text,
-          })
-        }
-        buffers.delete(runID)
-      }
-      if (!secrets.length) {
-        events.push(event)
-        return events.length === 1 ? events[0] : events
-      }
-      const state = buffers.get(runID) ?? { step: event.step, text: "" }
-      state.text += event.delta
-      const { output, rest } = drain(state.text, secrets)
-      state.text = rest
-      buffers.set(runID, state)
-      if (output) events.push({ ...event, delta: output })
-      if (!events.length) return undefined
-      return events.length === 1 ? events[0] : events
-    },
-    flush(runID: string): Event.EphemeralInput | undefined {
-      const state = buffers.get(runID)
-      if (!state) return undefined
-      buffers.delete(runID)
-      if (!state.text) return undefined
-      return { type: "text.delta", step: state.step, delta: redactText(state.text, knownSecrets(runID)) }
-    },
   }
 }

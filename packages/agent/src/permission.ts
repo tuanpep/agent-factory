@@ -25,6 +25,8 @@ export interface AskInput {
   tool: string
   resources: string[]
   arguments: string
+  /** True once the run has taken in untrusted content, so the gate and its request carry the taint. */
+  tainted?: boolean
   /** The tool's effect, used when no rule matches the tool or `*`. */
   effect?: "read" | "idempotent" | "unsafe"
 }

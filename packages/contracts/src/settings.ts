@@ -84,6 +84,10 @@ export const Info = z.object({
    */
   permission: Permission.Ruleset.default({}),
   /**
+   * Guardrails applied to every run in this order, before any agent's own guardrails. Agents cannot remove them.
+   */
+  guardrails: z.array(Id.Guardrail).default([]),
+  /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.
    */

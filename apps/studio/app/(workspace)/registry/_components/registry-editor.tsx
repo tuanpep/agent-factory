@@ -10,6 +10,7 @@ import {
   Text,
   Textarea,
 } from "@mantine/core";
+import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -39,7 +40,7 @@ import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import { parseRegistryEditorTab } from "../_lib/history";
 import {
   emptyDraft,
@@ -50,10 +51,12 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import { GuardrailTestBench } from "./guardrail-test-bench";
 import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
+  GuardrailSection,
   PolicySection,
   PromptFields,
   SkillFields,
@@ -86,6 +89,12 @@ export function RegistryEditor({
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
+  const providers = useResource("provider.list", () => {
+    const provider = client.provider;
+    if (!provider || typeof provider.list !== "function")
+      return Promise.resolve([] as Provider.Info[]);
+    return provider.list();
+  });
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
@@ -94,7 +103,12 @@ export function RegistryEditor({
   const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
   const locked = readOnly || mcpReadOnly;
   const versioned = detail !== undefined && detail.kind !== "mcp";
-  const tab = parseRegistryEditorTab(searchParams.get("tab"), versioned);
+  const guardrail = kind === "guardrail" || detail?.kind === "guardrail";
+  const tab = parseRegistryEditorTab(
+    searchParams.get("tab"),
+    versioned,
+    guardrail,
+  );
   const [draft, setDraft] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
@@ -165,6 +179,11 @@ export function RegistryEditor({
     header: {
       emptyKey: t("mcp.headerIssues.emptyKey"),
       duplicate: t("mcp.headerIssues.duplicate"),
+    },
+    guardrail: {
+      schema: t("guardrail.schemaInvalid"),
+      template: t("guardrail.templateInvalid"),
+      blockValues: t("guardrail.blockValuesInvalid"),
     },
   };
 
@@ -276,7 +295,7 @@ export function RegistryEditor({
   }
 
   const canDelete = Boolean(
-    usage && usage.agents.length === 0 && !usage.ceiling,
+    usage && usage.agents.length === 0 && !usage.ceiling && !usage.platform,
   );
   const deleteDisabledReason = !usage
     ? usageError
@@ -284,9 +303,11 @@ export function RegistryEditor({
       : t("usage.loading")
     : usage.ceiling
       ? t("usage.ceilingHint")
-      : usage.agents.length > 0
-        ? t("usage.agentsHint", { count: usage.agents.length })
-        : undefined;
+      : usage.platform
+        ? t("usage.platformHint")
+        : usage.agents.length > 0
+          ? t("usage.agentsHint", { count: usage.agents.length })
+          : undefined;
 
   const fieldDisabled = locked || pending || legacy;
   const saveState: SaveState = pending
@@ -340,6 +361,15 @@ export function RegistryEditor({
           onChange={updateDraft}
           issues={issues}
           disabled={fieldDisabled}
+        />
+      )}
+      {draft.kind === "guardrail" && (
+        <GuardrailSection
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          disabled={fieldDisabled}
+          providers={providers.data ?? []}
         />
       )}
       {draft.kind === "mcp" && (
@@ -467,6 +497,21 @@ export function RegistryEditor({
                         <RegistryVersionsPanel itemID={id} />
                       ) : null,
                     },
+                    ...(guardrail
+                      ? [
+                          {
+                            value: "test",
+                            label: t("tabs.test"),
+                            content: id ? (
+                              <GuardrailTestBench itemID={id} />
+                            ) : (
+                              <Text size="sm" c="dimmed">
+                                {t("guardrail.test.saveFirst")}
+                              </Text>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]}
                 />
               ) : (

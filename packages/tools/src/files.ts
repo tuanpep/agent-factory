@@ -51,6 +51,7 @@ export function tools(options: Options) {
     Tool.define({
       name: "list_files",
       readOnly: true,
+      trust: "untrusted",
       description:
         "List read-only local inputs and files in this session's workspace (uploads and artifacts from earlier " +
         "runs), separately.",
@@ -66,6 +67,7 @@ export function tools(options: Options) {
     Tool.define({
       name: "read_file",
       readOnly: true,
+      trust: "untrusted",
       description:
         `Read a file from this session's workspace, a read-only local input, or a run artifact by ID. ` +
         `Returns at most ${MAX_LINES} lines. ` +

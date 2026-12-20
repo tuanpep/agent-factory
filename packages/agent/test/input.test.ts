@@ -97,6 +97,7 @@ describe("declared run input validation", () => {
         skills: [],
         subagents: [],
         policies: [],
+        guardrails: [],
         permission: {},
         memory: { scope: "user_agent" },
         limits: {},

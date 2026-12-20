@@ -133,7 +133,9 @@ describe("unattended runs", () => {
     const routed: Model.Info = {
       id: "scripted",
       generate: (request) =>
-        (request.messages[0]?.content === "Worker." ? workerScripted : leadScripted).model.generate(request),
+        (String(request.messages[0]?.content ?? "").startsWith("Worker.") ? workerScripted : leadScripted).model.generate(
+          request,
+        ),
     }
     const tools = testTools()
     const engine = Engine.create({

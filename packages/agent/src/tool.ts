@@ -18,6 +18,9 @@ import { Parameters } from "./tool/parameters"
  */
 export type Effect = "read" | "idempotent" | "unsafe"
 
+/** Whether a tool reads from inside the run or takes in untrusted content from outside it. */
+export type Trust = Toolbox.Trust
+
 /** What the engine passes to every call. Product state (folders, clients) is closed over when the tool is made. */
 export interface Context {
   runID: string
@@ -58,6 +61,11 @@ export interface Info<Input = unknown> {
   /** Drives parallel scheduling, retry safety and whether a resumed call needs permission. */
   effect: Effect
   /**
+   * Trust label for the tool's output: `untrusted` output taints the run and reaches the model spotlighted as data.
+   * Code-defined tools default to `trusted`; tools built from data-driven sources mark themselves `untrusted`.
+   */
+  trust: Trust
+  /**
    * @deprecated Use `effect: "read"`. Kept while older tool definitions migrate; `Tool.define` derives it from
    * `effect`, and `Tool.effectOf` still understands a `readOnly` set on a copied tool.
    */
@@ -88,7 +96,8 @@ export class Error extends globalThis.Error {
 }
 
 /** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
-export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect"> & { effect?: Effect } & (
+export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect" | "trust"> &
+  { effect?: Effect; trust?: Trust } & (
     { parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false }
   )
 
@@ -96,7 +105,8 @@ export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "eff
 export function define<Input>(definition: Definition<Input>): Info {
   const parameters = definition.parameters ?? Parameters.strict(definition.name, definition.input)
   const effect = definition.effect ?? (definition.readOnly === true ? "read" : "unsafe")
-  return { ...definition, effect, readOnly: effect === "read", parameters } as Info
+  const trust = definition.trust ?? "trusted"
+  return { ...definition, effect, trust, readOnly: effect === "read", parameters } as Info
 }
 
 /** The tool's effect, including `readOnly` on tools copied after `define` before effects existed. */

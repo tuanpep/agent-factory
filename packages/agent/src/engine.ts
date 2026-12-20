@@ -11,6 +11,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import type { Guard } from "./guard"
 import { Input } from "./input"
 import { Loop } from "./loop"
 import type { Model } from "./model"
@@ -71,6 +72,10 @@ export interface Options {
   leaseMs?: number
   /** `recover` closes a run as `interrupted` once it has been resumed this many times. Defaults to 3. */
   maxResumes?: number
+  /** Content guards applied at the loop's stages in list order. */
+  guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** The clock for leases, in epoch milliseconds. Tests pass their own. */
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
@@ -109,6 +114,8 @@ export interface StartInput {
   origin?: Run.Origin
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
+  /** Start tainted because the task came from an untrusted source such as a webhook body. */
+  tainted?: boolean
 }
 
 /** What a child inherits from the run that started it. */
@@ -119,6 +126,8 @@ type Launch = {
   parent?: Parent
   history?: Model.Message[]
   attachments?: readonly string[]
+  /** Start tainted because the task came from an untrusted source such as a webhook body. */
+  tainted?: boolean
   resume?: Loop.Checkpoint
   /** Usage of direct children that finished before a crash, folded back into a resumed run, and the IDs it covers. */
   delegated?: { usage: TokenUsage.Info; children: Set<string> }
@@ -128,6 +137,11 @@ type Launch = {
 
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
 type Ending = { status: Run.Status; answer: string; usage: TokenUsage.Info }
+
+/** Engine-wide guards run first, then the agent's own compiled guardrails. */
+function mergedGuards(engine: readonly Guard.Guard[] | undefined, agent: readonly Guard.Guard[] | undefined) {
+  return [...(engine ?? []), ...(agent ?? [])]
+}
 
 /** What taking an orphan did: started to resume it, found it already final, or closed it. */
 type Taken =
@@ -559,6 +573,7 @@ export function create(options: Options) {
         parent,
         history,
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        ...(input.tainted ? { tainted: true } : {}),
         settings,
       }),
     }
@@ -621,7 +636,7 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     agent: Agent.Info,
-    { tools, parent, history, attachments, resume, delegated, settings, recovery }: Launch,
+    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery }: Launch,
   ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
@@ -647,6 +662,7 @@ export function create(options: Options) {
       },
       { once: true },
     )
+    const guards = mergedGuards(options.guards, agent.guards)
     const systemPrompt = async () => {
       if (!options.memory || agent.memory?.scope === "none") return agent.prompt
       const entries = await options
@@ -698,6 +714,7 @@ export function create(options: Options) {
           ...(options.workspaceFiles ? { workspaceFiles: () => options.workspaceFiles!(info.id).catch(() => []) } : {}),
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
+          ...(tainted ? { tainted: true } : {}),
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
@@ -716,6 +733,8 @@ export function create(options: Options) {
             ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery, delegated?.children) }
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
+          ...(guards.length ? { guards } : {}),
+          ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
           signal: controller.signal,
         }),
       )

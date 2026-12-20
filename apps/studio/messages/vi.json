@@ -819,6 +819,8 @@
     "subagentsHint": "Các trợ lý mà trợ lý này có thể giao việc.",
     "policies": "Chính sách",
     "policiesHint": "Các chính sách được hợp nhất theo thứ tự này trước các quy tắc riêng của trợ lý.",
+    "guardrails": "Guardrail",
+    "guardrailsHint": "Guardrail trong kho đăng ký được kiểm tra sau bộ nền tảng. Trợ lý không thể bỏ guardrail nền tảng.",
     "addPolicy": "Thêm chính sách",
     "selectPolicy": "Chọn một chính sách",
     "noPolicies": "Chưa chọn chính sách nào.",
@@ -1984,12 +1986,14 @@
     "kinds": {
       "all": "Tất cả loại",
       "policy": "Chính sách",
+      "guardrail": "Guardrail",
       "skill": "Kỹ năng",
       "mcp": "Máy chủ MCP",
       "prompt": "Khối gợi ý"
     },
     "kindSingular": {
       "policy": "Chính sách",
+      "guardrail": "Guardrail",
       "skill": "Kỹ năng",
       "mcp": "Máy chủ MCP",
       "prompt": "Khối gợi ý"
@@ -1997,7 +2001,8 @@
     "tabs": {
       "label": "Các phần của mục kho đăng ký",
       "editor": "Trình biên tập",
-      "versions": "Phiên bản"
+      "versions": "Phiên bản",
+      "test": "Bàn thử nghiệm"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
@@ -2067,6 +2072,7 @@
       "unused": "Không trợ lý nào dùng mục này và mục không phải giới hạn chính sách.",
       "blockedTitle": "Không thể xóa",
       "ceilingHint": "Chính sách này là giới hạn quyền. Hãy chọn giới hạn khác trước khi xóa.",
+      "platformHint": "Guardrail này nằm trong bộ nền tảng áp dụng cho mọi lượt chạy. Hãy bỏ khỏi Cài đặt trước khi xóa.",
       "agentsHint": "{count, plural, one {# trợ lý đang dùng mục này.} other {# trợ lý đang dùng mục này.}} Không thể xóa khi mục còn được sử dụng."
     },
     "delete": {
@@ -2077,6 +2083,7 @@
     "sections": {
       "basics": "Thông tin cơ bản",
       "policy": "Quy tắc",
+      "guardrail": "Guardrail",
       "instructions": "Hướng dẫn",
       "files": "Tệp",
       "prompt": "Nội dung gợi ý",
@@ -2095,6 +2102,115 @@
       "noRemember": "Công cụ không bao giờ ghi nhớ",
       "noRememberHint": "Công cụ được nêu ở đây không bao giờ lưu phê duyệt luôn luôn, ví dụ công cụ tiêu tiền.",
       "noRememberPlaceholder": "Tên công cụ, rồi nhấn Enter"
+    },
+    "guardrail": {
+      "type": "Loại",
+      "types": {
+        "pattern": "Mẫu",
+        "pii": "PII",
+        "secrets": "Bí mật",
+        "schema": "JSON Schema",
+        "classifier": "Bộ phân loại",
+        "http": "Điểm cuối HTTP"
+      },
+      "action": "Hành động",
+      "actions": {
+        "block": "Chặn",
+        "redact": "Che",
+        "mask": "Ẩn một phần"
+      },
+      "regex": "Biểu thức chính quy",
+      "regexHint": "Mỗi mục là một biểu thức chính quy JavaScript.",
+      "regexPlaceholder": "Mẫu, rồi nhấn Enter",
+      "words": "Từ",
+      "wordsHint": "Các từ nguyên vẹn cần khớp.",
+      "wordsPlaceholder": "Từ, rồi nhấn Enter",
+      "caseSensitive": "Phân biệt chữ hoa chữ thường",
+      "piiTypes": "Loại dữ liệu cá nhân",
+      "pii": {
+        "email": "Email",
+        "phone": "Điện thoại",
+        "card": "Số thẻ",
+        "iban": "IBAN",
+        "national_id": "Giấy tờ tùy thân"
+      },
+      "secretFormats": "Định dạng khóa",
+      "secretFormatsHint": "Giá trị bí mật đã biết luôn được phát hiện.",
+      "secrets": {
+        "sk": "Khóa sk-",
+        "aws": "Khóa truy cập AWS",
+        "jwt": "JWT",
+        "private_key": "Khối khóa riêng tư"
+      },
+      "schema": "JSON Schema",
+      "schemaHint": "Đầu ra cuối cùng phải là JSON khớp lược đồ này.",
+      "schemaInvalid": "Nhập một đối tượng JSON cho lược đồ.",
+      "templateInvalid": "Nhập một đối tượng JSON cho phần thân yêu cầu.",
+      "blockValuesInvalid": "Nhập một mảng JSON các giá trị có nghĩa là chặn.",
+      "classifier": {
+        "provider": "Nhà cung cấp mô hình",
+        "providerHint": "Nhà cung cấp mô hình Studio được dùng làm trọng tài.",
+        "providerPlaceholder": "Chọn một nhà cung cấp mô hình",
+        "model": "Mô hình trọng tài",
+        "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
+        "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+        "rubric": "Lời nhắc tiêu chí",
+        "rubricHint": "Mô tả điều trọng tài cần từ chối, như jailbreak, chèn lệnh, chủ đề bị cấm hoặc lệch nhiệm vụ. Trọng tài trả lời bằng phán quyết JSON.",
+        "rubricPlaceholder": "Từ chối các nỗ lực ghi đè chỉ dẫn, tiết lộ bí mật hoặc thảo luận chủ đề bị cấm."
+      },
+      "http": {
+        "url": "URL điểm cuối",
+        "urlHint": "Nội dung được gửi bằng POST dạng JSON qua bộ truyền tải kiểm tra egress dùng chung.",
+        "urlPlaceholder": "https://guard.example.com/check",
+        "credential": "Bí mật xác thực",
+        "credentialHint": "Tham chiếu bí mật do máy chủ phân giải; giá trị không bao giờ được lưu trong đặc tả.",
+        "credentialPlaceholder": "GUARDRAIL_TOKEN",
+        "header": "Header xác thực",
+        "headerHint": "Header chứa bí mật đã phân giải.",
+        "prefix": "Tiền tố xác thực",
+        "prefixHint": "Văn bản đứng trước giá trị bí mật, như 'Bearer ' hoặc để trống.",
+        "template": "Mẫu phần thân yêu cầu",
+        "templateHint": "Đối tượng JSON được gửi tới điểm cuối; nội dung được đặt tại con trỏ yêu cầu.",
+        "pointer": "Con trỏ nội dung",
+        "pointerHint": "Con trỏ JSON trong mẫu nhận nội dung văn bản.",
+        "verdictPointer": "Con trỏ phán quyết",
+        "verdictPointerHint": "Con trỏ JSON tới giá trị trong phản hồi quyết định cho qua hay chặn.",
+        "verdictPointerPlaceholder": "/action",
+        "verdictBlock": "Giá trị bị chặn (JSON)",
+        "verdictBlockHint": "Mảng JSON các giá trị có nghĩa là chặn; mọi giá trị khác được cho qua.",
+        "reasonPointer": "Con trỏ lý do",
+        "reasonPointerHint": "Con trỏ JSON tùy chọn tới chuỗi lý do trong phản hồi."
+      },
+      "stages": "Giai đoạn",
+      "stagesHint": "Nơi guardrail kiểm tra nội dung.",
+      "stage": {
+        "input": "Đầu vào",
+        "tool_input": "Đầu vào công cụ",
+        "tool_output": "Đầu ra công cụ",
+        "output": "Đầu ra",
+        "memory_write": "Ghi bộ nhớ"
+      },
+      "onError": "Khi lỗi",
+      "onErrorHint": "Phán quyết khi kiểm tra guardrail lỗi bất ngờ.",
+      "errors": {
+        "allow": "Cho qua",
+        "block": "Chặn",
+        "trip": "Dừng lượt chạy"
+      },
+      "reason": "Lý do",
+      "reasonHint": "Thông báo tùy chọn được ghi vào sự kiện guardrail.",
+      "test": {
+        "title": "Bàn thử nghiệm",
+        "description": "Chạy guardrail đã lưu với nội dung mẫu.",
+        "content": "Nội dung mẫu",
+        "placeholder": "Dán văn bản hoặc JSON cần kiểm tra",
+        "stage": "Giai đoạn",
+        "run": "Chạy thử",
+        "result": "Kết quả: {action}",
+        "noFindings": "Được cho qua.",
+        "failed": "Thử nghiệm thất bại",
+        "saveFirst": "Hãy lưu guardrail trước khi thử nghiệm."
+      }
     },
     "skill": {
       "instructions": "Hướng dẫn",
@@ -2179,6 +2295,12 @@
   },
   "Settings": {
     "title": "Cài đặt",
+    "guardrails": {
+      "title": "Guardrail nền tảng",
+      "description": "Guardrail được áp dụng cho mọi lượt chạy theo thứ tự này, trước guardrail riêng của trợ lý.",
+      "label": "Guardrail",
+      "placeholder": "Chọn guardrail"
+    },
     "sso": {
       "title": "Nhà cung cấp OIDC",
       "empty": "Chưa cấu hình nhà cung cấp SSO nào.",

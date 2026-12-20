@@ -470,6 +470,11 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
       test: async (itemID: string) =>
         read(await send(Api.routes.registry.test, { params: { itemID } }), Api.routes.registry.test.response),
+      testGuardrail: async (itemID: string, input: z.input<typeof Api.routes.registry.testGuardrail.body>) =>
+        read(
+          await send(Api.routes.registry.testGuardrail, { params: { itemID }, body: input }),
+          Api.routes.registry.testGuardrail.response,
+        ),
       reviews: async (itemID: string) =>
         read(await send(Api.routes.registry.reviews, { params: { itemID } }), Api.routes.registry.reviews.response),
       acceptReview: async (

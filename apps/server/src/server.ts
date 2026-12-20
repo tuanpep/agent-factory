@@ -206,6 +206,7 @@ export async function compose(
     audit,
     secretStore,
     secretKeyring,
+    resolveSecret,
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,

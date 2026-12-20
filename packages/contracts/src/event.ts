@@ -89,6 +89,8 @@ export const Info = z.discriminatedUnion("type", [
     resources: z.array(z.string()).optional(),
     /** Outcome of the permission gate for this call. */
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
+    /** Trust label of the tool that produced the output. Absent on events stored before trust labels. */
+    trust: Toolbox.Trust.optional(),
     /** Source passages a knowledge tool returned for this call. */
     citations: z.array(Knowledge.Citation).optional(),
   }),
@@ -137,6 +139,17 @@ export const Info = z.discriminatedUnion("type", [
     repeats: z.number().int().positive(),
     /** `nudged` told the model to change approach; `stopped` ended the run as `looped`. */
     action: z.enum(["nudged", "stopped"]),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("guardrail.tripped"),
+    stage: z.enum(["input", "tool.input", "tool.output", "output", "memory.write"]),
+    guardrailID: z.string(),
+    version: z.number().int().positive(),
+    action: z.enum(["redact", "block", "trip"]),
+    reason: z.string(),
+    /** Set for tool-related stages. */
+    callID: z.string().optional(),
   }),
   z.object({ ...base, type: z.literal("run.failed"), message: z.string() }),
   z.object({

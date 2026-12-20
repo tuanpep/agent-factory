@@ -15,6 +15,7 @@ describe("Settings contracts", () => {
       workspace: "workspace",
       artifactWrites: false,
       permission: {},
+      guardrails: [],
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       knowledge: {},
