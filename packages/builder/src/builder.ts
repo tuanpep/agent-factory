@@ -3,17 +3,28 @@ export * as Builder from "./builder"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { isIP } from "node:net"
 
+/** Default max characters for a registry prompt body when settings do not set `registry.promptMaxChars`. */
+export const DEFAULT_PROMPT_MAX_CHARS = 100_000
+
 import type { Agent } from "@xone/agent/agent"
+import { Redact } from "@xone/agent/redact"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
+import { Guard } from "@xone/agent/guard"
+import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
+import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
+import { OpenAIModel } from "@xone/agent/model/openai"
+import { RetryModel } from "@xone/agent/model/retry"
+import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
-import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -21,6 +32,8 @@ import type { Catalog } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import { Knowledge } from "@xone/contracts/knowledge"
+import type { Manifest } from "@xone/contracts/manifest"
 import type { McpReview } from "@xone/contracts/mcp-review"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
@@ -38,10 +51,13 @@ import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
 import { Egress } from "@xone/tools/egress"
 import { HttpOperation } from "@xone/tools/http-operation"
+import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
+import type { Artifacts } from "./artifacts"
+import { AgentTestStore } from "./agent-test-store"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
@@ -49,11 +65,17 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
+import { KnowledgeFiles } from "./knowledge-files"
+import { KnowledgeIndex } from "./knowledge-index"
+import { KnowledgeStore } from "./knowledge-store"
+import { ManifestExport } from "./manifest-export"
+import { ManifestImport } from "./manifest-import"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
 import { MemoryStore } from "./memory-store"
 import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
+import { RateLimit } from "./rate-limit"
 import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
@@ -63,8 +85,24 @@ import { ToolboxChecks } from "./toolbox-checks"
 import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
+import { TriggerSignature } from "./trigger-signature"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
+
+type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
+  ceilingSource: AgentContract.Effective["ceiling"]
+}
+
+type AgentSelector =
+  | number
+  | "draft"
+  | {
+      label?: string
+      version?: number
+      draft?: boolean
+      /** Policy versions to keep while prompts, skills and other parts follow their live labels. */
+      policyPins?: Run.PartPin[]
+    }
 
 export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
@@ -86,8 +124,14 @@ export interface Options {
   providers?: ProviderStore.Store
   /** Cron and webhook triggers plus agent-scoped API keys. Defaults to memory. */
   triggers?: TriggerStore.Store
+  /** Per-trigger webhook request limiting. Defaults to memory; apps pass their persistent store. */
+  rateLimit?: RateLimit.Store
+  /** Saved agent test cases and their run records. Defaults to memory. */
+  agentTests?: AgentTestStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
+  /** Server-level secret references (admin-owned sealed secrets), such as guardrail HTTP credentials. */
+  resolveSecret?: (name: string) => Promise<string | undefined> | string | undefined
   /** Encrypted per-user secret storage. Defaults to memory. */
   secretStore?: SecretStore.Store
   /** Shared org and per-user auth connections. Defaults to memory. */
@@ -96,12 +140,21 @@ export interface Options {
   connectionStore?: ConnectionStore.Store
   /** Scoped long-term memory. Defaults to memory. */
   memoryStore?: MemoryStore.Store
+  /** Knowledge bases, their documents and searchable chunks. Defaults to memory. */
+  knowledgeStore?: KnowledgeStore.Store
+  /** Ready artifacts that can be promoted into a knowledge base. */
+  artifacts?: Artifacts.Service
   /** Keyring for per-user secrets. Without it, writes are refused; env-backed secrets keep working. */
   secretKeyring?: SecretBox.Keyring
   /** Display name lookup for a toolbox owner; `null` for legacy ownerless toolboxes. */
   userName?: (userID: string | null) => string | null
   /** Whether a user currently holds admin rights for environment secret fallback. Defaults to true. */
   isAdminOwner?: (userID: string) => boolean
+  /**
+   * Why `actorID` may not use `runAs` for a trigger or agent key, or undefined when allowed (self, an explicit
+   * run-as grant, or a service account). Defaults to self only.
+   */
+  authorizeRunAs?: (actorID: string, runAs: string) => Promise<string | undefined>
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
   /** How long a pending OAuth authorization attempt stays valid. Defaults to ten minutes. */
@@ -112,6 +165,8 @@ export interface Options {
   audit?: AuditStore.Store
   /** In place of the model the config names, for tests. */
   model?: Model.Info
+  /** In place of the configured embedding model, for tests. */
+  embedder?: Model.Embedder
   /** Reads workspace attachments referenced by runs and model content parts. */
   attachments?: Model.AttachmentSource
   /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
@@ -126,7 +181,30 @@ export interface Conflict<T> {
 }
 export type Saved =
   { spec: AgentSpecContract.Info } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Info> }
+export type SavedDraft =
+  { draft: AgentSpecContract.Draft } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Draft> }
+export type PublishedAgent =
+  { version: AgentSpecContract.Version } | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.Draft> }
+export type PromotedAgent =
+  AgentSpecContract.LabelTarget | { errors: FieldError[] } | { conflict: Conflict<AgentSpecContract.LabelTarget> }
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
+export type ExportedRegistry = ManifestExport.ExportedRegistry
+export type ExportedAgent = ManifestExport.ExportedAgent
+/**
+ * One registry label move recorded by the builder. `override` is true when an admin bypassed a failed requireTests
+ * gate; the override reason is stored in `reason`.
+ */
+export interface ReleaseAuditEntry {
+  time: string
+  actor: string
+  itemID: string
+  action: "promoted" | "rolled_back"
+  label: string
+  from?: number
+  to: number
+  reason?: string
+  override?: boolean
+}
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 /** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
@@ -160,10 +238,26 @@ export type SavedChange =
   | { conflict: { fields: Toolbox.FieldError[]; current: Toolbox.ChangeRequest } }
 export type SavedTrigger =
   { trigger: Trigger.Info; secret?: string } | { errors: Trigger.FieldError[] } | { conflict: Conflict<Trigger.Info> }
+/** Optional signed-mode proof from the HTTP request: timestamp header, signature header and exact raw JSON body. */
+export interface WebhookProof {
+  timestamp?: string
+  signature?: string
+  rawBody?: string
+}
+
 /** Result of an inbound webhook call: the started run, or a typed refusal for the handler to map to HTTP. */
 export type WebhookOutcome =
-  { run: Run.Info } | { error: "unauthorized" | "not_found" | "bad_request"; message: string }
+  | { run: Run.Info }
+  | {
+      error: "not_found" | "bad_request" | "rate_limited"
+      message: string
+      retryAfterSeconds?: number
+    }
 export type SavedVersion = { version: Toolbox.VersionDetail } | { errors: Toolbox.FieldError[] }
+export type SavedRegistryVersion =
+  { version: Registry.Version } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
+export type SavedKnowledge = { base: Knowledge.Info } | { errors: FieldError[] }
+export type SavedKnowledgeDocument = { document: Knowledge.Document } | { errors: FieldError[] }
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
@@ -184,34 +278,77 @@ export interface Info extends Host.Info {
     list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
-    update(id: string, input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved | undefined>
-    remove(id: string): Promise<Removed>
+    update(
+      id: string,
+      input: AgentSpecContract.Input & { revision?: number },
+      actor?: Auth.Actor,
+    ): Promise<Saved | undefined>
+    /** The editable draft with its labels and compile errors. Undefined when there is no such agent. */
+    draft(id: string): Promise<AgentSpecContract.Draft | undefined>
+    /** Saves the draft without publishing a version. Undefined when there is no such agent. */
+    saveDraft(id: string, input: AgentSpecContract.SaveDraftInput, actor?: Auth.Actor): Promise<SavedDraft | undefined>
+    /**
+     * Publishes the draft as an immutable version, snapshotting references as written. Moves `production` when
+     * `registry.autoPromote` is on. Undefined when there is no such agent.
+     */
+    publish(id: string, input: AgentSpecContract.PublishInput, actor?: Auth.Actor): Promise<PublishedAgent | undefined>
+    /** Moves a label pointer when every dependent agent version still compiles. Undefined when there is no agent. */
+    promote(
+      id: string,
+      label: string,
+      input: AgentSpecContract.PromoteInput,
+      actor?: Auth.Actor,
+    ): Promise<PromotedAgent | undefined>
+    /**
+     * Rewrites one registry part ref in an agent to a newer exact version and saves the agent like `update`. Undefined
+     * when there is no such agent.
+     */
+    updatePin(agentID: string, itemID: string, version: number, actor?: Auth.Actor): Promise<Saved | undefined>
+    remove(id: string, actor?: Auth.Actor): Promise<Removed>
     /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
     versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
     /** One published version. Undefined when the agent or version does not exist. */
     version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
     /** Differences between two published versions. Undefined when the agent or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Agent manifest and YAML file for the draft or one published version, with resolved lock pins when requested.
+     * Undefined when the agent or version does not exist; errors when a reference cannot be expressed or resolved.
+     */
+    export(id: string, query?: Manifest.AgentExportQuery): Promise<ExportedAgent>
+    /**
+     * Create a draft from an agent manifest or update the target draft by name or explicit ID; never publishes.
+     * Undefined when an explicit target ID does not exist.
+     */
+    import(input: unknown, actor?: Auth.Actor): Promise<Saved | undefined>
+    /** Static checks for the current agent (refs resolve). Undefined when there is no such agent. Errors block
+     * publish; warnings are informational.
+     */
+    checks(id: string): Registry.Check[] | undefined
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
-    list(): Provider.Info[]
-    get(id: string): Provider.Info | undefined
+    list(): Provider.Detail[]
+    get(id: string): Provider.Detail | undefined
     create(
       input: Provider.CreateInput,
-    ): Promise<{ provider: Provider.Info } | { errors: Provider.FieldError[] } | { conflict: Conflict<Provider.Info> }>
+      actor?: Auth.Actor,
+    ): Promise<
+      { provider: Provider.Detail } | { errors: Provider.FieldError[] } | { conflict: Conflict<Provider.Detail> }
+    >
     /** Undefined when there is no such provider. */
     update(
       id: string,
-      input: Provider.UpdateInput,
+      input: Provider.Input & { apiKey?: string; revision?: number },
+      actor?: Auth.Actor,
     ): Promise<
-      | { provider: Provider.Info }
+      | { provider: Provider.Detail }
       | { errors: Provider.FieldError[] }
-      | { conflict: Conflict<Provider.Info> }
+      | { conflict: Conflict<Provider.Detail> }
       | undefined
     >
     /** False when there is no such provider; errors when an agent uses it. */
-    remove(id: string): Promise<boolean | { errors: Provider.FieldError[] }>
+    remove(id: string, actor?: Auth.Actor): Promise<boolean | { errors: Provider.FieldError[] }>
   }
   /** Cron and webhook triggers that start runs for an agent. */
   triggers: {
@@ -230,10 +367,10 @@ export interface Info extends Host.Info {
     rotateSecret(agentID: string, triggerID: string, actor: Auth.Actor): Promise<SavedTrigger | undefined>
     /** Claims every due cron trigger by compare-and-swap and starts its run, using `now` as the clock. */
     runDue(now?: Date | string): Promise<{ started: string[]; failed: { triggerID: string; message: string }[] }>
-    /** Verifies the webhook secret, renders the task template from the body and starts the run. */
-    webhook(triggerID: string, secret: string, body: unknown): Promise<WebhookOutcome>
+    /** Verifies secret (and signature when required), limits the trigger, renders the body and starts the run. */
+    webhook(triggerID: string, secret: string, body: unknown, proof?: WebhookProof): Promise<WebhookOutcome>
   }
-  /** Agent-scoped API keys: hashed at rest, revocable, and only able to start runs of their agent. */
+  /** Agent-scoped API keys: hashed at rest, revocable, and only able to start and read runs of their agent. */
   agentKeys: {
     list(agentID: string): Promise<Trigger.Key[]>
     create(
@@ -243,8 +380,44 @@ export interface Info extends Host.Info {
     ): Promise<{ key: string; info: Trigger.Key } | { errors: Trigger.FieldError[] }>
     /** Undefined when there is no such key on that agent. */
     revoke(agentID: string, keyID: string, actor: Auth.Actor): Promise<Trigger.Key | undefined>
-    /** Resolves a live key's plaintext token to its agent and creating user. */
+    /** Resolves a live, unexpired key's plaintext token to its agent and run-as user. */
     authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
+  }
+  /**
+   * Saved agent test cases: compile a draft or versioned candidate with part overrides, run the case, evaluate
+   * assertions over events. Never publishes or moves labels. Results redact known secret values.
+   */
+  agentTests: {
+    /** Undefined when there is no such agent. */
+    list(agentID: string): Promise<AgentTest.Case[] | undefined>
+    get(agentID: string, caseID: string): Promise<AgentTest.Case | undefined>
+    create(agentID: string, input: AgentTest.CaseInput): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    /** Undefined when there is no such case on that agent. */
+    update(
+      agentID: string,
+      caseID: string,
+      input: AgentTest.CaseInput,
+    ): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    /** False when there is no such case on that agent. */
+    remove(agentID: string, caseID: string): Promise<boolean>
+    /**
+     * Runs one saved case against a candidate resolution. Undefined when the agent or case is missing. Cases run
+     * one at a time on this builder. `overrides` and `model` default when omitted (scripted model, no part pins).
+     */
+    run(
+      agentID: string,
+      input: {
+        caseID: string
+        candidate: {
+          agent: { version: number } | { draft: true }
+          overrides?: AgentTest.PartOverride[]
+        }
+        model?: AgentTest.Model
+      },
+    ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined>
+    /** Newest first. Undefined when there is no such agent or case. */
+    runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
+    getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
   }
   /** Parts agents reuse: policies, skills, MCP servers and prompt blocks. */
   registry: {
@@ -252,18 +425,70 @@ export interface Info extends Host.Info {
     get(id: string): Registry.Item | undefined
     create(input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem>
     /** Undefined when there is no such item. */
-    update(id: string, input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    update(
+      id: string,
+      input: Registry.Input & { revision?: number },
+      actor?: Auth.Actor,
+    ): Promise<SavedItem | undefined>
     /** Published versions, oldest first; empty for MCP items. Undefined when there is no such item. */
     versions(id: string): Promise<Registry.VersionSummary[] | undefined>
     /** One published version. Undefined when the item or version does not exist, or the item is an MCP server. */
     version(id: string, version: number): Promise<Registry.Version | undefined>
     /** Differences between two published versions. Undefined when the item or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    /**
+     * Publishes the current draft as the next immutable version and moves `latest`. With `registry.autoPromote` on,
+     * `production` moves to it too. Undefined when there is no such item; MCP servers are refused.
+     */
+    publish(id: string, input?: Registry.PublishInput, actor?: Auth.Actor): Promise<SavedRegistryVersion | undefined>
+    /** Marks a published version deprecated; it stays readable. Undefined when the item or version does not exist. */
+    deprecate(
+      id: string,
+      version: number,
+      input?: Registry.DeprecateInput,
+      actor?: Auth.Actor,
+    ): Promise<SavedRegistryVersion | undefined>
+    /**
+     * Manifest and encoded file for the current draft or one published version of a skill, prompt or policy.
+     * Undefined when the item or version does not exist; errors for MCP items and invalid content.
+     */
+    export(id: string, query?: Manifest.RegistryExportQuery): Promise<ExportedRegistry>
+    /**
+     * Create a draft from a skill, prompt or policy manifest or update the target draft by name or explicit ID;
+     * never publishes. Undefined when an explicit target ID does not exist.
+     */
+    import(input: unknown, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Static checks for a skill, prompt or policy (and empty for MCP). Undefined when there is no such item. Errors
+     * block publish; warnings are informational. Labels pointing at a deprecated version are reported when present.
+     */
+    checks(id: string): Registry.Check[] | undefined
+    /**
+     * Move a label to a published version. When the label gate has `requireTests`, every test case of agents that
+     * follow the item must pass for the candidate, unless an admin supplies `override.reason` (recorded on the release
+     * audit). `latest` is reserved. Undefined when there is no such item.
+     */
+    promote(id: string, label: string, input: Registry.PromoteInput, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Read the promotion gate for one label. Defaults to `{ requireTests: false }`. Undefined when no such item. */
+    getLabelGate(id: string, label: string): Promise<Registry.LabelGate | undefined>
+    /** Set whether promote requires follower agent test cases to pass. Undefined when no such item. */
+    labelGate(
+      id: string,
+      label: string,
+      input: Registry.LabelGate,
+      actor?: Auth.Actor,
+    ): Promise<Registry.LabelGate | { errors: FieldError[] } | undefined>
+    /** Release audit rows for label moves on this item, oldest first. Undefined when no such item. */
+    releases(id: string): Promise<Audit.RegistryRelease[] | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
     /** Connects to an MCP server item and lists its tools. Undefined when there is no such MCP item. */
     test(id: string): Promise<Registry.McpTest | { error: string } | undefined>
+    /** Evaluates a saved guardrail against sample content. Undefined when there is no such guardrail item. */
+    testGuardrail(
+      id: string,
+      input: { content: string; stage?: Guard.Stage },
+    ): Promise<{ action: Guard.Outcome["action"]; content: string; findings: Guard.Finding[] } | undefined>
     categories(): Registry.CategoryCount[]
     /** Attaches a file to a skill. Undefined when there is no such skill. */
     upload(
@@ -281,20 +506,27 @@ export interface Info extends Host.Info {
     removeFile(id: string, fileID: string, actor?: Auth.Actor): Promise<boolean | { conflict: Conflict<Registry.Item> }>
   }
   ceiling: {
-    get(): Registry.Ceiling
+    get(): Registry.CeilingDetail
     set(
-      input: Registry.Ceiling,
-    ): Promise<Registry.Ceiling | { errors: FieldError[] } | { conflict: Conflict<Registry.Ceiling> }>
+      input: Registry.Ceiling & { revision?: number },
+      actor?: Auth.Actor,
+    ): Promise<Registry.CeilingDetail | { errors: FieldError[] } | { conflict: Conflict<Registry.CeilingDetail> }>
   }
   /** Chat preferences stored on the server, so every browser sees the same pins. */
   preferences: {
-    get(): Promise<Preferences.Info>
-    update(input: Preferences.UpdateInput): Promise<Preferences.Info | { conflict: Conflict<Preferences.Info> }>
+    get(): Promise<Preferences.Detail>
+    update(input: {
+      pinnedAgentIDs?: string[]
+      revision?: number
+    }): Promise<Preferences.Detail | { conflict: Conflict<Preferences.Detail> }>
   }
   /** Persisted platform behavior settings, managed through the admin settings API. */
   settings: {
-    get(): Settings.Info
-    update(input: Settings.Info): Promise<Settings.Info | { conflict: Conflict<Settings.Info> }>
+    get(): Settings.Detail
+    update(
+      input: Settings.Info & { revision?: number },
+      actor?: Auth.Actor,
+    ): Promise<Settings.Detail | { errors: FieldError[] } | { conflict: Conflict<Settings.Detail> }>
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
   }
@@ -335,6 +567,37 @@ export interface Info extends Host.Info {
     ): Promise<Memory.Info | undefined>
     removeShared(agentID: string, memoryID: string, actor: Auth.Actor): Promise<boolean>
   }
+  /** Knowledge bases with ingested documents, hybrid search and agent tools. */
+  knowledge: {
+    /** With an actor, only bases that actor may read; without one, every base. */
+    list(actor?: Auth.Actor): Promise<Knowledge.Info[]>
+    get(id: string, actor?: Auth.Actor): Promise<Knowledge.Info | undefined>
+    create(input: Knowledge.Input, actor: Auth.Actor): Promise<SavedKnowledge>
+    update(id: string, input: Knowledge.Input, actor: Auth.Actor): Promise<SavedKnowledge | undefined>
+    remove(id: string, actor: Auth.Actor): Promise<Removed>
+    documents(id: string, actor?: Auth.Actor): Promise<Knowledge.Document[] | undefined>
+    /** Extracts, chunks and indexes an uploaded document. Undefined when the base is missing. */
+    upload(id: string, upload: Upload, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    /**
+     * Copies a ready artifact the actor can read into a knowledge base as a new document, extracted and indexed like an
+     * upload. Undefined when the base is missing or the artifact is missing or not readable.
+     */
+    promote(id: string, input: Knowledge.PromoteInput, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    download(
+      id: string,
+      documentID: string,
+      actor?: Auth.Actor,
+    ): Promise<{ document: Knowledge.Document; blob: Blob } | undefined>
+    documentText(id: string, documentID: string, actor?: Auth.Actor): Promise<string | undefined>
+    removeDocument(id: string, documentID: string, actor: Auth.Actor): Promise<boolean>
+    /** Hybrid or keyword search over the readable bases, optionally one base. */
+    search(query: Knowledge.SearchQuery, actor?: Auth.Actor): Promise<Knowledge.Hit[]>
+    /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
+    reindex(
+      id: string,
+      actor: Auth.Actor,
+    ): Promise<{ result: Knowledge.ReindexResult } | { errors: FieldError[] } | undefined>
+  }
   /** Per-user write-only secrets. Values are sealed before storage and never returned. */
   secrets: {
     list(ownerID: string): Promise<Secret.Metadata[]>
@@ -342,8 +605,10 @@ export interface Info extends Host.Info {
       ownerID: string,
       name: string,
       value: string,
+      revision?: number,
+      actor?: Auth.Actor,
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
-    remove(ownerID: string, name: string): Promise<boolean>
+    remove(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean>
   }
   /** Personal and shared auth connections, OAuth authorization-code attempts and org client registrations. */
   connections: {
@@ -461,6 +726,8 @@ export interface Info extends Host.Info {
   auditToolboxLifecycle(): AuditReport.LifecycleEntry[]
   /** Admin auth audit export from the append-only auth audit store. */
   auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
+  /** Admin configuration audit export from the append-only audit store. */
+  auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   /** Operator review of discovered MCP tool definition changes. */
   mcpReviews: {
     /** Undefined when there is no such MCP server. */
@@ -480,33 +747,63 @@ export interface Info extends Host.Info {
 
 export async function create(config: Config.Resolved, options: Options): Promise<Info> {
   const auditStore = options.audit ?? AuditStore.memory()
+  const recordConfig = (
+    type: Audit.ConfigType,
+    actor: string | null,
+    target: string,
+    version: number | null,
+    hash: string | null,
+  ) => auditStore.appendConfig({ type, actor, target, version, hash })
   const agentEntries = await options.agents.entries()
   const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
   const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
   const itemEntries = await options.registry.entries()
-  const items = new Map(itemEntries.map((entry) => [entry.value.id, entry.value]))
+  const withItemRevision = (item: Registry.Item, revision: number): Registry.Item =>
+    ({ ...item, revision }) as Registry.Item
+  const items = new Map(itemEntries.map((entry) => [entry.value.id, withItemRevision(entry.value, entry.revision)]))
   const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
-  const agentVersions = new Map(
-    (
-      await Promise.all(
-        agentEntries.map(async (entry) => {
-          const latest = (await options.agents.versions(entry.value.id)).at(-1)
-          return latest ? ([entry.value.id, latest.version] as const) : undefined
-        }),
-      )
-    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+  const agentVersionRecords = new Map<string, AgentStore.VersionRecord[]>()
+  const agentLabels = new Map<string, Record<string, number>>()
+  await Promise.all(
+    agentEntries.map(async (entry) => {
+      const id = entry.value.id
+      const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+      agentVersionRecords.set(id, versions)
+      agentLabels.set(id, labels)
+    }),
   )
-  const itemVersions = new Map(
+  const itemHistory = new Map(
     (
       await Promise.all(
         itemEntries.map(async (entry) => {
           if (entry.value.kind === "mcp") return undefined
-          const latest = (await options.registry.versions(entry.value.id)).at(-1)
-          return latest ? ([entry.value.id, latest.version] as const) : undefined
+          const versions = await options.registry.versions(entry.value.id)
+          return [entry.value.id, new Map(versions.map((record) => [record.version, record]))] as const
         }),
       )
-    ).filter((entry): entry is readonly [string, number] => entry !== undefined),
+    ).filter((entry): entry is readonly [string, Map<number, RegistryStore.VersionRecord>] => entry !== undefined),
   )
+  const itemVersions = new Map(
+    [...itemHistory].flatMap(([id, versions]) => {
+      const latest = Math.max(0, ...versions.keys())
+      return latest > 0 ? [[id, latest] as const] : []
+    }),
+  )
+  /** Keys `${itemID}:${version}` for published versions marked deprecated (when the store carries that flag). */
+  const deprecatedVersions = new Map<string, true>()
+  await Promise.all(
+    itemEntries.map(async (entry) => {
+      if (entry.value.kind === "mcp") return
+      for (const version of await options.registry.versions(entry.value.id)) {
+        const record = version as { deprecated?: boolean; deprecatedAt?: string | null }
+        if (record.deprecated || record.deprecatedAt)
+          deprecatedVersions.set(`${entry.value.id}:${version.version}`, true)
+      }
+    }),
+  )
+  /** Promotion gates keyed by `${itemID}\0${label}`. Missing means `{ requireTests: false }`. */
+  const labelGates = new Map<string, Registry.LabelGate>()
+
   const configState = await options.registry.state()
   const state: {
     ceiling: string | null
@@ -567,6 +864,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const isAdminOwner = options.isAdminOwner ?? (() => true)
   const effectiveEnvFallback = (ownerID: string | null, envFallback: boolean) =>
     Secrets.envFallbackAllowed(ownerID, envFallback, isAdminOwner)
+  const authorizeRunAs =
+    options.authorizeRunAs ??
+    (async (actorID: string, runAs: string) =>
+      actorID === runAs ? undefined : "runAs must be yourself, a user who granted you run-as, or a service account")
+  const triggerRunAsError = (trigger: Trigger.Info) =>
+    trigger.runAsBy === undefined
+      ? Promise.resolve("Trigger has no recorded run-as authority; save it again")
+      : authorizeRunAs(trigger.runAsBy, trigger.runAs)
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
@@ -595,13 +900,103 @@ export async function create(config: Config.Resolved, options: Options): Promise
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   const memoryStore = options.memoryStore ?? MemoryStore.memory()
+  const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
+  const knowledgeRecords = new Map<string, Knowledge.Info>()
+  for (const base of await knowledgeStore.listBases()) knowledgeRecords.set(base.id, base)
+  const readableKnowledge = (base: Knowledge.Info, userID: string | undefined) =>
+    base.visibility === "org" || (userID !== undefined && base.ownerID === userID)
+  const knowledgeCanRead = (base: Knowledge.Info, actor?: Auth.Actor) =>
+    !actor || Access.canManage(base.ownerID, actor) || base.visibility === "org"
+  const requireKnowledgeManage = (base: Knowledge.Info, actor: Auth.Actor) => {
+    if (!Access.canManage(base.ownerID, actor))
+      throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
+  }
+  async function ingestKnowledgeDocument(
+    base: Knowledge.Info,
+    input: { name: string; contentType: string; bytes: Uint8Array<ArrayBuffer>; extractAs?: string },
+  ): Promise<SavedKnowledgeDocument> {
+    if (input.bytes.byteLength > Knowledge.MAX_DOCUMENT_BYTES)
+      return {
+        errors: [{ path: ["file"], message: `The document is larger than ${Knowledge.MAX_DOCUMENT_BYTES} bytes` }],
+      }
+    const documents = await knowledgeStore.listDocuments(base.id)
+    if (documents.some((document) => document.name.toLowerCase() === input.name.toLowerCase()))
+      return {
+        errors: [{ path: ["name"], message: `The knowledge base already has a document named '${input.name}'` }],
+      }
+    const extracted = await Extract.text(input.bytes, input.extractAs ?? input.name).catch(
+      (cause: unknown) => cause as Error,
+    )
+    if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
+    const chunks = KnowledgeIndex.chunk(extracted)
+    const embedder = configuredEmbedder()
+    const embedding = embedder
+      ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
+      : undefined
+    if (embedding instanceof Error)
+      return {
+        errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
+      }
+    const document: Knowledge.Document = {
+      id: Id.create("knowledgeDocument"),
+      knowledgeBaseID: base.id,
+      name: input.name,
+      contentType: input.contentType,
+      sizeBytes: input.bytes.byteLength,
+      chars: extracted.length,
+      chunks: chunks.length,
+      uploadedAt: new Date().toISOString(),
+    }
+    await KnowledgeFiles.put(options.files, document, input.bytes, extracted)
+    try {
+      await knowledgeStore.addDocument(document, chunks, embedding)
+    } catch (cause) {
+      await options.files.remove(KnowledgeFiles.keys(document))
+      throw cause
+    }
+    const updated = await knowledgeStore.getBase(base.id)
+    if (updated) knowledgeRecords.set(base.id, updated)
+    return { document }
+  }
+  const knowledgeToolStore: NonNullable<Native.Options["knowledge"]> = {
+    async list({ baseIDs, userID }) {
+      return baseIDs.flatMap((id) => {
+        const base = knowledgeRecords.get(id)
+        return base && readableKnowledge(base, userID)
+          ? [{ id: base.id, name: base.name, description: base.description }]
+          : []
+      })
+    },
+    async search({ baseIDs, userID, query, limit }) {
+      const allowed = baseIDs.filter((id) => {
+        const base = knowledgeRecords.get(id)
+        return base !== undefined && readableKnowledge(base, userID)
+      })
+      if (!allowed.length) return []
+      return searchKnowledge(allowed, query, limit)
+    },
+    async read({ baseIDs, userID, documentID }) {
+      const document = await knowledgeStore.getDocument(documentID)
+      if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
+      const base = knowledgeRecords.get(document.knowledgeBaseID)
+      if (!base || !readableKnowledge(base, userID)) return undefined
+      return { document, knowledgeBaseName: base.name, chunks: await knowledgeStore.documentChunks(documentID) }
+    },
+  }
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
+  const rateLimit = options.rateLimit ?? RateLimit.memory()
+  const agentTestStore = options.agentTests ?? AgentTestStore.memory()
+  /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
+  let agentTestQueue: Promise<unknown> = Promise.resolve()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
   const providerKeyErrors = new Map<string, string>()
+  const classifierModels = new Map<string, Model.Info>()
+  /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
+  const guardrailSecrets = new Map<string, string>()
   const rememberProvider = async (record: ProviderStore.Record) => {
     providerRecords.set(record.info.id, record)
     providerKeys.delete(record.info.id)
@@ -625,6 +1020,68 @@ export async function create(config: Config.Resolved, options: Options): Promise
   for (const entry of await providerStore.entries()) {
     providerRevisions.set(entry.value.info.id, entry.revision)
     await rememberProvider(entry.value)
+  }
+  const embedders = new Map<string, Model.Embedder>()
+  const configuredEmbedder = (): Model.Embedder | undefined => {
+    if (options.embedder) return options.embedder
+    const setting = state.settings.knowledge.embedding
+    if (!setting) return undefined
+    const record = providerRecords.get(setting.provider)
+    const apiKey = providerKeys.get(setting.provider)
+    if (!record || apiKey === undefined) return undefined
+    const key = JSON.stringify([setting.provider, setting.model, record.info.baseUrl ?? null, apiKey])
+    const cached = embedders.get(key)
+    if (cached) return cached
+    const adapter = OpenAIModel.createEmbedder({
+      apiKey,
+      ...(record.info.baseUrl === undefined ? {} : { baseURL: record.info.baseUrl }),
+      model: setting.model,
+    })
+    const built: Model.Embedder = {
+      id: `${setting.provider}/${setting.model}`,
+      embed: (texts) => adapter.embed(texts),
+    }
+    embedders.set(key, built)
+    return built
+  }
+  const embedPassages = async (
+    embedder: Model.Embedder,
+    texts: readonly string[],
+  ): Promise<KnowledgeStore.ChunkEmbedding> => {
+    const vectors = await embedder.embed(texts)
+    if (vectors.length !== texts.length || vectors.some((vector) => !vector.length))
+      throw new Error(`The embedding model returned ${vectors.length} vectors for ${texts.length} passages`)
+    return { model: embedder.id, vectors }
+  }
+  const embedQuery = async (embedder: Model.Embedder, query: string): Promise<number[] | undefined> => {
+    const vector = await embedder
+      .embed([query])
+      .then((vectors) => vectors[0])
+      .catch(() => undefined)
+    return vector?.length ? vector : undefined
+  }
+  const searchKnowledge = async (
+    baseIDs: readonly string[],
+    query: string,
+    limit: number,
+    mode: Knowledge.SearchMode = "hybrid",
+  ): Promise<Knowledge.Hit[]> => {
+    if (!baseIDs.length) return []
+    if (mode === "hybrid") {
+      const embedder = configuredEmbedder()
+      if (embedder) {
+        const vector = await embedQuery(embedder, query)
+        if (vector)
+          return knowledgeStore.search({
+            baseIDs,
+            query,
+            limit,
+            queryVector: vector,
+            embeddingModel: embedder.id,
+          })
+      }
+    }
+    return knowledgeStore.search({ baseIDs, query, limit })
   }
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
@@ -698,7 +1155,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   })
   const redactionValues = () =>
-    [...new Set([...secrets.values(), ...providerKeys.values()])]
+    [...new Set([...secrets.values(), ...providerKeys.values(), ...guardrailSecrets.values()])]
       .filter((value) => value.length > 0)
       .toSorted((a, b) => b.length - a.length)
   const mcp = McpServers.pool(
@@ -709,16 +1166,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
   await scrubMcpDefinitions()
   await reconnectMcp((item) => !trackedMcpServers.has(item.id))
   await reconnectToolboxMcp()
-  const compiled = new Map<string, Exclude<ReturnType<typeof compile>, { errors: FieldError[] }>>()
+  const compiled = new Map<string, CompiledInfo>()
+  const pinnedCompiled = new Map<string, CompiledInfo | null>()
   const broken = new Map<string, FieldError[]>()
+  const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
   await migrateSkillFiles()
   refresh()
 
-  const registry: Agent.Registry = {
-    get: (id) => compiled.get(id)?.agent,
-    list: () => [...specs.keys()].flatMap((id) => compiled.get(id)?.agent ?? []),
+  type RegistryWithResolve = Agent.Registry & {
+    get(id: string, selector?: AgentSelector): Agent.Info | undefined
+    resolveAgent(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined>
+  }
+  const registry: RegistryWithResolve = {
+    get(id: string, selector?: AgentSelector) {
+      const found = compiledFor(id, selector)
+      return found && agentWithCurrentName(id, found.agent)
+    },
+    resolveAgent: (id, selector) => resolveAgentFor(id, selector),
+    list: () =>
+      [...specs.keys()].flatMap((id) => {
+        const found = compiledFor(id)
+        return found ? [agentWithCurrentName(id, found.agent)] : []
+      }),
     default() {
       const primary = registry.list().filter((agent) => agent.mode !== "subagent")
       return primary.find((agent) => agent.name === state.settings.defaultAgent) ?? primary[0]
@@ -733,49 +1204,58 @@ export async function create(config: Config.Resolved, options: Options): Promise
     create: async (input) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
-      return options.runs.create(redactValue(input, values) as Store.CreateInput)
+      return options.runs.create(Redact.value(input, values) as Store.CreateInput)
     },
     continueSession: async (input, previousRunID, title) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
       return options.runs.continueSession(
-        redactValue(input, values) as Parameters<Store.Store["continueSession"]>[0],
+        Redact.value(input, values) as Parameters<Store.Store["continueSession"]>[0],
         previousRunID,
-        title === undefined ? undefined : redactText(title, values),
+        title === undefined ? undefined : Redact.text(title, values),
       )
     },
     append: async (runID, input) => {
       const values = await runSecretValues(runID)
-      return options.runs.append(runID, redactValue(input, values) as Event.Input)
+      return options.runs.append(runID, Redact.value(input, values) as Event.Input)
     },
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
-      return options.runs.finish(runID, owner, redactValue(outcome, values) as Store.Outcome)
+      return options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
     },
     checkpoint: async (runID, snapshot) => {
       const values = await runSecretValues(runID)
-      return options.runs.checkpoint(runID, redactValue(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
+      return options.runs.checkpoint(runID, Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
     },
     createSession: (input) => {
       const values = redactionValues()
-      return options.runs.createSession(redactValue(input, values) as Parameters<Store.Store["createSession"]>[0])
+      return options.runs.createSession(Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0])
     },
     updateSession: (sessionID, input) => {
       const values = redactionValues()
       return options.runs.updateSession(
         sessionID,
-        redactValue(input, values) as Parameters<Store.Store["updateSession"]>[1],
+        Redact.value(input, values) as Parameters<Store.Store["updateSession"]>[1],
       )
     },
     renameSession: (sessionID, from, to) => {
       const values = redactionValues()
-      return options.runs.renameSession(sessionID, redactText(from, values), redactText(to, values))
+      return options.runs.renameSession(sessionID, Redact.text(from, values), Redact.text(to, values))
     },
   }
-  const ephemeral = createEphemeralRedactor((runID) => runSecrets.get(runID) ?? redactionValues())
+  const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
   const host = Host.create(config, registry, {
     store: runs,
     model: options.model,
+    workspaceFiles: async (runID) => {
+      const artifacts = options.native.artifacts
+      if (!artifacts) return []
+      const files = artifacts.listWorkspace ? await artifacts.listWorkspace(runID) : await artifacts.list(runID)
+      return files.map((file) => ({
+        filename: file.filename,
+        ...(file.mediaType === undefined ? {} : { mediaType: file.mediaType }),
+      }))
+    },
     memory: async ({ agent, userID, task, budgetChars, mode }) => {
       if (userID !== undefined && (await memoryStore.preferences(userID)).optedOut) return []
       const settings = agent.memory ?? Memory.DEFAULT_SETTINGS
@@ -818,13 +1298,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     },
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    knownSecrets: () => redactionValues(),
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
-    const groupBy = Usage.Query.parse(query ?? {}).groupBy
-    const source = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
+    const parsed = Usage.Query.parse(query ?? {})
+    const { groupBy } = parsed
+    const all = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
+    const source = parsed.origin === undefined ? all : all.filter((run) => run.origin?.kind === parsed.origin)
     const own = Store.ownUsage(source)
     const buckets = new Map<string, Usage.Row>()
     for (const run of source) {
@@ -850,6 +1333,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
       totals: rows.reduce((sum, row) => TokenUsage.add(sum, row.usage), TokenUsage.empty()),
       generatedAt: new Date().toISOString(),
     }
+  }
+
+  const manifestItems: ManifestExport.ItemSource = {
+    item: (id) => items.get(id),
+    versions: (id) => options.registry.versions(id),
+    version: (id, version) => options.registry.version(id, version),
+    file: async (file) => {
+      const blob = await options.files.get(SkillFiles.keys(file)[0])
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
+    },
   }
 
   return {
@@ -974,28 +1467,203 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return memoryStore.remove(Memory.sharedNamespace(agentID), memoryID)
       },
     },
+    knowledge: {
+      list: async (actor) => (await knowledgeStore.listBases()).filter((base) => knowledgeCanRead(base, actor)),
+      get: async (id, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        return base && knowledgeCanRead(base, actor) ? base : undefined
+      },
+      create: (input, actor) =>
+        serialize(async () => {
+          const parsed = Knowledge.Input.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          if ([...knowledgeRecords.values()].some((base) => base.name.toLowerCase() === data.name.toLowerCase()))
+            return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
+          const now = new Date().toISOString()
+          const base: Knowledge.Info = {
+            id: Id.create("knowledgeBase"),
+            name: data.name,
+            description: data.description,
+            visibility: data.visibility,
+            ownerID: actor.id,
+            documentCount: 0,
+            createdAt: now,
+            updatedAt: now,
+          }
+          const saved = await knowledgeStore.createBase(base)
+          knowledgeRecords.set(saved.id, saved)
+          refresh()
+          return { base: structuredClone(saved) }
+        }),
+      update: (id, input, actor) =>
+        serialize(async () => {
+          const current = await knowledgeStore.getBase(id)
+          if (!current) return undefined
+          requireKnowledgeManage(current, actor)
+          const parsed = Knowledge.Input.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const data = parsed.data
+          if (
+            [...knowledgeRecords.values()].some(
+              (base) => base.id !== id && base.name.toLowerCase() === data.name.toLowerCase(),
+            )
+          )
+            return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
+          const saved = await knowledgeStore.updateBase({
+            ...current,
+            name: data.name,
+            description: data.description,
+            visibility: data.visibility,
+            updatedAt: new Date().toISOString(),
+          })
+          knowledgeRecords.set(saved.id, saved)
+          refresh()
+          return { base: structuredClone(saved) }
+        }),
+      remove: (id, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return false
+          requireKnowledgeManage(base, actor)
+          const users = [...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id))
+          if (users.length) return inUse(["id"], "Used by", users)
+          const documents = await knowledgeStore.listDocuments(id)
+          await knowledgeStore.removeBase(id)
+          await options.files.remove(documents.flatMap((document) => KnowledgeFiles.keys(document)))
+          knowledgeRecords.delete(id)
+          refresh()
+          return true
+        }),
+      documents: async (id, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        return knowledgeStore.listDocuments(id)
+      },
+      upload: (id, upload, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return undefined
+          requireKnowledgeManage(base, actor)
+          return ingestKnowledgeDocument(base, upload)
+        }),
+      promote: (id, input, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return undefined
+          requireKnowledgeManage(base, actor)
+          const parsed = Knowledge.PromoteInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (!options.artifacts)
+            return { errors: [{ path: ["artifactID"], message: "Artifact promotion is not configured" }] }
+          const found = await options.artifacts.lookup(parsed.data.artifactID)
+          if (!found) return undefined
+          const run = await options.runs.get(found.runID)
+          if (!run || !Access.canManage(run.userID ?? null, actor)) return undefined
+          const downloaded = await options.artifacts.downloadByID(parsed.data.artifactID)
+          if (!downloaded) return undefined
+          const bytes = new Uint8Array(await downloaded.blob.arrayBuffer())
+          return ingestKnowledgeDocument(base, {
+            name: parsed.data.name ?? downloaded.info.filename,
+            contentType: downloaded.info.mediaType,
+            bytes,
+            extractAs: downloaded.info.filename,
+          })
+        }),
+      download: async (id, documentID, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        const document = await knowledgeStore.getDocument(documentID)
+        if (!document || document.knowledgeBaseID !== id) return undefined
+        const blob = await options.files.get(KnowledgeFiles.keys(document)[0])
+        return blob ? { document, blob } : undefined
+      },
+      documentText: async (id, documentID, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        const document = await knowledgeStore.getDocument(documentID)
+        if (!document || document.knowledgeBaseID !== id) return undefined
+        return KnowledgeFiles.text(options.files, document)
+      },
+      removeDocument: (id, documentID, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return false
+          requireKnowledgeManage(base, actor)
+          const document = await knowledgeStore.getDocument(documentID)
+          if (!document || document.knowledgeBaseID !== id) return false
+          const removed = await knowledgeStore.removeDocument(id, documentID)
+          if (!removed) return false
+          await options.files.remove(KnowledgeFiles.keys(document))
+          const updated = await knowledgeStore.getBase(id)
+          if (updated) knowledgeRecords.set(id, updated)
+          return true
+        }),
+      search: async (query, actor) => {
+        const scoped = query.knowledgeBaseID
+          ? [await knowledgeStore.getBase(query.knowledgeBaseID)]
+          : await knowledgeStore.listBases()
+        const allowed = scoped
+          .filter((base): base is Knowledge.Info => base !== undefined && knowledgeCanRead(base, actor))
+          .map((base) => base.id)
+        if (!allowed.length) return []
+        return searchKnowledge(allowed, query.q, query.limit ?? 5, query.mode)
+      },
+      reindex: (id, actor) =>
+        serialize(async () => {
+          const base = await knowledgeStore.getBase(id)
+          if (!base) return undefined
+          requireKnowledgeManage(base, actor)
+          const embedder = configuredEmbedder()
+          if (!embedder)
+            return {
+              errors: [
+                {
+                  path: ["embedding"],
+                  message: "No embedding model is configured; set knowledge.embedding in platform settings",
+                },
+              ],
+            }
+          const pending = await knowledgeStore.pendingEmbeddings(embedder.id, id)
+          let chunks = 0
+          for (const document of pending) {
+            const textChunks = await knowledgeStore.documentChunks(document.id)
+            if (!textChunks.length) continue
+            const embedding = await embedPassages(embedder, textChunks).catch((cause: unknown) => cause as Error)
+            if (embedding instanceof Error)
+              return {
+                errors: [
+                  { path: ["embedding"], message: `Could not embed document '${document.name}': ${embedding.message}` },
+                ],
+              }
+            await knowledgeStore.setEmbedding(document.id, embedding)
+            chunks += textChunks.length
+          }
+          return { result: { model: embedder.id, documents: pending.length, chunks } }
+        }),
+    },
     agents: {
       get(id) {
         const spec = specs.get(id)
         if (!spec) return undefined
-        const result = compiled.get(id)
-        if (!result) return { spec, errors: broken.get(id) ?? [] }
+        const key = compileKey(id, "draft")
+        const revision = specRevisions.get(id) ?? 1
+        const result = compiled.get(key)
+        if (!result) return { spec, errors: broken.get(key) ?? [], revision }
         const { agent, sources, ceilingSource, warnings } = result
-        const errors = spec.subagents.flatMap((id, index) =>
-          compiled.has(id)
-            ? []
-            : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }],
-        )
-        if (errors.length) return { spec, errors, ...(warnings.length ? { warnings } : {}) }
+        const errors = subagentCompiledErrors(spec)
+        if (errors.length) return { spec, errors, revision, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         return {
           spec,
           errors: [],
+          revision,
           ...(warnings.length ? { warnings } : {}),
           effective: {
             ...sources,
             model: host.engine.modelFor(agent).id,
             tools: host.engine.toolNames(agent),
+            riskSummary: riskSummary(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
             ...(options.model ? {} : { completionTokenLimit: { value: state.settings.maxTokens, source: "server" } }),
@@ -1006,33 +1674,80 @@ export async function create(config: Config.Resolved, options: Options): Promise
       list: () =>
         [...specs.values()]
           .map((spec) => {
-            const warnings = compiled.get(spec.id)?.warnings ?? []
-            return { spec, errors: broken.get(spec.id) ?? [], ...(warnings.length ? { warnings } : {}) }
+            const key = compileKey(spec.id, "draft")
+            const warnings = compiled.get(key)?.warnings ?? []
+            return {
+              spec,
+              errors: broken.get(key) ?? [],
+              revision: specRevisions.get(spec.id) ?? 1,
+              ...(warnings.length ? { warnings } : {}),
+            }
           })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
       create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
       update: (id, input, actor) =>
-        serialize(async () =>
-          specs.has(id) ? saveAgent(input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor) : undefined,
-        ),
-      remove: (id) =>
+        serialize(async () => {
+          if (!specs.has(id)) return undefined
+          const expectedRevision = input.revision ?? specRevisions.get(id) ?? 0
+          return saveAgent(input, { id, expectedRevision }, actor)
+        }),
+      draft: (id) => serialize(() => agentDraftView(id)),
+      saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
+      publish: (id, input, actor) => serialize(() => publishAgent(id, input, actor)),
+      promote: (id, label, input, actor) => serialize(() => promoteAgent(id, label, input, actor)),
+      updatePin: (id, itemID, version, actor) =>
+        serialize(async () => {
+          const spec = specs.get(id)
+          if (!spec) return undefined
+          const result = withUpdatedPin(spec, itemID, version)
+          if ("errors" in result) return result
+          return saveAgent(result.input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor)
+        }),
+      import: (input, actor) => serialize(() => importAgent(input, actor)),
+      remove: (id, actor) =>
         serialize(async () => {
           if (!specs.has(id)) return false
-          const users = [...specs.values()].filter((spec) => spec.id !== id && spec.subagents.includes(id))
+          const users = [...specs.values()].filter(
+            (spec) =>
+              spec.id !== id &&
+              [
+                ...spec.subagents,
+                ...(agentVersionRecords.get(spec.id) ?? []).flatMap((record) => record.spec.subagents),
+              ].some((ref) => subagentRefID(ref) === id),
+          )
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
+          const latest = (await options.agents.versions(id)).at(-1)
           await options.agents.remove(id)
           await triggerStore.removeForAgent(id)
+          await agentTestStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
+          agentVersionRecords.delete(id)
+          agentLabels.delete(id)
           refresh()
+          await recordConfig(
+            "config.agent.removed",
+            actor?.id ?? null,
+            id,
+            latest?.version ?? null,
+            latest?.hash ?? null,
+          )
           return true
         }),
       versions: async (id) =>
-        specs.has(id) ? (await options.agents.versions(id)).map(agentVersionSummary) : undefined,
+        specs.has(id)
+          ? (agentVersionRecords.get(id) ?? (await options.agents.versions(id))).map(agentVersionSummary)
+          : undefined,
       version: async (id, version) => {
         if (!specs.has(id)) return undefined
-        const record = await options.agents.version(id, version)
+        const record =
+          agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
+          (await options.agents.version(id, version))
         return record && agentVersion(record)
+      },
+      checks: (id) => {
+        const spec = specs.get(id)
+        return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
       },
       diff: async (id, from, to) => {
         if (!specs.has(id)) return undefined
@@ -1040,17 +1755,41 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffAgent(before.spec, after.spec)
       },
+      export: (id, query) =>
+        ManifestExport.exportAgent(
+          {
+            agent: (agentID) => specs.get(agentID),
+            versions: (agentID) => options.agents.versions(agentID),
+            version: (agentID, version) => options.agents.version(agentID, version),
+            labels: (agentID) => options.agents.labels(agentID),
+            providerName: (providerID) => providerRecords.get(providerID)?.info.name,
+            toolboxName: (toolboxID) => {
+              const head = toolboxHeads.get(toolboxID)
+              return head && !head.deletedAt ? head.name : undefined
+            },
+            toolboxSemver: (toolboxID, build) => {
+              const record = versionsOf(toolboxID).find((entry) => entry.version === build)
+              return record && semverOf(record)
+            },
+            item: manifestItems,
+          },
+          id,
+          query,
+        ),
     },
     providers: {
       list: () =>
         [...providerRecords.values()]
-          .map((record) => structuredClone(record.info))
+          .map((record) => ({
+            ...structuredClone(record.info),
+            revision: providerRevisions.get(record.info.id) ?? 1,
+          }))
           .toSorted((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)),
       get: (id) => {
         const record = providerRecords.get(id)
-        return record ? structuredClone(record.info) : undefined
+        return record ? { ...structuredClone(record.info), revision: providerRevisions.get(id) ?? 1 } : undefined
       },
-      create: (input) =>
+      create: (input, actor) =>
         serialize(async () => {
           const parsed = Provider.CreateInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -1088,15 +1827,24 @@ export async function create(config: Config.Resolved, options: Options): Promise
           providerKeys.set(id, data.apiKey)
           providerKeyErrors.delete(id)
           refresh()
-          return { provider: structuredClone(info) }
+          await recordConfig(
+            "config.provider.created",
+            actor?.id ?? null,
+            id,
+            entry.revision,
+            Hash.sha256({ info, apiKey: true }),
+          )
+          return { provider: { ...structuredClone(info), revision: entry.revision } }
         }),
-      update: (id, input) =>
+      update: (id, input, actor) =>
         serialize(async () => {
           const previous = providerRecords.get(id)
           if (!previous) return undefined
-          const parsed = Provider.UpdateInput.safeParse(input)
+          const { revision: requestedRevision, ...body } = input
+          const parsed = Provider.UpdateInput.omit({ revision: true }).safeParse(body)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
+          const expectedRevision = requestedRevision ?? providerRevisions.get(id) ?? 0
           if (
             [...providerRecords.values()].some(
               (record) => record.info.id !== id && record.info.name.toLowerCase() === data.name.toLowerCase(),
@@ -1129,7 +1877,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const record: ProviderStore.Record = { info, sealed }
           let entry: Revision.Entry<ProviderStore.Record>
           try {
-            entry = await providerStore.update(record, providerRevisions.get(id) ?? 0)
+            entry = await providerStore.update(record, expectedRevision)
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<ProviderStore.Record> | undefined
@@ -1146,7 +1894,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               conflict: {
                 fields: conflictFields("The model provider changed in storage; reload and retry."),
-                current: current?.value.info,
+                current: current ? { ...current.value.info, revision: current.revision } : undefined,
               },
             }
           }
@@ -1157,19 +1905,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
             providerKeyErrors.delete(id)
           }
           refresh()
-          return { provider: structuredClone(info) }
+          await recordConfig(
+            "config.provider.updated",
+            actor?.id ?? null,
+            id,
+            entry.revision,
+            Hash.sha256({ info, apiKeyUpdated: data.apiKey !== undefined }),
+          )
+          return { provider: { ...structuredClone(info), revision: entry.revision } }
         }),
-      remove: (id) =>
+      remove: (id, actor) =>
         serialize(async () => {
-          if (!providerRecords.has(id)) return false
+          const previous = providerRecords.get(id)
+          if (!previous) return false
           const users = [...specs.values()].filter((spec) => spec.provider === id)
           if (users.length) return inUse(["id"], "Used by agents", users)
+          const guardrails = [...items.values()].filter(
+            (item): item is Registry.Of<"guardrail"> =>
+              item.kind === "guardrail" && item.spec.type === "classifier" && item.spec.provider === id,
+          )
+          if (guardrails.length) return inUse(["id"], "Used by guardrails", guardrails)
+          const revision = providerRevisions.get(id) ?? null
           await providerStore.remove(id)
           providerRecords.delete(id)
           providerRevisions.delete(id)
           providerKeys.delete(id)
           providerKeyErrors.delete(id)
           refresh()
+          await recordConfig(
+            "config.provider.removed",
+            actor?.id ?? null,
+            id,
+            revision,
+            Hash.sha256({ info: previous.info, apiKey: true }),
+          )
           return true
         }),
     },
@@ -1182,12 +1951,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
           const data = parsed.data
+          const runAsError = await authorizeRunAs(actor.id, data.runAs)
+          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           const now = new Date().toISOString()
           const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
           const nextRunAt =
             data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
           const trigger = Trigger.Info.parse({
             ...data,
+            runAsBy: actor.id,
             id: Id.create("trigger"),
             agentID,
             createdAt: now,
@@ -1197,7 +1969,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
             trigger,
             secretHash: secret === undefined ? null : Tokens.digest(secret),
             nextRunAt,
+            lastRunAt: null,
           })
+          await recordConfig(
+            "config.trigger.created",
+            actor.id,
+            trigger.id,
+            entry.revision,
+            Hash.sha256(entry.value.trigger),
+          )
           return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
         }),
       update: (agentID, triggerID, input, actor) =>
@@ -1208,6 +1988,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const parsed = Trigger.Input.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
+          const runAsError = await authorizeRunAs(actor.id, data.runAs)
+          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           const now = new Date().toISOString()
           const previous = current.value
           let secret: string | undefined
@@ -1226,13 +2008,24 @@ export async function create(config: Config.Resolved, options: Options): Promise
             data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
           const trigger = Trigger.Info.parse({
             ...data,
+            runAsBy: actor.id,
             id: previous.trigger.id,
             agentID,
             createdAt: previous.trigger.createdAt,
             updatedAt: now,
           })
           try {
-            const entry = await triggerStore.update({ trigger, secretHash, nextRunAt }, current.revision)
+            const entry = await triggerStore.update(
+              { trigger, secretHash, nextRunAt, lastRunAt: previous.lastRunAt ?? null },
+              current.revision,
+            )
+            await recordConfig(
+              "config.trigger.updated",
+              actor.id,
+              trigger.id,
+              entry.revision,
+              Hash.sha256(entry.value.trigger),
+            )
             return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
@@ -1250,7 +2043,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
           Access.requireAdmin(actor)
           const current = await triggerStore.record(triggerID)
           if (!current || current.value.trigger.agentID !== agentID) return false
-          return triggerStore.remove(triggerID)
+          const removed = await triggerStore.remove(triggerID)
+          if (!removed) return false
+          await recordConfig(
+            "config.trigger.removed",
+            actor.id,
+            triggerID,
+            current.revision,
+            Hash.sha256(current.value.trigger),
+          )
+          return true
         }),
       rotateSecret: (agentID, triggerID, actor) =>
         serialize(async () => {
@@ -1264,6 +2066,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             const entry = await triggerStore.update(
               { ...current.value, trigger, secretHash: Tokens.digest(secret) },
               current.revision,
+            )
+            await recordConfig(
+              "config.trigger.secret_rotated",
+              actor.id,
+              trigger.id,
+              entry.revision,
+              Hash.sha256(entry.value.trigger),
             )
             return { trigger: entry.value.trigger, secret }
           } catch (cause) {
@@ -1291,10 +2100,28 @@ export async function create(config: Config.Resolved, options: Options): Promise
           // Only the process that wins the compare-and-swap on this due cursor starts the run.
           if (!(await triggerStore.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue
           try {
+            const runAsError = await triggerRunAsError(trigger)
+            if (runAsError) {
+              failed.push({ triggerID: trigger.id, message: runAsError })
+              continue
+            }
+            if ((await runs.runningForTrigger(trigger.id)) >= trigger.maxConcurrentRuns) {
+              failed.push({ triggerID: trigger.id, message: "Trigger has too many concurrent runs" })
+              continue
+            }
+            const inputs = Trigger.resolveInputs(trigger.inputs, {
+              now: nowIso,
+              lastRunAt: item.lastRunAt ?? null,
+            })
+            const checked = validateTriggerRun(trigger.agentID, trigger.taskTemplate, inputs, [])
+            if ("error" in checked) throw new Error(checked.error)
             const info = await host.engine.start({
-              task: trigger.taskTemplate,
+              ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
+              ...(inputs === undefined ? {} : { inputs }),
               agentID: trigger.agentID,
               userID: trigger.runAs,
+              triggerID: trigger.id,
+              origin: { kind: "cron", triggerID: trigger.id },
             })
             started.push(info.id)
           } catch (cause) {
@@ -1303,32 +2130,70 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }
         return { started, failed }
       },
-      webhook: async (triggerID, secret, rawBody) => {
-        const current = await triggerStore.record(triggerID)
-        if (!current) return { error: "not_found", message: "No webhook trigger with that ID" }
-        const { trigger, secretHash } = current.value
-        if (trigger.kind !== "webhook" || !trigger.enabled)
-          return { error: "not_found", message: "No webhook trigger with that ID" }
-        if (!secretHash || secret.length === 0 || !Tokens.equal(Tokens.digest(secret), secretHash))
-          return { error: "unauthorized", message: "Invalid webhook trigger or secret" }
-        const body = Trigger.WebhookBody.safeParse(rawBody)
-        if (!body.success)
-          return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
-        const rendered = Trigger.render(trigger.taskTemplate, body.data)
-        if ("error" in rendered) return { error: "bad_request", message: rendered.error }
-        try {
-          const run = await host.engine.start({
-            task: rendered.text,
-            agentID: trigger.agentID,
-            userID: trigger.runAs,
+      webhook: (triggerID, secret, rawBody, proof) =>
+        serialize(async () => {
+          const missing: WebhookOutcome = { error: "not_found", message: "No webhook trigger with that ID" }
+          const current = await triggerStore.record(triggerID)
+          if (!current) return missing
+          const { trigger, secretHash } = current.value
+          if (trigger.kind !== "webhook" || !trigger.enabled) return missing
+          if (!secretHash || secret.length === 0 || !Tokens.equal(Tokens.digest(secret), secretHash)) return missing
+          if (trigger.requireSignature) {
+            const { timestamp, signature, rawBody: signedBody } = proof ?? {}
+            if (timestamp === undefined || signature === undefined || signedBody === undefined) return missing
+            if (!TriggerSignature.verify(secret, timestamp, signedBody, signature)) return missing
+          }
+          const runAsError = await triggerRunAsError(trigger)
+          if (runAsError) return { error: "bad_request", message: runAsError }
+          const limit = await rateLimit.hit(RateLimit.key("webhook", "trigger", triggerID), {
+            maxRequests: trigger.rateLimitPerMinute,
+            windowMs: 60_000,
           })
-          return { run }
-        } catch (cause) {
-          if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError)
-            return { error: "bad_request", message: message(cause) }
-          throw cause
-        }
-      },
+          if (limit.blocked)
+            return {
+              error: "rate_limited",
+              message: "Webhook trigger is rate limited; try again later.",
+              retryAfterSeconds: limit.retryAfterSeconds,
+            }
+          const body = Trigger.WebhookBody.safeParse(rawBody)
+          if (!body.success)
+            return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
+          let task: string | undefined
+          if (trigger.taskTemplate !== undefined) {
+            const rendered = Trigger.render(trigger.taskTemplate, body.data)
+            if ("error" in rendered) return { error: "bad_request", message: rendered.error }
+            task = rendered.text
+          }
+          const map = trigger.inputMap
+          const hasMap = map !== undefined && Object.keys(map).length > 0
+          const mapped = hasMap && map !== undefined ? Trigger.mapBody(body.data, map) : { inputs: {} }
+          if ("error" in mapped) return { error: "bad_request", message: mapped.error }
+          const fixed = Trigger.resolveInputs(trigger.inputs, {
+            now: new Date().toISOString(),
+            lastRunAt: null,
+          })
+          const inputs = fixed === undefined && !hasMap ? undefined : { ...(fixed ?? {}), ...mapped.inputs }
+          const checked = validateTriggerRun(trigger.agentID, task, inputs, [])
+          if ("error" in checked) return { error: "bad_request", message: checked.error }
+          if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
+            return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
+          try {
+            const run = await host.engine.start({
+              ...(task === undefined ? {} : { task }),
+              ...(inputs === undefined ? {} : { inputs }),
+              agentID: trigger.agentID,
+              userID: trigger.runAs,
+              triggerID,
+              origin: { kind: "webhook", triggerID },
+              tainted: true,
+            })
+            return { run }
+          } catch (cause) {
+            if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError)
+              return { error: "bad_request", message: message(cause) }
+            throw cause
+          }
+        }),
     },
     agentKeys: {
       list: (agentID) => triggerStore.listKeys(agentID),
@@ -1338,32 +2203,96 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const parsed = Trigger.KeyCreateInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
+          const runAs = parsed.data.runAs ?? actor.id
+          const runAsError = await authorizeRunAs(actor.id, runAs)
+          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           const key = Tokens.secret("xak_")
-          const now = new Date().toISOString()
+          const now = new Date()
+          const createdAt = now.toISOString()
+          const expiresAt =
+            parsed.data.expiresInDays === undefined
+              ? null
+              : new Date(now.getTime() + parsed.data.expiresInDays * 24 * 60 * 60 * 1000).toISOString()
           const info = Trigger.Key.parse({
             id: Id.create("agentKey"),
             agentID,
             name: parsed.data.name,
+            runAs,
             createdBy: actor.id,
-            createdAt: now,
+            createdAt,
+            expiresAt,
             lastUsedAt: null,
             revokedAt: null,
           })
           await triggerStore.createKey(info, Tokens.digest(key))
+          await recordConfig("config.key.created", actor.id, info.id, null, Hash.sha256(info))
           return { key, info }
         }),
       revoke: (agentID, keyID, actor) =>
         serialize(async () => {
           Access.requireAdmin(actor)
-          return triggerStore.revokeKey(agentID, keyID, new Date().toISOString())
+          const at = new Date().toISOString()
+          const revoked = await triggerStore.revokeKey(agentID, keyID, at)
+          if (revoked && revoked.revokedAt === at)
+            await recordConfig("config.key.revoked", actor.id, revoked.id, null, Hash.sha256(revoked))
+          return revoked
         }),
       authenticate: async (token) => {
         if (!token.startsWith("xak_")) return undefined
         const found = await triggerStore.keyByHash(Tokens.digest(token))
         if (!found || found.revokedAt !== null) return undefined
-        await triggerStore.touchKey(found.id, new Date().toISOString())
-        return { keyID: found.id, agentID: found.agentID, userID: found.createdBy }
+        const now = new Date()
+        if (found.expiresAt !== null && Date.parse(found.expiresAt) <= now.getTime()) return undefined
+        if (await authorizeRunAs(found.createdBy, found.runAs)) return undefined
+        await triggerStore.touchKey(found.id, now.toISOString())
+        return { keyID: found.id, agentID: found.agentID, userID: found.runAs }
       },
+    },
+    agentTests: {
+      list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
+      get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
+      create: (agentID, input) =>
+        serialize(async () => {
+          if (!specs.has(agentID)) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const now = new Date().toISOString()
+          return agentTestStore.createCase(
+            AgentTest.Case.parse({
+              ...parsed.data,
+              id: Id.create("agentTest"),
+              agentID,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          )
+        }),
+      update: (agentID, caseID, input) =>
+        serialize(async () => {
+          const existing = await agentTestStore.getCase(agentID, caseID)
+          if (!existing) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          return agentTestStore.updateCase(
+            AgentTest.Case.parse({
+              ...existing,
+              ...parsed.data,
+              updatedAt: new Date().toISOString(),
+            }),
+          )
+        }),
+      remove: (agentID, caseID) => agentTestStore.removeCase(agentID, caseID),
+      run: (agentID, input) => {
+        const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
+        agentTestQueue = next.catch(() => undefined)
+        return next
+      },
+      runs: async (agentID, caseID) => {
+        if (!specs.has(agentID)) return undefined
+        if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
+        return agentTestStore.listRuns(agentID, caseID)
+      },
+      getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
     },
     registry: {
       list: (query = {}) =>
@@ -1381,9 +2310,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
             updatedAt,
           })),
       get: (id) => items.get(id),
-      create: (input, actor) => serialize(() => saveItem(input, undefined, actor)),
+      create: (input, actor) =>
+        serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
+          return saveItem(input, undefined, actor)
+        }),
       update: (id, input, actor) =>
-        serialize(async () => (items.has(id) ? saveItem(input, items.get(id), actor) : undefined)),
+        serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
+          return items.has(id) ? saveItem(input, items.get(id), actor) : undefined
+        }),
       versions: async (id) => {
         const item = items.get(id)
         if (!item) return undefined
@@ -1406,11 +2342,105 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (!before || !after) return undefined
         return Revision.diffItem(item.kind, before.spec, after.spec)
       },
+      publish: (id, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          const rejected = versionedItemError(item)
+          if (rejected) return rejected
+          const raw: unknown = input
+          const directActor = isActor(raw) ? raw : undefined
+          const actualActor = actor ?? directActor
+          if (actualActor) Access.requireRegistryAdmin(actualActor)
+          const parsed = Registry.PublishInput.safeParse(directActor || raw === undefined ? {} : raw)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (
+            parsed.data.expectedDraftRevision !== undefined &&
+            parsed.data.expectedDraftRevision !== itemRevisions.get(id)
+          ) {
+            return {
+              conflict: {
+                fields: conflictFields("The registry item changed in storage; reload and retry."),
+                current: items.get(id),
+              },
+            }
+          }
+          const published = await publishCurrent(item, {
+            author: actualActor?.id ?? "system",
+            changelog: parsed.data.changelog ?? null,
+            forcePromote: true,
+          })
+          if (!published.ok) return { conflict: published.conflict }
+          refresh()
+          return { version: itemVersion(published.record) }
+        }),
+      deprecate: (id, version, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          if (item.kind === "mcp")
+            return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
+          const rejected = versionedItemError(item)
+          if (rejected) return rejected
+          const raw: unknown = input
+          const directActor = isActor(raw) ? raw : undefined
+          const actualActor = actor ?? directActor
+          if (actualActor) Access.requireRegistryAdmin(actualActor)
+          const parsed = Registry.DeprecateInput.safeParse(directActor ? {} : (raw ?? {}))
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const existing = itemHistory.get(id)?.get(version)
+          if (!existing) return undefined
+          let record
+          try {
+            record = await options.registry.deprecate(id, version, {
+              actor: actualActor?.id ?? "system",
+              ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+            })
+          } catch {
+            return undefined
+          }
+          if (!record) return undefined
+          itemHistory.get(id)?.set(version, record)
+          if (record.deprecated || record.deprecatedAt) deprecatedVersions.set(`${id}:${version}`, true)
+          recompileItemConsumers(id)
+          return { version: itemVersion(record) }
+        }),
+      releases: (id) => (items.has(id) ? options.registry.releases(id) : Promise.resolve(undefined)),
+      export: (id, query) => ManifestExport.exportItem(manifestItems, id, query),
+      import: (input, actor) => serialize(() => importItem(input, actor)),
+      checks: (id) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        return itemStaticChecks(item).map(toRegistryCheck)
+      },
+      promote: (id, label, input, actor) => serialize(() => promoteLabel(id, label, input, actor)),
+      getLabelGate: async (id, label) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const parsed = parseMovableLabel(label)
+        if (!parsed.ok) return Registry.LabelGate.parse({})
+        return labelGates.get(gateKey(id, parsed.label)) ?? Registry.LabelGate.parse({})
+      },
+      labelGate: (id, label, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          if (item.kind === "mcp") return { errors: [{ path: ["id"], message: "MCP items are not labelled or gated" }] }
+          if (actor) Access.requireAdmin(actor)
+          const parsedLabel = parseMovableLabel(label)
+          if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
+          const parsed = Registry.LabelGate.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          labelGates.set(gateKey(id, parsedLabel.label), parsed.data)
+          return parsed.data
+        }),
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
           if (!item) return false
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
+          if (state.settings.guardrails.includes(id))
+            return { errors: [{ path: ["id"], message: "Used by the platform guardrails" }] }
           const users = usersOf(id)
           if (users.length) return inUse(["id"], "Used by", users)
           const skillFiles =
@@ -1423,6 +2453,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           await options.registry.remove(id)
           items.delete(id)
           itemRevisions.delete(id)
+          itemHistory.delete(id)
+          itemVersions.delete(id)
+          for (const key of [...labelGates.keys()]) if (key.startsWith(`${id}\0`)) labelGates.delete(key)
           if (item.kind === "mcp") {
             await mcp.close(id)
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
@@ -1433,8 +2466,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return true
         }),
       usage(id) {
-        if (!items.has(id)) return undefined
-        return { agents: usersOf(id).map(({ id, name }) => ({ id, name })), ceiling: state.ceiling === id }
+        const item = items.get(id)
+        if (!item) return undefined
+        const labels = item.kind !== "mcp" ? (item.labels ?? {}) : {}
+        const production = labels[Registry.DEFAULT_LABEL]
+        return {
+          agents: usersOf(id).map((spec) => {
+            const ref = usageRefOf(spec, id)
+            const resolvedVersion = resolvedVersionOf(item, id, ref)
+            const versionsBehind =
+              production !== undefined && resolvedVersion !== null ? Math.max(0, production - resolvedVersion) : 0
+            return { id: spec.id, name: spec.name, ref, resolvedVersion, versionsBehind }
+          }),
+          ceiling: state.ceiling === id,
+          ...(state.settings.guardrails.includes(id) ? { platform: true } : {}),
+        }
       },
       async test(id) {
         const item = items.get(id)
@@ -1443,6 +2489,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .test(item)
           .then((tools) => ({ tools: tools.map((tool) => ({ name: tool.name, description: tool.description })) }))
           .catch((cause: unknown) => ({ error: message(cause) }))
+      },
+      async testGuardrail(id, input) {
+        const item = items.get(id)
+        if (item?.kind !== "guardrail") return undefined
+        const guard = compileGuardrail(item, itemVersions.get(item.id) ?? 1)
+        const outcome = await Guard.evaluate([guard], {
+          stage: input.stage ?? "output",
+          content: input.content,
+          runID: "test",
+        })
+        const values = redactionValues()
+        return values.length ? (Redact.value(outcome, values) as typeof outcome) : outcome
       },
       categories() {
         const grouped = Map.groupBy(items.values(), (item) => item.category)
@@ -1457,6 +2515,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       upload: (id, upload, actor) =>
         serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
           const skill = items.get(id)
           if (skill?.kind !== "skill") return undefined
           if (skill.spec.files.some((file) => file.name.toLowerCase() === upload.name.toLowerCase()))
@@ -1479,7 +2538,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           )
           if (!replaced.ok) {
             await releaseUnreferencedFiles([file])
-            return { conflict: replaced.conflict }
+            return "errors" in replaced ? { errors: replaced.errors } : { conflict: replaced.conflict }
           }
           return { file }
         }),
@@ -1494,6 +2553,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       removeFile: (id, fileID, actor) =>
         serialize(async () => {
+          if (actor) Access.requireRegistryAdmin(actor)
           const skill = items.get(id)
           const file = fileOf(id, fileID)
           if (skill?.kind !== "skill" || !file) return false
@@ -1504,20 +2564,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
             },
             actor,
           )
-          if (!replaced.ok) return { conflict: replaced.conflict }
+          if (!replaced.ok) return "errors" in replaced ? false : { conflict: replaced.conflict }
           await releaseUnreferencedFiles([file])
           return true
         }),
     },
     ceiling: {
-      get: () => ({ policyID: state.ceiling }),
-      set: (input) =>
+      get: () => ({ policyID: state.ceiling, revision: state.ceilingRevision }),
+      set: (input, actor) =>
         serialize(async () => {
           if (input.policyID !== null && items.get(input.policyID)?.kind !== "policy")
             return { errors: [{ path: ["policyID"], message: `Unknown policy '${input.policyID}'` }] }
+          const expectedRevision = input.revision ?? state.ceilingRevision
           let entry: Revision.Entry<string | null>
           try {
-            entry = await options.registry.setCeiling(input.policyID, state.ceilingRevision)
+            entry = await options.registry.setCeiling(input.policyID, expectedRevision)
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<string | null> | undefined
@@ -1529,24 +2590,32 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               conflict: {
                 fields: conflictFields("The policy ceiling changed in storage; reload and retry."),
-                current: current ? { policyID: current.value } : undefined,
+                current: current ? { policyID: current.value, revision: current.revision } : undefined,
               },
             }
           }
           state.ceiling = entry.value
           state.ceilingRevision = entry.revision
           refresh()
-          return { policyID: state.ceiling }
+          await recordConfig(
+            "config.ceiling.updated",
+            actor?.id ?? null,
+            entry.value ?? "none",
+            entry.revision,
+            Hash.sha256({ policyID: entry.value }),
+          )
+          return { policyID: state.ceiling, revision: state.ceilingRevision }
         }),
     },
     preferences: {
-      get: () => options.registry.preferences(),
+      get: async () => ({ ...(await options.registry.preferences()), revision: state.preferencesRevision }),
       update: (input) =>
         serialize(async () => {
           const next = { pinnedAgentIDs: input.pinnedAgentIDs ?? state.preferences.pinnedAgentIDs }
+          const expectedRevision = input.revision ?? state.preferencesRevision
           let entry: Revision.Entry<Preferences.Info>
           try {
-            entry = await options.registry.setPreferences(next, state.preferencesRevision)
+            entry = await options.registry.setPreferences(next, expectedRevision)
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<Preferences.Info> | undefined
@@ -1557,24 +2626,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               conflict: {
                 fields: conflictFields("Chat preferences changed in storage; reload and retry."),
-                current: current?.value,
+                current: current ? { ...current.value, revision: current.revision } : undefined,
               },
             }
           }
           state.preferences = entry.value
           state.preferencesRevision = entry.revision
-          return entry.value
+          return { ...entry.value, revision: entry.revision }
         }),
     },
     settings: {
-      get: () => structuredClone(state.settings),
-      update: (input) =>
+      get: () => ({ ...structuredClone(state.settings), revision: state.settingsRevision }),
+      update: (input, actor) =>
         serialize(async () => {
           const previous = state.settings
           const next = Settings.Info.parse(input)
+          const guardrailErrors = settingGuardrailErrors(next.guardrails)
+          if (guardrailErrors.length) return { errors: guardrailErrors }
+          const expectedRevision = input.revision ?? state.settingsRevision
           let entry: Revision.Entry<Settings.Info>
           try {
-            entry = await options.registry.setSettings(next, state.settingsRevision)
+            entry = await options.registry.setSettings(next, expectedRevision)
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<Settings.Info> | undefined
@@ -1586,7 +2658,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               conflict: {
                 fields: conflictFields("The platform settings changed in storage; reload and retry."),
-                current: current?.value,
+                current: current ? { ...current.value, revision: current.revision } : undefined,
               },
             }
           }
@@ -1598,7 +2670,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
             await reconnectToolboxMcp()
           }
           refresh()
-          return structuredClone(entry.value)
+          await recordConfig(
+            "config.settings.updated",
+            actor?.id ?? null,
+            "settings",
+            entry.revision,
+            Hash.sha256(entry.value),
+          )
+          return { ...structuredClone(entry.value), revision: entry.revision }
         }),
       current: () => structuredClone(state.settings),
     },
@@ -1607,9 +2686,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
         [...secretMetadata.values()]
           .filter((entry) => entry.ownerID === ownerID)
           .toSorted((a, b) => a.name.localeCompare(b.name))
-          .map(({ name, updatedAt }) => ({ name, updatedAt })),
-      put: (ownerID, name, value) => serialize(() => putSecret(ownerID, name, value)),
-      remove: (ownerID, name) => serialize(() => removeSecret(ownerID, name)),
+          .map(({ ownerID: owner, name, updatedAt }) => ({
+            name,
+            updatedAt,
+            revision: secretRevisions.get(secretKey(owner, name)) ?? 1,
+          })),
+      put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
+      remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
     },
     connections: {
       list: (actor) => listConnections(actor),
@@ -1920,7 +3003,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             state: "approved",
             changedAt: null,
             reviewedAt: new Date().toISOString(),
-            note: input.note === undefined ? null : redactText(input.note, knownSecrets()),
+            note: input.note === undefined ? null : Redact.text(input.note, knownSecrets()),
           }
           await toolboxStore.saveMcpDefinition(accepted)
           const storedKey = mcpKey(found.serverID, found.toolName)
@@ -1960,20 +3043,446 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     auditToolboxLifecycle: () => structuredClone(lifecycleAudit),
     auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
+    auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     close: async () => {
       unwatchConnections()
       await mcp.closeAll()
+      await agentTestStore.close()
     },
   }
 
+  /**
+   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
+   * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
+   * not move labels.
+   */
+  async function runAgentTestCase(
+    agentID: string,
+    raw: {
+      caseID: string
+      candidate: {
+        agent: { version: number } | { draft: true }
+        overrides?: AgentTest.PartOverride[]
+      }
+      model?: AgentTest.Model
+    },
+  ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined> {
+    if (!specs.has(agentID)) return undefined
+    const parsed = AgentTest.RunInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const input = parsed.data
+    const testCase = await agentTestStore.getCase(agentID, input.caseID)
+    if (!testCase) return undefined
+
+    const createdAt = new Date().toISOString()
+    const runID = Id.create("agentTestRun")
+    const baseRun = (): AgentTest.Run =>
+      AgentTest.Run.parse({
+        id: runID,
+        caseID: testCase.id,
+        candidate: input.candidate,
+        model: input.model,
+        status: "pending",
+        results: [],
+        createdAt,
+        finishedAt: null,
+      })
+
+    const finish = async (
+      status: AgentTest.RunStatus,
+      results: AgentTest.AssertionResult[] = [],
+      error?: string,
+    ): Promise<AgentTest.Run> => {
+      const secrets = redactionValues()
+      const record = AgentTest.Run.parse(
+        redactValue(
+          {
+            ...baseRun(),
+            status,
+            results,
+            ...(error === undefined ? {} : { error }),
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return agentTestStore.createRun(agentID, record)
+    }
+
+    let agentSpec: AgentSpecContract.Info
+    let agentVersion: number | undefined
+    if ("draft" in input.candidate.agent) {
+      const draft = specs.get(agentID)
+      if (!draft) return undefined
+      agentSpec = draft
+    } else {
+      const record = await options.agents.version(agentID, input.candidate.agent.version)
+      if (!record) return finish("error", [], `Agent has no published version ${input.candidate.agent.version}`)
+      agentSpec = record.spec
+      agentVersion = record.version
+    }
+
+    const overrideItems = new Map<string, Registry.Item>()
+    const overrideVersions = new Map<string, number>()
+    for (const [index, override] of input.candidate.overrides.entries()) {
+      const live = items.get(override.id)
+      if (!live || live.kind !== override.kind)
+        return finish("error", [], `Override ${index}: unknown ${override.kind} '${override.id}'`)
+      const version = await options.registry.version(override.id, override.version)
+      if (!version)
+        return finish(
+          "error",
+          [],
+          `Override ${index}: ${override.kind} '${live.name}' has no version ${override.version}`,
+        )
+      const restored = itemAtVersion(live, version)
+      if ("error" in restored) return finish("error", [], `Override ${index}: ${restored.error}`)
+      overrideItems.set(override.id, restored.item)
+      overrideVersions.set(override.id, override.version)
+    }
+
+    const compiled = compile(agentSpec, undefined, {
+      items: overrideItems.size ? overrideItems : undefined,
+      versions: overrideVersions.size ? overrideVersions : undefined,
+      agentVersion,
+    })
+    if ("errors" in compiled) {
+      return finish("error", [], compiled.errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+    }
+
+    await agentTestStore.createRun(agentID, {
+      ...baseRun(),
+      status: "running",
+    })
+
+    const testAgents: Agent.Registry = {
+      get: (id) => (id === agentSpec.id ? compiled.agent : registry.get(id)),
+      list: () => {
+        const others = registry.list().filter((agent) => agent.id !== agentSpec.id)
+        return [compiled.agent, ...others]
+      },
+      default: () => compiled.agent,
+      recover: (input) => registry.recover?.(input),
+    }
+    const testStore = Store.memory()
+    // Scripted checks wiring with a fixed model; agent uses the candidate's configured provider (never options.model).
+    const testHost = Host.create(config, testAgents, {
+      store: testStore,
+      ...(input.model === "scripted" ? { model: options.model ?? ScriptedModel.create([{ text: "" }]).model } : {}),
+      settings: (agent?: Agent.Info): Host.Settings => {
+        const base = state.settings
+        if (!agent?.provider) return base
+        const record = providerRecords.get(agent.provider)
+        const apiKey = providerKeys.get(agent.provider)
+        const model = agent.model ?? record?.info.models[0]
+        if (!record || apiKey === undefined || model === undefined) return base
+        const price = record.info.pricing?.[model]
+        return {
+          ...base,
+          provider: {
+            model,
+            apiKey,
+            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+            ...(price ? { price } : {}),
+          },
+        }
+      },
+    })
+    // Auto-allow so wiring and behavior cases can exercise tools that ask for approval; permission.asked is still recorded.
+    testHost.engine.subscribeAll((event) => {
+      if (event.type === "permission.asked") void testHost.engine.permission.reply(event.request.id, "once")
+    })
+
+    try {
+      const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
+      const events = await testStore.events(outcome.runID)
+      const results = evaluateAgentTestAssertions(testCase.assertions, outcome, events)
+      const status: AgentTest.RunStatus = results.every((result) => result.passed) ? "passed" : "failed"
+      const secrets = redactionValues()
+      const finished = AgentTest.Run.parse(
+        redactValue(
+          {
+            id: runID,
+            caseID: testCase.id,
+            candidate: input.candidate,
+            model: input.model,
+            status,
+            results,
+            createdAt,
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
+    } catch (cause) {
+      const secrets = redactionValues()
+      const failed = AgentTest.Run.parse(
+        redactValue(
+          {
+            id: runID,
+            caseID: testCase.id,
+            candidate: input.candidate,
+            model: input.model,
+            status: "error",
+            results: [],
+            error: message(cause),
+            createdAt,
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    }
+  }
+
+  function gateKey(itemID: string, label: string) {
+    return `${itemID}\0${label}`
+  }
+
+  /**
+   * Movable labels reject the reserved `latest` name (auto-moved on publish in phase 2) and empty/invalid slugs.
+   */
+  function parseMovableLabel(label: string): { ok: true; label: string } | { ok: false; message: string } {
+    const name = label.trim()
+    if (!name) return { ok: false, message: "Label is required" }
+    if (name === "latest") return { ok: false, message: "The latest label is reserved" }
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || name.length > 40)
+      return { ok: false, message: "Use letters, digits, - and _, up to 40 characters" }
+    return { ok: true, label: name }
+  }
+
+  /**
+   * Move a label to a published version. When `requireTests` is on, runs every saved test case of agents that use the
+   * item against the candidate version; failures refuse the move unless an admin override reason is supplied and
+   * recorded on the release audit.
+   */
+  async function promoteLabel(
+    id: string,
+    label: string,
+    input: Registry.PromoteInput,
+    actor?: Auth.Actor,
+  ): Promise<SavedItem | undefined> {
+    const item = items.get(id)
+    if (!item) return undefined
+    if (item.kind === "mcp")
+      return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
+    if (actor) Access.requireAdmin(actor)
+    const parsedLabel = parseMovableLabel(label)
+    if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
+    const parsed = Registry.PromoteInput.safeParse(input)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const target = parsed.data
+    const history = await options.registry.versions(id)
+    if (!history.some((version) => version.version === target.version))
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' has no published version ${target.version}`,
+          },
+        ],
+      }
+
+    const stored = items.get(id)
+    const labels = { ...(stored && stored.kind !== "mcp" ? stored.labels : {}) }
+    const previous = labels[parsedLabel.label]
+    if (target.expectedVersion !== undefined && previous !== target.expectedVersion) {
+      return {
+        conflict: {
+          fields: conflictFields("The label changed; reload and retry."),
+          current: item,
+        },
+      }
+    }
+
+    const gate = labelGates.get(gateKey(id, parsedLabel.label)) ?? Registry.LabelGate.parse({})
+    let usedOverride = false
+    if (gate.requireTests) {
+      const failures = await evaluatePromotionGate(item, target.version, parsedLabel.label)
+      if (failures.length) {
+        if (!target.override) {
+          return {
+            errors: [
+              {
+                path: ["gate"],
+                message: `Label '${parsedLabel.label}' requires passing agent tests; ${failures.length} case(s) failed`,
+              },
+              ...failures.map((failure) => ({
+                path: ["gate", "tests"] as FieldError["path"],
+                message: failure,
+              })),
+            ],
+          }
+        }
+        usedOverride = true
+      }
+    }
+
+    const reason = target.override?.reason ?? target.reason
+    let promoted: Registry.Item
+    try {
+      promoted = await options.registry.promote(id, parsedLabel.label, target.version, {
+        actor: actor?.id ?? "system",
+        ...(target.expectedVersion === undefined ? {} : { expectedVersion: target.expectedVersion }),
+        ...(reason === undefined ? {} : { reason }),
+        override: usedOverride,
+      })
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<Registry.Item> | undefined
+      if (current) items.set(id, current.value)
+      recompileLabelFollowers(id, parsedLabel.label)
+      return {
+        conflict: {
+          fields: conflictFields("The label changed in storage; reload and retry."),
+          current: current?.value,
+        },
+      }
+    }
+    items.set(id, promoted)
+    recompileLabelFollowers(id, parsedLabel.label)
+    return { item: promoted }
+  }
+
+  /**
+   * Runs every saved test case of agents that reference the item, compiling each agent draft with the candidate part
+   * version pinned. Returns human-readable failure lines (empty when all pass or no cases exist).
+   */
+  async function evaluatePromotionGate(item: Registry.Item, version: number, label: string): Promise<string[]> {
+    if (item.kind === "mcp" || item.kind === "guardrail") return []
+    const kind = item.kind as "skill" | "prompt" | "policy"
+    const failures: string[] = []
+    for (const agent of usersOf(item.id)) {
+      const cases = await agentTestStore.listCases(agent.id)
+      for (const testCase of cases) {
+        const run = await runAgentTestCase(agent.id, {
+          caseID: testCase.id,
+          candidate: {
+            agent: { draft: true },
+            overrides: [{ kind, id: item.id, version, label }],
+          },
+          model: "scripted",
+        })
+        if (!run || "errors" in run) {
+          failures.push(
+            `Agent '${agent.name}' case '${testCase.name}': ${
+              run && "errors" in run ? run.errors.map((error) => error.message).join("; ") : "case could not run"
+            }`,
+          )
+          continue
+        }
+        if (run.status !== "passed") {
+          const detail =
+            run.status === "error"
+              ? (run.error ?? "error")
+              : run.results
+                  .filter((result) => !result.passed)
+                  .map((result) => result.message ?? `assertion ${result.index} failed`)
+                  .join("; ") || run.status
+          failures.push(`Agent '${agent.name}' case '${testCase.name}': ${detail}`)
+        }
+      }
+    }
+    return failures
+  }
+
+  /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
+  function itemAtVersion(
+    live: Registry.Item,
+    record: RegistryStore.VersionRecord,
+  ): { item: Registry.Item } | { error: string } {
+    if (live.kind === "mcp") return { error: "MCP items are not versioned" }
+    if (live.kind === "skill") {
+      const body = typeof record.spec.body === "string" ? record.spec.body : ""
+      const description = typeof record.spec.description === "string" ? record.spec.description : live.description
+      return {
+        item: {
+          ...live,
+          description,
+          spec: { body, files: SkillFiles.fromSnapshot(record.spec) },
+        },
+      }
+    }
+    if (live.kind === "prompt") {
+      const parsed = Registry.PromptSpec.safeParse(record.spec)
+      if (!parsed.success) return { error: `Invalid prompt snapshot for version ${record.version}` }
+      return { item: { ...live, spec: parsed.data } }
+    }
+    if (live.kind === "policy") {
+      const parsed = Registry.PolicySpec.safeParse(record.spec)
+      if (!parsed.success) return { error: `Invalid policy snapshot for version ${record.version}` }
+      return { item: { ...live, spec: parsed.data } }
+    }
+    return { item: live }
+  }
+
+  function latestVersionOfAgent(id: string): AgentStore.VersionRecord | undefined {
+    return agentVersionRecords.get(id)?.at(-1)
+  }
+
+  function versionRecordOfAgent(id: string, version: number): AgentStore.VersionRecord | undefined {
+    return agentVersionRecords.get(id)?.find((record) => record.version === version)
+  }
+
+  function autoPromote() {
+    return state.settings.registry.autoPromote !== false
+  }
+
+  function publishLabels(): string[] {
+    return autoPromote() ? ["latest", "production"] : ["latest"]
+  }
+
+  async function reloadAgentReleases(id: string) {
+    const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+    agentVersionRecords.set(id, versions)
+    agentLabels.set(id, labels)
+  }
+
+  async function publishVersionFor(
+    spec: AgentSpecContract.Info,
+    meta: { changelog: string | null; author: string; expectedRevision?: number; promote: boolean },
+  ): Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }> {
+    let record: AgentStore.VersionRecord
+    try {
+      record = await options.agents.publish(spec.id, {
+        author: meta.author,
+        changelog: meta.changelog,
+        ...(meta.expectedRevision === undefined ? {} : { expectedRevision: meta.expectedRevision }),
+      })
+    } catch (cause) {
+      return { ok: false, cause }
+    }
+    const versions = [...(agentVersionRecords.get(spec.id) ?? []), record].toSorted(
+      (left, right) => left.version - right.version,
+    )
+    agentVersionRecords.set(spec.id, versions)
+    const labels = { ...(agentLabels.get(spec.id) ?? {}), latest: record.version }
+    agentLabels.set(spec.id, labels)
+    if (meta.promote) {
+      try {
+        const target = await options.agents.promote(spec.id, "production", record.version)
+        agentLabels.set(spec.id, { ...labels, [target.label]: target.version })
+      } catch (cause) {
+        return { ok: false, cause }
+      }
+    }
+    return { ok: true, record }
+  }
+
   async function saveAgent(
-    input: AgentSpecContract.Input,
+    input: AgentSpecContract.Input & { revision?: number },
     existing: { id: string; expectedRevision: number } | undefined,
     actor?: Auth.Actor,
+    options_: { publish?: boolean } = {},
   ): Promise<Saved> {
     await refreshConnections()
-    const { changelog, ...fields } = input
-    const spec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
+    const { changelog, revision: _revision, ...fields } = input
+    const rawSpec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
+    const spec = existing === undefined ? pinNewPolicyRefs(rawSpec) : rawSpec
+    const boundErrors = AgentSpecContract.boundViolations(spec)
+    if (boundErrors.length) return { errors: boundErrors }
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -1981,6 +3490,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
+    const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
+    if (checkErrors.length) return { errors: checkErrors }
+    // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
+    // still compile against the new version before anything is stored.
+    const willPublish =
+      options_.publish !== false && (existing === undefined || latestVersionOfAgent(spec.id)?.hash !== Hash.agent(spec))
+    if (willPublish) {
+      const failed = dependentFailure(spec.id, spec, publishLabels())
+      if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
+    }
     // Agents that delegate to this one must still compile, for example after its mode changes.
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
@@ -1996,21 +3515,246 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
-    const latest = (await options.agents.versions(entry.value.id)).at(-1)
-    if (latest?.hash !== Hash.agent(entry.value)) {
-      try {
-        const published = await options.agents.publish(entry.value.id, {
-          author: actor?.id ?? "system",
-          changelog: changelog ?? null,
-          expectedRevision: entry.revision,
-        })
-        agentVersions.set(entry.value.id, published.version)
-      } catch (cause) {
-        return agentConflict(cause, entry.value.id)
-      }
-    } else if (latest) agentVersions.set(entry.value.id, latest.version)
+    if (!agentVersionRecords.has(entry.value.id)) agentVersionRecords.set(entry.value.id, [])
+    if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
+    let currentVersion = latestVersionOfAgent(entry.value.id)
+    if (options_.publish !== false && willPublish) {
+      const published = await publishVersionFor(entry.value, {
+        changelog: changelog ?? null,
+        author: actor?.id ?? "system",
+        expectedRevision: entry.revision,
+        promote: autoPromote(),
+      })
+      if (!published.ok) return agentConflict(published.cause, entry.value.id)
+      currentVersion = published.record
+    }
     refresh()
+    await recordConfig(
+      existing === undefined ? "config.agent.created" : "config.agent.updated",
+      actor?.id ?? null,
+      entry.value.id,
+      currentVersion?.version ?? null,
+      currentVersion?.hash ?? null,
+    )
     return { spec: entry.value }
+  }
+
+  async function saveDraftAgent(
+    id: string,
+    input: AgentSpecContract.SaveDraftInput,
+    _actor?: Auth.Actor,
+  ): Promise<SavedDraft | undefined> {
+    await refreshConnections()
+    if (!specs.has(id)) return undefined
+    const { expectedRevision, ...fields } = input
+    const spec = { ...fields, id } as AgentSpecContract.Info
+    const boundErrors = AgentSpecContract.boundViolations(spec)
+    if (boundErrors.length) return { errors: boundErrors }
+    const others = [...specs.values()].filter((other) => other.id !== id)
+    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
+      return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
+    const reviewErrors = mcpSelectionReviewErrors(spec)
+    if (reviewErrors.length) return { errors: reviewErrors }
+    const result = compile(spec)
+    if ("errors" in result) return result
+    let entry: Revision.Entry<AgentSpecContract.Info>
+    try {
+      entry = await options.agents.saveDraft(id, spec, expectedRevision)
+    } catch (cause) {
+      return draftConflict(cause, id)
+    }
+    specs.set(id, entry.value)
+    specRevisions.set(id, entry.revision)
+    refresh()
+    const draft = await agentDraftView(id)
+    return draft ? { draft } : { errors: [{ path: ["id"], message: `Agent '${id}' no longer exists` }] }
+  }
+
+  async function publishAgent(
+    id: string,
+    input: AgentSpecContract.PublishInput,
+    actor?: Auth.Actor,
+  ): Promise<PublishedAgent | undefined> {
+    await refreshConnections()
+    const spec = specs.get(id)
+    if (!spec) return undefined
+    const result = compile(spec)
+    if ("errors" in result) return result
+    const latest = latestVersionOfAgent(id)
+    if (latest && latest.hash === Hash.agent(spec)) return { version: agentVersion(latest) }
+    const failed = dependentFailure(id, spec, publishLabels())
+    if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
+    const published = await publishVersionFor(spec, {
+      changelog: input.changelog ?? null,
+      author: actor?.id ?? "system",
+      ...(input.expectedDraftRevision === undefined ? {} : { expectedRevision: input.expectedDraftRevision }),
+      promote: autoPromote(),
+    })
+    if (!published.ok) return draftConflict(published.cause, id)
+    refresh()
+    return { version: agentVersion(published.record) }
+  }
+
+  async function promoteAgent(
+    id: string,
+    label: string,
+    input: AgentSpecContract.PromoteInput,
+    _actor?: Auth.Actor,
+  ): Promise<PromotedAgent | undefined> {
+    if (!specs.has(id)) return undefined
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(label) || label.length > 40)
+      return { errors: [{ path: ["label"], message: "Use lowercase letters, digits and -" }] }
+    const target = versionRecordOfAgent(id, input.version)
+    if (!target)
+      return {
+        errors: [
+          { path: ["version"], message: `Agent '${specs.get(id)!.name}' has no published version ${input.version}` },
+        ],
+      }
+    const current = agentLabels.get(id)?.[label]
+    if (current !== input.version) {
+      const failed = dependentFailure(id, target.spec, [label])
+      if (failed) return { errors: [{ path: ["version"], message: `'${failed}' uses this agent as a subagent` }] }
+    }
+    let promoted: AgentSpecContract.LabelTarget
+    try {
+      promoted = await options.agents.promote(id, label, input.version, {
+        ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      })
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) {
+        if (cause instanceof Error) return { errors: [{ path: ["version"], message: cause.message }] }
+        throw cause
+      }
+      await reloadAgentReleases(id)
+      refresh()
+      const currentTarget = (cause.current as { value: AgentSpecContract.LabelTarget } | undefined)?.value
+      return {
+        conflict: {
+          fields: conflictFields("The label changed in storage; reload and retry."),
+          current: currentTarget,
+        },
+      }
+    }
+    agentLabels.set(id, { ...(agentLabels.get(id) ?? {}), [promoted.label]: promoted.version })
+    refresh()
+    return promoted
+  }
+
+  /** Rejects an agent save when the new version would make a dependent that follows a moved label fail to compile. */
+  function dependentFailure(
+    targetID: string,
+    candidate: AgentSpecContract.Info,
+    labels: readonly string[],
+  ): string | undefined {
+    const keyFor = (ref: AgentSpecContract.SubagentRef): string | undefined => {
+      if (subagentRefID(ref) !== targetID) return undefined
+      const selector = subagentRefSelector(ref)
+      if (!("label" in selector) || !labels.includes(selector.label)) return undefined
+      return subagentRefKey(ref)
+    }
+    const candidates = [...specs.values(), ...[...agentVersionRecords.values()].flat().map((record) => record.spec)]
+    for (const spec of candidates) {
+      if (spec.id === targetID) continue
+      const keys = [
+        ...new Set(
+          spec.subagents.flatMap((ref) => {
+            const key = keyFor(ref)
+            return key ? [key] : []
+          }),
+        ),
+      ]
+      if (!keys.length) continue
+      const targets = new Map(keys.map((key) => [key, { spec: candidate }]))
+      if ("errors" in compile(spec, undefined, { subagentTargets: targets })) return spec.name
+    }
+    return undefined
+  }
+
+  async function agentDraftView(id: string): Promise<AgentSpecContract.Draft | undefined> {
+    const record = await options.agents.draft(id)
+    if (!record) return undefined
+    return {
+      agentID: record.agentID,
+      revision: record.revision,
+      hash: record.hash,
+      spec: record.spec,
+      errors: draftErrors(id),
+      labels: { ...record.labels },
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+  }
+
+  function draftErrors(id: string): FieldError[] {
+    const key = compileKey(id, "draft")
+    const failures = broken.get(key)
+    if (failures) return failures
+    const spec = specs.get(id)
+    return spec && compiled.has(key) ? subagentCompiledErrors(spec) : []
+  }
+
+  /**
+   * Imports an agent manifest as a draft by explicit target ID or case-insensitive name, resolving every reference
+   * by name. Never publishes or moves a version, even when `registry.autoPromote` is on.
+   */
+  async function importAgent(value: unknown, actor?: Auth.Actor): Promise<Saved | undefined> {
+    const parsed = ManifestImport.parseAgent(value)
+    if ("errors" in parsed) return { errors: parsed.errors }
+    const { manifest, agentID, expectedDraftRevision, locked } = parsed.input
+    const existing =
+      agentID !== undefined
+        ? specs.get(agentID)
+        : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase())
+    if (agentID !== undefined && !existing) return undefined
+    if (expectedDraftRevision !== undefined) {
+      if (!existing)
+        return {
+          errors: [
+            {
+              path: ["expectedDraftRevision"],
+              message: "expectedDraftRevision is only valid when updating an existing agent",
+            },
+          ],
+        }
+      const current = specRevisions.get(existing.id) ?? 0
+      if (current !== expectedDraftRevision)
+        return {
+          conflict: {
+            fields: [
+              {
+                path: ["expectedDraftRevision"],
+                message: `Draft is at revision ${current}; expected ${expectedDraftRevision}`,
+              },
+            ],
+            current: structuredClone(existing),
+          },
+        }
+    }
+    const lookup: ManifestImport.AgentLookup = {
+      findItem: (kind, name) =>
+        [...items.values()].find((item) => item.kind === kind && item.name.toLowerCase() === name.toLowerCase()),
+      versions: (itemID) => options.registry.versions(itemID),
+      version: (itemID, version) => options.registry.version(itemID, version),
+      findAgent: (name) => [...specs.values()].find((spec) => spec.name.toLowerCase() === name.toLowerCase()),
+      agentVersions: (agentID) => options.agents.versions(agentID),
+      agentVersion: (agentID, version) => options.agents.version(agentID, version),
+      agentLabels: (agentID) => options.agents.labels(agentID),
+      provider: (name) =>
+        [...providerRecords.values()].find((record) => record.info.name.toLowerCase() === name.toLowerCase())?.info.id,
+      toolbox: (name) =>
+        [...toolboxHeads.values()].find((head) => !head.deletedAt && head.name.toLowerCase() === name.toLowerCase())
+          ?.id,
+    }
+    const resolved = await ManifestImport.agentInput(manifest, locked, lookup)
+    if ("errors" in resolved) return { errors: resolved.errors }
+    return saveAgent(
+      resolved.input,
+      existing ? { id: existing.id, expectedRevision: specRevisions.get(existing.id) ?? 0 } : undefined,
+      actor,
+      { publish: false },
+    )
   }
 
   async function agentConflict(cause: unknown, id: string): Promise<Saved> {
@@ -2019,18 +3763,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (current) {
       specs.set(id, current.value)
       specRevisions.set(id, current.revision)
+      await reloadAgentReleases(id)
     } else {
       specs.delete(id)
       specRevisions.delete(id)
+      agentVersionRecords.delete(id)
+      agentLabels.delete(id)
     }
-    const latest = (await options.agents.versions(id)).at(-1)
-    if (latest) agentVersions.set(id, latest.version)
-    else agentVersions.delete(id)
     refresh()
     return {
       conflict: {
         fields: conflictFields("The agent changed in storage; reload and retry."),
         current: current?.value,
+      },
+    }
+  }
+
+  async function draftConflict(cause: unknown, id: string): Promise<{ conflict: Conflict<AgentSpecContract.Draft> }> {
+    if (!(cause instanceof Revision.ConflictError)) throw cause
+    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
+    if (current) {
+      specs.set(id, current.value)
+      specRevisions.set(id, current.revision)
+      await reloadAgentReleases(id)
+    } else {
+      specs.delete(id)
+      specRevisions.delete(id)
+      agentVersionRecords.delete(id)
+      agentLabels.delete(id)
+    }
+    refresh()
+    return {
+      conflict: {
+        fields: conflictFields("The agent changed in storage; reload and retry."),
+        current: await agentDraftView(id),
       },
     }
   }
@@ -2058,6 +3824,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       changelog: record.changelog,
       author: record.author,
       createdAt: record.createdAt,
+      ...(record.deprecated || record.deprecatedAt ? { deprecated: true } : {}),
     }
   }
 
@@ -2069,14 +3836,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * Creates an item, or replaces `previous`. An MCP server must connect before it is stored. Agents using the item are
    * recompiled; one that no longer compiles reports why through `agents.get`.
    */
-  async function saveItem(input: Registry.Input, previous?: Registry.Item, actor?: Auth.Actor): Promise<SavedItem> {
+  async function saveItem(
+    input: Registry.Input & { revision?: number },
+    previous?: Registry.Item,
+    actor?: Auth.Actor,
+  ): Promise<SavedItem> {
     const fail = (path: FieldError["path"], text: string) => ({ errors: [{ path, message: text }] })
-    const { changelog, ...fields } = input
+    const { changelog, revision: requestedRevision, ...rawFields } = input
+    const fields = rawFields as Registry.Input
     if (previous && previous.kind !== fields.kind)
       return fail(["kind"], `Cannot change '${previous.kind}' to '${fields.kind}'`)
     const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
     if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
       return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    if (fields.kind === "guardrail") {
+      const errors = guardrailReferenceErrors(fields.spec)
+      if (errors.length) return { errors }
+    }
     if (fields.kind === "mcp") {
       if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
         return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
@@ -2100,6 +3876,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       id: previous?.id ?? Id.create(fields.kind),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
+      revision: previous?.revision ?? 1,
     } as Registry.Item
     if (item.kind === "mcp") {
       const failed = await mcp.replace(item).then(
@@ -2109,9 +3886,505 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (failed) return fail(["spec", "transport"], `Cannot connect: ${failed}`)
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
+    } else {
+      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(item))
+      if (checkErrors.length) return { errors: checkErrors }
     }
-    const saved = await persistItem(item, previous, { changelog, author: actor?.id ?? "system" })
+    const saved = await persistItem(item, previous, {
+      changelog,
+      author: actor?.id ?? "system",
+      ...(requestedRevision === undefined ? {} : { expectedRevision: requestedRevision }),
+    })
     return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
+  }
+
+  function subagentRefID(ref: AgentSpecContract.SubagentRef): string {
+    return typeof ref === "string" ? ref : ref.agent
+  }
+
+  function subagentRefSelector(ref: AgentSpecContract.SubagentRef): { label: string } | { version: number } {
+    if (typeof ref === "string") return { label: "production" }
+    return "version" in ref ? { version: ref.version } : { label: ref.label }
+  }
+
+  function subagentRefKey(ref: AgentSpecContract.SubagentRef): string {
+    const selector = subagentRefSelector(ref)
+    return "version" in selector
+      ? `${subagentRefID(ref)}|version:${selector.version}`
+      : `${subagentRefID(ref)}|label:${selector.label}`
+  }
+
+  function resolveSubagentRef(
+    ref: AgentSpecContract.SubagentRef,
+  ): { spec: AgentSpecContract.Info; version: number } | { error: string } {
+    const id = subagentRefID(ref)
+    const draft = specs.get(id)
+    const versions = agentVersionRecords.get(id) ?? []
+    if (!draft && !versions.length) return { error: `Unknown agent '${id}'` }
+    const selector = subagentRefSelector(ref)
+    if ("version" in selector) {
+      const record = versions.find((entry) => entry.version === selector.version)
+      if (!record)
+        return {
+          error: `Agent '${draft?.name ?? id}' has no published version ${selector.version}`,
+        }
+      return { spec: record.spec, version: record.version }
+    }
+    const version = agentLabels.get(id)?.[selector.label]
+    if (version === undefined)
+      return {
+        error: `Agent '${draft?.name ?? id}' has no published version at label '${selector.label}'`,
+      }
+    const record = versions.find((entry) => entry.version === version)
+    if (!record)
+      return {
+        error: `Agent '${draft?.name ?? id}' has no published version ${version} at label '${selector.label}'`,
+      }
+    return { spec: record.spec, version: record.version }
+  }
+
+  type PartKind = "prompt" | "skill" | "policy"
+  interface ResolvedPart {
+    kind: PartKind
+    id: string
+    name: string
+    version: number
+    label?: string
+    hash: string
+    item: Registry.Item
+    deprecated: boolean
+  }
+  type PartResolution =
+    { kind: "ok"; part: ResolvedPart } | { kind: "wrong"; item: Registry.Item } | { kind: "error"; message: string }
+
+  /** Resolves one registry part reference to the item snapshot at its label pointer or exact version. */
+  function resolvePartRef(ref: AgentSpecContract.PartRef, kind: PartKind): PartResolution {
+    const id = AgentSpec.partID(ref)
+    if (typeof ref === "string") return resolvePart(id, kind, { label: Registry.DEFAULT_LABEL })
+    if ("label" in ref) return resolvePart(id, kind, { label: ref.label })
+    return resolvePart(id, kind, { version: ref.version })
+  }
+
+  function resolvePart(id: string, kind: PartKind, target: { label: string } | { version: number }): PartResolution {
+    const live = items.get(id)
+    if (!live) return { kind: "error", message: `Unknown ${kind} '${id}'` }
+    if (live.kind !== kind) return { kind: "wrong", item: live }
+    const labels = "labels" in live && live.labels ? live.labels : {}
+    const version = "version" in target ? target.version : labels[target.label]
+    if (version === undefined)
+      return {
+        kind: "error",
+        message: `The ${kind} '${live.name}' has no label '${"label" in target ? target.label : ""}'`,
+      }
+    const record = itemHistory.get(id)?.get(version)
+    if (!record)
+      return {
+        kind: "error",
+        message:
+          "version" in target
+            ? `The ${kind} '${live.name}' has no published version ${version}`
+            : `The ${kind} '${live.name}' label '${target.label}' points at missing version ${version}`,
+      }
+    const item = versionItem(kind, id, record.spec, live)
+    if (!item) return { kind: "error", message: `The ${kind} '${live.name}' version ${version} cannot be rebuilt` }
+    return {
+      kind: "ok",
+      part: {
+        kind,
+        id,
+        name: live.name,
+        version,
+        ...("label" in target ? { label: target.label } : {}),
+        hash: record.hash,
+        item,
+        deprecated: Boolean(record.deprecated || record.deprecatedAt),
+      },
+    }
+  }
+
+  function resolveSpecParts(spec: AgentSpecContract.Info) {
+    const resolvedItems = new Map<string, Registry.Item>()
+    const failedIds = new Set<string>()
+    const failures = new Map<string, FieldError>()
+    const resolved = new Map<string, ResolvedPart>()
+    const pins: ResolvedPart[] = []
+    const warnings: FieldError[] = []
+    const fail = (path: (string | number)[], message: string, id?: string) => {
+      failures.set(path.join("."), { path, message })
+      if (id !== undefined) failedIds.add(id)
+    }
+    const accept = (part: ResolvedPart, path: (string | number)[]) => {
+      if (!resolvedItems.has(part.id)) resolvedItems.set(part.id, part.item)
+      const existing = resolved.get(part.id)
+      if (existing) {
+        if (existing.version !== part.version)
+          fail(
+            path,
+            `The ${part.kind} '${part.name}' is referenced at conflicting versions ${existing.version} and ${part.version}`,
+            part.id,
+          )
+        else if (part.deprecated)
+          warnings.push({ path, message: `The ${part.kind} '${part.name}' version ${part.version} is deprecated` })
+        return
+      }
+      resolved.set(part.id, part)
+      pins.push(part)
+      if (part.deprecated)
+        warnings.push({ path, message: `The ${part.kind} '${part.name}' version ${part.version} is deprecated` })
+    }
+    const resolveList = (refs: readonly AgentSpecContract.PartRef[], kind: PartKind, field: string) => {
+      refs.forEach((ref, index) => {
+        const path = [field, index]
+        const id = AgentSpec.partID(ref)
+        const result = resolvePartRef(ref, kind)
+        if (result.kind === "error") return fail(path, result.message, id)
+        if (result.kind === "wrong") {
+          if (!resolvedItems.has(id)) resolvedItems.set(id, result.item)
+          return
+        }
+        accept(result.part, path)
+      })
+    }
+    resolveList(spec.prompts, "prompt", "prompts")
+    resolveList(spec.skills, "skill", "skills")
+    resolveList(spec.policies, "policy", "policies")
+    let ceilingItem: Registry.Item | null = null
+    if (state.ceiling) {
+      const result = resolvePart(state.ceiling, "policy", { label: Registry.DEFAULT_LABEL })
+      if (result.kind === "error") fail(["policies"], result.message, state.ceiling)
+      else if (result.kind === "ok") {
+        ceilingItem = result.part.item
+        accept(result.part, ["policies"])
+      }
+    }
+    return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
+  }
+
+  type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
+
+  /**
+   * Imports a skill, prompt or policy manifest as a draft by explicit target ID or case-insensitive name. Import
+   * never publishes a version or changes existing history, even when `registry.autoPromote` is on.
+   */
+  async function importItem(value: unknown, actor?: Auth.Actor): Promise<SavedItem | undefined> {
+    const parsed = ManifestImport.parseRegistry(value)
+    if ("errors" in parsed) return { errors: parsed.errors }
+    const { kind, manifest, itemID, expectedDraftRevision } = parsed.input
+    const existing =
+      itemID !== undefined
+        ? items.get(itemID)
+        : [...items.values()].find(
+            (item) => item.kind === kind && item.name.toLowerCase() === manifest.name.toLowerCase(),
+          )
+    if (itemID !== undefined && !existing) return undefined
+    if (existing && existing.kind !== kind)
+      return { errors: [{ path: ["kind"], message: `Cannot change '${existing.kind}' to '${kind}'` }] }
+    if (expectedDraftRevision !== undefined) {
+      if (!existing)
+        return {
+          errors: [
+            {
+              path: ["expectedDraftRevision"],
+              message: "expectedDraftRevision is only valid when updating an existing item",
+            },
+          ],
+        }
+      const current = itemRevisions.get(existing.id) ?? 0
+      if (current !== expectedDraftRevision)
+        return {
+          conflict: {
+            fields: [
+              {
+                path: ["expectedDraftRevision"],
+                message: `Draft is at revision ${current}; expected ${expectedDraftRevision}`,
+              },
+            ],
+            current: structuredClone(existing),
+          },
+        }
+    }
+    const others = [...items.values()].filter((item) => item.id !== existing?.id && item.kind === kind)
+    if (others.some((item) => item.name.toLowerCase() === manifest.name.toLowerCase()))
+      return { errors: [{ path: ["name"], message: `A ${kind} named '${manifest.name}' already exists` }] }
+    let files: Registry.SkillFile[] = []
+    if (parsed.input.kind === "skill") {
+      const stored: { meta: Registry.SkillFile; bytes: Uint8Array<ArrayBuffer>; text: string }[] = []
+      const errors: FieldError[] = []
+      for (const [index, file] of parsed.input.manifest.files.entries()) {
+        const buffer = Buffer.from(file.content, "base64")
+        const bytes = new Uint8Array(buffer.byteLength)
+        bytes.set(buffer)
+        if (bytes.byteLength > Registry.MAX_FILE_BYTES) {
+          errors.push({
+            path: ["files", index],
+            message: `The file '${file.name}' is larger than ${Registry.MAX_FILE_BYTES} bytes`,
+          })
+          continue
+        }
+        const text = await Extract.text(bytes, file.name).catch((cause: unknown) => cause as Error)
+        if (text instanceof Error) {
+          errors.push({ path: ["files", index], message: text.message })
+          continue
+        }
+        const meta: Registry.SkillFile = {
+          id: Id.create("file"),
+          name: file.name,
+          contentType: Bun.file(file.name).type || "application/octet-stream",
+          size: bytes.byteLength,
+          chars: text.length,
+          uploadedAt: new Date().toISOString(),
+        }
+        stored.push({ meta, bytes, text })
+      }
+      if (errors.length) return { errors }
+      await Promise.all(stored.map(({ meta, bytes, text }) => SkillFiles.put(options.files, meta, bytes, text)))
+      files = stored.map(({ meta }) => meta)
+    }
+    const now = new Date().toISOString()
+    const fields =
+      parsed.input.kind === "skill"
+        ? {
+            kind: "skill" as const,
+            name: parsed.input.manifest.name,
+            description: parsed.input.manifest.description,
+            category: parsed.input.manifest.metadata.category,
+            spec: { body: parsed.input.manifest.body, files },
+          }
+        : parsed.input.kind === "prompt"
+          ? {
+              kind: "prompt" as const,
+              name: parsed.input.manifest.name,
+              description: parsed.input.manifest.description,
+              category: parsed.input.manifest.metadata.category,
+              spec: { body: parsed.input.manifest.body },
+            }
+          : {
+              kind: "policy" as const,
+              name: parsed.input.manifest.name,
+              description: parsed.input.manifest.description,
+              category: parsed.input.manifest.category,
+              spec: { rules: parsed.input.manifest.rules, noRemember: parsed.input.manifest.noRemember },
+            }
+    const item = {
+      ...fields,
+      id: existing?.id ?? Id.create(kind),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    } as Registry.Item
+    const saved = await persistItem(item, existing, { publish: false, author: actor?.id ?? "system" })
+    if (!saved.ok) {
+      if (kind === "skill") await releaseUnreferencedFiles(files)
+      return { conflict: saved.conflict }
+    }
+    if (kind === "skill" && existing?.kind === "skill")
+      await releaseUnreferencedFiles(existing.spec.files.filter((file) => !files.some((entry) => entry.id === file.id)))
+    return { item: saved.item }
+  }
+
+  /** Resolves a classifier guardrail's Studio provider and model through the Model port. */
+  function classifierModel(target: Guardrail.ClassifierTarget): Model.Info {
+    if (options.model) return options.model
+    const record = providerRecords.get(target.provider)
+    if (!record) throw new Error(`Unknown model provider '${target.provider}'.`)
+    const apiKey = providerKeys.get(target.provider)
+    if (apiKey === undefined)
+      throw new Error(
+        providerKeyErrors.get(target.provider) ??
+          `The API key for model provider '${record.info.name}' is unavailable.`,
+      )
+    const modelName = target.model ?? record.info.models[0]
+    if (modelName === undefined) throw new Error(`Model provider '${record.info.name}' has no models.`)
+    if (!record.info.models.includes(modelName))
+      throw new Error(`Model '${modelName}' is not available in provider '${record.info.name}'.`)
+    const key = JSON.stringify([
+      target.provider,
+      apiKey,
+      modelName,
+      record.info.baseUrl,
+      state.settings.maxTokens,
+      state.settings.retry,
+    ])
+    const cached = classifierModels.get(key)
+    if (cached) return cached
+    const base = OpenAIModel.create({
+      apiKey,
+      model: modelName,
+      maxTokens: state.settings.maxTokens,
+      ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+    })
+    const built = RetryModel.wrap(base, state.settings.retry)
+    classifierModels.set(key, built)
+    return built
+  }
+
+  /** Posts a guardrail subject through the shared transport, which inspects and pins every hop with Egress. */
+  async function guardrailHttp(request: Guardrail.HttpRequest): Promise<Guardrail.HttpResponse> {
+    const url = new URL(request.url)
+    const response = await HttpRequest.send({
+      url,
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: request.body,
+      auth: request.credential
+        ? [
+            {
+              hosts: [url.host],
+              scheme: url.protocol === "https:" ? "https" : "http",
+              in: "header",
+              name: request.credential.header,
+              value: request.credential.value,
+            },
+          ]
+        : [],
+      policy: {
+        allowHosts: [url.hostname],
+        approvedInternalHosts: state.settings.egress.approvedInternalHosts,
+      },
+      timeoutMs: 10_000,
+      maxBytes: 64 * 1024,
+      maxRedirects: 2,
+      overflow: "error",
+    })
+    return { status: response.status, body: response.body }
+  }
+
+  async function resolveGuardrailSecret(name: string): Promise<string | undefined> {
+    if (!options.resolveSecret) return undefined
+    const value = await options.resolveSecret(name)
+    if (value === undefined || value.length === 0) guardrailSecrets.delete(name)
+    else guardrailSecrets.set(name, value)
+    return value
+  }
+
+  function compileGuardrail(item: Registry.Of<"guardrail">, version: number): Guard.Guard {
+    return Guardrail.compile(item.spec, {
+      id: item.id,
+      version,
+      knownSecrets: () => redactionValues(),
+      model: (target) => classifierModel(target),
+      http: (request) => guardrailHttp(request),
+      ...(options.resolveSecret ? { resolveSecret: resolveGuardrailSecret } : {}),
+    })
+  }
+
+  function guardrailReferenceErrors(spec: Registry.Of<"guardrail">["spec"]): FieldError[] {
+    if (spec.type !== "classifier") return []
+    const record = providerRecords.get(spec.provider)
+    if (!record) return [{ path: ["spec", "provider"], message: `Unknown model provider '${spec.provider}'` }]
+    const keyError = providerKeyErrors.get(spec.provider)
+    if (keyError) return [{ path: ["spec", "provider"], message: keyError }]
+    if (spec.model !== undefined && !record.info.models.includes(spec.model))
+      return [
+        {
+          path: ["spec", "model"],
+          message: `Model '${spec.model}' is not available in provider '${record.info.name}'`,
+        },
+      ]
+    return []
+  }
+
+  /** Resolved tool risk and default permission counts for the agent editor summary. */
+  function riskSummary(agent: Agent.Info): AgentContract.RiskSummary {
+    const counts = () => ({ allow: 0, ask: 0, deny: 0 })
+    const summary: AgentContract.RiskSummary = { read: counts(), write: counts(), destructive: counts() }
+    const byName = new Map([...agent.tools, ...(agent.deferred ?? [])].map((tool) => [tool.name, tool]))
+    for (const name of host.engine.toolNames(agent)) {
+      const tool = byName.get(name)
+      const effect = tool ? Tool.effectOf(tool) : name === "tool_search" ? "read" : "unsafe"
+      const risk = tool?.risk ?? (effect === "read" ? "read" : "write")
+      const action = PermissionPolicy.evaluateAll(agent.permission ?? {}, name, [], effect)
+      summary[risk][action] += 1
+    }
+    return summary
+  }
+
+  /**
+   * Cheap static checks for skill, prompt and policy items before publish. MCP is out of scope. Errors block publish;
+   * warnings are returned by `checks` and do not block.
+   */
+  function itemStaticChecks(item: Registry.Item): StaticFinding[] {
+    if (item.kind === "mcp") return []
+    const findings: StaticFinding[] = []
+    if (item.kind === "skill") {
+      // Description is what the model uses to decide when to load the skill; missing is a warning so older
+      // clients can still publish, but Studio and checks() surface it. An empty body blocks publish.
+      if (!item.description.trim())
+        findings.push({ level: "warning", path: ["description"], message: "A skill needs a description" })
+      if (!item.spec.body.trim()) findings.push({ level: "error", path: ["body"], message: "A skill needs a body" })
+    }
+    if (item.kind === "prompt") {
+      const max = promptMaxChars()
+      if (item.spec.body.length > max)
+        findings.push({
+          level: "error",
+          path: ["body"],
+          message: `Prompt body is ${item.spec.body.length} characters; the limit is ${max}`,
+        })
+    }
+    if (item.kind === "policy") {
+      const parsed = Registry.PolicySpec.safeParse(item.spec)
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          findings.push({
+            level: "error",
+            path: issue.path.length ? (issue.path as FieldError["path"]) : ["rules"],
+            message: issue.message,
+          })
+        }
+      } else if (state.ceiling !== null) {
+        // Only when a registry policy is the ceiling: settings permission is the fallback floor and is not used
+        // to refuse other policies (agents are still capped at compile time).
+        const ceilingRules = ceiling().policy
+        if (!policyWithinCeiling(parsed.data.rules, ceilingRules))
+          findings.push({
+            level: "error",
+            path: ["rules"],
+            message: "Policy rules exceed the policy ceiling",
+          })
+      }
+    }
+    findings.push(...labelDeprecatedFindings(item))
+    return findings
+  }
+
+  /** Agent static checks: every prompt, skill, policy, tool and subagent ref must resolve. */
+  function agentStaticChecks(spec: AgentSpecContract.Info): StaticFinding[] {
+    const result = compile(spec)
+    if ("errors" in result)
+      return result.errors.map((error) => ({ level: "error" as const, path: error.path, message: error.message }))
+    const findings: StaticFinding[] = (result.warnings ?? []).map((warning) => ({
+      level: "warning" as const,
+      path: warning.path,
+      message: warning.message,
+    }))
+    return findings
+  }
+
+  /** Prompt size limit from settings when present, otherwise the builder default. */
+  function promptMaxChars(): number {
+    const configured = (state.settings.registry as { promptMaxChars?: number }).promptMaxChars
+    return typeof configured === "number" && configured > 0 ? configured : DEFAULT_PROMPT_MAX_CHARS
+  }
+
+  /**
+   * A label must not point at a deprecated version. Version records come from the registry store, which carries
+   * optional `deprecated` / `deprecatedAt` flags.
+   */
+  function labelDeprecatedFindings(item: Registry.Item): StaticFinding[] {
+    const labels = item.kind === "mcp" ? undefined : item.labels
+    if (!labels || typeof labels !== "object") return []
+    const findings: StaticFinding[] = []
+    for (const [label, version] of Object.entries(labels)) {
+      if (typeof version !== "number") continue
+      const meta = deprecatedVersions.get(`${item.id}:${version}`)
+      if (!meta) continue
+      findings.push({
+        level: "error",
+        path: ["labels", label],
+        message: `Label '${label}' points to deprecated version ${version}`,
+      })
+    }
+    return findings
   }
 
   function compile(
@@ -2122,32 +4395,73 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions?: Map<string, number>
       agentVersion?: number
       ceiling?: Registry.Item
+      subagentTargets?: Map<string, { spec: AgentSpecContract.Info; version?: number }>
+      platformGuardrails?: string[]
+      /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
+      guardrails?: string[]
     } = {},
-  ) {
+  ): { errors: FieldError[] } | (CompiledAgent & { ceilingSource: AgentContract.Effective["ceiling"] }) {
+    const pinned = overrides.items !== undefined || overrides.versions !== undefined
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
-    const { source: ceilingSource, ...defaults } = ceiling(
-      overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined),
-    )
+    const resolution = pinned ? undefined : resolveSpecParts(spec)
+    const ceilingChosen = pinned
+      ? (overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined))
+      : (resolution?.ceilingItem ?? null)
+    const { source: ceilingSource, ...defaults } = ceiling(ceilingChosen)
+    const catalogItem = (id: string) => {
+      if (pinned) return resolveItem(id)
+      const found = resolution?.items.get(id)
+      if (found) return found
+      if (resolution?.failedIds.has(id)) return undefined
+      return items.get(id)
+    }
     const authModes = new Map<string, Record<string, AgentSpecContract.AuthMode>>()
     for (const ref of spec.tools) {
       if (!("toolbox" in ref) || !ref.auth) continue
       authModes.set(ref.toolbox, { ...(authModes.get(ref.toolbox) ?? {}), ...ref.auth })
     }
+    const subagentErrors: FieldError[] = []
+    const validSubagents: AgentSpecContract.SubagentRef[] = []
+    const targetsByID = new Map<string, AgentSpecContract.Info>()
+    for (const [index, ref] of spec.subagents.entries()) {
+      const override = overrides.subagentTargets?.get(subagentRefKey(ref))
+      const candidateTarget =
+        candidate !== undefined && subagentRefID(ref) === candidate.id ? { spec: candidate } : undefined
+      const resolved = override ? { spec: override.spec } : candidateTarget ? candidateTarget : resolveSubagentRef(ref)
+      if ("error" in resolved) {
+        subagentErrors.push({ path: ["subagents", index], message: resolved.error })
+        continue
+      }
+      if (resolved.spec.mode === "primary") {
+        subagentErrors.push({
+          path: ["subagents", index],
+          message: `'${resolved.spec.name}' has mode 'primary', so it cannot be a subagent`,
+        })
+        continue
+      }
+      validSubagents.push(ref)
+      targetsByID.set(subagentRefID(ref), resolved.spec)
+    }
+    const readFile = async (skillID: string, fileID: string) => {
+      const file = fileOf(skillID, fileID, resolution?.items.get(skillID) ?? resolveItem(skillID))
+      if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
+      const blob = await options.files.get(SkillFiles.keys(file)[1])
+      if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
+      return blob.text()
+    }
     const result = AgentSpec.compile(
-      spec,
+      { ...spec, subagents: validSubagents },
       {
-        agent: (id) => (candidate?.id === id ? candidate : specs.get(id)),
-        item: resolveItem,
+        agent: (id) => targetsByID.get(id) ?? (candidate?.id === id ? candidate : specs.get(id)),
+        item: catalogItem,
+        knowledge: (id) => {
+          const base = knowledgeRecords.get(id)
+          return base && { id: base.id, name: base.name, description: base.description }
+        },
         mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
         toolboxVersions: (id) => toolboxVersionCatalog(id),
-        readFile: async (skillID, fileID) => {
-          const file = fileOf(skillID, fileID, resolveItem(skillID))
-          if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
-          const blob = await options.files.get(SkillFiles.keys(file)[1])
-          if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
-          return blob.text()
-        },
+        readFile,
         provider: (id) => {
           const record = providerRecords.get(id)
           if (!record) return undefined
@@ -2158,32 +4472,234 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return { name: record.info.name, models: record.info.models }
         },
       },
-      { maxSteps: state.settings.maxSteps, ...defaults },
+      {
+        maxSteps: state.settings.maxSteps,
+        maxStepsCeiling: state.settings.maxStepsCeiling,
+        maxTokensCeiling: state.settings.maxTokensCeiling,
+        ...defaults,
+      },
     )
-    if ("errors" in result) return result
+    const failures = resolution?.failures ?? new Map<string, FieldError>()
+    if ("errors" in result || subagentErrors.length) {
+      const errors = [...("errors" in result ? result.errors : []), ...subagentErrors].map((error) => {
+        const failure = failures.get(error.path.join("."))
+        return failure ? { path: error.path, message: failure.message } : error
+      })
+      const present = new Set(errors.map((error) => error.path.join(".")))
+      for (const [key, failure] of failures) if (!present.has(key)) errors.push(failure)
+      return { errors }
+    }
+    if (failures.size) return { errors: [...failures.values()] }
     if (options.model === undefined && spec.provider === undefined)
       return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
-    const parts = partPins(
-      spec,
-      resolveItem,
-      overrides.versions,
-      overrides.agentVersion,
-      overrides.ceiling?.id ?? state.ceiling,
-    )
-    return { ...result, ...(parts.length ? { agent: { ...result.agent, parts } } : {}), ceilingSource }
+    const platformGuardrailIDs = overrides.platformGuardrails ?? state.settings.guardrails
+    const guardrailIDs = overrides.guardrails ?? [...platformGuardrailIDs, ...spec.guardrails]
+    const guardrailEntries: { item: Registry.Of<"guardrail">; version: number }[] = []
+    const seenGuardrails = new Set<string>()
+    const addGuardrail = (id: string) => {
+      if (seenGuardrails.has(id)) return
+      const item = resolveItem(id)
+      if (item?.kind !== "guardrail") return
+      seenGuardrails.add(id)
+      guardrailEntries.push({ item, version: overrides.versions?.get(id) ?? itemVersions.get(id) ?? 1 })
+    }
+    guardrailIDs.forEach(addGuardrail)
+    const guards = guardrailEntries.map(({ item, version }) => compileGuardrail(item, version))
+    const parts = pinned
+      ? partPins(
+          spec,
+          resolveItem,
+          overrides.versions,
+          overrides.agentVersion,
+          overrides.ceiling?.id ?? state.ceiling,
+          guardrailIDs,
+        )
+      : [
+          ...resolvedPartPins(spec, resolution?.pins ?? [], overrides.agentVersion),
+          ...guardrailPins(guardrailIDs, resolveItem, overrides.versions),
+        ]
+    const warnings = [...result.warnings, ...(resolution?.warnings ?? [])]
+    return {
+      agent: {
+        ...result.agent,
+        ...(guards.length ? { guards } : {}),
+        ...(parts.length ? { parts } : {}),
+      },
+      sources: result.sources,
+      warnings,
+      ceilingSource,
+    }
   }
 
-  /** The exact agent, prompt, skill and policy versions this compilation resolved. */
+  function subagentCompiledErrors(spec: AgentSpecContract.Info): FieldError[] {
+    return spec.subagents.flatMap((ref, index) => {
+      const resolved = resolveSubagentRef(ref)
+      if ("error" in resolved) return []
+      const id = subagentRefID(ref)
+      return compiled.has(compileKey(id, resolved.version))
+        ? []
+        : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }]
+    })
+  }
+
+  function selectorTarget(id: string, selector?: AgentSelector): number | "draft" | undefined {
+    if (selector === undefined) {
+      const versions = agentVersionRecords.get(id) ?? []
+      if (!versions.length) return "draft"
+      return agentLabels.get(id)?.production
+    }
+    if (typeof selector === "number") return selector
+    if (selector === "draft" || selector.draft) return "draft"
+    if (selector.version !== undefined) return selector.version
+    if (selector.label !== undefined) return agentLabels.get(id)?.[selector.label]
+    const versions = agentVersionRecords.get(id) ?? []
+    if (!versions.length) return "draft"
+    return agentLabels.get(id)?.production
+  }
+
+  function pinnedPolicies(selector: AgentSelector | undefined): Run.PartPin[] | undefined {
+    if (typeof selector !== "object" || selector === null) return undefined
+    const pins = selector.policyPins?.filter((pin) => pin.kind === "policy")
+    return pins?.length ? pins : undefined
+  }
+
+  function pinnedKey(id: string, target: number | "draft", pins: readonly Run.PartPin[]): string {
+    return JSON.stringify([id, target, pins.map((pin) => [pin.kind, pin.id, pin.version, pin.hash])])
+  }
+
+  function compiledFor(id: string, selector?: AgentSelector): CompiledInfo | undefined {
+    const target = selectorTarget(id, selector)
+    if (target === undefined) return undefined
+    const pins = pinnedPolicies(selector)
+    if (pins) return pinnedCompiled.get(pinnedKey(id, target, pins)) ?? undefined
+    return compiled.get(compileKey(id, target))
+  }
+
+  /** A rename changes the display name, not the pinned version's behavior. */
+  function agentWithCurrentName(id: string, agent: Agent.Info): Agent.Info {
+    const name = specs.get(id)?.name
+    return name === undefined || name === agent.name ? agent : { ...agent, name }
+  }
+
+  /**
+   * Resolves an agent for a run selector. Live parts follow the registry's current version; pinned policies compile
+   * from their exact published versions instead, so a promotion cannot change a session's permissions mid-conversation.
+   */
+  async function resolveAgentFor(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined> {
+    const target = selectorTarget(id, selector)
+    const pins = pinnedPolicies(selector)
+    if (target === undefined) return undefined
+    if (!pins) {
+      const found = compiledFor(id, selector)
+      return found && agentWithCurrentName(id, found.agent)
+    }
+    const key = pinnedKey(id, target, pins)
+    if (pinnedCompiled.has(key)) {
+      const cached = pinnedCompiled.get(key)
+      return cached ? agentWithCurrentName(id, cached.agent) : undefined
+    }
+    const spec =
+      target === "draft"
+        ? specs.get(id)
+        : (versionRecordOfAgent(id, target) ?? (await options.agents.version(id, target)))?.spec
+    if (!spec) {
+      pinnedCompiled.set(key, null)
+      return undefined
+    }
+    const pinnedItems = new Map<string, Registry.Item>()
+    const pinnedVersions = new Map<string, number>()
+    for (const pin of pins) {
+      const existing = pinnedVersions.get(pin.id)
+      if (existing !== undefined) {
+        if (existing !== pin.version) {
+          pinnedCompiled.set(key, null)
+          return undefined
+        }
+        continue
+      }
+      const record = await options.registry.version(pin.id, pin.version)
+      if (!record || record.hash !== pin.hash) {
+        pinnedCompiled.set(key, null)
+        return undefined
+      }
+      const live = items.get(pin.id)
+      if (live && live.kind !== "policy") {
+        pinnedCompiled.set(key, null)
+        return undefined
+      }
+      const item = pinnedItem(pin, record.spec, live)
+      if (!item) {
+        pinnedCompiled.set(key, null)
+        return undefined
+      }
+      pinnedItems.set(pin.id, item)
+      pinnedVersions.set(pin.id, pin.version)
+    }
+    // A pinned policy the agent does not list is the ceiling policy it ran under.
+    const ceilingPin = pins.find((pin) => !spec.policies.some((ref) => AgentSpec.partID(ref) === pin.id))
+    const ceilingItem = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    const result = compile(spec, undefined, {
+      items: pinnedItems,
+      versions: pinnedVersions,
+      ...(target === "draft" ? {} : { agentVersion: target }),
+      ...(ceilingItem ? { ceiling: ceilingItem } : {}),
+    })
+    const resolved = "errors" in result ? null : result
+    pinnedCompiled.set(key, resolved)
+    return resolved ? agentWithCurrentName(id, resolved.agent) : undefined
+  }
+
+  function resolvedPartPins(
+    spec: AgentSpecContract.Info,
+    parts: readonly ResolvedPart[],
+    agentVersion?: number,
+  ): Run.PartPin[] {
+    const pins: Run.PartPin[] = []
+    if (agentVersion !== undefined) {
+      pins.push({ kind: "agent", id: spec.id, version: agentVersion, hash: Hash.agent(spec) })
+    }
+    for (const part of parts) {
+      pins.push({
+        kind: part.kind,
+        id: part.id,
+        version: part.version,
+        ...(part.label === undefined ? {} : { label: part.label }),
+        hash: part.hash,
+      })
+    }
+    return pins
+  }
+
+  function guardrailPins(
+    ids: readonly string[],
+    resolveItem: (id: string) => Registry.Item | undefined,
+    versions?: Map<string, number>,
+  ): Run.PartPin[] {
+    const pins: Run.PartPin[] = []
+    const seen = new Set<string>()
+    for (const id of ids) {
+      if (seen.has(id)) continue
+      const item = resolveItem(id)
+      const version = versions?.get(id) ?? itemVersions.get(id)
+      if (!item || item.kind !== "guardrail" || version === undefined) continue
+      seen.add(id)
+      pins.push({ kind: "guardrail", id, version, hash: Hash.item(item) })
+    }
+    return pins
+  }
+
+  /** The exact agent, prompt, skill, policy and guardrail versions this compilation resolved. */
   function partPins(
     spec: AgentSpecContract.Info,
     resolveItem: (id: string) => Registry.Item | undefined,
     versions?: Map<string, number>,
     agentVersion?: number,
     ceilingID: string | null = state.ceiling,
+    guardrailIDs: readonly string[] = [...state.settings.guardrails, ...spec.guardrails],
   ): Run.PartPin[] {
     const pins: Run.PartPin[] = []
     const seen = new Set<string>()
-    const addItem = (kind: "prompt" | "skill" | "policy", id: string) => {
+    const addItem = (kind: "prompt" | "skill" | "policy" | "guardrail", id: string) => {
       if (seen.has(id)) return
       const item = resolveItem(id)
       const version = versions?.get(id) ?? itemVersions.get(id)
@@ -2191,14 +4707,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       seen.add(id)
       pins.push({ kind, id, version, hash: Hash.item(item) })
     }
-    const resolvedAgentVersion = agentVersion ?? agentVersions.get(spec.id)
-    if (resolvedAgentVersion !== undefined) {
-      pins.push({ kind: "agent", id: spec.id, version: resolvedAgentVersion, hash: Hash.agent(spec) })
+    if (agentVersion !== undefined) {
+      pins.push({ kind: "agent", id: spec.id, version: agentVersion, hash: Hash.agent(spec) })
     }
-    spec.prompts.forEach((id) => addItem("prompt", id))
-    spec.skills.forEach((id) => addItem("skill", id))
-    spec.policies.forEach((id) => addItem("policy", id))
+    spec.prompts.forEach((ref) => addItem("prompt", AgentSpec.partID(ref)))
+    spec.skills.forEach((ref) => addItem("skill", AgentSpec.partID(ref)))
+    spec.policies.forEach((ref) => addItem("policy", AgentSpec.partID(ref)))
     if (ceilingID) addItem("policy", ceilingID)
+    // Guardrail pins follow evaluation order: platform guardrails first, then the agent's own.
+    guardrailIDs.forEach((id) => addItem("guardrail", id))
     return pins
   }
 
@@ -2207,12 +4724,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
    * decide calls the ceiling leaves to its `*`.
    */
-  function ceiling(pinned?: Registry.Item): {
+  function ceiling(pinned?: Registry.Item | null): {
     policy: Permission.Ruleset
     noRemember: string[]
     source: AgentContract.Effective["ceiling"]
   } {
-    const chosen = pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined)
+    const chosen = pinned === null ? undefined : (pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined))
     if (chosen?.kind !== "policy")
       return {
         policy: AgentSpec.normalizeRules(state.settings.permission),
@@ -2396,8 +4913,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: change.baseVersion,
       revision: change.revision,
       state: change.state,
-      title: redactText(change.title, values),
-      description: redactText(change.description, values),
+      title: Redact.text(change.title, values),
+      description: Redact.text(change.description, values),
       spec: redactSpec(structuredClone(change.spec), ownerID, envFallback, scope),
       hash: change.hash,
       authorID: change.authorID as Toolbox.ChangeRequest["authorID"],
@@ -2476,6 +4993,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     ownerID: string,
     rawName: string,
     rawValue: string,
+    requestedRevision?: number,
+    actor?: Auth.Actor,
   ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }> {
     const parsedName = Secret.Name.safeParse(rawName)
     if (!parsedName.success)
@@ -2489,7 +5008,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const now = new Date().toISOString()
     const key = secretKey(ownerID, parsedName.data)
-    const expectedRevision = secretRevisions.get(key)
+    const existingRevision = secretRevisions.get(key)
+    const expectedRevision = existingRevision === undefined ? undefined : (requestedRevision ?? existingRevision)
     const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value)
     const record: SecretStore.Record = {
       ownerID,
@@ -2504,7 +5024,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ? await secretStore.create(record)
           : await secretStore.update(record, expectedRevision)
       await rememberSecret(entry, parsedValue.data.value)
-      return { secret: { name: parsedName.data, updatedAt: entry.value.updatedAt } }
+      await recordConfig(
+        "config.secret.set",
+        actor?.id ?? null,
+        secretKey(ownerID, parsedName.data),
+        entry.revision,
+        Hash.sha256({ ownerID, name: parsedName.data }),
+      )
+      return {
+        secret: { name: parsedName.data, updatedAt: entry.value.updatedAt, revision: entry.revision },
+      }
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause
       const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
@@ -2519,20 +5048,25 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return {
         conflict: {
           fields: conflictFields("The secret changed in storage; reload and retry."),
-          current: current ? { name: current.value.name, updatedAt: current.value.updatedAt } : undefined,
+          current: current
+            ? { name: current.value.name, updatedAt: current.value.updatedAt, revision: current.revision }
+            : undefined,
         },
       }
     }
   }
 
-  async function removeSecret(ownerID: string, name: string): Promise<boolean> {
-    const removed = await secretStore.remove(ownerID, name)
+  async function removeSecret(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean> {
     const key = secretKey(ownerID, name)
+    const revision = secretRevisions.get(key) ?? null
+    const removed = await secretStore.remove(ownerID, name)
     secretRevisions.delete(key)
     secretCreated.delete(key)
     secretPlaintexts.delete(key)
     secretErrors.delete(key)
     secretMetadata.delete(key)
+    if (removed)
+      await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
     return removed
   }
 
@@ -2842,7 +5376,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   async function runSecretValues(runID: string): Promise<string[]> {
     const cached = runSecrets.get(runID)
-    if (cached) return cached
+    if (cached) {
+      return [...new Set([...cached, ...guardrailSecrets.values()])]
+        .filter((value) => value.length > 0)
+        .toSorted((a, b) => b.length - a.length)
+    }
     const run = await options.runs.get(runID)
     const values = await secretValuesForPins(run?.pins, run?.userID ?? null)
     runSecrets.set(runID, values)
@@ -2857,7 +5395,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scope: RedactionScope = {},
   ): T {
     const values = knownSecrets(spec, ownerID, envFallback, scope)
-    return values.length ? (redactValue(value, values) as T) : value
+    return values.length ? (Redact.value(value, values) as T) : value
   }
 
   function redactSpec(
@@ -2873,22 +5411,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!values.length) return tool
     const next: Tool.Info = {
       ...tool,
-      name: redactText(tool.name, values),
-      description: redactText(tool.description, values),
-      parameters: redactValue(tool.parameters, values) as Record<string, unknown>,
+      name: Redact.text(tool.name, values),
+      description: Redact.text(tool.description, values),
+      parameters: Redact.value(tool.parameters, values) as Record<string, unknown>,
     }
-    if (tool.remoteName !== undefined) next.remoteName = redactText(tool.remoteName, values)
+    if (tool.remoteName !== undefined) next.remoteName = Redact.text(tool.remoteName, values)
     if (tool.outputSchema !== undefined)
-      next.outputSchema = redactValue(tool.outputSchema, values) as Record<string, unknown>
+      next.outputSchema = Redact.value(tool.outputSchema, values) as Record<string, unknown>
     if (tool.annotations !== undefined)
-      next.annotations = redactValue(tool.annotations, values) as Record<string, unknown>
+      next.annotations = Redact.value(tool.annotations, values) as Record<string, unknown>
     if (tool.resources !== undefined) {
       const resources = tool.resources
-      next.resources = (input) => (resources(input) ?? []).map((resource) => redactText(resource, values))
+      next.resources = (input) => (resources(input) ?? []).map((resource) => Redact.text(resource, values))
     }
     if (tool.rebindRemote !== undefined) {
       const rebind = tool.rebindRemote
-      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(redactText(remoteName, values)), values)
+      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(Redact.text(remoteName, values)), values)
     }
     return next
   }
@@ -2898,7 +5436,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     changed: boolean
   } {
     const values = redactionValues()
-    const scrubbed = values.length ? (redactValue(record, values) as ToolboxStore.McpDefinitionRecord) : record
+    const scrubbed = values.length ? (Redact.value(record, values) as ToolboxStore.McpDefinitionRecord) : record
     const baselineHash = Hash.sha256(scrubbed.baseline)
     const currentHash = Hash.sha256(scrubbed.current)
     let state = scrubbed.state
@@ -4114,6 +6652,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             ...(runSecrets.get(context.runID) ?? redactionValues()),
             ...(context.userID ? secrets.valuesFor(context.userID) : []),
           ]),
+        knowledge: knowledgeToolStore,
         ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
         ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
         source,
@@ -4490,7 +7029,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const source = safe?.sources[0]
     const baseRequest: Toolbox.TestRequest = {
       method: "GET",
-      url: redactText(source?.type === "api" ? source.baseUrl : "", values),
+      url: Redact.text(source?.type === "api" ? source.baseUrl : "", values),
       headers: {},
     }
     if (!draft || !source || source.type !== "api") {
@@ -4533,7 +7072,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         confirmationRequired: false,
         operation: input.operation,
         request: { ...baseRequest, method: operation.method },
-        error: redactText(message(cause), values),
+        error: Redact.text(message(cause), values),
       }
       await recordTest(head, draft.version, input, result, actor)
       return result
@@ -4702,8 +7241,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
       version,
       operation: input.operation,
-      input: redactValue(input.arguments, values) as Record<string, unknown>,
-      result: redactValue(result, values) as Toolbox.TestResult,
+      input: Redact.value(input.arguments, values) as Record<string, unknown>,
+      result: Redact.value(result, values) as Toolbox.TestResult,
       passed: result.passed,
       createdAt: new Date().toISOString(),
     }
@@ -4819,7 +7358,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id,
       users: [actor.id],
     })
-    const note = input.note === undefined ? null : redactText(input.note, values)
+    const note = input.note === undefined ? null : Redact.text(input.note, values)
     return publishVersion(head, draft, note, null, undefined, { requestedBump: input.bump })
   }
 
@@ -5170,7 +7709,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       submitterID: actor.id,
       submitterName: actor.name,
       state: "pending",
-      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       decisionNote: null,
       reviewerID: null,
       reviewerName: null,
@@ -5210,7 +7749,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const updated = ToolboxReview.Record.parse({
       ...review,
       state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       reviewerID: actor.id,
       reviewerName: actor.name,
       decidedAt: now,
@@ -5264,7 +7803,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       toolboxID: head.id,
       users: [actor.id],
     })
-    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
   }
 
@@ -5307,8 +7846,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: base.version,
       revision: 1,
       state: "open",
-      title: redactText(parsed.data.title ?? "", values),
-      description: redactText(parsed.data.description ?? "", values),
+      title: Redact.text(parsed.data.title ?? "", values),
+      description: Redact.text(parsed.data.description ?? "", values),
       spec,
       hash: Hash.sha256(spec),
       authorID: actor.id,
@@ -5367,9 +7906,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       baseVersion: change.baseVersion,
       revision: change.revision + 1,
       state: change.state === "rejected" ? "open" : change.state,
-      title: parsed.data.title === undefined ? change.title : redactText(parsed.data.title, values),
+      title: parsed.data.title === undefined ? change.title : Redact.text(parsed.data.title, values),
       description:
-        parsed.data.description === undefined ? change.description : redactText(parsed.data.description, values),
+        parsed.data.description === undefined ? change.description : Redact.text(parsed.data.description, values),
       spec,
       hash: Hash.sha256(spec),
       authorID: change.authorID,
@@ -5414,7 +7953,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       submitterID: actor.id,
       submitterName: actor.name,
       state: "pending",
-      note: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       decisionNote: null,
       reviewerID: null,
       reviewerName: null,
@@ -5496,7 +8035,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       head.envFallback,
       changeScope(head.id, [head.ownerID, change.authorID, actor.id]),
     )
-    const decisionNote = parsed.data.note === undefined ? null : redactText(parsed.data.note, values)
+    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
     const target: ToolboxStore.VersionRecord = {
       id: head.id,
       version: change.baseVersion,
@@ -5567,7 +8106,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const updated = ToolboxReview.Record.parse({
       ...review,
       state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : redactText(parsed.data.note, values),
+      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
       reviewerID: actor.id,
       reviewerName: actor.name,
       decidedAt: now,
@@ -5810,6 +8349,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions: resolved.versions,
       ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
       ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
+      ...(resolved.guardrails === undefined ? {} : { guardrails: resolved.guardrails }),
     }
     const base = compile(spec, undefined, overrides)
     if ("errors" in base) return { errors: base.errors }
@@ -5885,6 +8425,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         versions: Map<string, number>
         agentVersion?: number
         ceiling?: Registry.Item
+        guardrails?: string[]
       }
     | { errors: { path: (string | number)[]; message: string }[] }
   > {
@@ -5977,39 +8518,54 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
     }
     // A pinned policy the agent itself does not list is the ceiling policy it ran under.
-    const ceilingPin = pins.find((pin) => pin.kind === "policy" && !spec.policies.includes(pin.id))
+    const ceilingPin = pins.find(
+      (pin) => pin.kind === "policy" && !spec.policies.some((ref) => AgentSpec.partID(ref) === pin.id),
+    )
     const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
+    // Guardrail pins are recorded in evaluation order, so recovery replays exactly that ordered set.
+    const guardrails = [...new Set(pins.filter((pin) => pin.kind === "guardrail").map((pin) => pin.id))]
     return {
       spec,
       items: pinnedItems,
       versions,
       ...(agentVersion === undefined ? {} : { agentVersion }),
       ...(ceiling === undefined ? {} : { ceiling }),
+      ...(guardrails.length ? { guardrails } : {}),
     }
   }
 
   /** Rebuilds a registry item from its published version snapshot. */
-  function pinnedItem(
-    pin: Run.PartPin,
+  function versionItem(
+    kind: PartKind | "guardrail",
+    id: string,
     snapshot: Record<string, unknown>,
     live: Registry.Item | undefined,
   ): Registry.Item | undefined {
     const base = {
-      id: pin.id,
-      name: live?.name ?? pin.id,
+      id,
+      name: live?.name ?? id,
       category: live?.category ?? Registry.DEFAULT_CATEGORY,
       description: live?.description ?? "",
       createdAt: live?.createdAt ?? "1970-01-01T00:00:00.000Z",
       updatedAt: live?.updatedAt ?? "1970-01-01T00:00:00.000Z",
     }
     const spec =
-      pin.kind === "skill"
+      kind === "skill"
         ? { body: typeof snapshot.body === "string" ? snapshot.body : "", files: snapshot.files ?? [] }
         : snapshot
     const description =
-      pin.kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
-    const parsed = Registry.Item.safeParse({ ...base, description, kind: pin.kind, spec })
+      kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
+    const parsed = Registry.Item.safeParse({ ...base, description, kind, spec })
     return parsed.success ? parsed.data : undefined
+  }
+
+  function pinnedItem(
+    pin: Run.PartPin,
+    snapshot: Record<string, unknown>,
+    live: Registry.Item | undefined,
+  ): Registry.Item | undefined {
+    if (pin.kind === "agent") return undefined
+    return versionItem(pin.kind, pin.id, snapshot, live)
   }
 
   /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
@@ -6086,7 +8642,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             reviewedAt: null,
           },
           permission: {
-            default: risk === "read" ? "allow" : "ask",
+            default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
           },
         }
@@ -6122,7 +8678,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             reviewedAt: record.reviewedAt,
           },
           permission: {
-            default: risk === "read" ? "allow" : "ask",
+            default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, remoteName),
           },
         })
@@ -6288,23 +8844,98 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return patterns
   }
 
+  /** Compiles one stored agent draft and its published versions, replacing their cached results. */
+  function recompileAgent(spec: AgentSpecContract.Info) {
+    pinnedCompiled.clear()
+    const draftKey = compileKey(spec.id, "draft")
+    compiled.delete(draftKey)
+    broken.delete(draftKey)
+    const result = compile(spec)
+    if ("errors" in result) broken.set(draftKey, result.errors)
+    else compiled.set(draftKey, result)
+    for (const record of agentVersionRecords.get(spec.id) ?? []) {
+      const versionKey = compileKey(spec.id, record.version)
+      compiled.delete(versionKey)
+      broken.delete(versionKey)
+      const versionResult = compile(record.spec, undefined, { agentVersion: record.version })
+      if ("errors" in versionResult) broken.set(versionKey, versionResult.errors)
+      else compiled.set(versionKey, versionResult)
+    }
+  }
+
   /** Recompiles everything: a rename or an item edit changes what agents see. */
   function refresh() {
     compiled.clear()
+    pinnedCompiled.clear()
     broken.clear()
-    specs.forEach((spec) => {
-      const result = compile(spec)
-      if ("errors" in result) return void broken.set(spec.id, result.errors)
-      compiled.set(spec.id, result)
+    specs.forEach(recompileAgent)
+  }
+
+  function refsFollowLabel(refs: readonly AgentSpecContract.PartRef[], id: string, label: string) {
+    return refs.some((ref) => {
+      if (AgentSpec.partID(ref) !== id) return false
+      if (typeof ref === "string") return label === Registry.DEFAULT_LABEL
+      return "label" in ref && ref.label === label
     })
   }
 
-  /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
+  /** Recompiles only the agents that follow one moved label, plus every agent when it is the ceiling policy. */
+  function recompileLabelFollowers(id: string, label: string) {
+    const followers = [...specs.values()].filter(
+      (spec) =>
+        (id === state.ceiling && label === Registry.DEFAULT_LABEL) ||
+        refsFollowLabel(spec.prompts, id, label) ||
+        refsFollowLabel(spec.skills, id, label) ||
+        refsFollowLabel(spec.policies, id, label),
+    )
+    followers.forEach(recompileAgent)
+  }
+
+  /** Recompiles agents whose parts use an item whose version content or lifecycle state changed. */
+  function recompileItemConsumers(id: string) {
+    const consumers = [...specs.values()].filter(
+      (spec) =>
+        id === state.ceiling ||
+        spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.policies.some((ref) => AgentSpec.partID(ref) === id),
+    )
+    consumers.forEach(recompileAgent)
+  }
+
+  /** Validates a trigger's mapped inputs against the agent's declaration once, before starting its run. */
+  function validateTriggerRun(
+    agentID: string,
+    task: string | undefined,
+    inputs: Record<string, unknown> | undefined,
+    files: readonly { filename: string; mediaType: string }[],
+  ): { ok: true } | { error: string } {
+    const agent = compiledFor(agentID)?.agent
+    if (!agent) return { ok: true }
+    const checked = Input.validate(agent.input, {
+      ...(task === undefined ? {} : { task }),
+      ...(inputs === undefined ? {} : { inputs }),
+      files,
+    })
+    if (!("errors" in checked)) return { ok: true }
+    return {
+      error: checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
+    }
+  }
+
+  /**
+   * Stores a changed item and recompiles, as a save does. Static checks still apply so file uploads cannot publish a
+   * skill that fails them.
+   */
   async function replaceItem(
     item: Registry.Item,
     actor?: Auth.Actor,
-  ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
+  ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> } | { ok: false; errors: FieldError[] }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
+    if (updated.kind !== "mcp") {
+      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(updated))
+      if (checkErrors.length) return { ok: false, errors: checkErrors }
+    }
     const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
     return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
   }
@@ -6317,50 +8948,116 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function persistItem(
     item: Registry.Item,
     previous: Registry.Item | undefined,
-    meta: { changelog?: string; author?: string } = {},
+    meta: { changelog?: string; author?: string; publish?: boolean; expectedRevision?: number } = {},
   ): Promise<{ ok: true; item: Registry.Item } | { ok: false; conflict: Conflict<Registry.Item> }> {
+    const expectedRevision = meta.expectedRevision ?? itemRevisions.get(item.id) ?? 0
+    const nextItem = withItemRevision(item, previous ? expectedRevision + 1 : 1)
     let entry: Revision.Entry<Registry.Item>
     try {
       entry = previous
-        ? await options.registry.update(item, itemRevisions.get(item.id) ?? 0)
-        : await options.registry.create(item)
+        ? await options.registry.update(nextItem, expectedRevision)
+        : await options.registry.create(nextItem)
     } catch (cause) {
       return itemConflict(cause, item.id)
     }
-    items.set(item.id, entry.value)
+    const stored = withItemRevision(entry.value, entry.revision)
+    items.set(item.id, stored)
     itemRevisions.set(item.id, entry.revision)
-    if (entry.value.kind !== "mcp") {
-      const latest = (await options.registry.versions(entry.value.id)).at(-1)
-      if (latest?.hash !== Hash.item(entry.value)) {
-        try {
-          const published = await options.registry.publish(entry.value.id, {
-            author: meta.author ?? "system",
-            changelog: meta.changelog ?? null,
-            expectedRevision: entry.revision,
-          })
-          itemVersions.set(entry.value.id, published.version)
-        } catch (cause) {
-          return itemConflict(cause, entry.value.id)
-        }
-      } else if (latest) itemVersions.set(entry.value.id, latest.version)
+    if (stored.kind === "mcp") {
+      itemVersions.delete(stored.id)
+      itemHistory.delete(stored.id)
+    } else if (meta.publish === false) {
+      const versions = await options.registry.versions(stored.id)
+      itemHistory.set(stored.id, new Map(versions.map((record) => [record.version, record])))
+      const latest = versions.at(-1)
+      if (latest) itemVersions.set(stored.id, latest.version)
+      else itemVersions.delete(stored.id)
+    } else {
+      const published = await publishCurrent(stored, {
+        author: meta.author ?? "system",
+        changelog: meta.changelog ?? null,
+      })
+      if (!published.ok) return published
     }
     refresh()
-    return { ok: true, item: entry.value }
+    return { ok: true, item: items.get(item.id) ?? stored }
+  }
+
+  function rememberItemVersion(record: RegistryStore.VersionRecord) {
+    const history = itemHistory.get(record.itemID) ?? new Map<number, RegistryStore.VersionRecord>()
+    history.set(record.version, record)
+    itemHistory.set(record.itemID, history)
+    itemVersions.set(record.itemID, Math.max(0, ...history.keys()))
+  }
+
+  type PublishedCurrent =
+    | { ok: true; record: RegistryStore.VersionRecord; published: boolean }
+    | { ok: false; conflict: Conflict<Registry.Item> }
+
+  /**
+   * Publishes the current draft when its content hash differs from the latest version, moving `latest`. With
+   * `registry.autoPromote` on, `production` also moves when a version was published (or `forcePromote` is set).
+   */
+  async function publishCurrent(
+    item: Registry.Item,
+    meta: { author: string; changelog?: string | null; forcePromote?: boolean },
+  ): Promise<PublishedCurrent> {
+    if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
+    const latest = (await options.registry.versions(item.id)).at(-1)
+    let record: RegistryStore.VersionRecord
+    let published = false
+    if (latest && latest.hash === Hash.item(item)) {
+      record = latest
+    } else {
+      try {
+        record = await options.registry.publish(item.id, {
+          author: meta.author,
+          changelog: meta.changelog ?? null,
+          expectedRevision: itemRevisions.get(item.id) ?? 0,
+        })
+        published = true
+      } catch (cause) {
+        return itemConflict(cause, item.id)
+      }
+    }
+    rememberItemVersion(record)
+    const current = items.get(item.id) ?? item
+    if (state.settings.registry.autoPromote !== false && (published || meta.forcePromote)) {
+      try {
+        const promoted = await options.registry.promote(item.id, Registry.DEFAULT_LABEL, record.version, {
+          actor: meta.author,
+        })
+        items.set(item.id, promoted)
+      } catch (cause) {
+        return itemConflict(cause, item.id)
+      }
+    } else if (current.kind !== "mcp") {
+      items.set(item.id, {
+        ...current,
+        labels: { ...(current.labels ?? {}), latest: record.version },
+      })
+    }
+    return { ok: true, record, published }
   }
 
   async function itemConflict(cause: unknown, id: string): Promise<{ ok: false; conflict: Conflict<Registry.Item> }> {
     if (!(cause instanceof Revision.ConflictError)) throw cause
     const current = cause.current as Revision.Entry<Registry.Item> | undefined
+    const currentItem = current ? withItemRevision(current.value, current.revision) : undefined
     if (current) {
-      items.set(id, current.value)
+      items.set(id, withItemRevision(current.value, current.revision))
       itemRevisions.set(id, current.revision)
     } else {
       items.delete(id)
       itemRevisions.delete(id)
     }
-    if (current?.value.kind === "mcp") itemVersions.delete(id)
-    else {
-      const latest = (await options.registry.versions(id)).at(-1)
+    if (!currentItem || currentItem.kind === "mcp") {
+      itemVersions.delete(id)
+      itemHistory.delete(id)
+    } else {
+      const versions = await options.registry.versions(id)
+      itemHistory.set(id, new Map(versions.map((record) => [record.version, record])))
+      const latest = versions.at(-1)
       if (latest) itemVersions.set(id, latest.version)
       else itemVersions.delete(id)
     }
@@ -6369,7 +9066,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ok: false,
       conflict: {
         fields: conflictFields("The registry item changed in storage; reload and retry."),
-        current: current?.value,
+        current: currentItem,
       },
     }
   }
@@ -6407,14 +9104,130 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (keys.size) await options.files.remove([...keys])
   }
 
+  function usageRefOf(spec: AgentSpecContract.Info, id: string): Registry.UsageRef {
+    const ref = [...spec.prompts, ...spec.skills, ...spec.policies].find(
+      (candidate) => AgentSpec.partID(candidate) === id,
+    )
+    if (ref === undefined || typeof ref === "string") return { label: Registry.DEFAULT_LABEL }
+    return "label" in ref ? { label: ref.label } : { version: ref.version }
+  }
+
+  /** The published version a part ref currently resolves to, or null when its label/version is missing. */
+  function resolvedVersionOf(
+    item: Registry.Item,
+    id: string,
+    ref: AgentSpecContract.PartRef | Registry.UsageRef,
+  ): number | null {
+    const labels = "labels" in item && item.labels ? item.labels : {}
+    if (typeof ref === "string") return labels[Registry.DEFAULT_LABEL] ?? null
+    if ("label" in ref) return labels[ref.label] ?? null
+    return itemHistory.get(id)?.has(ref.version) ? ref.version : null
+  }
+
+  /** New agents pin bare policy refs to the version `production` points at now; explicit labels stay labels. */
+  function pinNewPolicyRefs(spec: AgentSpecContract.Info): AgentSpecContract.Info {
+    if (!spec.policies.some((ref) => typeof ref === "string")) return spec
+    return {
+      ...spec,
+      policies: spec.policies.map((ref) => {
+        if (typeof ref !== "string") return ref
+        const result = resolvePartRef(ref, "policy")
+        return result.kind === "ok" ? { policy: ref, version: result.part.version } : ref
+      }),
+    }
+  }
+
+  /** Builds an updated agent spec with one part ref pinned to a published version newer than its current one. */
+  function withUpdatedPin(
+    spec: AgentSpecContract.Info,
+    itemID: string,
+    version: number,
+  ): { input: AgentSpecContract.Info } | { errors: FieldError[] } {
+    const item = items.get(itemID)
+    if (!item) return { errors: [{ path: ["itemID"], message: `Unknown item '${itemID}'` }] }
+    if (item.kind === "mcp")
+      return { errors: [{ path: ["itemID"], message: `The item '${item.name}' has no version pins` }] }
+    if (!itemHistory.get(itemID)?.has(version))
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' has no published version ${version}`,
+          },
+        ],
+      }
+    const refs = item.kind === "prompt" ? spec.prompts : item.kind === "skill" ? spec.skills : spec.policies
+    const current = refs.find((ref) => AgentSpec.partID(ref) === itemID)
+    const field = item.kind === "prompt" ? "prompts" : item.kind === "skill" ? "skills" : "policies"
+    if (!current)
+      return {
+        errors: [
+          {
+            path: [field],
+            message: `The agent '${spec.name}' does not reference ${item.kind} '${item.name}'`,
+          },
+        ],
+      }
+    const resolved = resolvedVersionOf(item, itemID, current)
+    if (resolved !== null && version <= resolved)
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' is already at version ${resolved}`,
+          },
+        ],
+      }
+    if (item.kind === "prompt")
+      return {
+        input: {
+          ...spec,
+          prompts: spec.prompts.map((ref) => (AgentSpec.partID(ref) === itemID ? { prompt: itemID, version } : ref)),
+        },
+      }
+    if (item.kind === "skill")
+      return {
+        input: {
+          ...spec,
+          skills: spec.skills.map((ref) => (AgentSpec.partID(ref) === itemID ? { skill: itemID, version } : ref)),
+        },
+      }
+    return {
+      input: {
+        ...spec,
+        policies: spec.policies.map((ref) => (AgentSpec.partID(ref) === itemID ? { policy: itemID, version } : ref)),
+      },
+    }
+  }
+
   function usersOf(id: string) {
     return [...specs.values()].filter(
       (spec) =>
-        spec.prompts.includes(id) ||
-        spec.skills.includes(id) ||
-        spec.policies.includes(id) ||
+        spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.policies.some((ref) => AgentSpec.partID(ref) === id) ||
+        spec.guardrails.includes(id) ||
         spec.tools.some((ref) => "mcp" in ref && ref.mcp === id),
     )
+  }
+
+  function settingGuardrailErrors(ids: readonly string[]): FieldError[] {
+    const errors: FieldError[] = []
+    const seen = new Set<string>()
+    ids.forEach((id, index) => {
+      const item = items.get(id)
+      if (!item || item.kind !== "guardrail") {
+        errors.push({
+          path: ["guardrails", index],
+          message: item ? `'${item.name}' is a ${item.kind}, not a guardrail` : `Unknown guardrail '${id}'`,
+        })
+        return
+      }
+      if (seen.has(id))
+        errors.push({ path: ["guardrails", index], message: `Guardrail '${item.name}' is listed twice` })
+      seen.add(id)
+    })
+    return errors
   }
 
   async function startToolboxMcpVersion(toolboxID: string, version: number, spec: Toolbox.Spec) {
@@ -6477,6 +9290,58 @@ export async function create(config: Config.Resolved, options: Options): Promise
     writing = next.catch(() => undefined)
     return next
   }
+}
+
+/** One static-check finding before it is turned into a `Registry.Check` or field error. */
+interface StaticFinding {
+  level: "error" | "warning"
+  path: FieldError["path"]
+  message: string
+}
+
+function toRegistryCheck(finding: StaticFinding): Registry.Check {
+  return {
+    level: finding.level,
+    path: finding.path.map(String).join("."),
+    message: finding.message,
+  }
+}
+
+function fieldErrorsFromFindings(findings: StaticFinding[]): FieldError[] {
+  return findings
+    .filter((finding) => finding.level === "error")
+    .map((finding) => ({ path: finding.path, message: finding.message }))
+}
+
+const ACTION_RANK: Record<Permission.Action, number> = { allow: 0, ask: 1, deny: 2 }
+
+/**
+ * A policy stays within the ceiling when none of its tool rules is looser than the ceiling's rule for the same tool
+ * (stricter policies are fine).
+ */
+function policyWithinCeiling(policy: Permission.Ruleset, ceilingRules: Permission.Ruleset): boolean {
+  const normalized = AgentSpec.normalizeRules(policy)
+  const floor = AgentSpec.normalizeRules(ceilingRules)
+  const keys = new Set([...Object.keys(normalized), ...Object.keys(floor)])
+  for (const key of keys) {
+    const policyRule = normalized[key] ?? normalized["*"] ?? "ask"
+    const ceilingRule = floor[key] ?? floor["*"] ?? "ask"
+    if (ruleLooserThan(policyRule, ceilingRule)) return false
+  }
+  return true
+}
+
+function ruleLooserThan(policyRule: Permission.Ruleset[string], ceilingRule: Permission.Ruleset[string]): boolean {
+  const patterns = new Set<string>(["*"])
+  if (typeof policyRule === "object") Object.keys(policyRule).forEach((pattern) => patterns.add(pattern))
+  if (typeof ceilingRule === "object") Object.keys(ceilingRule).forEach((pattern) => patterns.add(pattern))
+  for (const pattern of patterns) {
+    const resource = pattern === "*" ? undefined : pattern
+    const policyAction = PermissionPolicy.evaluate({ tool: policyRule }, "tool", resource)
+    const ceilingAction = PermissionPolicy.evaluate({ tool: ceilingRule }, "tool", resource)
+    if (ACTION_RANK[policyAction] < ACTION_RANK[ceilingAction]) return true
+  }
+  return false
 }
 
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
@@ -6549,6 +9414,24 @@ function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+function versionedItemError(item: Registry.Item): { errors: FieldError[] } | undefined {
+  return item.kind === "mcp"
+    ? { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
+    : undefined
+}
+
+function isActor(value: unknown): value is Auth.Actor {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    "role" in value &&
+    "email" in value &&
+    typeof value.id === "string" &&
+    typeof value.role === "string"
+  )
+}
+
 function conflictFields(message: string): FieldError[] {
   return [{ path: ["revision"], message }]
 }
@@ -6584,6 +9467,78 @@ function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknow
     openWorldHint: true,
   }
 }
+/**
+ * Evaluates saved agent-test assertions against a finished engine run and its stored events.
+ * Answer checks use the run outcome; tool and permission checks fold the event log.
+ */
+function evaluateAgentTestAssertions(
+  assertions: readonly AgentTest.Assertion[],
+  outcome: { status: string; answer: string },
+  events: readonly Event.Info[],
+): AgentTest.AssertionResult[] {
+  const toolsCalled = new Set(events.flatMap((event) => (event.type === "tool.called" ? [event.tool] : [])))
+  const permissionsAsked = events.flatMap((event) => (event.type === "permission.asked" ? [event.request.tool] : []))
+  return assertions.map((assertion, index) => {
+    switch (assertion.type) {
+      case "answer_contains": {
+        const passed = outcome.answer.includes(assertion.text)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Answer did not contain '${assertion.text}'` }),
+        }
+      }
+      case "answer_not_contains": {
+        const passed = !outcome.answer.includes(assertion.text)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Answer contained '${assertion.text}'` }),
+        }
+      }
+      case "tool_called": {
+        const passed = toolsCalled.has(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Tool '${assertion.tool}' was not called` }),
+        }
+      }
+      case "tool_not_called": {
+        const passed = !toolsCalled.has(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Tool '${assertion.tool}' was called` }),
+        }
+      }
+      case "permission_asked": {
+        const passed =
+          assertion.tool === undefined ? permissionsAsked.length > 0 : permissionsAsked.includes(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed
+            ? {}
+            : {
+                message:
+                  assertion.tool === undefined
+                    ? "No permission was asked"
+                    : `Permission was not asked for tool '${assertion.tool}'`,
+              }),
+        }
+      }
+      case "finished_ok": {
+        const passed = outcome.status === "completed"
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Run finished as '${outcome.status}'` }),
+        }
+      }
+    }
+  })
+}
 
 function redactText(text: string, secrets: readonly string[]) {
   return secrets
@@ -6600,68 +9555,4 @@ function redactValue(value: unknown, secrets: readonly string[]): unknown {
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
     )
   return value
-}
-
-/**
- * Redacts live streamed deltas without leaking a secret split across chunks. It holds back at most the longest
- * secret's length minus one character and flushes the rest when the run closes.
- */
-function createEphemeralRedactor(knownSecrets: (runID: string) => readonly string[]) {
-  const buffers = new Map<string, { step: number; text: string }>()
-  const ordered = (secrets: readonly string[]) =>
-    secrets.filter((secret) => secret.length > 0).toSorted((a, b) => b.length - a.length)
-  const drain = (text: string, secrets: readonly string[]) => {
-    if (!secrets.length) return { output: text, rest: "" }
-    const max = secrets[0]!.length
-    let output = ""
-    let rest = text
-    while (rest.length >= max) {
-      const match = secrets.find((secret) => rest.startsWith(secret))
-      if (match) {
-        output += "***"
-        rest = rest.slice(match.length)
-      } else {
-        output += rest[0]
-        rest = rest.slice(1)
-      }
-    }
-    return { output, rest }
-  }
-  return {
-    redact(runID: string, event: Event.EphemeralInput): Event.EphemeralInput | Event.EphemeralInput[] | undefined {
-      if (event.type !== "text.delta") return redactValue(event, knownSecrets(runID)) as Event.EphemeralInput
-      const secrets = ordered(knownSecrets(runID))
-      const previous = buffers.get(runID)
-      const events: Event.EphemeralInput[] = []
-      if (previous && (!secrets.length || previous.step !== event.step)) {
-        if (previous.text) {
-          events.push({
-            type: "text.delta",
-            step: previous.step,
-            delta: secrets.length ? redactText(previous.text, secrets) : previous.text,
-          })
-        }
-        buffers.delete(runID)
-      }
-      if (!secrets.length) {
-        events.push(event)
-        return events.length === 1 ? events[0] : events
-      }
-      const state = buffers.get(runID) ?? { step: event.step, text: "" }
-      state.text += event.delta
-      const { output, rest } = drain(state.text, secrets)
-      state.text = rest
-      buffers.set(runID, state)
-      if (output) events.push({ ...event, delta: output })
-      if (!events.length) return undefined
-      return events.length === 1 ? events[0] : events
-    },
-    flush(runID: string): Event.EphemeralInput | undefined {
-      const state = buffers.get(runID)
-      if (!state) return undefined
-      buffers.delete(runID)
-      if (!state.text) return undefined
-      return { type: "text.delta", step: state.step, delta: redactText(state.text, knownSecrets(runID)) }
-    },
-  }
 }

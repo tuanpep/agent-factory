@@ -8,6 +8,7 @@ export const FILTER_KEYS = [
   "to",
   "toolboxID",
   "runID",
+  "origin",
   "limit",
 ] as const;
 
@@ -29,6 +30,7 @@ export const emptyFilters = (): FilterDraft => ({
   to: "",
   toolboxID: "",
   runID: "",
+  origin: "",
   limit: "",
 });
 

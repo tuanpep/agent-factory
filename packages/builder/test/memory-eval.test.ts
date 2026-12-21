@@ -48,6 +48,16 @@ async function setup(runModel: ScriptedModel.Reply[] | Model.Info = []) {
     name: "memory-eval",
     tools: ["memory_save", "memory_search", "memory_update", "memory_forget", "read_file"],
   })
+  await builder.settings.update({
+    ...builder.settings.get(),
+    permission: {
+      memory_save: "allow",
+      memory_search: "allow",
+      memory_update: "allow",
+      memory_forget: "allow",
+      read_file: "allow",
+    },
+  })
   const extractor = MemoryExtraction.create({
     runs,
     memories: memoryStore,

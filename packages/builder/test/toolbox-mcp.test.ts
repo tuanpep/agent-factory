@@ -153,6 +153,7 @@ test("publishing an MCP toolbox snapshots discovered definitions and agents comp
       name: "assistant",
       tools: [{ toolbox: created.id, version: 2, tools: ["ping"] }],
     }),
+    admin,
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   const compiled = ctx.builder.engine.agents.get(saved.spec.id)!
@@ -202,11 +203,13 @@ test("an MCP source tool allowlist limits snapshots and selectable operations", 
   expect(
     await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "adds", tools: [{ toolbox: created.id, version: 2, tools: ["add"] }] }),
+      admin,
     ),
   ).toHaveProperty("spec")
   expect(
     await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "pings", tools: [{ toolbox: created.id, version: 2, tools: ["ping"] }] }),
+      admin,
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "tools"], message: expect.stringContaining("has no operation ping") }],
@@ -231,6 +234,7 @@ test("drifted live definitions are refused and sync turns them into a new draft 
       name: "assistant",
       tools: [{ toolbox: created.id, version: 2, tools: ["ping", "add"] }],
     }),
+    admin,
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   expect(ctx.builder.agents.get(saved.spec.id)?.errors).toEqual([])
@@ -258,6 +262,7 @@ test("drifted live definitions are refused and sync turns them into a new draft 
   expect(
     await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "blocked", tools: [{ toolbox: created.id, version: 2 }] }),
+      admin,
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "toolbox"], message: expect.stringContaining("changed on the server") }],
@@ -274,6 +279,7 @@ test("drifted live definitions are refused and sync turns them into a new draft 
       name: "updated",
       tools: [{ toolbox: created.id, version: 4, tools: ["ping"] }],
     }),
+    admin,
   )
   if (!("spec" in next)) throw new Error(JSON.stringify(next))
   const compiled = ctx.builder.engine.agents.get(next.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
@@ -370,6 +376,7 @@ test("MCP source secrets are redacted from snapshots and allowEnv changes reconn
 
   const saved = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   expect(ctx.builder.engine.agents.get(saved.spec.id)!.tools[0]!.description).not.toContain(token)
@@ -425,6 +432,7 @@ test("restarted builders keep published MCP snapshots and refuse live definition
     await publishToolbox(first.builder, created.id)
     const saved = await first.builder.agents.create(
       AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
+      admin,
     )
     if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
     agentID = saved.spec.id

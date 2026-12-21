@@ -10,6 +10,8 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { Tool } from "@xone/agent/tool"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { AgentTestStore } from "@xone/builder/agent-test-store"
+import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
@@ -23,6 +25,7 @@ import { SecretBox } from "@xone/builder/secret-box"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { AgentTest } from "@xone/contracts/agent-test"
 import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
@@ -47,6 +50,7 @@ function makeStores(databaseUrl: string) {
     secretStore: PostgresSecretStore.connect(sql),
     providers: PostgresProviderStore.connect(sql),
     memoryStore: PostgresMemoryStore.connect(sql),
+    agentTests: PostgresAgentTestStore.connect(sql),
   }
 }
 
@@ -66,6 +70,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     PostgresSecretStore.migration,
     PostgresProviderStore.migration,
     PostgresMemoryStore.migration,
+    PostgresAgentTestStore.migration,
   ])
   await setupSql.close()
   const one = makeStores(database.url)
@@ -119,6 +124,51 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     },
   }
 }
+
+test.skipIf(!url)("PostgreSQL: agent test cases and runs persist across connections with retention", async () => {
+  await using database = await tmpDatabase()
+  const setupSql = Database.open(database.url)
+  await Migrations.applyAll(setupSql, [PostgresAgentTestStore.migration])
+  await setupSql.close()
+  const sqlOne = Database.open(database.url)
+  const sqlTwo = Database.open(database.url)
+  const one = PostgresAgentTestStore.connect(sqlOne)
+  const two = PostgresAgentTestStore.connect(sqlTwo)
+  try {
+    const agentID = Id.create("agent")
+    const testCase = AgentTest.Case.parse({
+      id: Id.create("agentTest"),
+      agentID,
+      name: "refunds",
+      task: "Refund order 42",
+      assertions: [{ type: "finished_ok" }],
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+    })
+    await one.createCase(testCase)
+    expect(await two.getCase(agentID, testCase.id)).toEqual(testCase)
+    const runs = Array.from({ length: 4 }, (_, index) =>
+      AgentTest.Run.parse({
+        id: Id.create("agentTestRun"),
+        caseID: testCase.id,
+        candidate: { agent: { draft: true }, overrides: [] },
+        model: "scripted",
+        status: index === 3 ? "passed" : "failed",
+        results: [{ index: 0, passed: index === 3 }],
+        createdAt: `2026-03-01T00:00:0${index}.000Z`,
+        finishedAt: `2026-03-01T00:00:0${index}.100Z`,
+      }),
+    )
+    for (const run of runs) await one.createRun(agentID, run, { keepLast: 2 })
+    const kept = await two.listRuns(agentID, testCase.id)
+    expect(kept.map((entry) => entry.id)).toEqual([runs[3]!.id, runs[2]!.id])
+    expect(kept[0]?.status).toBe("passed")
+    expect(AgentTestStore.retainCount(0)).toBe(1)
+  } finally {
+    await sqlOne.close()
+    await sqlTwo.close()
+  }
+})
 
 test.skipIf(!url)(
   "PostgreSQL: personal access tokens persist, touch, revoke and cascade on user revocation",
@@ -187,11 +237,15 @@ test.skipIf(!url)("PostgreSQL: a stale config write through another server retur
     agentID = agent.id
     await stores.agents.create(agent)
   })
-  const updated = await ctx.client.agent.update(agentID, { name: "shared-agent", prompt: "After" })
+  const updated = await ctx.client.agent.update(agentID, {
+    name: "shared-agent",
+    prompt: "After",
+    revision: 1,
+  })
   expect(updated.prompt).toBe("After")
 
   const agentError = await ctx.secondClient.agent
-    .update(agentID, { name: "shared-agent", prompt: "Stale" })
+    .update(agentID, { name: "shared-agent", prompt: "Stale", revision: 1 })
     .catch((cause: unknown) => cause)
   expect(agentError).toMatchObject({
     status: 409,

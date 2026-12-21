@@ -52,4 +52,12 @@ describe("UsagePage", () => {
     expect(screen.getAllByText("$0.25")).toHaveLength(2);
     expect(screen.getAllByText("Total tokens").length).toBeGreaterThan(0);
   });
+
+  it("offers an origin filter defaulting to all origins", async () => {
+    render(<UsagePage />);
+    expect(screen.getByRole("combobox", { name: "Origin" })).toHaveValue(
+      "All origins",
+    );
+    expect(await screen.findByText("Assistant")).toBeInTheDocument();
+  });
 });

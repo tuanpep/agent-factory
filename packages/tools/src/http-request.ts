@@ -3,6 +3,7 @@ export * as HttpRequest from "./http-request"
 import http from "node:http"
 import https from "node:https"
 
+import { Redact } from "@xone/agent/redact"
 import { Tool } from "@xone/agent/tool"
 
 import { Egress } from "./egress"
@@ -241,17 +242,7 @@ function effectivePort(url: URL) {
 
 /** Replaces raw and URL-encoded occurrences of every secret value with `***`. */
 export function redactSecrets(text: string, secrets: readonly string[]): string {
-  const variants = new Set<string>()
-  for (const secret of secrets) {
-    if (!secret) continue
-    variants.add(secret)
-    variants.add(encodeURIComponent(secret))
-    variants.add(new URLSearchParams([["v", secret]]).toString().slice(2))
-  }
-  return [...variants]
-    .filter((value) => value.length > 0)
-    .sort((a, b) => b.length - a.length)
-    .reduce((result, value) => result.replaceAll(value, "***"), text)
+  return Redact.text(text, secrets)
 }
 
 function redactFailure(failure: Failure, injections: readonly AuthInjection[] = []) {

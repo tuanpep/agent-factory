@@ -251,6 +251,7 @@ async function agentWithAuth(
         },
       ],
     }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   return agent.spec
@@ -430,6 +431,7 @@ test("disabled, unauthorized and mismatched connections fail closed and oauth to
           name: "bad-oauth-reader",
           tools: [{ toolbox: box.id, version: box.version, auth: { orders_oauth: "per-user" } }],
         }),
+        admin,
       ),
     ).toMatchObject({
       errors: [{ path: ["tools", 0, "toolbox"], message: expect.stringContaining("client credentials") }],

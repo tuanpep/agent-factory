@@ -218,6 +218,7 @@ test("every API route has an explicit access policy", () => {
       .map(([key]) => key)
       .toSorted(),
   ).toEqual([
+    "artifact.download",
     "auth.acceptInvite",
     "auth.acceptReset",
     "auth.forgotPassword",
@@ -240,7 +241,7 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.match("get", "/api/health")).toEqual({ key: "health.get", policy: "public" })
   expect(Policy.match("HEAD", "/api/not-a-route")).toBeUndefined()
   expect(Policy.MATRIX["audit.toolboxCalls"]).toBe("admin")
-  expect(Policy.MATRIX["toolbox.publish"]).toBe("admin")
+  expect(Policy.MATRIX["toolbox.publish"]).toBe("admin-recent")
   expect(Policy.MATRIX["toolbox.sync"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
@@ -252,6 +253,41 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.deprecate"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.yank"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.undeprecate"]).toBe("authenticated")
+})
+
+const ADMIN_ONLY_AGENT_READS = [
+  "agent.get",
+  "agent.specs",
+  "agent.versions",
+  "agent.version",
+  "agent.diff",
+  "agent.export",
+  "trigger.list",
+  "agentKey.list",
+]
+
+test("full agent specs, history, triggers and key metadata are admin-only", async () => {
+  for (const key of ADMIN_ONLY_AGENT_READS) expect(Policy.MATRIX[key], key).toBe("admin")
+  expect(Policy.MATRIX["agent.list"]).toBe("authenticated")
+
+  const ctx = await setup()
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", role: "contributor" })
+  const agent = await ctx.admin.client.agent.create({ name: "assistant" })
+  const routes = Policy.all().filter((route) => ADMIN_ONLY_AGENT_READS.includes(route.key))
+  expect(routes.map((route) => route.key).toSorted()).toEqual(ADMIN_ONLY_AGENT_READS.toSorted())
+
+  for (const route of routes) {
+    const response = await fetch(`${ctx.url}${route.path.replace(/:\w+/g, "sample")}`, {
+      method: route.method,
+      headers: { authorization: `Bearer ${contributor.token}` },
+    })
+    expect(response.status, route.key).toBe(403)
+  }
+  expect((await contributor.client.agent.list()).map((summary) => summary.name)).toEqual(["assistant"])
+  expect((await ctx.admin.client.agent.get(agent.id)).spec.name).toBe("assistant")
+  expect((await ctx.admin.client.agent.specs()).map((detail) => detail.spec.name)).toEqual(["assistant"])
+  expect(await ctx.admin.client.trigger.list(agent.id)).toEqual([])
+  expect(await ctx.admin.client.agentKey.list(agent.id)).toEqual([])
 })
 
 test("HEAD requests take the GET route's policy", async () => {
@@ -505,7 +541,7 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     (
       await jar.request("/api/settings/preferences", {
         method: "PATCH",
-        body: { pinnedAgentIDs: [] },
+        body: { pinnedAgentIDs: [], revision: 0 },
       })
     ).status,
   ).toBe(403)
@@ -513,7 +549,7 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     (
       await jar.request("/api/settings/preferences", {
         method: "PATCH",
-        body: { pinnedAgentIDs: [] },
+        body: { pinnedAgentIDs: [], revision: 0 },
         origin: "http://evil.example",
       })
     ).status,
@@ -522,12 +558,14 @@ test("cookie writes require an allowed Origin; bearer is exempt; Secure flag fol
     (
       await jar.request("/api/settings/preferences", {
         method: "PATCH",
-        body: { pinnedAgentIDs: [] },
+        body: { pinnedAgentIDs: [], revision: 0 },
         origin: ctx.url,
       })
     ).status,
   ).toBe(200)
-  expect((await ctx.admin.client.settings.updatePreferences({ pinnedAgentIDs: [] })).pinnedAgentIDs).toEqual([])
+  expect(
+    (await ctx.admin.client.settings.updatePreferences({ pinnedAgentIDs: [], revision: 1 })).pinnedAgentIDs,
+  ).toEqual([])
   const logoutResponse = await fetch(`${ctx.url}/api/auth/logout`, {
     method: "POST",
     headers: { cookie: `__Host-xone_session=${token}`, origin: ctx.url },
@@ -934,7 +972,7 @@ test("per-user secrets are write-only, isolated, keyring-gated and redacted", as
   expect(put).toMatchObject({ name: "ORDERS_TOKEN", updatedAt: expect.any(String) })
   expect(JSON.stringify(put)).not.toContain(secretValue)
   const listed = await alice.client.secret.list()
-  expect(listed).toEqual([{ name: "ORDERS_TOKEN", updatedAt: put.updatedAt }])
+  expect(listed).toEqual([{ name: "ORDERS_TOKEN", updatedAt: put.updatedAt, revision: 1 }])
   expect(JSON.stringify(listed)).not.toContain(secretValue)
   expect(await bob.client.secret.list()).toEqual([])
   await bob.client.secret.put("ORDERS_TOKEN", { value: "bob-private-token" })
@@ -1013,6 +1051,7 @@ test("admin manages model providers, agents can select them and API keys stay wr
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
     models: ["provider-model-2"],
+    revision: created.revision,
   })
   expect(updated).toMatchObject({ id: created.id, name: "OpenAI updated", models: ["provider-model-2"] })
   expect(updated).not.toHaveProperty("baseUrl")
@@ -1023,7 +1062,9 @@ test("admin manages model providers, agents can select them and API keys stay wr
   await expect(
     alice.client.provider.create({ name: "Other", models: ["m"], apiKey: "sk-contributor-secret" }),
   ).rejects.toMatchObject({ status: 403 })
-  await expect(alice.client.provider.update(created.id, { name: "Other", models: ["m"] })).rejects.toMatchObject({
+  await expect(
+    alice.client.provider.update(created.id, { name: "Other", models: ["m"], revision: updated.revision }),
+  ).rejects.toMatchObject({
     status: 403,
   })
   await expect(alice.client.provider.remove(created.id)).rejects.toMatchObject({ status: 403 })

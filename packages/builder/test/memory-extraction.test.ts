@@ -427,6 +427,7 @@ describe("background memory extraction", () => {
       skills: [],
       subagents: [],
       policies: [],
+      guardrails: [],
       permission: {},
       memory: agent.memory ?? Memory.DEFAULT_SETTINGS,
       limits: {},

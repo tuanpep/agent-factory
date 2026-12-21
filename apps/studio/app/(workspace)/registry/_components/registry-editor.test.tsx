@@ -228,6 +228,7 @@ it("edits and saves a policy with ordered rules, noRemember tags and the last-ma
       rules: { write_file: { "*.md": "allow" } },
       noRemember: ["spend_money"],
     },
+    revision: 1,
   });
   expect(await screen.findByText("Saved")).toBeInTheDocument();
 });
@@ -361,7 +362,18 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   const used = render(
     <RegistryEditor
       detail={policy()}
-      usage={{ agents: [{ id: AGENT_ID, name: "Booker" }], ceiling: false }}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 1,
+            versionsBehind: 0,
+          },
+        ],
+        ceiling: false,
+      }}
     />,
   );
   const deleteButton = screen.getByRole("button", { name: "Delete" });
@@ -379,6 +391,50 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
   expect(
     screen.getByText(/This policy is the permission ceiling/),
+  ).toBeInTheDocument();
+});
+
+it("shows each using agent's ref form and lag behind production", () => {
+  render(
+    <RegistryEditor
+      detail={policy()}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 3,
+            versionsBehind: 0,
+          },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000021",
+            name: "Legacy agent",
+            ref: { version: 1 },
+            resolvedVersion: 1,
+            versionsBehind: 2,
+          },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000022",
+            name: "Staging agent",
+            ref: { label: "staging" },
+            resolvedVersion: 1,
+            versionsBehind: 1,
+          },
+        ],
+        ceiling: false,
+      }}
+    />,
+  );
+
+  expect(
+    screen.getByText("follows production → v3 · up to date with production"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("pinned v1 · 2 versions behind production"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("follows staging → v1 · 1 version behind production"),
   ).toBeInTheDocument();
 });
 
@@ -673,4 +729,86 @@ it("shows MCP reviews read-only for contributors and warns on disallowed env ref
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(screen.getByLabelText(/^Name/)).toBeDisabled();
+});
+
+it("exports the current draft manifest and hides export for MCP items", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/registry/${POLICY_ID}/export`)) {
+      return new Response("apiVersion: xone.dev/policy/v1\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/yaml",
+          "Content-Disposition": 'attachment; filename="safety.yaml"',
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const createObjectURL = vi.fn(() => "blob:manifest");
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+
+  const view = render(<RegistryEditor detail={policy()} usage={unused} />);
+  await screen.findByRole("heading", { name: "safety" });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/registry/${POLICY_ID}/export`,
+      { method: "GET", headers: { Accept: "*/*" } },
+    ),
+  );
+  expect(clicked).toEqual({
+    href: "blob:manifest",
+    download: "safety.yaml",
+  });
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  click.mockRestore();
+  view.unmount();
+
+  render(<RegistryEditor detail={mcp()} usage={unused} />);
+  expect(
+    await screen.findByRole("heading", { name: "GitHub" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Export manifest" })).toBeNull();
+});
+
+it("shows a draft export failure alert", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "not_found",
+              message: "No registry item with that ID",
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        ),
+    ),
+  );
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+  await screen.findByRole("heading", { name: "safety" });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  expect(
+    await screen.findByText("Could not export the manifest"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("No registry item with that ID")).toBeInTheDocument();
 });

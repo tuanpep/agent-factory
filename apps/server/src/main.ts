@@ -11,6 +11,7 @@ import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
 import { Mailer } from "@xone/builder/mailer"
 import { MemoryExtraction } from "@xone/builder/memory-extraction"
 import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
@@ -45,6 +46,7 @@ const adapters = [
   PostgresRateLimitStore,
   PostgresMemoryStore,
   PostgresTriggerStore,
+  PostgresKnowledgeStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -66,6 +68,7 @@ const [
   rateLimitAdapter,
   memoryAdapter,
   triggerAdapter,
+  knowledgeAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -79,6 +82,7 @@ const rateLimit = rateLimitAdapter.connect(sql)
 const memoryStore = memoryAdapter.connect(sql)
 const memoryJobs = memoryAdapter.connectJobs(sql)
 const triggers = triggerAdapter.connect(sql)
+const knowledgeStore = knowledgeAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -91,10 +95,13 @@ if (createdAdmin) console.log("Created the bootstrap admin account.")
 const initialSettings = await registry.settings()
 let activeApp: Builder.Info | undefined
 const files = S3FileStore.open(config.files)
+const linkSecret = process.env.XONE_ARTIFACT_LINK_SECRET?.trim()
 const artifacts = Artifacts.create({
   store: PostgresArtifactStore.connect(sql),
   files,
   writes: () => activeApp?.settings.current().artifactWrites ?? initialSettings.artifactWrites,
+  retentionDays: () => activeApp?.settings.current().artifactRetentionDays ?? initialSettings.artifactRetentionDays,
+  ...(linkSecret ? { linkSecret } : {}),
   report: (entry) => console.info("artifact", entry),
 })
 const mailer = openMailer(process.env)
@@ -111,6 +118,7 @@ const application = await Server.compose(config, {
   rateLimit,
   memoryStore,
   triggers,
+  knowledgeStore,
   files,
   artifacts,
   env: process.env,

@@ -5,6 +5,7 @@ import type { Toolbox } from "@xone/contracts/toolbox"
 
 import { Files } from "./files"
 import { Http } from "./http"
+import { Knowledge } from "./knowledge"
 import { Notes } from "./notes"
 import { Time } from "./time"
 
@@ -19,6 +20,8 @@ export interface Options extends Files.Options {
   knownSecrets?: Notes.Options["knownSecrets"]
   /** Per-user memory opt-out check used by the core memory tools. */
   isOptedOut?: Notes.Options["isOptedOut"]
+  /** Knowledge base retrieval behind the core knowledge tools. */
+  knowledge?: Knowledge.Store
 }
 
 export interface ToolOptions extends Options {
@@ -38,6 +41,7 @@ export function tools(options: ToolOptions): Tool.Info[] {
       ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
       ...(options.isOptedOut ? { isOptedOut: options.isOptedOut } : {}),
     }),
+    ...Knowledge.tools({ store: options.knowledge }),
     ...Time.tools(),
     ...Http.tools({
       allowHosts: options.source.allowHosts,

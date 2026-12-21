@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Group,
+  MultiSelect,
   Paper,
   PasswordInput,
   Select,
@@ -13,6 +14,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import type { Registry } from "@xone/contracts/registry";
 import type { Settings } from "@xone/contracts/settings";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { PageHeader } from "@xone/ui/components/page-header";
@@ -32,6 +34,7 @@ import { client } from "@/app/_lib/client";
 import { mapError, type MappedError } from "@/app/_lib/errors";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
   blankProvider,
   draftOf,
@@ -43,15 +46,20 @@ const loadSettings = () => client.settings.get();
 
 function SsoSettingsForm({
   settings,
+  guardrails,
   onReload,
 }: {
-  settings: Settings.Info;
+  settings: Settings.Detail;
+  guardrails: readonly Registry.Summary[];
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
+  const [platformGuardrails, setPlatformGuardrails] = useState<string[]>(() => [
+    ...settings.guardrails,
+  ]);
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
   const [saveState, setSaveState] = useState<SaveState>("clean");
@@ -89,11 +97,20 @@ function SsoSettingsForm({
     setIssues({});
     setSaveState("saving");
     const result = await runDetailed(async () => {
+      const secrets = await client.secret.list();
+      const revisions = new Map(
+        secrets.map((secret) => [secret.name, secret.revision]),
+      );
       for (const secret of parsed.secrets) {
-        await client.secret.put(secret.name, { value: secret.value });
+        const revision = revisions.get(secret.name);
+        await client.secret.put(secret.name, {
+          value: secret.value,
+          ...(revision === undefined ? {} : { revision }),
+        });
       }
       return client.settings.update({
         ...settings,
+        guardrails: platformGuardrails,
         sso: { providers: parsed.providers },
       });
     });
@@ -116,6 +133,11 @@ function SsoSettingsForm({
   return (
     <form ref={formRef} onSubmit={submit} noValidate>
       <Stack gap="xl">
+        {hasPermissiveWildcard(settings.permission) && (
+          <Alert color="yellow" title={t("permissionWarning.title")} role="status">
+            <Text size="sm">{t("permissionWarning.hint")}</Text>
+          </Alert>
+        )}
         <FormSection
           id="sso-settings"
           title={t("sso.title")}
@@ -310,6 +332,28 @@ function SsoSettingsForm({
             );
           })}
         </FormSection>
+        <FormSection
+          id="platform-guardrails"
+          title={t("guardrails.title")}
+          description={t("guardrails.description")}
+        >
+          <MultiSelect
+            id={fieldAnchorId("guardrails")}
+            label={t("guardrails.label")}
+            data={guardrails.map((item) => ({
+              value: item.id,
+              label: item.name,
+            }))}
+            value={platformGuardrails}
+            onChange={(value) => {
+              setSaveState("dirty");
+              setPlatformGuardrails(value);
+            }}
+            placeholder={t("guardrails.placeholder")}
+            searchable
+            disabled={pending}
+          />
+        </FormSection>
         <Group gap="sm">
           <Button type="submit" loading={pending}>
             {t("save")}
@@ -324,7 +368,10 @@ function SsoSettingsForm({
 /** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
-  const resource = useResource<Settings.Info>("settings.info", loadSettings);
+  const resource = useResource<Settings.Detail>("settings.info", loadSettings);
+  const guardrails = useResource("registry.list:guardrail", () =>
+    client.registry.list({ kind: "guardrail" }),
+  );
 
   return (
     <PageContainer variant="form">
@@ -342,6 +389,7 @@ export function SettingsPage() {
         ) : (
           <SsoSettingsForm
             settings={resource.data}
+            guardrails={guardrails.data ?? []}
             onReload={resource.reload}
           />
         )}

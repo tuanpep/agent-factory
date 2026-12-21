@@ -64,6 +64,7 @@ it("lists agent usage with the stored range and current resolution", () => {
         ],
       }),
       errors: [],
+      revision: 1,
     },
   ];
   expect(usageEntries(TOOLBOX_ID, agents, versions)).toEqual([

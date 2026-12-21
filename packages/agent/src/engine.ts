@@ -12,8 +12,11 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import type { Guard } from "./guard"
+import { Input } from "./input"
 import { Loop } from "./loop"
 import type { Model } from "./model"
+import { Output } from "./output"
 import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
 import { Prompts } from "./prompts"
@@ -29,6 +32,8 @@ export interface Behavior {
   model: Model.Info
   ruleset: PermissionContract.Ruleset
   permissionTimeoutMs: number
+  /** What an unattended run does when a tool asks for approval or a question. Defaults to `reject`. */
+  unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
@@ -64,9 +69,12 @@ export interface Options {
   memory?: MemorySource
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
+  /** Files currently in a run's session workspace, for declared output file checks. */
+  workspaceFiles?: (runID: string) => Promise<readonly { filename: string; mediaType?: string }[]>
   /** The base rules. An agent's own rules are layered over them. */
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
+  unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
   compaction?: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars?: number
   repeatLimit?: number
@@ -79,6 +87,10 @@ export interface Options {
   leaseMs?: number
   /** `recover` closes a run as `interrupted` once it has been resumed this many times. Defaults to 3. */
   maxResumes?: number
+  /** Content guards applied at the loop's stages in list order. */
+  guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** The clock for leases, in epoch milliseconds. Tests pass their own. */
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
@@ -100,17 +112,49 @@ export interface Options {
 /** Stored events and live-only ones (text deltas). Live-only events have no `seq`. */
 export type Listener = (event: Event.Streamed) => void
 
+/** How a run selects an agent release from a registry that versions agents. */
+export type AgentSelector =
+  | number
+  | "draft"
+  | {
+      label?: string
+      version?: number
+      draft?: boolean
+      /** Policy versions to keep while the rest of the agent follows its labels. */
+      policyPins?: Run.PartPin[]
+    }
+
+type ResolvingRegistry = Agent.Registry & {
+  get(id: string, selector?: AgentSelector): Agent.Info | undefined
+  /** Compiles an agent for a selector and returns it, resolving pinned policies when present. */
+  resolveAgent?(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined> | Agent.Info | undefined
+}
+
 export interface StartInput {
-  task: string
+  task?: string
+  /** Declared input values already validated at the caller boundary, rendered into the first user message. */
+  inputs?: Record<string, unknown>
   /** The agent's ID. Defaults to the registry's default agent, or the session's agent. */
   agentID?: string
+  /** Resolve the agent through this label when starting a session or run; `production` by default. */
+  label?: string
+  /** Run this exact agent version instead of following a label. */
+  version?: number
+  /** Run the stored agent draft (Studio Test). */
+  draft?: boolean
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
   sessionID?: string
   parentRunID?: string
   /** The signed-in user starting it. Ignored for a subagent run, which carries its parent's. */
   userID?: string
+  /** The trigger starting it, recorded so per-trigger concurrency limits can count running runs. */
+  triggerID?: string
+  /** Where the run started from. Server-set; a subagent run inherits its parent's origin. */
+  origin?: Run.Origin
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
+  /** Start tainted because the task came from an untrusted source such as a webhook body. */
+  tainted?: boolean
 }
 
 /** What a child inherits from the run that started it. */
@@ -121,6 +165,8 @@ type Launch = {
   parent?: Parent
   history?: Model.Message[]
   attachments?: readonly string[]
+  /** Start tainted because the task came from an untrusted source such as a webhook body. */
+  tainted?: boolean
   resume?: Loop.Checkpoint
   /** Usage of direct children that finished before a crash, folded back into a resumed run, and the IDs it covers. */
   delegated?: { usage: TokenUsage.Info; children: Set<string> }
@@ -130,6 +176,11 @@ type Launch = {
 
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
 type Ending = { status: Run.Status; answer: string; usage: TokenUsage.Info }
+
+/** Engine-wide guards run first, then the agent's own compiled guardrails. */
+function mergedGuards(engine: readonly Guard.Guard[] | undefined, agent: readonly Guard.Guard[] | undefined) {
+  return [...(engine ?? []), ...(agent ?? [])]
+}
 
 /** What taking an orphan did: started to resume it, found it already final, or closed it. */
 type Taken =
@@ -182,6 +233,7 @@ export function create(options: Options) {
   // One task at a time per run. Storing an event and telling listeners is one task, and so is catching up and
   // starting to follow, so events go out in `seq` order and a new subscriber never misses or repeats one.
   const queue = Queue.create()
+  const agentRegistry = options.agents as ResolvingRegistry
   // Runs that ended while the store was failing: their outcome is recorded by a later `recover`.
   const unrecorded = new Map<string, Store.Outcome>()
   const live = (runID: string) => active.has(runID) || unrecorded.has(runID)
@@ -271,6 +323,11 @@ export function create(options: Options) {
   function validateTools(agent: Agent.Info) {
     if ([...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Loop.ASK_USER))
       throw new globalThis.Error(`'${Loop.ASK_USER}' is a built-in tool and cannot be defined by an agent`)
+    if (
+      agent.output?.schema !== undefined &&
+      [...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Output.SUBMIT_RESULT)
+    )
+      throw new globalThis.Error(`'${Output.SUBMIT_RESULT}' is reserved for runs with a structured output schema`)
     if (!agent.deferred?.length) {
       Tool.registry(agent.tools)
       return
@@ -457,14 +514,19 @@ export function create(options: Options) {
   }
 
   async function createSession(input: Session.CreateInput = {}, userID?: string) {
-    const agent = input.agentID === undefined ? options.agents.default() : options.agents.get(input.agentID)
-    if (!agent) throw unknownAgent(input.agentID)
+    const fallback = input.agentID === undefined ? options.agents.default() : undefined
+    const agentID = input.agentID ?? fallback?.id
+    const selector = selectorOf(input)
+    const agent = fallback && selector === undefined ? fallback : await resolveAgentBy(agentID, selector)
+    if (!agent) throw unknownAgent(agentID, selector)
+    const pins = sessionPinsOf(agent)
     return options.store.createSession({
       id: Id.create("session"),
       agentID: agent.id,
       agent: agent.name,
       title: input.title ?? DEFAULT_TITLE,
       ...(userID ? { userID } : {}),
+      ...pins,
     })
   }
 
@@ -474,6 +536,9 @@ export function create(options: Options) {
 
   /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
   async function begin(input: StartInput, inheritedSettings?: Behavior, mode?: { handoff?: boolean }) {
+    if (input.task === undefined && input.inputs === undefined)
+      throw new globalThis.Error("A run needs a task or inputs")
+    const task = Input.render(input.task, input.inputs)
     // Taken now: while the run is being stored its parent can end, and with it what the child must inherit.
     const parent: Parent | undefined =
       input.parentRunID === undefined
@@ -485,6 +550,7 @@ export function create(options: Options) {
           }
     const parentRun = input.parentRunID === undefined ? undefined : await options.store.get(input.parentRunID)
     const userID = input.parentRunID === undefined ? input.userID : parentRun?.userID
+    const origin = input.parentRunID === undefined ? input.origin : parentRun?.origin
     const sessionID = mode?.handoff ? (input.sessionID ?? parentRun?.sessionID ?? undefined) : input.sessionID
     const session = sessionID === undefined ? undefined : await options.store.getSession(sessionID)
     if (sessionID !== undefined && !session) throw new UnknownError(`Unknown session '${sessionID}'`)
@@ -495,9 +561,25 @@ export function create(options: Options) {
       const name = options.agents.get(sessionAgentID ?? session.agentID)?.name ?? session.agent
       throw new ConflictError(`Session '${session.id}' uses agent '${name}', not '${input.agentID}'`)
     }
+    const pinned =
+      session !== undefined &&
+      !mode?.handoff &&
+      sessionAgentID === session.agentID &&
+      (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
+    const selector: AgentSelector | undefined = pinned
+      ? {
+          ...(session.agentVersion === undefined ? {} : { version: session.agentVersion }),
+          ...(session.policyPins?.length ? { policyPins: session.policyPins } : {}),
+        }
+      : mode?.handoff
+        ? undefined
+        : selectorOf(input)
     const agentID = mode?.handoff ? input.agentID : (input.agentID ?? sessionAgentID)
-    const agent = agentID === undefined ? options.agents.default() : options.agents.get(agentID)
-    if (!agent) throw unknownAgent(agentID)
+    const registryDefault = agentID === undefined ? options.agents.default() : undefined
+    const resolvedID = agentID ?? registryDefault?.id
+    const agent =
+      registryDefault && selector === undefined ? registryDefault : await resolveAgentBy(resolvedID, selector)
+    if (!agent) throw unknownAgent(resolvedID, selector)
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
@@ -506,7 +588,7 @@ export function create(options: Options) {
       const running = active.get(previous.id)
       if (!running || running.finishing || !running.done) throw stillRunning()
       // A message for a running session waits for the loop to append it before the next step.
-      running.queued.push(input.task)
+      running.queued.push(task)
       return { info: previous, done: running.done }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
@@ -521,18 +603,21 @@ export function create(options: Options) {
     const parts = agent.parts ?? []
     const run = {
       id: Id.create("run"),
-      task: input.task,
+      task,
       agentID: agent.id,
       agent: agent.name,
       parentRunID: input.parentRunID,
       model: settings.model.id,
       owner,
       ...(userID ? { userID } : {}),
+      ...(input.triggerID ? { triggerID: input.triggerID } : {}),
+      ...(origin ? { origin } : {}),
+      ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
-    const collapsed = input.task.replace(/\s+/g, " ").trim()
+    const collapsed = task.replace(/\s+/g, " ").trim()
     const fallback =
       session?.title === DEFAULT_TITLE && collapsed !== "" ? collapsed.slice(0, Title.MAX_LENGTH) : undefined
     const info = session
@@ -549,6 +634,7 @@ export function create(options: Options) {
         parent,
         history,
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        ...(input.tainted ? { tainted: true } : {}),
         settings,
       }),
     }
@@ -599,23 +685,69 @@ export function create(options: Options) {
     })
   }
 
-  function unknownAgent(id: string | undefined) {
+  function unknownAgent(id: string | undefined, selector?: AgentSelector) {
+    const detail =
+      selector === undefined
+        ? ""
+        : typeof selector === "number"
+          ? ` at version ${selector}`
+          : selector === "draft" || ("draft" in selector && selector.draft)
+            ? " draft"
+            : selector.version !== undefined
+              ? ` at version ${selector.version}`
+              : selector.label !== undefined
+                ? ` at label '${selector.label}'`
+                : ""
     const known = options.agents
       .list()
       .map((candidate) => (candidate.id === candidate.name ? candidate.id : `${candidate.id} (${candidate.name})`))
       .join(", ")
-    return new UnknownError(`Unknown agent '${id}'. Available agents: ${known}.`)
+    return new UnknownError(`Unknown agent '${id}'${detail}. Available agents: ${known}.`)
+  }
+
+  /** The registry selector named by a session or run start, if any. */
+  function selectorOf(input: { label?: string; version?: number; draft?: boolean }): AgentSelector | undefined {
+    if (input.draft) return "draft"
+    if (input.version !== undefined) return { version: input.version }
+    if (input.label !== undefined) return { label: input.label }
+    return undefined
+  }
+
+  /** Resolves an agent, using the registry's async resolver when policy pins need compiling against exact versions. */
+  async function resolveAgentBy(id: string | undefined, selector?: AgentSelector): Promise<Agent.Info | undefined> {
+    if (id === undefined) return undefined
+    if (
+      typeof selector === "object" &&
+      selector !== null &&
+      selector.policyPins?.some((pin) => pin.kind === "policy") &&
+      agentRegistry.resolveAgent
+    ) {
+      return agentRegistry.resolveAgent(id, selector)
+    }
+    return agentRegistry.get(id, selector)
+  }
+
+  /** The agent version and resolved policy pins a session keeps from this compilation. */
+  function sessionPinsOf(agent: Agent.Info): { agentVersion?: number; policyPins?: Run.PartPin[] } {
+    const parts = agent.parts ?? []
+    const agentPin = parts.find((pin) => pin.kind === "agent")
+    const policyPins = parts.filter((pin) => pin.kind === "policy")
+    return {
+      ...(agentPin ? { agentVersion: agentPin.version } : {}),
+      ...(policyPins.length ? { policyPins } : {}),
+    }
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */
   function launch(
     info: Run.Info,
     agent: Agent.Info,
-    { tools, parent, history, attachments, resume, delegated, settings, recovery }: Launch,
+    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery }: Launch,
   ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
+    const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
     rulesets.set(info.id, rules)
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
@@ -636,6 +768,7 @@ export function create(options: Options) {
       },
       { once: true },
     )
+    const guards = mergedGuards(options.guards, agent.guards)
     const systemPrompt = async () => {
       const sharedAccess = agent.memory?.shared?.access ?? "none"
       if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return agent.prompt
@@ -674,10 +807,18 @@ export function create(options: Options) {
           agentID: info.agentID,
           ...(info.userID === undefined ? {} : { userID: info.userID }),
           ...(agent.memory === undefined ? {} : { memory: agent.memory }),
+          ...(agent.knowledgeBases === undefined ? {} : { knowledgeBases: agent.knowledgeBases }),
           model: settings.model,
           tools,
-          permission: permission.scoped(rules, agent.id, agent.noRemember, settings.permissionTimeoutMs, info.userID),
-          connection: connection.scoped(settings.permissionTimeoutMs, info.userID),
+          permission: permission.scoped(
+            rules,
+            agent.id,
+            agent.noRemember,
+            settings.permissionTimeoutMs,
+            info.userID,
+            unattendedOnAsk,
+          ),
+          connection: connection.scoped(settings.permissionTimeoutMs, info.userID, unattendedOnAsk),
           maxSteps: agent.maxSteps,
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
@@ -693,8 +834,11 @@ export function create(options: Options) {
           },
           systemPrompt: prompt,
           budget: agent.budget,
+          ...(agent.output === undefined ? {} : { output: agent.output }),
+          ...(options.workspaceFiles ? { workspaceFiles: () => options.workspaceFiles!(info.id).catch(() => []) } : {}),
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
+          ...(tainted ? { tainted: true } : {}),
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
@@ -713,6 +857,8 @@ export function create(options: Options) {
             ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery, delegated?.children) }
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
+          ...(guards.length ? { guards } : {}),
+          ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
           signal: controller.signal,
         }),
       )
@@ -720,6 +866,7 @@ export function create(options: Options) {
       .catch((cause: unknown): Store.Outcome => ({
         status: "failed",
         answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+        ...(resume?.citations?.length ? { citations: resume.citations } : {}),
         steps: info.steps,
         toolCalls: info.toolCalls,
         toolErrors: info.toolErrors,
@@ -845,6 +992,7 @@ export function create(options: Options) {
         const outcome: Store.Outcome = {
           status: "failed",
           answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+          ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
           steps: info.steps,
           toolCalls: info.toolCalls,
           toolErrors: info.toolErrors,
@@ -886,6 +1034,7 @@ export function create(options: Options) {
         recovery.resume && exhausted
           ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
           : "The run stopped because its process ended.",
+      ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
       steps: info.steps,
       toolCalls: info.toolCalls,
       toolErrors: info.toolErrors,
@@ -948,6 +1097,7 @@ export function create(options: Options) {
         mode: agent.mode,
         model: snapshot(options, agent).model.id,
         tools: toolsFor(agent).names(),
+        ...(agent.input === undefined ? {} : { input: agent.input }),
       }))
     },
 
@@ -1056,6 +1206,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     model: options.model,
     ruleset: options.ruleset,
     permissionTimeoutMs: options.permissionTimeoutMs,
+    unattendedOnAsk: options.unattendedOnAsk,
     compaction: options.compaction,
     toolOutputMaxChars: options.toolOutputMaxChars,
     repeatLimit: options.repeatLimit,
@@ -1064,6 +1215,11 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     maxResumes: options.maxResumes,
     titles: options.titles,
   }
+}
+
+/** Runs from cron, webhook or agent-key origins have no person waiting to answer a pause. */
+function isUnattendedOrigin(origin: Run.Origin | undefined): boolean {
+  return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
 }
 
 /** The registry with one more tool that is not part of the engine's pool. */

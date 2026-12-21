@@ -161,6 +161,7 @@ function spec(name = "orders", description = "Read orders."): Toolbox.Spec {
             fixed: { query: {} },
             response: {},
             risk: "read",
+            trust: "untrusted",
           },
         ],
       },
