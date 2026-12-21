@@ -182,7 +182,11 @@ export function create(options: {
 
   async function removeSessions(sessionIDs: string[]) {
     if (!sessionIDs.length) return
-    const scopes = await storage(() => store.sessionFileScopes(sessionIDs), "index")
+    const scopes = await storage(() => store.tombstoneSessionFiles(sessionIDs), "index")
+    await removeSessionFiles(scopes)
+  }
+
+  async function removeSessionFiles(scopes: ArtifactStore.SessionFileScope[]) {
     if (!scopes.length) return
     try {
       await until(AbortSignal.timeout(WRITE_MS), files.remove(scopes.map((scope) => sessionKey(scope))))
@@ -190,7 +194,7 @@ export function create(options: {
       report?.({ event: "cleanup_failed", category: "delete" })
       return
     }
-    await store.removeSessionFiles(scopes).catch(() => {
+    await until(AbortSignal.timeout(WRITE_MS), store.removeSessionFiles(scopes)).catch(() => {
       report?.({ event: "cleanup_failed", category: "index" })
     })
   }
@@ -491,6 +495,15 @@ export function create(options: {
         })
       }),
     )
+    const sessionFiles = await until(
+      AbortSignal.timeout(options.sweepMs ?? SWEEP_IO_MS),
+      store.dueSessionFiles(),
+    ).catch(() => {
+      report?.({ event: "cleanup_failed", category: "index" })
+      return []
+    })
+    // Remove individual rows on success so one failing object cannot hold up the rest of the batch.
+    await Promise.all(sessionFiles.map((scope) => removeSessionFiles([scope])))
     await expire()
   }
 

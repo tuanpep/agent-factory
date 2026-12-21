@@ -84,7 +84,10 @@ export interface Store {
   saveSessionFile(input: SessionFileReservation): Promise<Artifact.Info>
   listSessionFiles(sessionID: string): Promise<Artifact.Info[]>
   getSessionFile(sessionID: string, id: string): Promise<Artifact.Info | undefined>
-  sessionFileScopes(sessionIDs: string[]): Promise<SessionFileScope[]>
+  /** Hides uploaded files in the requested sessions and records them for cleanup. */
+  tombstoneSessionFiles(sessionIDs: string[]): Promise<SessionFileScope[]>
+  /** Rotate up to `BATCH` tombstoned uploads to the back of the cleanup queue and return them. */
+  dueSessionFiles(): Promise<SessionFileScope[]>
   removeSessionFiles(scopes: SessionFileScope[]): Promise<void>
 }
 
@@ -107,7 +110,9 @@ export function memory(now = Date.now): Store {
     sessionID: string
     digest: string
     created: number
+    cleanupOrder?: number
   }
+  let cleanupOrder = 0
   const executions = new Map<string, Entry>()
   const ids = new Map<string, Entry>()
   const sessionFiles = new Map<string, SessionFileEntry>()
@@ -250,7 +255,7 @@ export function memory(now = Date.now): Store {
           .slice(0, BATCH)
           .map((row) => ({ runID: row.runID, id: row.info.id, sessionID: row.sessionID })),
         sessionFiles: [...sessionFiles.values()]
-          .filter((entry) => entry.created < before)
+          .filter((entry) => entry.cleanupOrder === undefined && entry.created < before)
           .toSorted((a, b) => a.created - b.created || a.info.id.localeCompare(b.info.id))
           .slice(0, BATCH)
           .map((entry) => ({ sessionID: entry.sessionID, id: entry.info.id })),
@@ -270,17 +275,32 @@ export function memory(now = Date.now): Store {
       return info
     },
     async listSessionFiles(sessionID) {
-      return [...sessionFiles.values()].filter((entry) => entry.sessionID === sessionID).map((entry) => entry.info)
+      return [...sessionFiles.values()]
+        .filter((entry) => entry.sessionID === sessionID && entry.cleanupOrder === undefined)
+        .map((entry) => entry.info)
     },
     async getSessionFile(sessionID, id) {
       const entry = sessionFiles.get(id)
-      return entry?.sessionID === sessionID ? entry.info : undefined
+      return entry?.sessionID === sessionID && entry.cleanupOrder === undefined ? entry.info : undefined
     },
-    async sessionFileScopes(sessionIDs) {
+    async tombstoneSessionFiles(sessionIDs) {
       const wanted = new Set(sessionIDs)
       return [...sessionFiles.values()]
         .filter((entry) => wanted.has(entry.sessionID))
-        .map((entry) => ({ sessionID: entry.sessionID, id: entry.info.id }))
+        .map((entry) => {
+          entry.cleanupOrder ??= ++cleanupOrder
+          return { sessionID: entry.sessionID, id: entry.info.id }
+        })
+    },
+    async dueSessionFiles() {
+      return [...sessionFiles.values()]
+        .filter((entry) => entry.cleanupOrder !== undefined)
+        .toSorted((a, b) => a.cleanupOrder! - b.cleanupOrder!)
+        .slice(0, BATCH)
+        .map((entry) => {
+          entry.cleanupOrder = ++cleanupOrder
+          return { sessionID: entry.sessionID, id: entry.info.id }
+        })
     },
     async removeSessionFiles(scopes) {
       for (const scope of scopes) {

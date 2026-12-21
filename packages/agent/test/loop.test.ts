@@ -503,6 +503,31 @@ describe("Loop", () => {
     expect((await ctx.engine.run({ task: "t" })).toolErrors).toBe(1)
   })
 
+  test("cancelling while draining reads never marks the waiting write as started", async () => {
+    const controller = new AbortController()
+    const memory = Store.memory()
+    const started: string[] = []
+    const store: Store.Store = {
+      ...memory,
+      async checkpoint(runID, checkpoint) {
+        for (const entry of checkpoint.started ?? []) started.push(entry.callID)
+        if (checkpoint.messages.at(-1)?.role === "tool") controller.abort()
+        await memory.checkpoint(runID, checkpoint)
+      },
+    }
+    const reader = tool("read", async () => "read result", { effect: "read" })
+    const writer = tool("write", async () => "written", { effect: "unsafe" })
+    const ctx = setup([{ calls: [call("read"), call("write")] }], [reader, writer], { store })
+    const run = await ctx.engine.run({ task: "t", signal: controller.signal })
+    expect(started).toEqual([])
+    expect(run.status).toBe("aborted")
+    const messages = await store.messages(run.runID)
+    expect(messages?.slice(-2)).toMatchObject([
+      { role: "tool", content: "read result" },
+      { role: "tool", content: Loop.CANCELLED },
+    ])
+  })
+
   test("cancelling during the unsafe checkpoint prevents the write and answers the call once", async () => {
     const controller = new AbortController()
     const memory = Store.memory()
@@ -514,10 +539,14 @@ describe("Loop", () => {
       },
     }
     let writes = 0
-    const writer = tool("write", async () => {
-      writes++
-      return "written"
-    }, { effect: "unsafe" })
+    const writer = tool(
+      "write",
+      async () => {
+        writes++
+        return "written"
+      },
+      { effect: "unsafe" },
+    )
     const ctx = setup([{ calls: [call("write")] }], [writer], { store })
     const run = await ctx.engine.run({ task: "t", signal: controller.signal })
     expect(writes).toBe(0)

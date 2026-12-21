@@ -677,11 +677,25 @@ export function create(options: Options = {}) {
         })
         if (!response.body) throw new Error(response.status, "The server sent no stream")
         const push = Sse.parser()
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-          push(chunk.value)
-            .map((data) => Event.Streamed.safeParse(JSON.parse(data)))
-            .forEach((parsed) => parsed.success && handlers.onEvent(parsed.data))
+        const decoder = new TextDecoder()
+        const reader = response.body.getReader()
+        try {
+          while (true) {
+            const chunk = await reader.read()
+            const text = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
+            if (text) {
+              push(text)
+                .map((data) => Event.Streamed.safeParse(JSON.parse(data)))
+                .forEach((parsed) => parsed.success && handlers.onEvent(parsed.data))
+            }
+            if (chunk.done) return
+          }
+        } catch (error) {
+          // The source may reject or never settle cancellation; neither should delay the original error.
+          void reader.cancel().catch(() => undefined)
+          throw error
+        } finally {
+          reader.releaseLock()
         }
       },
     },

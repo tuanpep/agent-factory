@@ -1132,16 +1132,16 @@ async function answerCalls(
     const approved = await begin(options, state, call)
     if (approved.blocked !== undefined && blocked === undefined) blocked = approved.blocked
     if (approved.parallel && approved.blocked === undefined) {
-      batch.push(start(approved))
+      batch.push(start(approved, options.signal))
       continue
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
-    if (approved.effect === "unsafe" && approved.blocked === undefined) {
+    if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted) {
       state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
       await options.checkpoint?.(snapshot(state))
     }
-    const running = start(approved)
+    const running = start(approved, options.signal)
     const trip = await finish(options, state, running)
     if (trip !== undefined && blocked === undefined) blocked = trip
     record(running)
@@ -1175,7 +1175,9 @@ type Running = {
 /** A call that passed parsing and permission (or was refused), not yet started. */
 type Approved = Omit<Running, "outcome" | "started"> & { run: () => Promise<Tool.Outcome> }
 
-function start(approved: Approved): Running {
+function start(approved: Approved, signal?: AbortSignal): Running {
+  // Permission, earlier reads or the unsafe checkpoint may have yielded since the batch checked cancellation.
+  if (signal?.aborted && approved.effect !== undefined) return cancelledResult(approved.call, approved.audit)
   const { run, ...rest } = approved
   return { ...rest, started: performance.now(), outcome: run() }
 }
@@ -1449,12 +1451,16 @@ async function cancelled(options: Options, step: number, call: Model.ToolCall): 
     tool: call.name,
     arguments: call.arguments,
   })
+  return cancelledResult(call, lookedUpAudit(options, call, true))
+}
+
+function cancelledResult(call: Model.ToolCall, audit: Audit): Running {
   return {
     call,
     started: performance.now(),
     outcome: Promise.resolve({ output: CANCELLED, isError: false }),
     parallel: false,
-    audit: lookedUpAudit(options, call, true),
+    audit,
   }
 }
 
