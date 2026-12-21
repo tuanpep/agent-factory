@@ -125,6 +125,7 @@ describe("agent test runs against a candidate", () => {
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const beforeVersions = (await ctx.builder.agents.versions(agent.spec.id))!.map((entry) => entry.version)
     const beforeSkillVersions = (await ctx.builder.registry.versions(skill.id))!.map((entry) => entry.version)
+    const beforeSkillLabels = (ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels ?? {}
 
     const created = await ctx.builder.agentTests.create(agent.spec.id, {
       name: "refund-ok",
@@ -159,7 +160,7 @@ describe("agent test runs against a candidate", () => {
     // Candidate evaluation must not publish a new agent or skill version or move any label.
     expect((await ctx.builder.agents.versions(agent.spec.id))!.map((entry) => entry.version)).toEqual(beforeVersions)
     expect((await ctx.builder.registry.versions(skill.id))!.map((entry) => entry.version)).toEqual(beforeSkillVersions)
-    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels ?? {}).toEqual({})
+    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels ?? {}).toEqual(beforeSkillLabels)
   })
 
   test("part overrides compile a skill at a pinned version without changing the live draft", async () => {

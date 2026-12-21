@@ -59,6 +59,50 @@ async function crashDuringUnsafe() {
 }
 
 describe("Tool effects", () => {
+  test("an empty ruleset defaults by tool effect: read allows, idempotent and unsafe ask", async () => {
+    const make = (name: string, effect: Tool.Effect) =>
+      Tool.define({
+        name,
+        description: name,
+        input: z.object({}),
+        effect,
+        execute: async () => name,
+      })
+    const tools = Tool.registry([make("inspect", "read"), make("sync", "idempotent"), make("charge", "unsafe")])
+    const asked: string[] = []
+    let gate: Permission.Gate
+    gate = Permission.create({
+      ruleset: {},
+      timeoutMs: 1000,
+      publish: (_runID, event) => {
+        if (event.type !== "permission.asked") return
+        asked.push(event.request.tool)
+        void gate.reply(event.request.id, "reject")
+      },
+    })
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "run",
+      tools,
+      permission: gate,
+      maxSteps: 2,
+      model: ScriptedModel.create([
+        {
+          calls: [
+            { name: "inspect", arguments: {} },
+            { name: "sync", arguments: {} },
+            { name: "charge", arguments: {} },
+          ],
+        },
+        { text: "Done." },
+      ]).model,
+      publish: () => {},
+    })
+    expect(result.status).toBe("completed")
+    expect(asked).toEqual(["sync", "charge"])
+  })
+
   test("define exposes effect, defaults to unsafe and keeps readOnly derived", () => {
     const base = { name: "t", description: "t", input: z.object({}), execute: async () => "" }
     expect(Tool.define({ ...base, effect: "read" })).toMatchObject({ effect: "read", readOnly: true })

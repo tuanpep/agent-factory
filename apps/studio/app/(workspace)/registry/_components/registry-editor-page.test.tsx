@@ -25,6 +25,9 @@ vi.mock("@/app/_lib/client", () => ({
       get: (...args: unknown[]) => mocks.get(...args),
       usage: (...args: unknown[]) => mocks.usage(...args),
     },
+    settings: {
+      get: () => Promise.resolve({ registry: { allowEnv: [] } }),
+    },
   },
 }));
 

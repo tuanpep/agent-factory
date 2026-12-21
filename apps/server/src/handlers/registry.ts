@@ -1,6 +1,5 @@
 import type { Builder } from "@xone/builder/builder"
 import { Api } from "@xone/contracts/api"
-import type { AgentSpec } from "@xone/contracts/agent-spec"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -40,6 +39,36 @@ export function registryHandlers(app: Builder.Info) {
       const found = await registry.version(c.req.param("itemID"), version)
       return found ? Http.json(found) : missing()
     })
+    .post(Api.routes.registry.publish.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.publish.body)
+      if ("response" in input) return input.response
+      const saved = await registry.publish(c.req.param("itemID"), input.data, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
+    })
+    .put(Api.routes.registry.promote.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.promote.body)
+      if ("response" in input) return input.response
+      const saved = await registry.promote(
+        c.req.param("itemID"),
+        c.req.param("label"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedItem(saved) : missing()
+    })
+    .post(Api.routes.registry.deprecate.path, async (c) => {
+      const version = Number(c.req.param("version"))
+      if (!Number.isInteger(version) || version < 1)
+        return Http.error("bad_request", "Version must be a positive integer")
+      const input = await Http.body(c.req.raw, Api.routes.registry.deprecate.body)
+      if ("response" in input) return input.response
+      const saved = await registry.deprecate(c.req.param("itemID"), version, input.data, Middleware.actorOf(c))
+      return saved ? savedVersion(saved) : missing()
+    })
+    .get(Api.routes.registry.releases.path, async (c) => {
+      const releases = await registry.releases(c.req.param("itemID"))
+      return releases ? Http.json(releases) : missing()
+    })
     .get(Api.routes.registry.diff.path, async (c) => {
       const from = Number(c.req.param("from"))
       const to = Number(c.req.param("to"))
@@ -66,23 +95,12 @@ export function registryHandlers(app: Builder.Info) {
         Middleware.actorOf(c),
       )
       if (!saved) return missing()
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved)
-    })
-    .put(Api.routes.registry.promote.path, async (c) => {
-      const input = await Http.body(c.req.raw, Api.routes.registry.promote.body)
-      if ("response" in input) return input.response
-      const saved = await registry.promote(
-        c.req.param("itemID"),
-        c.req.param("label"),
-        input.data,
-        Middleware.actorOf(c),
-      )
-      return saved ? savedItem(saved) : missing()
+      return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
     })
     .delete(Api.routes.registry.remove.path, async (c) => {
       const removed = await registry.remove(c.req.param("itemID"))
       if (removed === false) return missing()
-      return removed === true ? Http.empty() : invalid(removed.errors)
+      return removed === true ? Http.empty() : Http.invalid(removed.errors)
     })
     .get(Api.routes.registry.usage.path, (c) => {
       const usage = registry.usage(c.req.param("itemID"))
@@ -93,6 +111,12 @@ export function registryHandlers(app: Builder.Info) {
       if (!result) return Http.error("not_found", "No MCP server with that ID")
       return "error" in result ? Http.error("upstream", result.error) : Http.json(result)
     })
+    .post(Api.routes.registry.testGuardrail.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.testGuardrail.body)
+      if ("response" in input) return input.response
+      const result = await registry.testGuardrail(c.req.param("itemID"), input.data)
+      return result ? Http.json(result) : Http.error("not_found", "No guardrail with that ID")
+    })
     .get(Api.routes.registry.reviews.path, (c) => {
       const records = app.mcpReviews.list(c.req.param("itemID"))
       return records ? Http.json(records) : Http.error("not_found", "No MCP server with that ID")
@@ -102,7 +126,7 @@ export function registryHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       const result = await app.mcpReviews.accept(c.req.param("itemID"), c.req.param("toolName"), input.data)
       if (!result) return Http.error("not_found", "No MCP server with that ID")
-      return "errors" in result ? invalid(result.errors) : Http.json(result.record)
+      return "errors" in result ? Http.invalid(result.errors) : Http.json(result.record)
     })
     .get(Api.routes.registry.categories.path, () => Http.json(registry.categories()))
     .post(Api.routes.registry.upload.path, async (c) => {
@@ -120,7 +144,7 @@ export function registryHandlers(app: Builder.Info) {
       const saved = await registry.upload(c.req.param("itemID"), { name, contentType, bytes })
       if (!saved) return Http.error("not_found", "No skill with that ID")
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved.file, 201)
+      return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.file, 201)
     })
     .get(Api.routes.registry.download.path, async (c) => {
       const found = await registry.download(c.req.param("itemID"), c.req.param("fileID"))
@@ -141,19 +165,49 @@ export function registryHandlers(app: Builder.Info) {
       if (typeof removed === "object") return Http.conflict(removed.conflict.fields, removed.conflict.current)
       return removed ? Http.empty() : Http.error("not_found", "No file with that ID")
     })
+    .get(Api.routes.registry.export.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.registry.export.query)
+      if ("response" in query) return query.response
+      const exported = await registry.export(c.req.param("itemID"), query.data)
+      if (!exported) return missing()
+      if ("errors" in exported) return Http.invalid(exported.errors)
+      return new Response(exported.content.slice().buffer, {
+        headers: {
+          "Content-Type": exported.contentType,
+          "Content-Disposition": `attachment; filename="${exported.filename}"`,
+        },
+      })
+    })
+    .post(Api.routes.registry.import.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.import.body)
+      if ("response" in input) return input.response
+      const { kind, manifest, itemID } = input.data
+      const existing =
+        itemID !== undefined
+          ? registry.get(itemID)
+          : registry.list({ kind }).find((item) => item.name.toLowerCase() === manifest.name.toLowerCase())
+      const saved = await registry.import(input.data, Middleware.actorOf(c))
+      if (!saved) return missing()
+      return savedItem(saved, existing ? 200 : 201)
+    })
     .get(Api.routes.settings.ceiling.path, () => Http.json(app.ceiling.get()))
     .put(Api.routes.settings.setCeiling.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.settings.setCeiling.body)
       if ("response" in input) return input.response
-      const saved = await app.ceiling.set(input.data)
+      const saved = await app.ceiling.set(input.data, Middleware.actorOf(c))
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-      return "errors" in saved ? invalid(saved.errors) : Http.json(saved)
+      return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
     })
 }
 
 function savedItem(saved: Builder.SavedItem, status = 200) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-  return "errors" in saved ? invalid(saved.errors) : Http.json(saved.item, status)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.item, status)
+}
+
+function savedVersion(saved: Builder.SavedRegistryVersion, status = 200) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.version, status)
 }
 
 function safeDecode(value: string) {
@@ -166,8 +220,4 @@ function safeDecode(value: string) {
 
 function missing() {
   return Http.error("not_found", "No registry item with that ID")
-}
-
-function invalid(errors: AgentSpec.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
 }

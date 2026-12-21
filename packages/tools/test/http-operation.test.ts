@@ -1352,6 +1352,12 @@ describe("HttpOperation", () => {
       ctx.server.stop(true)
     }
   })
+
+  test("labels operations untrusted unless the operation marks itself trusted", () => {
+    expect(Toolbox.HttpOperation.parse(operation({})).trust).toBe("untrusted")
+    expect(compile("https://api.example.com", [operation({})])[0]?.trust).toBe("untrusted")
+    expect(compile("https://api.example.com", [operation({ trust: "trusted" })])[0]?.trust).toBe("trusted")
+  })
 })
 
 describe("HttpOperation.validateSpec", () => {

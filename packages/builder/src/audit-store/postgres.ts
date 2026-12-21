@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Audit } from "@xone/contracts/audit"
 import { SQL } from "bun"
 
-import type { Entry, Record, Store } from "../audit-store"
+import type { ConfigEntry, ConfigRecord, Entry, Record, Store } from "../audit-store"
 
 const STEPS = [
   `CREATE TABLE auth_audit (
@@ -23,6 +23,11 @@ const STEPS = [
     CREATE INDEX auth_audit_actor ON auth_audit (actor);
     CREATE INDEX auth_audit_subject ON auth_audit (subject);
     CREATE INDEX auth_audit_type ON auth_audit (type);`,
+  `ALTER TABLE auth_audit
+      ADD COLUMN target  TEXT,
+      ADD COLUMN version INTEGER,
+      ADD COLUMN hash    TEXT;
+    CREATE INDEX auth_audit_target ON auth_audit (target);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "audit", steps: STEPS }
@@ -46,6 +51,9 @@ interface AuditRow {
   user_agent: string | null
   outcome: string
   reason: string | null
+  target: string | null
+  version: number | string | null
+  hash: string | null
 }
 
 function iso(value: Date | string) {
@@ -66,6 +74,18 @@ function readRecord(row: AuditRow): Record {
   }
 }
 
+function readConfigRecord(row: AuditRow): ConfigRecord {
+  return {
+    seq: Number(row.seq),
+    time: iso(row.time),
+    type: Audit.ConfigType.parse(row.type),
+    actor: row.actor,
+    target: row.target ?? "",
+    version: row.version === null ? null : Number(row.version),
+    hash: row.hash,
+  }
+}
+
 export function connect(sql: SQL): Store {
   return {
     async append(entry: Entry, time = new Date().toISOString()) {
@@ -76,9 +96,23 @@ export function connect(sql: SQL): Store {
         RETURNING *`
       return readRecord(rows[0]!)
     },
+    async appendConfig(entry: ConfigEntry, time = new Date().toISOString()) {
+      const rows: AuditRow[] = await sql`INSERT INTO auth_audit
+        (time, type, actor, outcome, target, version, hash)
+        VALUES (${time}::timestamptz, ${entry.type}, ${entry.actor}, 'ok', ${entry.target},
+          ${entry.version}, ${entry.hash})
+        RETURNING *`
+      return readConfigRecord(rows[0]!)
+    },
     async list() {
-      const rows: AuditRow[] = await sql`SELECT * FROM auth_audit ORDER BY seq`
+      const rows: AuditRow[] = await sql`SELECT * FROM auth_audit
+        WHERE type NOT LIKE 'config.%' ORDER BY seq`
       return rows.map(readRecord)
+    },
+    async listConfig() {
+      const rows: AuditRow[] = await sql`SELECT * FROM auth_audit
+        WHERE type LIKE 'config.%' ORDER BY seq`
+      return rows.map(readConfigRecord)
     },
     close: async () => {},
   }

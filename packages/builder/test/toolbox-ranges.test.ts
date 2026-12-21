@@ -76,7 +76,7 @@ async function rangedToolbox(builder: Builder.Info) {
 }
 
 async function agent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(AgentSpec.Input.parse(input))
+  const saved = await builder.agents.create(AgentSpec.Input.parse(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
@@ -170,12 +170,14 @@ describe("toolbox version ranges", () => {
 
     const rangeMiss = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "range-miss", tools: [{ toolbox: id, version: "~1.1" }] }),
+      adminActor,
     )
     expect(rangeMiss).toEqual({
       errors: [{ path: ["tools", 0, "version"], message: expect.stringContaining("no published version matching") }],
     })
     const exactMiss = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "exact-miss", tools: [{ toolbox: id, version: "9.9.9" }] }),
+      adminActor,
     )
     expect(exactMiss).toEqual({
       errors: [{ path: ["tools", 0, "version"], message: expect.stringContaining("has no published version 9.9.9") }],
@@ -211,6 +213,7 @@ describe("toolbox version ranges", () => {
     const id = await rangedToolbox(ctx.builder)
     const result = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "beta-channel", tools: [{ toolbox: id, version: "beta" }] }),
+      adminActor,
     )
     expect(result).toEqual({
       errors: [{ path: ["tools", 0, "version"], message: "Toolbox 'core' has no channel 'beta'" }],

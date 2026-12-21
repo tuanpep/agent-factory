@@ -28,6 +28,7 @@ const entry: Artifact.Entry = {
   filename: "report.md",
   mediaType: "text/plain; charset=utf-8",
   sizeBytes: Buffer.byteLength(bytes),
+  version: 1,
   createdAt: time,
   runID: "run_report",
   agent: agent.name,

@@ -37,6 +37,8 @@ async function setup(script: ScriptedModel.Reply[] = []) {
     native: { workspaceDir: path.join(directory, "workspace") },
     model: ScriptedModel.create(script).model,
   })
+  const settings = builder.settings.get()
+  await builder.settings.update({ ...settings, registry: { ...settings.registry, autoPromote: false } })
   return {
     builder,
     async [Symbol.asyncDispose]() {
@@ -64,6 +66,7 @@ describe("promotion gate on labels", () => {
       spec: { body: "Always confirm the order id." },
     })
     const v1 = (await ctx.builder.registry.versions(skill.id))![0]!.version
+    await ctx.builder.registry.promote(skill.id, "production", { version: v1 }, adminActor)
 
     const updated = await ctx.builder.registry.update(
       skill.id,
@@ -95,6 +98,7 @@ describe("promotion gate on labels", () => {
     expect(gate).toEqual({ requireTests: true })
     expect(await ctx.builder.registry.getLabelGate(skill.id, "production")).toEqual({ requireTests: true })
 
+    const beforeBlocked = await ctx.builder.registry.releases(skill.id)
     const blocked = await ctx.builder.registry.promote(
       skill.id,
       "production",
@@ -109,8 +113,8 @@ describe("promotion gate on labels", () => {
         }),
       ]),
     })
-    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels?.production).toBeUndefined()
-    expect(await ctx.builder.registry.releases(skill.id)).toEqual([])
+    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels?.production).toBe(v1)
+    expect(await ctx.builder.registry.releases(skill.id)).toEqual(beforeBlocked)
 
     const shipped = await ctx.builder.registry.promote(
       skill.id,
@@ -130,17 +134,19 @@ describe("promotion gate on labels", () => {
     expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels?.production).toBe(v2)
 
     const audit = await ctx.builder.registry.releases(skill.id)
-    expect(audit).toEqual([
-      expect.objectContaining({
-        itemID: skill.id,
-        action: "promoted",
-        label: "production",
-        to: v2,
-        reason: "Hotfix after failed gate",
-        override: true,
-        actor: adminActor.id,
-      }),
-    ])
+    expect(audit).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          itemID: skill.id,
+          action: "promoted",
+          label: "production",
+          to: v2,
+          reason: "Hotfix after failed gate",
+          override: true,
+          actor: adminActor.id,
+        }),
+      ]),
+    )
   })
 
   test("requireTests allows promote when every follower case passes", async () => {
@@ -152,6 +158,17 @@ describe("promotion gate on labels", () => {
       spec: { body: "Body one." },
     })
     const v1 = (await ctx.builder.registry.versions(skill.id))![0]!.version
+    await ctx.builder.registry.promote(skill.id, "production", { version: v1 }, adminActor)
+    await ctx.builder.registry.update(
+      skill.id,
+      Registry.Input.parse({
+        kind: "skill",
+        name: "ok-skill",
+        description: "Guide.",
+        spec: { body: "Body two." },
+      }),
+    )
+    const v2 = (await ctx.builder.registry.versions(skill.id))!.at(-1)!.version
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "ok-agent", prompt: "Help.", skills: [skill.id] }),
       adminActor,
@@ -165,11 +182,14 @@ describe("promotion gate on labels", () => {
     if (!testCase || "errors" in testCase) throw new Error(JSON.stringify(testCase))
 
     await ctx.builder.registry.labelGate(skill.id, "production", { requireTests: true }, adminActor)
-    const result = await ctx.builder.registry.promote(skill.id, "production", { version: v1 }, adminActor)
-    expect(result).toMatchObject({ item: { labels: { production: v1 } } })
-    expect(await ctx.builder.registry.releases(skill.id)).toEqual([
-      expect.objectContaining({ action: "promoted", label: "production", to: v1, override: false }),
-    ])
+    const result = await ctx.builder.registry.promote(skill.id, "production", { version: v2 }, adminActor)
+    expect(result).toMatchObject({ item: { labels: { production: v2 } } })
+    const audit = await ctx.builder.registry.releases(skill.id)
+    const promoted = audit?.find(
+      (entry) => entry.action === "promoted" && entry.label === "production" && entry.to === v2,
+    )
+    expect(promoted).toBeDefined()
+    expect(promoted).not.toHaveProperty("override")
   })
 
   test("without requireTests, promote moves the label even when cases would fail", async () => {
@@ -181,6 +201,17 @@ describe("promotion gate on labels", () => {
       spec: { body: "Body." },
     })
     const v1 = (await ctx.builder.registry.versions(skill.id))![0]!.version
+    await ctx.builder.registry.promote(skill.id, "production", { version: v1 }, adminActor)
+    await ctx.builder.registry.update(
+      skill.id,
+      Registry.Input.parse({
+        kind: "skill",
+        name: "ungated",
+        description: "Guide.",
+        spec: { body: "Body two." },
+      }),
+    )
+    const v2 = (await ctx.builder.registry.versions(skill.id))!.at(-1)!.version
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "ungated-agent", prompt: "Help.", skills: [skill.id] }),
       adminActor,
@@ -193,7 +224,7 @@ describe("promotion gate on labels", () => {
     })
 
     expect(await ctx.builder.registry.getLabelGate(skill.id, "production")).toEqual({ requireTests: false })
-    const result = await ctx.builder.registry.promote(skill.id, "production", { version: v1 }, adminActor)
-    expect(result).toMatchObject({ item: { labels: { production: v1 } } })
+    const result = await ctx.builder.registry.promote(skill.id, "production", { version: v2 }, adminActor)
+    expect(result).toMatchObject({ item: { labels: { production: v2 } } })
   })
 })

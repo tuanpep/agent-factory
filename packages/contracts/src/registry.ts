@@ -2,30 +2,46 @@ export * as Registry from "./registry"
 
 import { z } from "zod"
 
+import { Guardrail } from "./guardrail"
 import { Id } from "./id"
 import { Permission } from "./permission"
 import { Toolbox } from "./toolbox"
 
 /**
- * Parts that agents reuse instead of defining their own: permission policies, skills, MCP servers and prompt blocks.
- * Each is created once and referenced by ID from any number of agents. Editing one changes every agent that uses it;
- * deleting one is refused while an agent uses it.
+ * Parts that agents reuse instead of defining their own: permission policies, guardrails, skills, MCP servers and
+ * prompt blocks. Each is created once and referenced by ID from any number of agents. Editing one changes every agent
+ * that uses it; deleting one is refused while an agent or platform setting uses it.
  */
-export const Kind = z.enum(["policy", "skill", "mcp", "prompt"])
+export const Kind = z.enum(["policy", "guardrail", "skill", "mcp", "prompt"])
 export type Kind = z.infer<typeof Kind>
+
+const slug = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(40)
 
 /**
  * Groups items for reuse and for pickers: `common` for company-wide parts, one per domain (`travel`, `finance`). It
  * does not limit which agent may use an item.
  */
-export const Category = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
-  .max(40)
-  .default("common")
+export const Category = slug.default("common")
 export type Category = z.infer<typeof Category>
 
 export const DEFAULT_CATEGORY = "common"
+
+/** Label the server moves to every newly published version and reserves for itself. */
+export const LATEST = "latest"
+
+/** Label followed by a bare ID reference and by publishing when auto-promotion is on. */
+export const DEFAULT_LABEL = "production"
+
+/** A movable label name: follows the category rules, with `latest` reserved for the server. */
+export const Label = slug.refine((name) => name !== LATEST, "The latest label is reserved")
+export type Label = z.infer<typeof Label>
+
+/** Labels on an item head: `latest` plus custom labels, each pointing at one published version. */
+export const Labels = z.record(z.union([z.literal(LATEST), Label]), z.number().int().positive())
+export type Labels = z.infer<typeof Labels>
 
 /** Unique per kind. Renaming breaks nothing, because agents refer to items by ID. */
 const Name = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _")
@@ -120,6 +136,7 @@ const stamps = { createdAt: z.string(), updatedAt: z.string() }
 
 const inputs = {
   policy: z.object({ kind: z.literal("policy"), ...fields, spec: PolicySpec }),
+  guardrail: z.object({ kind: z.literal("guardrail"), ...fields, spec: Guardrail.Spec }),
   skill: z.object({ kind: z.literal("skill"), ...fields, spec: SkillInputSpec }),
   mcp: z.object({ kind: z.literal("mcp"), ...fields, spec: McpInputSpec }),
   prompt: z.object({ kind: z.literal("prompt"), ...fields, spec: PromptSpec }),
@@ -133,17 +150,32 @@ const changelog = z.string().trim().max(500).optional()
  */
 export const Input = z.discriminatedUnion("kind", [
   inputs.policy.extend({ changelog }),
+  inputs.guardrail.extend({ changelog }),
   inputs.skill.extend({ changelog }),
   inputs.mcp.extend({ changelog }),
   inputs.prompt.extend({ changelog }),
 ])
 export type Input = z.infer<typeof Input>
 
+/** Replace an item only while it is still at the revision the editor read. */
+export const UpdateInput = z.discriminatedUnion("kind", [
+  inputs.policy.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.guardrail.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.skill.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.mcp.extend({ changelog, revision: z.number().int().positive() }),
+  inputs.prompt.extend({ changelog, revision: z.number().int().positive() }),
+])
+export type UpdateInput = z.infer<typeof UpdateInput>
+
+const itemLabels = { labels: Labels.default({}) }
+const itemRevision = { revision: z.number().int().positive().default(1) }
+
 export const Item = z.discriminatedUnion("kind", [
-  inputs.policy.extend({ id: Id.Policy, ...stamps }),
-  inputs.skill.extend({ id: Id.Skill, ...stamps, spec: SkillSpec }),
-  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec }),
-  inputs.prompt.extend({ id: Id.Prompt, ...stamps }),
+  inputs.policy.extend({ id: Id.Policy, ...stamps, ...itemLabels, ...itemRevision }),
+  inputs.guardrail.extend({ id: Id.Guardrail, ...stamps, ...itemLabels, ...itemRevision }),
+  inputs.skill.extend({ id: Id.Skill, ...stamps, ...itemLabels, spec: SkillSpec, ...itemRevision }),
+  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec, ...itemRevision }),
+  inputs.prompt.extend({ id: Id.Prompt, ...stamps, ...itemLabels, ...itemRevision }),
 ])
 export type Item = z.infer<typeof Item>
 export type Of<K extends Kind> = Extract<Item, { kind: K }>
@@ -166,6 +198,8 @@ const versionFields = {
   changelog: z.string().nullable(),
   author: z.string(),
   createdAt: z.string(),
+  /** True when this version is deprecated; stored versions are immutable, only this lifecycle mark changes. */
+  deprecated: z.boolean().optional(),
 }
 
 /** One published version of a registry item in a history list, without its spec snapshot. */
@@ -177,6 +211,20 @@ export const Version = VersionSummary.extend({
   spec: z.record(z.string(), z.unknown()),
 })
 export type Version = z.infer<typeof Version>
+
+/** Publish the current draft as the next immutable version; `latest` moves to it. */
+export const PublishInput = z.object({
+  changelog: z.string().trim().max(500).optional(),
+  /** Compare-and-set on the draft revision. */
+  expectedDraftRevision: z.number().int().positive().optional(),
+})
+export type PublishInput = z.infer<typeof PublishInput>
+
+/** Deprecate a published version: it stays readable but warns when referenced. */
+export const DeprecateInput = z.object({
+  reason: z.string().trim().max(500).optional(),
+})
+export type DeprecateInput = z.infer<typeof DeprecateInput>
 
 /** One leaf field that differs between two versions, at a dotted/bracketed path such as `body`. */
 export const FieldChange = z.object({
@@ -206,11 +254,32 @@ export type Diff = z.infer<typeof Diff>
 export const ListQuery = z.object({ kind: Kind.optional(), category: z.string().optional() })
 export type ListQuery = z.infer<typeof ListQuery>
 
+/** How an agent refers to a registry part: follow a label (a bare ID means `production`) or pin a version. */
+export const UsageRef = z.union([
+  z.strictObject({ label: Label }),
+  z.strictObject({ version: z.number().int().positive() }),
+])
+export type UsageRef = z.infer<typeof UsageRef>
+
+/** One agent using an item, how it refers to it, the resolved version and how far behind it lags. */
+export const UsageEntry = z.object({
+  id: Id.Agent,
+  name: z.string(),
+  ref: UsageRef,
+  /** Version the reference currently resolves to; null when its label points at no published version. */
+  resolvedVersion: z.number().int().positive().nullable(),
+  /** Published versions newer than the resolved version. */
+  versionsBehind: z.number().int().nonnegative(),
+})
+export type UsageEntry = z.infer<typeof UsageEntry>
+
 /** Who uses an item: shown before an edit, and the reason a delete is refused. */
 export const Usage = z.object({
-  agents: z.array(z.object({ id: Id.Agent, name: z.string() })),
+  agents: z.array(UsageEntry),
   /** True when the item is the policy ceiling. */
   ceiling: z.boolean(),
+  /** True when a guardrail is in the platform settings set applied to every run. */
+  platform: z.boolean().optional(),
 })
 export type Usage = z.infer<typeof Usage>
 
@@ -230,6 +299,14 @@ export type McpTest = z.infer<typeof McpTest>
 /** The policy every agent's rules are capped by. `null`: the platform settings `permission`. */
 export const Ceiling = z.object({ policyID: Id.Policy.nullable() })
 export type Ceiling = z.infer<typeof Ceiling>
+
+/** The stored policy ceiling with its optimistic revision. */
+export const CeilingDetail = Ceiling.extend({ revision: z.number().int().nonnegative() })
+export type CeilingDetail = z.infer<typeof CeilingDetail>
+
+/** Set the policy ceiling only while it is still at the revision the editor read. */
+export const CeilingUpdate = Ceiling.extend({ revision: z.number().int().nonnegative() })
+export type CeilingUpdate = z.infer<typeof CeilingUpdate>
 
 /** The text extracted from a skill file. */
 export const FileText = z.object({ text: z.string() })

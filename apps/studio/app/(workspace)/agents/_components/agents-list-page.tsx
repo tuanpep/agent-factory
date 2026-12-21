@@ -10,7 +10,7 @@ import {
   Text,
 } from "@mantine/core";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
-import { IconPlus } from "@tabler/icons-react";
+import { IconPlus, IconUpload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -38,6 +38,7 @@ import {
   STATUSES,
   type AgentListQuery,
 } from "../_lib/list-query";
+import { AgentManifestImportModal } from "./manifest-import";
 
 const loadAgentSpecs = () => client.agent.specs();
 
@@ -56,6 +57,7 @@ export function AgentsListPage() {
   const query = useMemo(() => parseAgentListQuery(params), [params]);
   const resource = useResource("agent.specs", loadAgentSpecs);
   const [deleteError, setDeleteError] = useState<string>();
+  const [importOpened, setImportOpened] = useState(false);
 
   const agents = useMemo(() => resource.data ?? [], [resource.data]);
   const visible = useMemo(
@@ -275,34 +277,54 @@ export function AgentsListPage() {
     ) : undefined;
 
   return (
-    <ListPage
-      title={t("title")}
-      actions={
-        admin ? (
-          <Button
-            component={Link}
-            href="/agents/new"
-            leftSection={<IconPlus size={16} aria-hidden />}
-          >
-            {t("new")}
-          </Button>
-        ) : undefined
-      }
-      toolbar={toolbar}
-      loading={firstLoad}
-      error={loadError}
-      onRetry={resource.reload}
-      empty={empty}
-    >
-      <DataTable
-        ariaLabel={t("title")}
-        columns={columns}
-        rows={visible}
-        getRowKey={({ spec }) => spec.id}
-        error={staleError}
+    <>
+      <ListPage
+        title={t("title")}
+        actions={
+          admin ? (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconUpload size={16} aria-hidden />}
+                onClick={() => setImportOpened(true)}
+              >
+                {t("manifest.open")}
+              </Button>
+              <Button
+                component={Link}
+                href="/agents/new"
+                leftSection={<IconPlus size={16} aria-hidden />}
+              >
+                {t("new")}
+              </Button>
+            </Group>
+          ) : undefined
+        }
+        toolbar={toolbar}
+        loading={firstLoad}
+        error={loadError}
         onRetry={resource.reload}
-        minWidth={760}
+        empty={empty}
+      >
+        <DataTable
+          ariaLabel={t("title")}
+          columns={columns}
+          rows={visible}
+          getRowKey={({ spec }) => spec.id}
+          error={staleError}
+          onRetry={resource.reload}
+          minWidth={760}
+        />
+      </ListPage>
+      <AgentManifestImportModal
+        opened={importOpened}
+        onClose={() => setImportOpened(false)}
+        onImported={(agent) => {
+          invalidate("agent");
+          router.push(`/agents/${agent.id}`);
+        }}
       />
-    </ListPage>
+    </>
   );
 }
