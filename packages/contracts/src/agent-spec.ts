@@ -7,6 +7,7 @@ import { Id } from "./id"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
+import { Scoring } from "./scoring"
 import { Toolbox } from "./toolbox"
 
 /** How a tool resolves one auth scheme: the org connection, or the connection of the run's user. */
@@ -91,6 +92,8 @@ export const Info = z.object({
   model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters").optional(),
   /** Up to 3 backup models, tried in order after the selected model's retries run out. */
   fallbacks: z.array(FallbackModel).max(3, "Add at most 3 fallback models").default([]),
+  /** Admission checks scored after a run finishes, on the background queue. */
+  scoring: Scoring.Settings.default({ scorers: [] }),
 })
 export type Info = z.infer<typeof Info>
 

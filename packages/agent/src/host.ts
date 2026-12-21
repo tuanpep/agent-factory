@@ -50,11 +50,18 @@ export interface Settings {
   quotas?: SettingsContract.Info["quotas"]
 }
 
+/** The model-selection fields a settings callback reads. An `Agent.Info` satisfies it. */
+export interface Choice {
+  provider?: string
+  model?: string
+  fallbacks?: { provider: string; model: string }[]
+}
+
 export interface Options {
   /** Where runs are kept. The caller opens it and closes it. */
   store: Store.Store
   /** Live persisted settings for an agent (unset for the default); new runs snapshot current values. */
-  settings: (agent?: Agent.Info) => Settings
+  settings: (agent?: Choice) => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
@@ -74,6 +81,8 @@ export interface Options {
 export interface Info {
   config: Config.Resolved
   engine: Engine.Engine
+  /** The model for a selection, optionally overriding the model name within its selected provider. */
+  modelFor(selection?: Choice, model?: string): Model.Info
 }
 
 /** A model for an agent with no provider: calls fail clearly instead of using an environment key. */
@@ -115,6 +124,17 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     models.set(key, built)
     return built
   }
+  const modelFor = (selection?: Choice, override?: string) => {
+    if (options.model) return options.model
+    const settings = options.settings(
+      selection && override !== undefined ? { ...selection, model: override } : selection,
+    )
+    const provider = settings.provider
+    if (!provider) return unconfigured
+    const model = override ?? provider.model
+    if (model === provider.model) return currentModel(settings)
+    return currentModel({ ...settings, provider: { ...provider, model } })
+  }
   const engine = Engine.create({
     settings: (agent?: Agent.Info) => {
       const settings = options.settings(agent)
@@ -139,7 +159,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })
-  return { config, engine }
+  return { config, engine, modelFor }
 }
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */

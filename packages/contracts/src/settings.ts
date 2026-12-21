@@ -110,6 +110,12 @@ export const Info = z.object({
   permissionTimeoutSeconds: z.number().int().positive().default(600),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
+  /** Live scoring behavior. `budget` limits model-judge scorer cost per UTC day, in US dollars. */
+  scoring: z
+    .object({
+      budget: z.number().nonnegative().default(1),
+    })
+    .prefault({}),
   /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
   sso: z
     .object({

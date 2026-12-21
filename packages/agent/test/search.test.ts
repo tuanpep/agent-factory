@@ -133,6 +133,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     limits: {},
     mode: "primary",
     fallbacks: [],
+    scoring: { scorers: [] },
   }
   return {
     spec,

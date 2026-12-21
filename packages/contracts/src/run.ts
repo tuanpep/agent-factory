@@ -57,6 +57,8 @@ export const Info = z.object({
   model: z.string(),
   /** Set when another run delegated this one (a subagent run). */
   parentRunID: z.string().nullable(),
+  /** Where the run came from (`api`, `mcp`, `trigger`, `subagent`); absent on older runs. */
+  origin: z.string().trim().min(1).optional(),
   sessionID: z.string().nullable(),
   /**
    * The signed-in user who started it; a subagent run carries its parent's. Only that user or an admin may answer its

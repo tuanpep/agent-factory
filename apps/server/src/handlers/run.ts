@@ -38,8 +38,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
             return Http.error("not_found", "No session with that ID")
         }
         const start = key
-          ? { ...input.data, agentID: key.agentID, userID: actor.id }
-          : { ...input.data, userID: actor.id }
+          ? { ...input.data, agentID: key.agentID, userID: actor.id, origin: "api" }
+          : { ...input.data, userID: actor.id, origin: "api" }
         if (start.attachments?.length) {
           if (start.sessionID === undefined)
             return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")

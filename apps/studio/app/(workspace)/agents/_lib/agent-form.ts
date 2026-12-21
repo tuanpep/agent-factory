@@ -74,6 +74,7 @@ export const emptyDraft = (): AgentDraft => ({
   provider: undefined,
   model: undefined,
   fallbacks: [],
+  scoring: { scorers: [] },
   prompts: [],
   prompt: "",
   tools: [],

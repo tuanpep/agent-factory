@@ -92,6 +92,8 @@ export interface StartInput {
   /** Continue this session: the run starts from the previous run's history and uses the session's agent. */
   sessionID?: string
   parentRunID?: string
+  /** Where the run came from (`api`, `mcp`, `trigger`); a delegated run is always `subagent`. */
+  origin?: string
   /** The signed-in user starting it. Ignored for a subagent run, which carries its parent's. */
   userID?: string
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
@@ -512,6 +514,7 @@ export function create(options: Options) {
       parentRunID: input.parentRunID,
       model: settings.model.id,
       owner,
+      ...(input.parentRunID === undefined ? (input.origin ? { origin: input.origin } : {}) : { origin: "subagent" }),
       ...(userID ? { userID } : {}),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),

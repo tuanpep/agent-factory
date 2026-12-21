@@ -74,6 +74,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.diff": "authenticated",
   "agent.remove": "admin",
   "agent.specs": "authenticated",
+  "agent.scores": "authenticated",
 
   "trigger.list": "authenticated",
   "trigger.create": "admin",
@@ -173,6 +174,7 @@ export const MATRIX: Record<string, Policy> = {
   "run.events": "authenticated",
   "run.cancel": "authenticated",
   "run.input": "authenticated",
+  "run.scores": "authenticated",
 
   "mcp.post": "authenticated",
   "mcp.stream": "authenticated",

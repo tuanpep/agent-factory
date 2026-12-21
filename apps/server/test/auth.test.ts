@@ -252,6 +252,8 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.deprecate"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.yank"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.undeprecate"]).toBe("authenticated")
+  expect(Policy.MATRIX["agent.scores"]).toBe("authenticated")
+  expect(Policy.MATRIX["run.scores"]).toBe("authenticated")
 })
 
 test("HEAD requests take the GET route's policy", async () => {
