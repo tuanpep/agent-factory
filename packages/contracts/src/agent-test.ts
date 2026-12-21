@@ -1,0 +1,98 @@
+export * as AgentTest from "./agent-test"
+
+import { z } from "zod"
+
+import { Id } from "./id"
+
+/** One assertion checked against a finished agent run. */
+export const Assertion = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("answer_contains"), text: z.string().min(1) }),
+  z.strictObject({ type: z.literal("answer_not_contains"), text: z.string().min(1) }),
+  z.strictObject({ type: z.literal("tool_called"), tool: z.string().min(1) }),
+  z.strictObject({ type: z.literal("tool_not_called"), tool: z.string().min(1) }),
+  z.strictObject({ type: z.literal("permission_asked"), tool: z.string().min(1).optional() }),
+  z.strictObject({ type: z.literal("finished_ok") }),
+])
+export type Assertion = z.infer<typeof Assertion>
+
+const name = z.string().trim().min(1).max(120)
+const task = z.string().trim().min(1).max(4000)
+
+/** Create or replace a saved test case. The ID and agent come from the path. */
+export const CaseInput = z.object({
+  name,
+  task,
+  assertions: z.array(Assertion).min(1),
+})
+export type CaseInput = z.infer<typeof CaseInput>
+
+/** A saved agent test case: a task plus assertions over the run outcome. */
+export const Case = CaseInput.extend({
+  id: Id.AgentTest,
+  agentID: Id.Agent,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Case = z.infer<typeof Case>
+
+/**
+ * One part pin applied while compiling the candidate: the same kinds as `Run.PartPin`, without a content hash,
+ * because the version is chosen on purpose for the test rather than recorded after a real run.
+ */
+export const PartOverride = z.object({
+  kind: z.enum(["skill", "prompt", "policy"]),
+  id: z.string().min(1),
+  version: z.number().int().positive(),
+  /** The label it was resolved through, if any. */
+  label: z.string().optional(),
+})
+export type PartOverride = z.infer<typeof PartOverride>
+
+/** Which agent snapshot to compile, plus optional part version overrides. */
+export const Candidate = z.object({
+  agent: z.union([
+    z.strictObject({ version: z.number().int().positive() }),
+    z.strictObject({ draft: z.literal(true) }),
+  ]),
+  overrides: z.array(PartOverride).default([]),
+})
+export type Candidate = z.infer<typeof Candidate>
+
+/** `scripted` checks wiring with a fixed model; `agent` uses the agent's configured model for behavior. */
+export const Model = z.enum(["scripted", "agent"])
+export type Model = z.infer<typeof Model>
+
+export const RunStatus = z.enum(["pending", "running", "passed", "failed", "error"])
+export type RunStatus = z.infer<typeof RunStatus>
+
+/** Outcome of one assertion in a finished test run. */
+export const AssertionResult = z.object({
+  index: z.number().int().nonnegative(),
+  passed: z.boolean(),
+  message: z.string().optional(),
+})
+export type AssertionResult = z.infer<typeof AssertionResult>
+
+/** Start a test run against a candidate resolution without publishing. */
+export const RunInput = z.object({
+  caseID: Id.AgentTest,
+  candidate: Candidate,
+  /** Defaults to the scripted model so CI stays deterministic. */
+  model: Model.default("scripted"),
+})
+export type RunInput = z.infer<typeof RunInput>
+
+/** One execution of a saved case against a candidate. */
+export const Run = z.object({
+  id: Id.AgentTestRun,
+  caseID: Id.AgentTest,
+  candidate: Candidate,
+  model: Model,
+  status: RunStatus,
+  results: z.array(AssertionResult).default([]),
+  /** Present when status is `error`. */
+  error: z.string().optional(),
+  createdAt: z.string(),
+  finishedAt: z.string().nullable().optional(),
+})
+export type Run = z.infer<typeof Run>

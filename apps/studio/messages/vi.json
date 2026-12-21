@@ -659,7 +659,8 @@
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
-      "triggers": "Kích hoạt"
+      "triggers": "Kích hoạt",
+      "scores": "Điểm số"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
@@ -858,6 +859,20 @@
       "noSchemes": "Phiên bản bộ công cụ này chưa khai báo lược đồ xác thực nào.",
       "loading": "Đang tải các lược đồ xác thực…",
       "loadFailed": "Không tải được các lược đồ xác thực cho phiên bản bộ công cụ này."
+    },
+    "scores": {
+      "title": "Điểm số",
+      "description": "Điểm số đã ghi cho các lượt chạy của trợ lý này, cũ nhất trước.",
+      "empty": "Chưa có điểm số. Cấu hình trình chấm hoặc đánh giá câu trả lời trong Chat.",
+      "trendDescription": "Điểm trung bình theo phiên bản đã xuất bản, cũ nhất trước.",
+      "pointSummary": "{value} · {count} lượt chạy",
+      "averageLabel": "{version}: trung bình {value}",
+      "recentTitle": "Điểm số gần đây",
+      "recentDescription": "Điểm số mới nhất trước.",
+      "userFeedback": "Góp ý người dùng",
+      "addTestCase": "Thêm làm ca kiểm thử",
+      "added": "Đã thêm",
+      "addedHint": "Đã sao chép nhiệm vụ và kiểm tra thất bại vào một ca kiểm thử."
     }
   },
   "Toolboxes": {

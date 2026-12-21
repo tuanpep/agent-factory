@@ -8,6 +8,19 @@ import { Id } from "./id"
 export const Source = z.enum(["scorer", "user"])
 export type Source = z.infer<typeof Source>
 
+/** The scorer ID every thumbs-up/down feedback score uses. */
+export const FEEDBACK_SCORER_ID = "feedback"
+
+/** A person's thumbs-up or thumbs-down on a finished run. */
+export const FeedbackRating = z.enum(["up", "down"])
+export type FeedbackRating = z.infer<typeof FeedbackRating>
+
+export const FeedbackInput = z.strictObject({
+  rating: FeedbackRating,
+  reason: z.string().trim().max(2000).optional(),
+})
+export type FeedbackInput = z.infer<typeof FeedbackInput>
+
 /** One score for a finished run. The value is normalized to 0..1. */
 export const Info = z.object({
   id: Id.Score,

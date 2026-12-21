@@ -1301,6 +1301,82 @@ test("scores for an agent and its runs are served through the API", async () => 
   await expect(ctx.client.run.scores("run_missing")).rejects.toMatchObject({ status: 404 })
 })
 
+test("the run owner rates a finished run once per click and others cannot", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const owner = await userSession(ctx.url, ctx.identity, { email: "owner@example.test" })
+  const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+  const run = await owner.client.run.create({ task: "go", agentID: ctx.assistantID })
+  const deadline = Date.now() + 2000
+  let finished = await owner.client.run.get(run.id)
+  while (finished.status === "running" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    finished = await owner.client.run.get(run.id)
+  }
+  expect(finished.status).toBe("completed")
+
+  const down = await owner.client.run.feedback(run.id, { rating: "down", reason: "Wrong tool" })
+  expect(down).toMatchObject({
+    runID: run.id,
+    agentID: ctx.assistantID,
+    agentVersion: 1,
+    scorerID: "feedback",
+    value: 0,
+    reason: "Wrong tool",
+    source: "user",
+  })
+  const up = await owner.client.run.feedback(run.id, { rating: "up" })
+  expect(up).toMatchObject({ value: 1, reason: "Thumbs up", source: "user" })
+  expect(await owner.client.run.scores(run.id)).toEqual([down, up])
+
+  await expect(other.client.run.feedback(run.id, { rating: "up" })).rejects.toMatchObject({ status: 404 })
+  await expect(other.client.run.scores(run.id)).rejects.toMatchObject({ status: 404 })
+  await expect(ctx.client.run.feedback(run.id, { rating: "up" })).rejects.toMatchObject({ status: 404 })
+  await expect(owner.client.run.feedback("run_missing", { rating: "up" })).rejects.toMatchObject({ status: 404 })
+})
+
+test("saved agent test cases are created, read, updated and removed through the API", async () => {
+  const ctx = await setup([])
+  const created = await ctx.client.agentTest.create(ctx.assistantID, {
+    name: "Says done",
+    task: "Say done",
+    assertions: [{ type: "answer_contains", text: "Done" }],
+  })
+  expect(created).toMatchObject({
+    agentID: ctx.assistantID,
+    name: "Says done",
+    task: "Say done",
+    assertions: [{ type: "answer_contains", text: "Done" }],
+  })
+  expect(created.id.startsWith("ats_")).toBe(true)
+  expect(await ctx.client.agentTest.list(ctx.assistantID)).toEqual([created])
+  expect(await ctx.client.agentTest.get(ctx.assistantID, created.id)).toEqual(created)
+  const updated = await ctx.client.agentTest.update(ctx.assistantID, created.id, {
+    name: "Says done twice",
+    task: created.task,
+    assertions: [{ type: "finished_ok" }],
+  })
+  expect(updated).toMatchObject({ id: created.id, name: "Says done twice", assertions: [{ type: "finished_ok" }] })
+  expect(updated.updatedAt >= created.updatedAt).toBe(true)
+  await ctx.client.agentTest.remove(ctx.assistantID, created.id)
+  expect(await ctx.client.agentTest.list(ctx.assistantID)).toEqual([])
+  await expect(ctx.client.agentTest.get(ctx.assistantID, created.id)).rejects.toMatchObject({ status: 404 })
+  await expect(
+    ctx.client.agentTest.create(Id.create("agent"), {
+      name: "Missing",
+      task: "Do it",
+      assertions: [{ type: "finished_ok" }],
+    }),
+  ).rejects.toMatchObject({ status: 404 })
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "tests-contributor@example.test" })
+  await expect(
+    contributor.client.agentTest.create(ctx.assistantID, {
+      name: "Denied",
+      task: "Do it",
+      assertions: [{ type: "finished_ok" }],
+    }),
+  ).rejects.toMatchObject({ status: 403 })
+})
+
 test("a request with a Host the server does not know is refused", async () => {
   const ctx = await setup([])
   const call = (host: string) => fetch(`${ctx.url}/api/health`, { headers: { host } })

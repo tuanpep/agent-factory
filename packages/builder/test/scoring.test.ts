@@ -299,6 +299,32 @@ describe("live scoring", () => {
     expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
   })
 
+  test("owner feedback records a user score against the run version and notifies listeners", async () => {
+    await using ctx = await setup({ script: [{ text: "Done." }] })
+    const agent = await createAgent(ctx.builder, { name: "rated" })
+    const seen: string[] = []
+    const stop = ctx.builder.scores.subscribe((score) => seen.push(score.id))
+    const outcome = await ctx.builder.engine.run({ task: "go", agentID: agent.id })
+    expect(await ctx.builder.scores.feedback("run_missing", { rating: "up" })).toBeUndefined()
+    const down = await ctx.builder.scores.feedback(outcome.runID, { rating: "down", reason: " Wrong tool " })
+    expect(down).toMatchObject({
+      runID: outcome.runID,
+      agentID: agent.id,
+      agentVersion: 1,
+      scorerID: "feedback",
+      value: 0,
+      reason: "Wrong tool",
+      source: "user",
+    })
+    expect(seen).toContain(down!.id)
+    const up = await ctx.builder.scores.feedback(outcome.runID, { rating: "up" })
+    expect(up).toMatchObject({ value: 1, reason: "Thumbs up" })
+    expect(seen).toEqual([down!.id, up!.id])
+    stop()
+    await ctx.builder.scores.feedback(outcome.runID, { rating: "up" })
+    expect(seen).toEqual([down!.id, up!.id])
+  })
+
   test("judge cost counts against settings scoring.budget", async () => {
     await using ctx = await setup({
       script: [

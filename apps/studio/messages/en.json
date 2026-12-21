@@ -659,7 +659,8 @@
       "label": "Agent sections",
       "editor": "Editor",
       "versions": "Versions",
-      "triggers": "Triggers"
+      "triggers": "Triggers",
+      "scores": "Scores"
     },
     "changelog": {
       "title": "Version changelog",
@@ -858,6 +859,20 @@
       "noSchemes": "No auth schemes declared for this toolbox version.",
       "loading": "Loading auth schemes…",
       "loadFailed": "Could not load auth schemes for this toolbox version."
+    },
+    "scores": {
+      "title": "Scores",
+      "description": "Scores recorded for this agent's runs, oldest first.",
+      "empty": "No scores yet. Configure a scorer or rate a reply in Chat.",
+      "trendDescription": "Average score per published version, oldest first.",
+      "pointSummary": "{value} · {count, plural, one {# run} other {# runs}}",
+      "averageLabel": "{version}: average {value}",
+      "recentTitle": "Recent scores",
+      "recentDescription": "Newest scores first.",
+      "userFeedback": "User feedback",
+      "addTestCase": "Add as test case",
+      "added": "Added",
+      "addedHint": "Copied the task and failing check into a test case."
     }
   },
   "Toolboxes": {

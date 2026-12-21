@@ -5,7 +5,12 @@ import { ErrorBody } from "@xone/contracts/error";
 import type { Registry } from "@xone/contracts/registry";
 import type { z } from "zod";
 
-export const AGENT_EDITOR_TABS = ["editor", "versions", "triggers"] as const;
+export const AGENT_EDITOR_TABS = [
+  "editor",
+  "versions",
+  "scores",
+  "triggers",
+] as const;
 export type AgentEditorTab = (typeof AGENT_EDITOR_TABS)[number];
 
 /** Unknown or missing `?tab=` values fall back to the editor; new agents have no history yet. */
@@ -14,7 +19,7 @@ export function parseAgentEditorTab(
   versioned: boolean,
 ): AgentEditorTab {
   return versioned &&
-    (value === "versions" || value === "triggers")
+    (value === "versions" || value === "scores" || value === "triggers")
     ? value
     : "editor";
 }

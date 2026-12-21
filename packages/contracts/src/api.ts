@@ -6,6 +6,7 @@ import { Artifact } from "./artifact"
 
 import { Agent } from "./agent"
 import { AgentSpec } from "./agent-spec"
+import { AgentTest } from "./agent-test"
 import { Audit } from "./audit"
 import { Auth } from "./auth"
 import { Catalog } from "./catalog"
@@ -268,6 +269,44 @@ export const routes = {
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
     /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
     scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
+  },
+  agentTest: {
+    list: { method: "GET", path: "/api/agents/:agentID/tests", response: z.array(AgentTest.Case) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/tests",
+      body: AgentTest.CaseInput,
+      response: AgentTest.Case,
+    },
+    get: {
+      method: "GET",
+      path: "/api/agents/:agentID/tests/:testID",
+      response: AgentTest.Case,
+    },
+    update: {
+      method: "PUT",
+      path: "/api/agents/:agentID/tests/:testID",
+      body: AgentTest.CaseInput,
+      response: AgentTest.Case,
+    },
+    remove: { method: "DELETE", path: "/api/agents/:agentID/tests/:testID" },
+    /** Run a saved case against a candidate resolution without publishing or moving labels. */
+    run: {
+      method: "POST",
+      path: "/api/agents/:agentID/tests/run",
+      body: AgentTest.RunInput,
+      response: AgentTest.Run,
+    },
+    runs: {
+      method: "GET",
+      path: "/api/agents/:agentID/tests/:testID/runs",
+      response: z.array(AgentTest.Run),
+    },
+    getRun: {
+      method: "GET",
+      path: "/api/agents/:agentID/test-runs/:runID",
+      response: AgentTest.Run,
+    },
   },
   trigger: {
     list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
@@ -640,6 +679,13 @@ export const routes = {
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
     /** Scores recorded for this run, oldest first. */
     scores: { method: "GET", path: "/api/runs/:runID/scores", response: z.array(Score.Info) },
+    /** The run's owner records thumbs-up or thumbs-down feedback as a user score. */
+    feedback: {
+      method: "POST",
+      path: "/api/runs/:runID/feedback",
+      body: Score.FeedbackInput,
+      response: Score.Info,
+    },
   },
   /**
    * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end

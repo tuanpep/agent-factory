@@ -25,6 +25,22 @@ describe("Score contracts", () => {
     expect(Id.Score.safeParse(score.id).success).toBe(true)
   })
 
+  test("validates feedback rating and exposes the run feedback route", () => {
+    expect(Score.FeedbackInput.parse({ rating: "up" })).toEqual({ rating: "up" })
+    expect(Score.FeedbackInput.parse({ rating: "down", reason: " Wrong tool " })).toEqual({
+      rating: "down",
+      reason: "Wrong tool",
+    })
+    expect(Score.FeedbackInput.safeParse({ rating: "sideways" }).success).toBe(false)
+    expect(Api.routes.run.feedback).toMatchObject({
+      method: "POST",
+      path: "/api/runs/:runID/feedback",
+      body: Score.FeedbackInput,
+      response: expect.anything(),
+    })
+    expect(Score.FEEDBACK_SCORER_ID).toBe("feedback")
+  })
+
   test("exposes agent and run score routes with the Score shape", () => {
     expect(Api.routes.agent.scores).toMatchObject({
       method: "GET",
