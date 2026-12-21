@@ -38,12 +38,20 @@ const baseUrl = z
     }
   }, "Use an http or https URL with a host and no credentials, query or fragment")
 
-/** Optional US-dollar prices per million tokens for one model. */
+/** The wire protocol a model provider speaks. Providers stored before this field are OpenAI-compatible. */
+export const Kind = z.enum(["openai-compatible", "anthropic"])
+export type Kind = z.infer<typeof Kind>
+
+/** Optional US-dollar prices per million tokens for one model, and its context window. */
 export const Price = z.object({
   inputPerMTok: z.number().nonnegative(),
   outputPerMTok: z.number().nonnegative(),
   /** Cached prompt tokens; when unset they are charged at `inputPerMTok`. */
   cachedPerMTok: z.number().nonnegative().optional(),
+  /** Prompt tokens written to the provider's cache; when unset they are charged at `inputPerMTok`. */
+  cacheWritePerMTok: z.number().nonnegative().optional(),
+  /** Prompt tokens the model can take. Agent fallback checks warn when a fallback's is much smaller. */
+  contextTokens: z.number().int().positive().optional(),
 })
 export type Price = z.infer<typeof Price>
 
@@ -54,6 +62,8 @@ const pricing = z.record(z.string().trim().min(1), Price)
 export const Info = z.object({
   id: Id.Provider,
   name,
+  /** The wire protocol this provider speaks; stored providers without one are OpenAI-compatible. */
+  kind: Kind.default("openai-compatible"),
   /** Models this provider's key can call; the first is the default. */
   models,
   baseUrl: baseUrl.optional(),
@@ -67,6 +77,8 @@ export type Info = z.infer<typeof Info>
 /** Create or replace a provider's display settings and model list. */
 export const Input = z.object({
   name,
+  /** Omitted keeps the stored provider's kind; a new provider is OpenAI-compatible. */
+  kind: Kind.optional(),
   models,
   baseUrl: baseUrl.optional(),
   pricing: pricing.optional(),

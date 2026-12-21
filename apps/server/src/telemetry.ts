@@ -107,6 +107,8 @@ export function start(source: Source, options?: Options): Control {
         return resumeRun(event)
       case "step.finished":
         return stepFinished(event)
+      case "model.switched":
+        return modelSwitched(event)
       case "tool.called":
         return toolCalled(event)
       case "tool.finished":
@@ -189,10 +191,17 @@ export function start(source: Source, options?: Options): Control {
     rememberRunInfo(state)
   }
 
+  const modelSwitched = (event: Event.Of<"model.switched">) => {
+    const state = ensureState(event)
+    state.model = event.to
+    setAttribute(state.root, "gen_ai.request.model", event.to)
+  }
+
   const stepFinished = (event: Event.Of<"step.finished">) => {
     const state = ensureState(event)
     const end = eventTime(event)
     const start = Math.min(state.stepStart, end)
+    const answered = event.model ?? state.model
     const span: Span = {
       traceId: state.traceId,
       spanId: newSpanId(),
@@ -207,7 +216,11 @@ export function start(source: Source, options?: Options): Control {
       ]),
       status: { code: STATUS_OK },
     }
-    if (state.model !== undefined) setAttribute(span, "gen_ai.request.model", state.model)
+    if (answered !== undefined) {
+      state.model = answered
+      setAttribute(state.root, "gen_ai.request.model", answered)
+      setAttribute(span, "gen_ai.request.model", answered)
+    }
     if (event.finishReason !== null) setAttribute(span, "gen_ai.response.finish_reasons", [event.finishReason])
     if (event.usage) {
       setAttribute(span, "gen_ai.usage.input_tokens", event.usage.input)

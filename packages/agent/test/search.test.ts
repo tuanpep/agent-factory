@@ -75,7 +75,12 @@ describe("ToolSearch", () => {
 
     const ordered = await call({ query: "order" })
     expect(ordered.isError).toBe(false)
-    expect(activated.at(-1)?.map((entry) => entry.name).slice(0, 2)).toEqual(["orders_cancel", "orders_list"])
+    expect(
+      activated
+        .at(-1)
+        ?.map((entry) => entry.name)
+        .slice(0, 2),
+    ).toEqual(["orders_cancel", "orders_list"])
 
     const none = await call({ query: "nothing" })
     expect(none.isError).toBe(false)
@@ -97,8 +102,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     item: () => undefined,
     mcp: () => ({ error: "not connected" }),
     toolbox: (id: string, version: number) =>
-      (id === "tbx_00000000-0000-7000-8000-000000000001" ||
-        id === "tbx_00000000-0000-7000-8000-000000000002") &&
+      (id === "tbx_00000000-0000-7000-8000-000000000001" || id === "tbx_00000000-0000-7000-8000-000000000002") &&
       version === 1
         ? {
             name: id.endsWith("1") ? "Orders" : "Collide",
@@ -119,9 +123,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     prompt: "Help with orders.",
     tools: [
       { toolbox: "tbx_00000000-0000-7000-8000-000000000001", version: 1, discover: true },
-      ...(extra.collide
-        ? [{ toolbox: "tbx_00000000-0000-7000-8000-000000000002" as const, version: 1 }]
-        : []),
+      ...(extra.collide ? [{ toolbox: "tbx_00000000-0000-7000-8000-000000000002" as const, version: 1 }] : []),
     ],
     skills: [],
     subagents: [],
@@ -130,6 +132,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     memory: { scope: "user_agent" },
     limits: {},
     mode: "primary",
+    fallbacks: [],
   }
   return {
     spec,

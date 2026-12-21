@@ -754,6 +754,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     settings: (agent?: Agent.Info): Host.Settings => {
       const base = state.settings
+      const fallbacks = (agent?.fallbacks ?? []).flatMap((fallback) => {
+        const record = providerRecords.get(fallback.provider)
+        const apiKey = providerKeys.get(fallback.provider)
+        if (!record || apiKey === undefined) return []
+        const price = record.info.pricing?.[fallback.model]
+        return [
+          {
+            kind: record.info.kind,
+            model: fallback.model,
+            apiKey,
+            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+            ...(price ? { price } : {}),
+          },
+        ]
+      })
       if (!agent?.provider) return base
       const record = providerRecords.get(agent.provider)
       const apiKey = providerKeys.get(agent.provider)
@@ -763,11 +778,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return {
         ...base,
         provider: {
+          kind: record.info.kind,
           model,
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
           ...(price ? { price } : {}),
         },
+        ...(fallbacks.length ? { fallbacks } : {}),
       }
     },
     ...(options.attachments ? { attachments: options.attachments } : {}),
@@ -912,6 +929,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id,
             name: data.name,
+            kind: data.kind ?? "openai-compatible",
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -958,6 +976,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
+            kind: data.kind ?? previous.info.kind,
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -1000,7 +1019,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       remove: (id) =>
         serialize(async () => {
           if (!providerRecords.has(id)) return false
-          const users = [...specs.values()].filter((spec) => spec.provider === id)
+          const users = [...specs.values()].filter(
+            (spec) => spec.provider === id || spec.fallbacks.some((fallback) => fallback.provider === id),
+          )
           if (users.length) return inUse(["id"], "Used by agents", users)
           await providerStore.remove(id)
           providerRecords.delete(id)
@@ -1993,7 +2014,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               error: providerKeyErrors.get(id) ?? `The API key for model provider '${record.info.name}' is unavailable`,
             }
-          return { name: record.info.name, models: record.info.models }
+          return {
+            name: record.info.name,
+            models: record.info.models,
+            ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
+          }
         },
       },
       { maxSteps: state.settings.maxSteps, ...defaults },
