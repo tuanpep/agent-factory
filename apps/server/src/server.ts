@@ -45,6 +45,7 @@ import { triggerHandlers } from "./handlers/trigger"
 import { usageHandlers } from "./handlers/usage"
 import { userHandlers } from "./handlers/user"
 import { Http } from "./http"
+import { mcpHandlers } from "./mcp/server"
 import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
@@ -228,9 +229,7 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(
-        Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }),
-      )
+      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -257,6 +256,7 @@ export function create(
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts))
       .route("/", runHandlers(app, artifacts))
+      .route("/", mcpHandlers(app, artifacts, allowedHosts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))

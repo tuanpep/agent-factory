@@ -76,6 +76,7 @@
       "name": "@xone/server",
       "version": "0.1.0",
       "dependencies": {
+        "@modelcontextprotocol/sdk": "catalog:",
         "@simplewebauthn/server": "14.2.1",
         "@xone/agent": "workspace:*",
         "@xone/builder": "workspace:*",

@@ -174,6 +174,10 @@ export const MATRIX: Record<string, Policy> = {
   "run.cancel": "authenticated",
   "run.input": "authenticated",
 
+  "mcp.post": "authenticated",
+  "mcp.stream": "authenticated",
+  "mcp.remove": "authenticated",
+
   "search.query": "authenticated",
 
   "session.list": "authenticated",

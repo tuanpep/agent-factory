@@ -90,6 +90,12 @@ const ENROLLMENT_ROUTES = new Set([
   "auth.passkeyRegister",
 ])
 
+/** Routes an agent-scoped API key may call: starting runs, and the MCP endpoint that serves its agent. */
+const AGENT_KEY_ROUTES = new Set(["run.create", "mcp.post", "mcp.stream", "mcp.remove"])
+
+/** The MCP endpoint is for MCP clients: a browser cookie session would make it reachable from any page. */
+const MCP_ROUTES = new Set(["mcp.post", "mcp.stream", "mcp.remove"])
+
 function hasMfa(account: IdentityStore.Account) {
   return Boolean(account.mfa?.secret) || (account.passkeys?.length ?? 0) > 0
 }
@@ -149,8 +155,9 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
 
 /**
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
- * cookies. An agent-scoped API key is accepted only as a bearer token and only on `run.create`. Unsafe
- * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * cookies. An agent-scoped API key is accepted only as a bearer token and only on `run.create` and the MCP
+ * endpoint, which itself accepts bearer tokens only (never a cookie session). Unsafe cookie-authenticated calls
+ * need an allowed `Origin` (server-side CSRF); login is origin-checked too.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
  * most once per five minutes.
@@ -178,8 +185,10 @@ export function authenticate(options: {
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
-    if (resolved.method === "agentKey" && route.key !== "run.create")
-      return Http.error("forbidden", "Agent API keys may only start runs")
+    if (resolved.method === "agentKey" && !AGENT_KEY_ROUTES.has(route.key))
+      return Http.error("forbidden", "Agent API keys may only start runs and use the MCP endpoint")
+    if (resolved.method === "cookie" && MCP_ROUTES.has(route.key))
+      return Http.error("forbidden", "The MCP endpoint accepts bearer tokens only")
     const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
     if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
     if (resolved.method === "pat") {
