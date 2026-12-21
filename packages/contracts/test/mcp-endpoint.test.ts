@@ -9,11 +9,15 @@ describe("McpEndpoint contracts", () => {
     expect(McpEndpoint.toolName("researcher")).toBe("ask_researcher")
   })
 
-  test("defaults the label to production and refuses an empty or huge one", () => {
-    expect(McpEndpoint.Query.parse({})).toEqual({ label: "production" })
-    expect(McpEndpoint.Query.parse({ label: " staging " })).toEqual({ label: "staging" })
+  test("defaults the label to production and the session mapping off", () => {
+    expect(McpEndpoint.Query.parse({})).toEqual({ label: "production", session: false })
+    expect(McpEndpoint.Query.parse({ label: " staging " })).toEqual({ label: "staging", session: false })
+    expect(McpEndpoint.Query.parse({ session: "true" })).toEqual({ label: "production", session: true })
+    expect(McpEndpoint.Query.parse({ session: "1" })).toEqual({ label: "production", session: true })
+    expect(McpEndpoint.Query.parse({ session: "0" })).toEqual({ label: "production", session: false })
     expect(McpEndpoint.Query.safeParse({ label: "" }).success).toBe(false)
     expect(McpEndpoint.Query.safeParse({ label: "x".repeat(65) }).success).toBe(false)
+    expect(McpEndpoint.Query.safeParse({ session: "yes" }).success).toBe(false)
   })
 
   test("trims the task and refuses an empty or huge one", () => {
@@ -27,6 +31,7 @@ describe("McpEndpoint contracts", () => {
       name: "ask_researcher",
       description: "Finds sources.",
       inputSchema: McpEndpoint.TASK_INPUT_SCHEMA,
+      execution: { taskSupport: "optional" },
     })
   })
 
@@ -37,8 +42,9 @@ describe("McpEndpoint contracts", () => {
         agent: "researcher",
         status: "completed",
         answer: "Done.",
+        sessionID: "ses_1",
       }),
-    ).toMatchObject({ runID: "run_1", status: "completed" })
+    ).toMatchObject({ runID: "run_1", status: "completed", sessionID: "ses_1" })
     expect(Api.routes.mcp.post).toMatchObject({ method: "POST", path: "/api/mcp" })
     expect(Api.routes.mcp.stream).toMatchObject({ method: "GET", path: "/api/mcp" })
     expect(Api.routes.mcp.remove).toMatchObject({ method: "DELETE", path: "/api/mcp" })

@@ -33,6 +33,7 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Mode
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
+  const scripted = ScriptedModel.create(script)
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
@@ -41,7 +42,7 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Mode
     files,
     artifacts,
     runs: Store.memory(),
-    model: options.model ?? ScriptedModel.create(script).model,
+    model: options.model ?? scripted.model,
   })
   const app = application.builder
   const server = Server.listen(application, { port: 0 })
@@ -73,7 +74,18 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Mode
   const writer = await add({ name: "writer", description: "Writes documents." })
   await add({ name: "silent" })
   const helper = await add({ name: "helper", description: "Helps another agent.", mode: "subagent" })
-  return { app, artifacts, url: server.url.origin, identity, admin, token: admin.token, runner, writer, helper }
+  return {
+    app,
+    artifacts,
+    url: server.url.origin,
+    identity,
+    admin,
+    token: admin.token,
+    runner,
+    writer,
+    helper,
+    requests: scripted.requests,
+  }
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>
@@ -104,12 +116,20 @@ async function message(response: Response) {
 }
 
 /** Initializes one MCP session and returns its ID. */
-async function connect(ctx: Ctx, token: string) {
-  const initialized = await post(ctx, token, {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+async function connect(ctx: Ctx, token: string, options: { query?: string; capabilities?: object } = {}) {
+  const initialized = await fetch(`${ctx.url}/api/mcp${options.query ? `?${options.query}` : ""}`, {
+    method: "POST",
+    headers: headers(token),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: options.capabilities ?? {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    }),
   })
   expect(initialized.status).toBe(200)
   const session = initialized.headers.get("mcp-session-id")
@@ -144,7 +164,11 @@ type JsonRpcMessage = {
     content?: { type: string; text?: string; uri?: string; name?: string }[]
     structuredContent?: McpEndpoint.RunResult
     isError?: boolean
+    task?: { taskId: string; status: string; ttl: number | null; pollInterval?: number }
+    tasks?: { taskId: string; status: string }[]
+    status?: string
   }
+  error?: { code: number; message: string }
 }
 
 async function call(ctx: Ctx, token: string, session: string, name: string, args: object) {
@@ -158,6 +182,109 @@ async function call(ctx: Ctx, token: string, session: string, name: string, args
     content: { type: string; text?: string; uri?: string; name?: string }[]
     structuredContent?: McpEndpoint.RunResult
     isError?: boolean
+  }
+}
+
+async function rpc(ctx: Ctx, token: string, session: string, id: number, method: string, params?: object) {
+  return message(
+    await post(ctx, token, { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) }, session),
+  )
+}
+
+/** Calls a tool and answers each elicitation/create request the server sends on the response stream. */
+async function callWithElicitation(
+  ctx: Ctx,
+  token: string,
+  session: string,
+  name: string,
+  args: object,
+  answer: (request: JsonRpcMessage) => object | Promise<object>,
+) {
+  const id = 3
+  const response = await post(
+    ctx,
+    token,
+    { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
+    session,
+  )
+  expect(response.headers.get("content-type")).toContain("text/event-stream")
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+  const elicitations: JsonRpcMessage[] = []
+  while (true) {
+    const chunk = await reader.read()
+    if (chunk.done) throw new Error("The MCP stream ended before the tool call answered")
+    buffer += decoder.decode(chunk.value, { stream: true })
+    let end = buffer.indexOf("\n\n")
+    while (end >= 0) {
+      const block = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      const data = block
+        .split("\n")
+        .filter((line) => line.startsWith("data: "))
+        .map((line) => line.slice(6))
+        .join("\n")
+      if (data) {
+        const found = JSON.parse(data) as JsonRpcMessage
+        if (found.method === "elicitation/create") {
+          elicitations.push(found)
+          const result = await answer(found)
+          const posted = await post(ctx, token, { jsonrpc: "2.0", id: found.id, result }, session)
+          expect(posted.status).toBe(202)
+        } else if (found.id === id && (found.result !== undefined || found.error !== undefined)) {
+          await reader.cancel()
+          return { message: found, elicitations }
+        }
+      }
+      end = buffer.indexOf("\n\n")
+    }
+  }
+}
+
+/** Calls any MCP request and answers each elicitation/create request the server sends on its stream. */
+async function rpcWithElicitation(
+  ctx: Ctx,
+  token: string,
+  session: string,
+  id: number,
+  method: string,
+  params: object,
+  answer: (request: JsonRpcMessage) => object | Promise<object>,
+) {
+  const response = await post(ctx, token, { jsonrpc: "2.0", id, method, params }, session)
+  expect(response.headers.get("content-type")).toContain("text/event-stream")
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+  const elicitations: JsonRpcMessage[] = []
+  while (true) {
+    const chunk = await reader.read()
+    if (chunk.done) throw new Error("The MCP stream ended before the request answered")
+    buffer += decoder.decode(chunk.value, { stream: true })
+    let end = buffer.indexOf("\n\n")
+    while (end >= 0) {
+      const block = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      const data = block
+        .split("\n")
+        .filter((line) => line.startsWith("data: "))
+        .map((line) => line.slice(6))
+        .join("\n")
+      if (data) {
+        const found = JSON.parse(data) as JsonRpcMessage
+        if (found.method === "elicitation/create") {
+          elicitations.push(found)
+          const result = await answer(found)
+          const posted = await post(ctx, token, { jsonrpc: "2.0", id: found.id, result }, session)
+          expect(posted.status).toBe(202)
+        } else if (found.id === id && (found.result !== undefined || found.error !== undefined)) {
+          await reader.cancel()
+          return { message: found, elicitations }
+        }
+      }
+      end = buffer.indexOf("\n\n")
+    }
   }
 }
 
@@ -483,4 +610,249 @@ test("notifications/cancelled cancels the run", async () => {
   caller.abort()
   await callRequest
   stopWatching()
+})
+
+test("an MCP session opted into a Xone session continues the conversation on follow-up calls", async () => {
+  const ctx = await setup([{ text: "First answer." }, { text: "Second answer." }])
+  const session = await connect(ctx, ctx.token, { query: "session=true" })
+  const first = await call(ctx, ctx.token, session, "ask_runner", { task: "first" })
+  const second = await call(ctx, ctx.token, session, "ask_runner", { task: "second" })
+  const firstRunID = first.structuredContent!.runID
+  const secondRunID = second.structuredContent!.runID
+  expect(secondRunID).not.toBe(firstRunID)
+  expect(first.structuredContent?.sessionID).toBeString()
+  expect(second.structuredContent?.sessionID).toBe(first.structuredContent?.sessionID)
+  const saved = await ctx.app.engine.getSession(first.structuredContent!.sessionID!)
+  expect(saved).toMatchObject({ agentID: ctx.runner.id, userID: ctx.admin.account.id })
+  expect((await ctx.app.engine.store.runs(saved!.id)).map((run) => run.id)).toEqual([firstRunID, secondRunID])
+  expect(JSON.stringify(ctx.requests[1]?.messages)).toContain("First answer.")
+})
+
+test("the session mapping is opt-in: the default leaves runs unsessioned and session=1 maps one", async () => {
+  const ctx = await setup([{ text: "One." }, { text: "Two." }, { text: "Three." }])
+  const plain = await connect(ctx, ctx.token)
+  const first = await call(ctx, ctx.token, plain, "ask_runner", { task: "one" })
+  const second = await call(ctx, ctx.token, plain, "ask_runner", { task: "two" })
+  expect(first.structuredContent?.sessionID).toBeUndefined()
+  expect(second.structuredContent?.sessionID).toBeUndefined()
+  expect((await ctx.app.engine.store.get(first.structuredContent!.runID))?.sessionID).toBeNull()
+  expect((await ctx.app.engine.store.get(second.structuredContent!.runID))?.sessionID).toBeNull()
+  const mapped = await connect(ctx, ctx.token, { query: "session=1" })
+  const linked = await call(ctx, ctx.token, mapped, "ask_runner", { task: "three" })
+  expect(linked.structuredContent?.sessionID).toBeString()
+})
+
+test("elicitation turns a permission ask into elicitation/create and accepts once", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "write_file", arguments: { filename: "report.md", content: "# hi" } }] },
+    { text: "Approved write." },
+  ])
+  const session = await connect(ctx, ctx.token, { capabilities: { elicitation: {} } })
+  const { message: answer, elicitations } = await callWithElicitation(
+    ctx,
+    ctx.token,
+    session,
+    "ask_runner",
+    { task: "write a report" },
+    () => ({ action: "accept", content: { decision: "once" } }),
+  )
+  expect(elicitations).toHaveLength(1)
+  expect(elicitations[0]?.params?.message).toContain("write_file")
+  expect(answer.result?.structuredContent).toMatchObject({ status: "completed", answer: "Approved write." })
+  const events = await ctx.app.engine.store.events(answer.result!.structuredContent!.runID)
+  const replied = events.find(
+    (event): event is Extract<Event.Info, { type: "permission.replied" }> => event.type === "permission.replied",
+  )
+  expect(replied).toMatchObject({ reply: "once", timedOut: false })
+})
+
+test("a declined permission elicitation rejects the call and keeps the event log unchanged", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "write_file", arguments: { filename: "report.md", content: "# hi" } }] },
+    { text: "The write was declined." },
+  ])
+  const session = await connect(ctx, ctx.token, { capabilities: { elicitation: { form: {} } } })
+  const { message: answer } = await callWithElicitation(
+    ctx,
+    ctx.token,
+    session,
+    "ask_runner",
+    { task: "write a report" },
+    () => ({ action: "decline" }),
+  )
+  expect(answer.result?.structuredContent).toMatchObject({ status: "completed", answer: "The write was declined." })
+  const events = await ctx.app.engine.store.events(answer.result!.structuredContent!.runID)
+  expect(new Set(events.map((event) => event.type))).toEqual(
+    new Set([
+      "run.started",
+      "step.finished",
+      "tool.called",
+      "permission.asked",
+      "permission.replied",
+      "tool.finished",
+      "run.finished",
+    ]),
+  )
+  const replied = events.find(
+    (event): event is Extract<Event.Info, { type: "permission.replied" }> => event.type === "permission.replied",
+  )
+  expect(replied).toMatchObject({ reply: "reject", timedOut: false })
+  expect(replied?.message).toContain("declined")
+})
+
+test("elicitation turns ask_user into elicitation/create with its choices", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "ask_user", arguments: { question: "Proceed?", choices: ["yes", "no"] } }] },
+    { text: "Proceeded." },
+  ])
+  const session = await connect(ctx, ctx.token, { capabilities: { elicitation: {} } })
+  const { message: answer, elicitations } = await callWithElicitation(
+    ctx,
+    ctx.token,
+    session,
+    "ask_runner",
+    { task: "ask first" },
+    () => ({ action: "accept", content: { answer: "yes" } }),
+  )
+  expect(elicitations).toHaveLength(1)
+  expect(elicitations[0]?.params).toMatchObject({
+    message: "Proceed?",
+    requestedSchema: { properties: { answer: { enum: ["yes", "no"] } } },
+  })
+  expect(answer.result?.structuredContent).toMatchObject({ status: "completed", answer: "Proceeded." })
+  const events = await ctx.app.engine.store.events(answer.result!.structuredContent!.runID)
+  const replied = events.find(
+    (event): event is Extract<Event.Info, { type: "input.replied" }> => event.type === "input.replied",
+  )
+  expect(replied).toMatchObject({ answer: "yes", timedOut: false })
+})
+
+test("a task call returns at once and can be polled, listed and read through tasks/result", async () => {
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const model: Model.Info = {
+    id: "scripted",
+    generate: async () => {
+      started.resolve()
+      await gate.promise
+      return {
+        message: { role: "assistant", content: "Finished slowly." },
+        finishReason: "stop",
+        usage: { input: 10, output: 5, total: 15 },
+      }
+    },
+  }
+  const ctx = await setup([], { model })
+  const session = await connect(ctx, ctx.token)
+  const response = await post(
+    ctx,
+    ctx.token,
+    {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "ask_runner", arguments: { task: "slow" }, task: { ttl: 5000 } },
+    },
+    session,
+  )
+  const created = (await message(response)).result.task
+  expect(created).toMatchObject({ status: "working", ttl: 5000, pollInterval: 250 })
+  const taskId = created.taskId as string
+  await started.promise
+  const working = await rpc(ctx, ctx.token, session, 11, "tasks/get", { taskId })
+  expect(working.result).toMatchObject({ taskId, status: "working", ttl: 5000 })
+  gate.resolve()
+  let status = "working"
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && status !== "completed") {
+    await Bun.sleep(20)
+    status = (await rpc(ctx, ctx.token, session, 12, "tasks/get", { taskId })).result?.status
+  }
+  expect(status).toBe("completed")
+  const listed = await rpc(ctx, ctx.token, session, 13, "tasks/list", {})
+  expect(listed.result.tasks.map((task: { taskId: string }) => task.taskId)).toContain(taskId)
+  const result = await rpc(ctx, ctx.token, session, 14, "tasks/result", { taskId })
+  expect(result.result).toMatchObject({ structuredContent: { status: "completed", answer: "Finished slowly." } })
+})
+
+test("tasks/cancel cancels the run behind the task", async () => {
+  const started = Promise.withResolvers<void>()
+  const model: Model.Info = {
+    id: "scripted",
+    generate: (request) => {
+      started.resolve()
+      return new Promise((_, reject) => {
+        const abort = () => reject(new Model.Error("aborted", "The request was cancelled"))
+        if (request.signal?.aborted) abort()
+        else request.signal?.addEventListener("abort", abort, { once: true })
+      })
+    },
+  }
+  const ctx = await setup([], { model })
+  const session = await connect(ctx, ctx.token)
+  const response = await post(
+    ctx,
+    ctx.token,
+    {
+      jsonrpc: "2.0",
+      id: 20,
+      method: "tools/call",
+      params: { name: "ask_runner", arguments: { task: "wait" }, task: { ttl: 5000 } },
+    },
+    session,
+  )
+  const task = (await message(response)).result.task
+  await started.promise
+  const cancelled = await rpc(ctx, ctx.token, session, 21, "tasks/cancel", { taskId: task.taskId })
+  expect(cancelled.result).toMatchObject({ taskId: task.taskId, status: "cancelled" })
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && (await ctx.app.engine.store.get(task.taskId))?.status === "running") {
+    await Bun.sleep(10)
+  }
+  expect((await ctx.app.engine.store.get(task.taskId))?.status).toBe("aborted")
+})
+
+test("a task run asks for permission through elicitation and delivers its result through tasks/result", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "write_file", arguments: { filename: "report.md", content: "# hi" } }] },
+    { text: "Approved write in task." },
+  ])
+  const session = await connect(ctx, ctx.token, { capabilities: { elicitation: {} } })
+  const response = await post(
+    ctx,
+    ctx.token,
+    {
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: { name: "ask_runner", arguments: { task: "write a report" }, task: { ttl: 5000 } },
+    },
+    session,
+  )
+  const task = (await message(response)).result.task
+  const taskId = task.taskId as string
+  let status: string | undefined
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && status !== "input_required") {
+    await Bun.sleep(20)
+    status = (await rpc(ctx, ctx.token, session, 31, "tasks/get", { taskId })).result?.status
+  }
+  expect(status).toBe("input_required")
+  const { message: answer, elicitations } = await rpcWithElicitation(
+    ctx,
+    ctx.token,
+    session,
+    32,
+    "tasks/result",
+    { taskId },
+    () => ({ action: "accept", content: { decision: "once" } }),
+  )
+  expect(elicitations).toHaveLength(1)
+  expect(elicitations[0]?.params?.message).toContain("write_file")
+  expect(answer.result).toMatchObject({ structuredContent: { status: "completed", answer: "Approved write in task." } })
+  const events = await ctx.app.engine.store.events(taskId)
+  const replied = events.find(
+    (event): event is Extract<Event.Info, { type: "permission.replied" }> => event.type === "permission.replied",
+  )
+  expect(replied).toMatchObject({ reply: "once", timedOut: false })
 })
