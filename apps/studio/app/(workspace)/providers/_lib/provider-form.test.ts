@@ -151,6 +151,36 @@ it("builds an update input and omits a blank API key to keep the stored key", ()
   });
 });
 
+it("passes the provider kind through on create and update", () => {
+  expect(
+    createProviderInput({
+      name: "Claude",
+      kind: "anthropic",
+      models: ["claude-sonnet-5"],
+      baseUrl: "",
+      apiKey: "sk-ant-valid-secret",
+    }),
+  ).toEqual({
+    input: {
+      name: "Claude",
+      kind: "anthropic",
+      models: ["claude-sonnet-5"],
+      apiKey: "sk-ant-valid-secret",
+    },
+  });
+  expect(
+    updateProviderInput({
+      name: "Claude",
+      kind: "anthropic",
+      models: ["claude-sonnet-5"],
+      baseUrl: "",
+      apiKey: "",
+    }),
+  ).toEqual({
+    input: { name: "Claude", kind: "anthropic", models: ["claude-sonnet-5"] },
+  });
+});
+
 it("parses optional per-model prices and rejects invalid JSON", () => {
   expect(
     createProviderInput({

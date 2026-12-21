@@ -32,6 +32,7 @@ const PROVIDER_ID = "prv_01900000-0000-7000-8000-000000000001";
 const openai = {
   id: PROVIDER_ID,
   name: "OpenAI",
+  kind: "openai-compatible",
   models: ["gpt-4.1-mini", "gpt-4.1"],
   baseUrl: "https://api.openai.com/v1",
   createdAt: STAMP,
@@ -80,11 +81,14 @@ it("validates create fields and creates a multi-model provider", async () => {
   fireEvent.change(screen.getByLabelText(/^API key/), {
     target: { value: "sk-ant-valid-secret" },
   });
+  fireEvent.click(screen.getByRole("combobox", { name: /^Provider kind/ }));
+  fireEvent.click(await screen.findByText("Anthropic"));
   fireEvent.click(screen.getByRole("button", { name: "Save provider" }));
 
   await waitFor(() =>
     expect(mocks.create).toHaveBeenCalledWith({
       name: "Anthropic",
+      kind: "anthropic",
       models: ["claude-sonnet", "claude-haiku"],
       baseUrl: "https://api.anthropic.com/v1",
       apiKey: "sk-ant-valid-secret",
@@ -124,6 +128,7 @@ it("never prefills an API key when editing and omits a blank key on update", asy
   expect(id).toBe(PROVIDER_ID);
   expect(payload).toEqual({
     name: "OpenAI Renamed",
+    kind: "openai-compatible",
     models: ["gpt-4.1-mini", "gpt-4.1"],
     baseUrl: "https://api.openai.com/v1",
   });

@@ -763,6 +763,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return {
         ...base,
         provider: {
+          kind: record.info.kind,
           model,
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
@@ -912,6 +913,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id,
             name: data.name,
+            kind: data.kind ?? "openai-compatible",
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -958,6 +960,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
+            kind: data.kind ?? previous.info.kind,
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),

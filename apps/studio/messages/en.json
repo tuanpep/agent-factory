@@ -1789,12 +1789,18 @@
     },
     "fields": {
       "name": "Name",
+      "kind": "Provider kind",
       "models": "Models",
       "baseUrl": "Base URL",
       "pricing": "Model prices",
       "apiKey": "API key"
     },
-    "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok and optional cachedPerMTok.",
+    "kindHint": "The wire protocol this provider speaks. OpenAI-compatible covers OpenAI, Azure, Ollama, OpenRouter and most gateways; Anthropic uses the native Messages API.",
+    "kinds": {
+      "openai-compatible": "OpenAI-compatible",
+      "anthropic": "Anthropic"
+    },
+    "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok, optional cachedPerMTok and cacheWritePerMTok.",
     "pricingPlaceholder": "Enter model prices as JSON",
     "modelsHint": "Add at least one model. The first model is the default.",
     "modelsPlaceholder": "Type a model name and press Enter",

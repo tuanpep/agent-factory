@@ -7,8 +7,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 ## Rules
 
 - Imports `@xone/contracts` only. Never import `@xone/builder` or anything from `apps/`.
-- Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `tool/mcp.ts`
-  (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types; adapters convert at the edge.
+- Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `model/anthropic.ts`
+  (`@anthropic-ai/sdk`), `tool/mcp.ts` (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types;
+  adapters convert at the edge.
 - A subagent's rules are never looser than its parent's (`PermissionPolicy.strictest`). Depth is capped (`maxDepth`).
 - MCP tool descriptions and outputs come from third parties. Never copy them into prompts or rules.
 - Do not read `process.env` here. The caller passes keys, URLs and paths in.
@@ -46,6 +47,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `tool/skill.ts`        | `SkillTool`: the `skill` tool that loads a skill's instructions and pages through its attached files' text.                                         |
 | `model.ts`             | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.         |
 | `model/openai.ts`      | Adapter for any OpenAI-compatible provider. Maps SDK errors to `Model.Error`.                                                                       |
+| `model/anthropic.ts`   | Adapter for the native Anthropic Messages API: prompt caching, thinking blocks, images and PDFs. Maps SDK errors to `Model.Error`.                  |
 | `model/retry.ts`       | `RetryModel.wrap`: retries rate-limit, network and 5xx errors with jittered backoff, honors `Retry-After`, reports through `onRetry`.               |
 | `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                        |
 | `tool.ts`              | `Tool.define`, `Tool.registry` (`lookup`, `prepare`, `execute`, `definitions`), definition hashing, `Tool.Error`, `Tool.truncate`.                  |

@@ -2,12 +2,14 @@ export * as Host from "./host"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider as ProviderContract } from "@xone/contracts/provider"
 import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { Model } from "./model"
 import type { Agent } from "./agent"
 import type { Config } from "./config"
 import { Engine } from "./engine"
 import type { Store } from "./store"
+import { AnthropicModel } from "./model/anthropic"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
 
@@ -23,11 +25,18 @@ export interface Settings {
   recovery: { leaseSeconds: number; maxResumes: number }
   /** The Studio-managed provider selected by the agent, with its endpoint and write-only key. */
   provider?: {
+    /** Wire protocol; OpenAI-compatible when unset. */
+    kind?: ProviderContract.Kind
     model: string
     apiKey: string
     baseURL?: string
     /** Optional price for this model, in US dollars per million tokens. */
-    price?: { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
+    price?: {
+      inputPerMTok: number
+      outputPerMTok: number
+      cachedPerMTok?: number
+      cacheWritePerMTok?: number
+    }
   }
   /** Optional per-user and per-agent cost quotas, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
@@ -77,6 +86,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     const provider = settings.provider
     if (!provider) return unconfigured
     const key = JSON.stringify([
+      provider.kind,
       provider.model,
       provider.apiKey,
       provider.baseURL,
@@ -86,12 +96,13 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ])
     const cached = models.get(key)
     if (cached) return cached
-    const base = OpenAIModel.create({
+    const shared = {
       apiKey: provider.apiKey,
       baseURL: provider.baseURL,
       model: provider.model,
       maxTokens: settings.maxTokens,
-    })
+    }
+    const base = provider.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
     const priced = provider.price ? withPrice(base, provider.price) : base
     const built = RetryModel.wrap(priced, settings.retry)
     models.set(key, built)
@@ -124,7 +135,12 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
   return { config, engine }
 }
 
-type Price = { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
+type Price = {
+  inputPerMTok: number
+  outputPerMTok: number
+  cachedPerMTok?: number
+  cacheWritePerMTok?: number
+}
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */
 function withPrice(model: Model.Info, price: Price): Model.Info {
@@ -139,9 +155,16 @@ function withPrice(model: Model.Info, price: Price): Model.Info {
   }
 }
 
-export function costOf(usage: { input: number; output: number; cached?: number }, price: Price): number {
+export function costOf(
+  usage: { input: number; output: number; cached?: number; cacheWrite?: number },
+  price: Price,
+): number {
   const cached = Math.min(Math.max(usage.cached ?? 0, 0), usage.input)
-  const uncached = usage.input - cached
-  const inputCost = uncached * price.inputPerMTok + cached * (price.cachedPerMTok ?? price.inputPerMTok)
+  const cacheWrite = Math.min(Math.max(usage.cacheWrite ?? 0, 0), usage.input - cached)
+  const uncached = usage.input - cached - cacheWrite
+  const inputCost =
+    uncached * price.inputPerMTok +
+    cached * (price.cachedPerMTok ?? price.inputPerMTok) +
+    cacheWrite * (price.cacheWritePerMTok ?? price.inputPerMTok)
   return (inputCost + usage.output * price.outputPerMTok) / 1_000_000
 }
