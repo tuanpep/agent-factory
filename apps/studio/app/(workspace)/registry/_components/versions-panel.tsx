@@ -31,6 +31,8 @@ import {
   fetchRegistryVersions,
   formatHistoryDate,
 } from "../_lib/history";
+import { fetchItemLabels, labelNames, type ItemLabels } from "../_lib/promote";
+import { PromoteDialog } from "./promote-dialog";
 import { buildDeprecateInput } from "../_lib/labels";
 
 function DiffValue({ value }: { value: unknown }) {
@@ -204,17 +206,127 @@ function actionColor(action: Audit.RegistryRelease["action"]) {
   return "gray";
 }
 
+function LabelsSection({
+  itemID,
+  versions,
+  usageAgents,
+  readOnly,
+}: {
+  itemID: string;
+  versions: Registry.VersionSummary[];
+  usageAgents: { id: string; name: string }[];
+  readOnly: boolean;
+}) {
+  const t = useTranslations("Registry.labels");
+  const tVersions = useTranslations("Registry.versions");
+  const loadLabels = useCallback(() => fetchItemLabels(itemID), [itemID]);
+  const labels = useResource(`registry:${itemID}:labels`, loadLabels);
+  const [promoteLabel, setPromoteLabel] = useState<string>();
+
+  const rows = labelNames(labels.data ?? {}).map((name) => ({
+    label: name,
+    version: labels.data?.[name],
+  }));
+
+  const columns: DataTableColumn<{ label: string; version?: number }>[] = [
+    {
+      key: "label",
+      header: t("columns.label"),
+      render: (row) => (
+        <Text size="sm" fw={500}>
+          {row.label}
+        </Text>
+      ),
+    },
+    {
+      key: "version",
+      header: t("columns.version"),
+      render: (row) =>
+        row.version === undefined ? (
+          <Text size="sm" c="dimmed">
+            {t("unset")}
+          </Text>
+        ) : (
+          <Text size="sm">
+            {tVersions("versionLabel", { version: row.version })}
+          </Text>
+        ),
+    },
+    {
+      key: "actions",
+      header: t("columns.actions"),
+      render: (row) => (
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          disabled={readOnly || versions.length === 0}
+          onClick={() => setPromoteLabel(row.label)}
+        >
+          {t("promote")}
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <FormSection
+        id="versions-labels"
+        title={t("title")}
+        description={t("description")}
+      >
+        <DataTable
+          caption={t("caption")}
+          columns={columns}
+          rows={rows}
+          getRowKey={(row) => row.label}
+          loading={labels.data === undefined && labels.error === undefined}
+          error={
+            labels.error === undefined ? undefined : errorMessage(labels.error)
+          }
+          onRetry={labels.reload}
+          minWidth={480}
+          empty={
+            <Text size="sm" c="dimmed">
+              {t("empty")}
+            </Text>
+          }
+        />
+      </FormSection>
+      {promoteLabel !== undefined && (
+        <PromoteDialog
+          opened
+          onClose={() => setPromoteLabel(undefined)}
+          itemID={itemID}
+          label={promoteLabel}
+          currentVersion={labels.data?.[promoteLabel]}
+          versions={versions}
+          usageAgents={usageAgents}
+          readOnly={readOnly}
+          onPromoted={(next: ItemLabels) => {
+            labels.reload();
+            void next;
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** Published history, release history, changelog and side-by-side diff for one versioned registry item. */
 export function RegistryVersionsPanel({
   itemID,
   name,
   kind,
+  usageAgents = [],
   readOnly = false,
   onChanged,
 }: {
   itemID: string;
   name?: string;
   kind?: Registry.Kind;
+  usageAgents?: { id: string; name: string }[];
   readOnly?: boolean;
   onChanged?: () => void;
 }) {
@@ -485,6 +597,14 @@ export function RegistryVersionsPanel({
         </FormSection>
         {rows.length > 0 && (
           <VersionComparison itemID={itemID} versions={rows} />
+        )}
+        {rows.length > 0 && (
+          <LabelsSection
+            itemID={itemID}
+            versions={rows}
+            usageAgents={usageAgents}
+            readOnly={readOnly}
+          />
         )}
         <FormSection
           id="release-history"

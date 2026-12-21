@@ -30,10 +30,10 @@ export function validationTabCounts(
         : error.path[0] === "tests"
           ? "test"
           : error.path[0] === "sources"
-          ? error.path.includes("operations")
-            ? "operations"
-            : "sources"
-          : "general";
+            ? error.path.includes("operations")
+              ? "operations"
+              : "sources"
+            : "general";
     counts[tab] = (counts[tab] ?? 0) + 1;
   }
   return counts;

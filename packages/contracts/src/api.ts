@@ -6,6 +6,7 @@ import { Artifact } from "./artifact"
 
 import { Agent } from "./agent"
 import { AgentSpec } from "./agent-spec"
+import { AgentTest } from "./agent-test"
 import { Audit } from "./audit"
 import { Auth } from "./auth"
 import { Catalog } from "./catalog"
@@ -364,6 +365,44 @@ export const routes = {
       response: AgentSpec.Info,
     },
   },
+  agentTest: {
+    list: { method: "GET", path: "/api/agents/:agentID/tests", response: z.array(AgentTest.Case) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/tests",
+      body: AgentTest.CaseInput,
+      response: AgentTest.Case,
+    },
+    get: {
+      method: "GET",
+      path: "/api/agents/:agentID/tests/:testID",
+      response: AgentTest.Case,
+    },
+    update: {
+      method: "PUT",
+      path: "/api/agents/:agentID/tests/:testID",
+      body: AgentTest.CaseInput,
+      response: AgentTest.Case,
+    },
+    remove: { method: "DELETE", path: "/api/agents/:agentID/tests/:testID" },
+    /** Run a saved case against a candidate resolution without publishing or moving labels. */
+    run: {
+      method: "POST",
+      path: "/api/agents/:agentID/tests/run",
+      body: AgentTest.RunInput,
+      response: AgentTest.Run,
+    },
+    runs: {
+      method: "GET",
+      path: "/api/agents/:agentID/tests/:testID/runs",
+      response: z.array(AgentTest.Run),
+    },
+    getRun: {
+      method: "GET",
+      path: "/api/agents/:agentID/test-runs/:runID",
+      response: AgentTest.Run,
+    },
+  },
   trigger: {
     list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
     create: {
@@ -674,13 +713,6 @@ export const routes = {
       body: Registry.PublishInput,
       response: Registry.Version,
     },
-    /** Move a label to a published version; `latest` is reserved. */
-    promote: {
-      method: "PUT",
-      path: "/api/registry/:itemID/labels/:label",
-      body: Registry.PromoteInput,
-      response: Registry.Item,
-    },
     /** Mark a published version deprecated; it stays readable but warns when referenced. */
     deprecate: {
       method: "POST",
@@ -698,6 +730,32 @@ export const routes = {
       method: "GET",
       path: "/api/registry/:itemID/versions/:from/diff/:to",
       response: Registry.Diff,
+    },
+    /** Static checks for the current draft (or a version when the server accepts one). */
+    checks: {
+      method: "POST",
+      path: "/api/registry/:itemID/checks",
+      response: z.array(Registry.Check),
+    },
+    /** Move a label to a published version; `latest` is reserved. Gated labels need passing tests or an override. */
+    promote: {
+      method: "PUT",
+      path: "/api/registry/:itemID/labels/:label",
+      body: Registry.PromoteInput,
+      response: Registry.Item,
+    },
+    /** Read the promotion gate for one label. */
+    getLabelGate: {
+      method: "GET",
+      path: "/api/registry/:itemID/labels/:label/gate",
+      response: Registry.LabelGate,
+    },
+    /** Set whether promote requires agent test cases of followers to pass. */
+    labelGate: {
+      method: "PUT",
+      path: "/api/registry/:itemID/labels/:label/gate",
+      body: Registry.LabelGate,
+      response: Registry.LabelGate,
     },
     /** Refused while an agent uses the item or it is the ceiling. */
     remove: { method: "DELETE", path: "/api/registry/:itemID" },

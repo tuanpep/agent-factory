@@ -196,6 +196,42 @@ describe("registry releases", () => {
     ])
   })
 
+  test("manual label moves stay in sync with store labels after an auto-promoted save", async () => {
+    await using ctx = await setup()
+    const prompt = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "One." } })
+    await ctx.builder.registry.promote(prompt.id, "staging", { version: 1 }, adminActor)
+    expect(ctx.builder.registry.get(prompt.id)).toMatchObject({
+      labels: { latest: 1, production: 1, staging: 1 },
+    })
+
+    await ctx.builder.registry.update(
+      prompt.id,
+      item({ kind: "prompt", name: "voice", spec: { body: "Two." } }),
+      adminActor,
+    )
+    expect(ctx.builder.registry.get(prompt.id)).toMatchObject({
+      labels: { latest: 2, production: 2, staging: 1 },
+    })
+
+    const moved = await ctx.builder.registry.promote(
+      prompt.id,
+      "production",
+      { version: 1, expectedVersion: 2 },
+      adminActor,
+    )
+    expect(moved).toMatchObject({ item: { labels: { latest: 2, production: 1, staging: 1 } } })
+    const staged = await ctx.builder.registry.promote(
+      prompt.id,
+      "staging",
+      { version: 2, expectedVersion: 1 },
+      adminActor,
+    )
+    expect(staged).toMatchObject({ item: { labels: { latest: 2, production: 1, staging: 2 } } })
+    expect(ctx.builder.registry.get(prompt.id)).toMatchObject({
+      labels: { latest: 2, production: 1, staging: 2 },
+    })
+  })
+
   test("publish creates the first version of a saved draft, honors CAS and autoPromote", async () => {
     const registry = RegistryStore.memory()
     const now = new Date().toISOString()

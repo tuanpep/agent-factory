@@ -579,6 +579,65 @@ part pins have no `parts`. Resuming an interrupted run that has part pins recomp
 versions, checking each content hash, so edits, label moves or later published versions during the pause cannot
 change what the resumed run loads; a missing version or mismatched hash refuses recovery.
 
+### Static checks
+
+Skills, prompts and policies run static checks before a publish sticks. Errors refuse the write and leave nothing
+stored; warnings are informational and do not block a valid publish. Call `POST /api/registry/:itemID/checks` (admin)
+for the current skill, prompt or policy: the response is an array of `{ level: "error" | "warning", path, message }`
+with dotted or bracketed paths such as `body` or `description`. A missing item answers `404`. MCP servers are not
+versioned this way and are not static-checked on that route.
+
+Typical findings match what create and update already enforce: a skill needs a non-empty `body` (error) and should have
+a description the model can use to decide when to load it (warning when empty); a prompt body over the platform size
+limit is an error; a policy whose rules exceed the ceiling is an error. Clean items return an empty list.
+
+### Agent test cases
+
+Each agent can keep saved test cases: a named task plus one or more assertions over a finished run. Cases live under
+`/api/agents/:agentID/tests` (list and get are authenticated; create, update, delete and run need admin). A case body is
+`{ name, task, assertions }` with at least one assertion. Assertion kinds:
+
+| Type                  | Checks                                         |
+| --------------------- | ---------------------------------------------- |
+| `answer_contains`     | Final answer text includes `text`              |
+| `answer_not_contains` | Final answer text does not include `text`      |
+| `tool_called`         | A tool named `tool` ran                        |
+| `tool_not_called`     | No tool named `tool` ran                       |
+| `permission_asked`    | An approval was asked (optional `tool` filter) |
+| `finished_ok`         | The run finished successfully                  |
+
+`POST /api/agents/:agentID/tests/run` runs one saved case against a **candidate** without publishing or moving labels.
+The body is `{ caseID, candidate, model? }`. `candidate.agent` is either `{ version: N }` (a published agent snapshot)
+or `{ draft: true }` (the live draft). Optional `candidate.overrides` pin skill, prompt or policy parts to exact
+versions (`{ kind, id, version, label? }`) so a promotion candidate can be tried before a label moves. `model` defaults
+to `"scripted"` (deterministic CI with the scripted model adapter); `"agent"` uses the agent's configured model.
+The response is an `AgentTest.Run` with `status` (`pending`, `running`, `passed`, `failed`, `error`), per-assertion
+`results`, and optional `error`. List past runs with `GET .../tests/:testID/runs` (newest first) or read one by
+`GET .../test-runs/:runID`. Known secret values are redacted from stored results. Deleting an agent removes its cases
+and runs.
+
+### Promotion gate and override
+
+Labels on a skill, prompt or policy are moved with `PUT /api/registry/:itemID/labels/:label` (admin). The body is
+`Registry.PromoteInput`: required `version` (a published integer version), optional `expectedVersion` (compare-and-set
+on the label's current pointer), optional `reason`, and optional admin `override`. The reserved label `latest` cannot be
+moved this way; MCP items are not labelled. Moving a label to an earlier version is recorded as a rollback. With
+`registry.autoPromote` on (the default), a changed save is already live for followers without a separate promote; turn
+it off when you adopt staging and move labels deliberately.
+
+Each label has an optional gate, default `{ requireTests: false }`:
+
+- `GET /api/registry/:itemID/labels/:label/gate` — read the gate (authenticated).
+- `PUT /api/registry/:itemID/labels/:label/gate` — set it (admin); body `{ requireTests: true | false }`.
+
+When `requireTests` is true, promote runs every saved test case of every agent that uses the item against the candidate
+version (each agent draft compiled with that part pinned, scripted model). If any case fails or cannot run, promote
+answers with field errors on `gate` / `gate.tests` and leaves the label unchanged. An admin may still ship by sending
+`override: { reason }` (non-empty, up to 500 characters, trimmed): the label moves, and the release audit records
+`override: true` with that reason. Without `requireTests`, promote moves the label even when follower cases would fail.
+Release history is available through the builder (`releases`); the HTTP promote response is the updated registry item
+including its labels map.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version
@@ -887,6 +946,14 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/versions`                            | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                                    |
 | `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                                          |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
+| `GET /api/agents/:agentID/tests`                               | Saved agent test cases for one agent.                                                                                                                                                                                 |
+| `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`: name, task, assertions). Answers `201`.                                                                                                                       |
+| `GET /api/agents/:agentID/tests/:testID`                       | One saved agent test case.                                                                                                                                                                                            |
+| `PUT /api/agents/:agentID/tests/:testID`                       | Admin: replace a saved test case.                                                                                                                                                                                     |
+| `DELETE /api/agents/:agentID/tests/:testID`                    | Admin: remove a saved test case.                                                                                                                                                                                      |
+| `POST /api/agents/:agentID/tests/run`                          | Admin: run one case against a candidate draft or version (optional part overrides; default scripted model). Never publishes or moves labels. Answers `201`.                                                           |
+| `GET /api/agents/:agentID/tests/:testID/runs`                  | Past test runs for one case, newest first.                                                                                                                                                                            |
+| `GET /api/agents/:agentID/test-runs/:runID`                    | One agent test run by ID.                                                                                                                                                                                             |
 | `DELETE /api/agents/:agentID`                                  | Remove an agent. Refused while another delegates to it.                                                                                                                                                               |
 | `GET /api/agents/:agentID/export`                              | Export an agent manifest (`xone.dev/agent/v1`) as a YAML attachment; omitted `version` exports the draft, `?version=<n>` a published version, and `lock=true` includes resolved pins.                                 |
 | `POST /api/agents/import`                                      | Admin: import an agent manifest as a draft and never publish or move labels. Body `{ manifest, agentID?, expectedDraftRevision?, locked? }`; names resolve in the target install and `locked` verifies the lock.      |
@@ -961,6 +1028,10 @@ field is the agent's name at the time, for display.
 | `POST /api/registry/:itemID/versions/:version/deprecate`       | Admin: mark a published version deprecated (`Registry.DeprecateInput`: optional reason); it stays readable with a warning. Idempotent; `404` for an unknown version or item; `400` for MCP servers.                  |
 | `GET /api/registry/:itemID/releases`                           | Release audit for one item, oldest first: `published`, `promoted`, `rolled_back` and `deprecated` facts with actor, versions and optional label/reason; empty for MCP servers.                                       |
 | `GET /api/registry/:itemID/versions/:from/diff/:to`            | Field-level changes between two versions, plus skill files by name and hash; `404` for MCP servers.                                                                                                                   |
+| `POST /api/registry/:itemID/checks`                            | Admin: static checks for the current skill, prompt or policy (`Registry.Check[]`: level, path, message); empty for clean items.                                                                                       |
+| `PUT /api/registry/:itemID/labels/:label`                      | Admin: promote or roll back a movable label to a published version (`Registry.PromoteInput`); gated labels need passing follower tests or an override. `latest` is reserved.                                          |
+| `GET /api/registry/:itemID/labels/:label/gate`                  | Promotion gate for one label (`{ requireTests }`, default false).                                                                                                                                                     |
+| `PUT /api/registry/:itemID/labels/:label/gate`                 | Admin: set whether promote requires follower agent test cases to pass.                                                                                                                                                |
 | `DELETE /api/registry/:itemID`                                 | Remove an item. Refused while an agent uses it or it is the ceiling.                                                                                                                                                  |
 | `GET /api/registry/:itemID/usage`                              | Agents that use the item with their ref form, resolved version and versions behind `production`; whether it is the ceiling.                                                                                           |
 | `POST /api/registry/:itemID/test`                              | Legacy MCP servers: connect and list the tools, changing nothing.                                                                                                                                                     |

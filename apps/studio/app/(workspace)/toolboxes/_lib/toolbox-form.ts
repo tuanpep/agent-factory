@@ -295,7 +295,9 @@ export function operationSourceEntries(
   sources: readonly SourceDraft[],
 ): OperationSourceEntry[] {
   return sources.flatMap((source, index) =>
-    source.type === "api" || source.type === "openapi" ? [{ index, source }] : [],
+    source.type === "api" || source.type === "openapi"
+      ? [{ index, source }]
+      : [],
   );
 }
 

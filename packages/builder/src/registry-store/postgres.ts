@@ -143,6 +143,8 @@ const STEPS = [
      GROUP BY version.item_id
    ) AS latest
    CROSS JOIN (VALUES ('latest'), ('production')) AS pointer(label);`,
+  // Registry v2 phase 4: a promotion that bypassed a failed label gate records that on the release audit.
+  `ALTER TABLE registry_release ADD COLUMN override BOOLEAN NOT NULL DEFAULT false;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -183,6 +185,7 @@ interface ReleaseRow {
   from_version: number | null
   to_version: number
   reason: string | null
+  override: boolean
 }
 
 const iso = (value: Date | string): string => new Date(value).toISOString()
@@ -208,6 +211,7 @@ const readRelease = (row: ReleaseRow): Audit.RegistryRelease =>
     ...(row.from_version === null ? {} : { from: row.from_version }),
     to: row.to_version,
     ...(row.reason === null ? {} : { reason: row.reason }),
+    ...(row.override ? { override: true } : {}),
   })
 
 const withoutLabels = (item: Registry.Item): Record<string, unknown> => {
@@ -421,7 +425,17 @@ export function connect(sql: SQL): RegistryStore.Store {
             revision: row.revision,
           })
         }
-        if (existing === version) return currentItem
+        if (existing === version) {
+          if (options.override) {
+            const now = new Date().toISOString()
+            const actor = options.actor ?? "system"
+            await tx`INSERT INTO registry_release
+                (time, actor, item_id, action, label, from_version, to_version, reason, override)
+              VALUES (${now}::timestamptz, ${actor}, ${itemID}, 'promoted', ${name}, ${existing}::int, ${version},
+                ${options.reason ? options.reason : null}, true)`
+          }
+          return currentItem
+        }
         const now = new Date().toISOString()
         const actor = options.actor ?? "system"
         if (existing === undefined) {
@@ -448,10 +462,11 @@ export function connect(sql: SQL): RegistryStore.Store {
           }
         }
         labels.set(name, version)
-        await tx`INSERT INTO registry_release (time, actor, item_id, action, label, from_version, to_version, reason)
+        await tx`INSERT INTO registry_release (time, actor, item_id, action, label, from_version, to_version, reason, override)
           VALUES (${now}::timestamptz, ${actor}, ${itemID},
             ${existing !== undefined && version < existing ? "rolled_back" : "promoted"}, ${name},
-            ${existing ?? null}::int, ${version}, ${options.reason ? options.reason : null})`
+            ${existing ?? null}::int, ${version}, ${options.reason ? options.reason : null},
+            ${options.override ?? false})`
         return withLabels(item, Object.fromEntries(labels))
       }) as Promise<Registry.Item>,
     deprecate: (itemID, version, options = {}) =>
@@ -479,7 +494,7 @@ export function connect(sql: SQL): RegistryStore.Store {
     async releases(itemID) {
       const rows: ReleaseRow[] =
         await sql`SELECT time, actor, item_id, action, label, from_version::int AS from_version,
-            to_version::int AS to_version, reason
+            to_version::int AS to_version, reason, override
           FROM registry_release WHERE item_id = ${itemID} ORDER BY seq`
       return rows.map(readRelease)
     },

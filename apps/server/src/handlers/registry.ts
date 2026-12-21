@@ -77,6 +77,26 @@ export function registryHandlers(app: Builder.Info) {
       const diff = await registry.diff(c.req.param("itemID"), from, to)
       return diff ? Http.json(diff) : missing()
     })
+    .post(Api.routes.registry.checks.path, (c) => {
+      const checks = registry.checks(c.req.param("itemID"))
+      return checks ? Http.json(checks) : missing()
+    })
+    .get(Api.routes.registry.getLabelGate.path, async (c) => {
+      const gate = await registry.getLabelGate(c.req.param("itemID"), c.req.param("label"))
+      return gate ? Http.json(gate) : missing()
+    })
+    .put(Api.routes.registry.labelGate.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.labelGate.body)
+      if ("response" in input) return input.response
+      const saved = await registry.labelGate(
+        c.req.param("itemID"),
+        c.req.param("label"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      if (!saved) return missing()
+      return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
+    })
     .delete(Api.routes.registry.remove.path, async (c) => {
       const removed = await registry.remove(c.req.param("itemID"))
       if (removed === false) return missing()

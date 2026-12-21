@@ -102,6 +102,7 @@ export const RegistryRelease = z.object({
   from: z.number().int().positive().optional(),
   to: z.number().int().positive(),
   reason: z.string().optional(),
+  override: z.boolean().optional(),
 })
 export type RegistryRelease = z.infer<typeof RegistryRelease>
 

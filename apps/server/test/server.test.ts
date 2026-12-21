@@ -30,6 +30,7 @@ import { SQL } from "bun"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
+import { Policy } from "../src/auth/policy"
 import { adminActor } from "../../../packages/builder/test/lib/native"
 import { Server } from "../src/server"
 import { ADMIN, adminSession, cookieJar, userSession } from "./lib/client"
@@ -2641,4 +2642,280 @@ test("query routes validate their query string with the standard bad_request env
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
   }
+})
+
+test("phase 4 routes classify writes as admin and reads as authenticated", () => {
+  const sample = (path: string) => path.replace(/:\w+/g, "sample")
+  const expectPolicy = (key: string, policy: Policy.Policy) => {
+    const route = Policy.all().find((entry) => entry.key === key)
+    expect(route, key).toBeDefined()
+    expect(Policy.MATRIX[key]).toBe(policy)
+    expect(Policy.match(route!.method, sample(route!.path))).toEqual({ key, policy })
+  }
+  expectPolicy("agentTest.list", "authenticated")
+  expectPolicy("agentTest.get", "authenticated")
+  expectPolicy("agentTest.runs", "authenticated")
+  expectPolicy("agentTest.getRun", "authenticated")
+  expectPolicy("agentTest.create", "admin")
+  expectPolicy("agentTest.update", "admin")
+  expectPolicy("agentTest.remove", "admin")
+  expectPolicy("agentTest.run", "admin")
+  expectPolicy("registry.checks", "admin")
+  expectPolicy("registry.promote", "admin")
+  expectPolicy("registry.labelGate", "admin")
+  expectPolicy("registry.getLabelGate", "authenticated")
+})
+
+test("agent test case and test run routes create, run, list and poll over HTTP", async () => {
+  const ctx = await setup([{ text: "Order 42 is refunded." }])
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "writer@example.test" })
+  const headers = (token: string) => ({
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+  })
+  const call = (
+    method: string,
+    route: { method: string; path: string },
+    params: Record<string, string>,
+    options: { token?: string; body?: unknown } = {},
+  ) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, {
+      method,
+      headers: headers(options.token ?? ctx.token),
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+
+  const agent = await ctx.client.agent.create({ name: "cashier", prompt: "Help with orders." })
+  const caseBody = {
+    name: "refund-ok",
+    task: "Refund order 42",
+    assertions: [
+      { type: "finished_ok" },
+      { type: "answer_contains", text: "refunded" },
+      { type: "answer_not_contains", text: "failed" },
+    ],
+  }
+
+  const denied = await call(
+    "POST",
+    Api.routes.agentTest.create,
+    { agentID: agent.id },
+    {
+      token: contributor.token,
+      body: caseBody,
+    },
+  )
+  expect(denied.status).toBe(403)
+
+  const createdResponse = await call("POST", Api.routes.agentTest.create, { agentID: agent.id }, { body: caseBody })
+  expect(createdResponse.status).toBe(201)
+  const created = Api.routes.agentTest.create.response.parse(await createdResponse.json())
+  expect(created).toMatchObject({ name: "refund-ok", agentID: agent.id, task: "Refund order 42" })
+
+  const listed = Api.routes.agentTest.list.response.parse(
+    await (await call("GET", Api.routes.agentTest.list, { agentID: agent.id })).json(),
+  )
+  expect(listed).toEqual([created])
+
+  const got = Api.routes.agentTest.get.response.parse(
+    await (await call("GET", Api.routes.agentTest.get, { agentID: agent.id, testID: created.id })).json(),
+  )
+  expect(got).toEqual(created)
+
+  const updatedResponse = await call(
+    "PUT",
+    Api.routes.agentTest.update,
+    { agentID: agent.id, testID: created.id },
+    { body: { ...caseBody, name: "refund-ok-v2" } },
+  )
+  expect(updatedResponse.status).toBe(200)
+  const updated = Api.routes.agentTest.update.response.parse(await updatedResponse.json())
+  expect(updated.name).toBe("refund-ok-v2")
+
+  const runResponse = await call(
+    "POST",
+    Api.routes.agentTest.run,
+    { agentID: agent.id },
+    {
+      body: {
+        caseID: created.id,
+        candidate: { agent: { draft: true } },
+        model: "scripted",
+      },
+    },
+  )
+  expect(runResponse.status).toBe(201)
+  const run = Api.routes.agentTest.run.response.parse(await runResponse.json())
+  expect(run).toMatchObject({
+    caseID: created.id,
+    model: "scripted",
+    status: "passed",
+    candidate: { agent: { draft: true }, overrides: [] },
+  })
+  expect(run.id).toMatch(/^atr_/)
+  expect(run.results.every((result) => result.passed)).toBe(true)
+  expect(run.finishedAt).toEqual(expect.any(String))
+
+  // Poll the same run by id (long runs use this after the id is known).
+  const polled = Api.routes.agentTest.getRun.response.parse(
+    await (await call("GET", Api.routes.agentTest.getRun, { agentID: agent.id, runID: run.id })).json(),
+  )
+  expect(polled).toEqual(run)
+
+  const history = Api.routes.agentTest.runs.response.parse(
+    await (await call("GET", Api.routes.agentTest.runs, { agentID: agent.id, testID: created.id })).json(),
+  )
+  expect(history).toEqual([run])
+
+  const contributorRead = await call(
+    "GET",
+    Api.routes.agentTest.getRun,
+    { agentID: agent.id, runID: run.id },
+    { token: contributor.token },
+  )
+  expect(contributorRead.status).toBe(200)
+
+  const runDenied = await call(
+    "POST",
+    Api.routes.agentTest.run,
+    { agentID: agent.id },
+    {
+      token: contributor.token,
+      body: { caseID: created.id, candidate: { agent: { draft: true } } },
+    },
+  )
+  expect(runDenied.status).toBe(403)
+
+  expect((await call("DELETE", Api.routes.agentTest.remove, { agentID: agent.id, testID: created.id })).status).toBe(
+    204,
+  )
+  expect((await call("GET", Api.routes.agentTest.get, { agentID: agent.id, testID: created.id })).status).toBe(404)
+  expect(
+    (await call("GET", Api.routes.agentTest.list, { agentID: "agt_00000000-0000-7000-8000-000000000099" })).status,
+  ).toBe(404)
+})
+
+test("registry checks, label gate and promote routes work over HTTP with admin writes", async () => {
+  const ctx = await setup([{ text: "Order 42 is refunded." }, { text: "Order 42 is refunded." }])
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "gate@example.test" })
+  const headers = (token: string) => ({
+    authorization: `Bearer ${token}`,
+    "content-type": "application/json",
+  })
+  const call = (
+    method: string,
+    route: { path: string },
+    params: Record<string, string>,
+    options: { token?: string; body?: unknown } = {},
+  ) =>
+    fetch(`${ctx.url}${Api.path(route.path, params)}`, {
+      method,
+      headers: headers(options.token ?? ctx.token),
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+
+  const skill = await ctx.client.registry.create({
+    kind: "skill",
+    name: "refunds",
+    description: "",
+    spec: { body: "Always confirm the order id." },
+  })
+  const checksResponse = await call("POST", Api.routes.registry.checks, { itemID: skill.id })
+  expect(checksResponse.status).toBe(200)
+  const checks = Api.routes.registry.checks.response.parse(await checksResponse.json())
+  expect(checks).toEqual([{ level: "warning", path: "description", message: expect.stringContaining("description") }])
+
+  const checksDenied = await call(
+    "POST",
+    Api.routes.registry.checks,
+    { itemID: skill.id },
+    { token: contributor.token },
+  )
+  expect(checksDenied.status).toBe(403)
+
+  await ctx.client.registry.update(skill.id, {
+    kind: "skill",
+    name: "refunds",
+    description: "How to refund.",
+    spec: { body: "Always confirm the order id." },
+    revision: skill.revision,
+  })
+  const clean = Api.routes.registry.checks.response.parse(
+    await (await call("POST", Api.routes.registry.checks, { itemID: skill.id })).json(),
+  )
+  expect(clean).toEqual([])
+
+  const versions = Api.routes.registry.versions.response.parse(
+    await (
+      await fetch(`${ctx.url}${Api.path(Api.routes.registry.versions.path, { itemID: skill.id })}`, {
+        headers: { authorization: `Bearer ${ctx.token}` },
+      })
+    ).json(),
+  )
+  const v1 = versions[0]!.version
+
+  const agent = await ctx.client.agent.create({
+    name: "follower",
+    prompt: "Help with orders.",
+    skills: [skill.id],
+  })
+  const caseResponse = await call(
+    "POST",
+    Api.routes.agentTest.create,
+    { agentID: agent.id },
+    {
+      body: {
+        name: "refund-ok",
+        task: "Refund order 42",
+        assertions: [{ type: "finished_ok" }, { type: "answer_contains", text: "refunded" }],
+      },
+    },
+  )
+  expect(caseResponse.status).toBe(201)
+
+  const defaultGate = Api.routes.registry.getLabelGate.response.parse(
+    await (await call("GET", Api.routes.registry.getLabelGate, { itemID: skill.id, label: "production" })).json(),
+  )
+  expect(defaultGate).toEqual({ requireTests: false })
+
+  const gateDenied = await call(
+    "PUT",
+    Api.routes.registry.labelGate,
+    { itemID: skill.id, label: "production" },
+    { token: contributor.token, body: { requireTests: true } },
+  )
+  expect(gateDenied.status).toBe(403)
+
+  const gateResponse = await call(
+    "PUT",
+    Api.routes.registry.labelGate,
+    { itemID: skill.id, label: "production" },
+    { body: { requireTests: true } },
+  )
+  expect(gateResponse.status).toBe(200)
+  expect(Api.routes.registry.labelGate.response.parse(await gateResponse.json())).toEqual({ requireTests: true })
+
+  const promoteResponse = await call(
+    "PUT",
+    Api.routes.registry.promote,
+    { itemID: skill.id, label: "production" },
+    { body: { version: v1, reason: "Ship" } },
+  )
+  expect(promoteResponse.status).toBe(200)
+  const promoteBody = await promoteResponse.json()
+  // Labels are on the wire before the Item schema grows an official field; assert the payload the handler returns.
+  expect(promoteBody).toMatchObject({ id: skill.id, labels: { production: v1 } })
+  expect(Api.routes.registry.promote.response.parse(promoteBody).id).toBe(skill.id)
+
+  const promoteDenied = await call(
+    "PUT",
+    Api.routes.registry.promote,
+    { itemID: skill.id, label: "staging" },
+    { token: contributor.token, body: { version: v1 } },
+  )
+  expect(promoteDenied.status).toBe(403)
+
+  expect(
+    (await call("POST", Api.routes.registry.checks, { itemID: "skl_00000000-0000-7000-8000-000000000099" })).status,
+  ).toBe(404)
 })

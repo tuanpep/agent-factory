@@ -51,6 +51,7 @@ export interface PromoteOptions {
   actor?: string
   expectedVersion?: number
   reason?: string
+  override?: boolean
 }
 
 /** Who deprecates a version and why. */
@@ -241,7 +242,23 @@ export function memory(): Store {
           revision: current.revision,
         })
       }
-      if (existing?.version === version) return withLabels(current.value)
+      if (existing?.version === version) {
+        if (options.override) {
+          const now = new Date().toISOString()
+          audit.push({
+            time: now,
+            actor: options.actor ?? "system",
+            itemID,
+            action: "promoted",
+            label: name,
+            ...(existing === undefined ? {} : { from: existing.version }),
+            to: version,
+            ...(options.reason ? { reason: options.reason } : {}),
+            override: true,
+          })
+        }
+        return withLabels(current.value)
+      }
       const now = new Date().toISOString()
       const actor = options.actor ?? "system"
       setPointer(itemID, name, version, now, actor)
@@ -254,6 +271,7 @@ export function memory(): Store {
         ...(existing === undefined ? {} : { from: existing.version }),
         to: version,
         ...(options.reason ? { reason: options.reason } : {}),
+        ...(options.override ? { override: true } : {}),
       })
       return withLabels(current.value)
     },

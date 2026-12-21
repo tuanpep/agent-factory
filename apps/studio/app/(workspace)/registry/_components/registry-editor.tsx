@@ -630,9 +630,10 @@ export function RegistryEditor({
                       content: id ? (
                         <RegistryVersionsPanel
                           itemID={id}
+                          usageAgents={usage?.agents ?? []}
                           name={detail?.name}
                           kind={detail?.kind}
-                          readOnly={readOnly}
+                          readOnly={readOnly ?? locked}
                           onChanged={onReload}
                         />
                       ) : null,

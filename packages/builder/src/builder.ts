@@ -3,6 +3,9 @@ export * as Builder from "./builder"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { isIP } from "node:net"
 
+/** Default max characters for a registry prompt body when settings do not set `registry.promptMaxChars`. */
+export const DEFAULT_PROMPT_MAX_CHARS = 100_000
+
 import type { Agent } from "@xone/agent/agent"
 import { Redact } from "@xone/agent/redact"
 import { AgentSpec } from "@xone/agent/agent-spec"
@@ -15,11 +18,13 @@ import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
+import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -52,6 +57,7 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
 import type { Artifacts } from "./artifacts"
+import { AgentTestStore } from "./agent-test-store"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
@@ -120,6 +126,8 @@ export interface Options {
   triggers?: TriggerStore.Store
   /** Per-trigger webhook request limiting. Defaults to memory; apps pass their persistent store. */
   rateLimit?: RateLimit.Store
+  /** Saved agent test cases and their run records. Defaults to memory. */
+  agentTests?: AgentTestStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Server-level secret references (admin-owned sealed secrets), such as guardrail HTTP credentials. */
@@ -182,6 +190,21 @@ export type PromotedAgent =
 export type SavedItem = { item: Registry.Item } | { errors: FieldError[] } | { conflict: Conflict<Registry.Item> }
 export type ExportedRegistry = ManifestExport.ExportedRegistry
 export type ExportedAgent = ManifestExport.ExportedAgent
+/**
+ * One registry label move recorded by the builder. `override` is true when an admin bypassed a failed requireTests
+ * gate; the override reason is stored in `reason`.
+ */
+export interface ReleaseAuditEntry {
+  time: string
+  actor: string
+  itemID: string
+  action: "promoted" | "rolled_back"
+  label: string
+  from?: number
+  to: number
+  reason?: string
+  override?: boolean
+}
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 /** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
@@ -298,6 +321,10 @@ export interface Info extends Host.Info {
      * Undefined when an explicit target ID does not exist.
      */
     import(input: unknown, actor?: Auth.Actor): Promise<Saved | undefined>
+    /** Static checks for the current agent (refs resolve). Undefined when there is no such agent. Errors block
+     * publish; warnings are informational.
+     */
+    checks(id: string): Registry.Check[] | undefined
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -356,6 +383,42 @@ export interface Info extends Host.Info {
     /** Resolves a live, unexpired key's plaintext token to its agent and run-as user. */
     authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
   }
+  /**
+   * Saved agent test cases: compile a draft or versioned candidate with part overrides, run the case, evaluate
+   * assertions over events. Never publishes or moves labels. Results redact known secret values.
+   */
+  agentTests: {
+    /** Undefined when there is no such agent. */
+    list(agentID: string): Promise<AgentTest.Case[] | undefined>
+    get(agentID: string, caseID: string): Promise<AgentTest.Case | undefined>
+    create(agentID: string, input: AgentTest.CaseInput): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    /** Undefined when there is no such case on that agent. */
+    update(
+      agentID: string,
+      caseID: string,
+      input: AgentTest.CaseInput,
+    ): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    /** False when there is no such case on that agent. */
+    remove(agentID: string, caseID: string): Promise<boolean>
+    /**
+     * Runs one saved case against a candidate resolution. Undefined when the agent or case is missing. Cases run
+     * one at a time on this builder. `overrides` and `model` default when omitted (scripted model, no part pins).
+     */
+    run(
+      agentID: string,
+      input: {
+        caseID: string
+        candidate: {
+          agent: { version: number } | { draft: true }
+          overrides?: AgentTest.PartOverride[]
+        }
+        model?: AgentTest.Model
+      },
+    ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined>
+    /** Newest first. Undefined when there is no such agent or case. */
+    runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
+    getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
+  }
   /** Parts agents reuse: policies, skills, MCP servers and prompt blocks. */
   registry: {
     list(query?: Registry.ListQuery): Registry.Summary[]
@@ -378,12 +441,6 @@ export interface Info extends Host.Info {
      * `production` moves to it too. Undefined when there is no such item; MCP servers are refused.
      */
     publish(id: string, input?: Registry.PublishInput, actor?: Auth.Actor): Promise<SavedRegistryVersion | undefined>
-    /**
-     * Moves a label to a published version with compare-and-swap and an audit record, recompiling only the agents that
-     * follow it. A promotion to an older version is recorded as `rolled_back`. Undefined when there is no such item;
-     * MCP servers are refused.
-     */
-    promote(id: string, label: string, input: Registry.PromoteInput, actor?: Auth.Actor): Promise<SavedItem | undefined>
     /** Marks a published version deprecated; it stays readable. Undefined when the item or version does not exist. */
     deprecate(
       id: string,
@@ -391,8 +448,6 @@ export interface Info extends Host.Info {
       input?: Registry.DeprecateInput,
       actor?: Auth.Actor,
     ): Promise<SavedRegistryVersion | undefined>
-    /** Release audit rows for one item, oldest first. Undefined when there is no such item. */
-    releases(id: string): Promise<Audit.RegistryRelease[] | undefined>
     /**
      * Manifest and encoded file for the current draft or one published version of a skill, prompt or policy.
      * Undefined when the item or version does not exist; errors for MCP items and invalid content.
@@ -403,6 +458,27 @@ export interface Info extends Host.Info {
      * never publishes. Undefined when an explicit target ID does not exist.
      */
     import(input: unknown, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Static checks for a skill, prompt or policy (and empty for MCP). Undefined when there is no such item. Errors
+     * block publish; warnings are informational. Labels pointing at a deprecated version are reported when present.
+     */
+    checks(id: string): Registry.Check[] | undefined
+    /**
+     * Move a label to a published version. When the label gate has `requireTests`, every test case of agents that
+     * follow the item must pass for the candidate, unless an admin supplies `override.reason` (recorded on the release
+     * audit). `latest` is reserved. Undefined when there is no such item.
+     */
+    promote(id: string, label: string, input: Registry.PromoteInput, actor?: Auth.Actor): Promise<SavedItem | undefined>
+    /** Read the promotion gate for one label. Defaults to `{ requireTests: false }`. Undefined when no such item. */
+    getLabelGate(id: string, label: string): Promise<Registry.LabelGate | undefined>
+    /** Set whether promote requires follower agent test cases to pass. Undefined when no such item. */
+    labelGate(
+      id: string,
+      label: string,
+      input: Registry.LabelGate,
+      actor?: Auth.Actor,
+    ): Promise<Registry.LabelGate | { errors: FieldError[] } | undefined>
+    /** Release audit rows for label moves on this item, oldest first. Undefined when no such item. */
+    releases(id: string): Promise<Audit.RegistryRelease[] | undefined>
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
@@ -681,6 +757,21 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return latest > 0 ? [[id, latest] as const] : []
     }),
   )
+  /** Keys `${itemID}:${version}` for published versions marked deprecated (when the store carries that flag). */
+  const deprecatedVersions = new Map<string, true>()
+  await Promise.all(
+    itemEntries.map(async (entry) => {
+      if (entry.value.kind === "mcp") return
+      for (const version of await options.registry.versions(entry.value.id)) {
+        const record = version as { deprecated?: boolean; deprecatedAt?: string | null }
+        if (record.deprecated || record.deprecatedAt)
+          deprecatedVersions.set(`${entry.value.id}:${version.version}`, true)
+      }
+    }),
+  )
+  /** Promotion gates keyed by `${itemID}\0${label}`. Missing means `{ requireTests: false }`. */
+  const labelGates = new Map<string, Registry.LabelGate>()
+
   const configState = await options.registry.state()
   const state: {
     ceiling: string | null
@@ -864,6 +955,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
   const rateLimit = options.rateLimit ?? RateLimit.memory()
+  const agentTestStore = options.agentTests ?? AgentTestStore.memory()
+  /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
+  let agentTestQueue: Promise<unknown> = Promise.resolve()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -1463,12 +1557,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const latest = (await options.agents.versions(id)).at(-1)
           await options.agents.remove(id)
           await triggerStore.removeForAgent(id)
+          await agentTestStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
           agentVersionRecords.delete(id)
           agentLabels.delete(id)
           refresh()
-          await recordConfig("config.agent.removed", actor?.id ?? null, id, latest?.version ?? null, latest?.hash ?? null)
+          await recordConfig(
+            "config.agent.removed",
+            actor?.id ?? null,
+            id,
+            latest?.version ?? null,
+            latest?.hash ?? null,
+          )
           return true
         }),
       versions: async (id) =>
@@ -1481,6 +1582,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
           (await options.agents.version(id, version))
         return record && agentVersion(record)
+      },
+      checks: (id) => {
+        const spec = specs.get(id)
+        return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
       },
       diff: async (id, from, to) => {
         if (!specs.has(id)) return undefined
@@ -1981,6 +2086,52 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return { keyID: found.id, agentID: found.agentID, userID: found.runAs }
       },
     },
+    agentTests: {
+      list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
+      get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
+      create: (agentID, input) =>
+        serialize(async () => {
+          if (!specs.has(agentID)) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const now = new Date().toISOString()
+          return agentTestStore.createCase(
+            AgentTest.Case.parse({
+              ...parsed.data,
+              id: Id.create("agentTest"),
+              agentID,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          )
+        }),
+      update: (agentID, caseID, input) =>
+        serialize(async () => {
+          const existing = await agentTestStore.getCase(agentID, caseID)
+          if (!existing) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          return agentTestStore.updateCase(
+            AgentTest.Case.parse({
+              ...existing,
+              ...parsed.data,
+              updatedAt: new Date().toISOString(),
+            }),
+          )
+        }),
+      remove: (agentID, caseID) => agentTestStore.removeCase(agentID, caseID),
+      run: (agentID, input) => {
+        const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
+        agentTestQueue = next.catch(() => undefined)
+        return next
+      },
+      runs: async (agentID, caseID) => {
+        if (!specs.has(agentID)) return undefined
+        if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
+        return agentTestStore.listRuns(agentID, caseID)
+      },
+      getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
+    },
     registry: {
       list: (query = {}) =>
         [...items.values()]
@@ -2061,58 +2212,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
           refresh()
           return { version: itemVersion(published.record) }
         }),
-      promote: (id, label, input, actor) =>
-        serialize(async () => {
-          const item = items.get(id)
-          if (!item) return undefined
-          const rejected = versionedItemError(item)
-          if (rejected) return rejected
-          const raw: unknown = input
-          const directActor = isActor(raw) ? raw : undefined
-          const actualActor = actor ?? directActor
-          if (actualActor) Access.requireRegistryAdmin(actualActor)
-          const parsedLabel = Registry.Label.safeParse(label)
-          if (!parsedLabel.success)
-            return {
-              errors: [{ path: ["label"], message: parsedLabel.error.issues[0]?.message ?? "Invalid label" }],
-            }
-          const parsed = Registry.PromoteInput.safeParse(typeof raw === "number" ? { version: raw } : raw)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          if (!itemHistory.get(id)?.has(parsed.data.version))
-            return {
-              errors: [
-                {
-                  path: ["version"],
-                  message: `The ${item.kind} '${item.name}' has no published version ${parsed.data.version}`,
-                },
-              ],
-            }
-          try {
-            const promoted = await options.registry.promote(id, parsedLabel.data, parsed.data.version, {
-              actor: actualActor?.id ?? "system",
-              ...(parsed.data.expectedVersion === undefined ? {} : { expectedVersion: parsed.data.expectedVersion }),
-              ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
-            })
-            items.set(id, promoted)
-            recompileLabelFollowers(id, parsedLabel.data)
-            return { item: promoted }
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const current = cause.current as Revision.Entry<Registry.Item> | undefined
-            if (current) items.set(id, current.value)
-            recompileLabelFollowers(id, parsedLabel.data)
-            return {
-              conflict: {
-                fields: conflictFields("The label changed in storage; reload and retry."),
-                current: current?.value,
-              },
-            }
-          }
-        }),
       deprecate: (id, version, input, actor) =>
         serialize(async () => {
           const item = items.get(id)
           if (!item) return undefined
+          if (item.kind === "mcp")
+            return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
           const rejected = versionedItemError(item)
           if (rejected) return rejected
           const raw: unknown = input
@@ -2123,17 +2228,50 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const existing = itemHistory.get(id)?.get(version)
           if (!existing) return undefined
-          const record = await options.registry.deprecate(id, version, {
-            actor: actualActor?.id ?? "system",
-            ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
-          })
+          let record
+          try {
+            record = await options.registry.deprecate(id, version, {
+              actor: actualActor?.id ?? "system",
+              ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+            })
+          } catch {
+            return undefined
+          }
+          if (!record) return undefined
           itemHistory.get(id)?.set(version, record)
+          if (record.deprecated || record.deprecatedAt) deprecatedVersions.set(`${id}:${version}`, true)
           recompileItemConsumers(id)
           return { version: itemVersion(record) }
         }),
       releases: (id) => (items.has(id) ? options.registry.releases(id) : Promise.resolve(undefined)),
       export: (id, query) => ManifestExport.exportItem(manifestItems, id, query),
       import: (input, actor) => serialize(() => importItem(input, actor)),
+      checks: (id) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        return itemStaticChecks(item).map(toRegistryCheck)
+      },
+      promote: (id, label, input, actor) => serialize(() => promoteLabel(id, label, input, actor)),
+      getLabelGate: async (id, label) => {
+        const item = items.get(id)
+        if (!item || item.kind === "mcp") return undefined
+        const parsed = parseMovableLabel(label)
+        if (!parsed.ok) return Registry.LabelGate.parse({})
+        return labelGates.get(gateKey(id, parsed.label)) ?? Registry.LabelGate.parse({})
+      },
+      labelGate: (id, label, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          if (item.kind === "mcp") return { errors: [{ path: ["id"], message: "MCP items are not labelled or gated" }] }
+          if (actor) Access.requireAdmin(actor)
+          const parsedLabel = parseMovableLabel(label)
+          if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
+          const parsed = Registry.LabelGate.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          labelGates.set(gateKey(id, parsedLabel.label), parsed.data)
+          return parsed.data
+        }),
       remove: (id) =>
         serialize(async () => {
           const item = items.get(id)
@@ -2155,6 +2293,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           itemRevisions.delete(id)
           itemHistory.delete(id)
           itemVersions.delete(id)
+          for (const key of [...labelGates.keys()]) if (key.startsWith(`${id}\0`)) labelGates.delete(key)
           if (item.kind === "mcp") {
             await mcp.close(id)
             for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
@@ -2237,7 +2376,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           )
           if (!replaced.ok) {
             await releaseUnreferencedFiles([file])
-            return { conflict: replaced.conflict }
+            return "errors" in replaced ? { errors: replaced.errors } : { conflict: replaced.conflict }
           }
           return { file }
         }),
@@ -2263,7 +2402,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             },
             actor,
           )
-          if (!replaced.ok) return { conflict: replaced.conflict }
+          if (!replaced.ok) return "errors" in replaced ? false : { conflict: replaced.conflict }
           await releaseUnreferencedFiles([file])
           return true
         }),
@@ -2746,7 +2885,375 @@ export async function create(config: Config.Resolved, options: Options): Promise
     close: async () => {
       unwatchConnections()
       await mcp.closeAll()
+      await agentTestStore.close()
     },
+  }
+
+  /**
+   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
+   * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
+   * not move labels.
+   */
+  async function runAgentTestCase(
+    agentID: string,
+    raw: {
+      caseID: string
+      candidate: {
+        agent: { version: number } | { draft: true }
+        overrides?: AgentTest.PartOverride[]
+      }
+      model?: AgentTest.Model
+    },
+  ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined> {
+    if (!specs.has(agentID)) return undefined
+    const parsed = AgentTest.RunInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const input = parsed.data
+    const testCase = await agentTestStore.getCase(agentID, input.caseID)
+    if (!testCase) return undefined
+
+    const createdAt = new Date().toISOString()
+    const runID = Id.create("agentTestRun")
+    const baseRun = (): AgentTest.Run =>
+      AgentTest.Run.parse({
+        id: runID,
+        caseID: testCase.id,
+        candidate: input.candidate,
+        model: input.model,
+        status: "pending",
+        results: [],
+        createdAt,
+        finishedAt: null,
+      })
+
+    const finish = async (
+      status: AgentTest.RunStatus,
+      results: AgentTest.AssertionResult[] = [],
+      error?: string,
+    ): Promise<AgentTest.Run> => {
+      const secrets = redactionValues()
+      const record = AgentTest.Run.parse(
+        redactValue(
+          {
+            ...baseRun(),
+            status,
+            results,
+            ...(error === undefined ? {} : { error }),
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return agentTestStore.createRun(agentID, record)
+    }
+
+    let agentSpec: AgentSpecContract.Info
+    let agentVersion: number | undefined
+    if ("draft" in input.candidate.agent) {
+      const draft = specs.get(agentID)
+      if (!draft) return undefined
+      agentSpec = draft
+    } else {
+      const record = await options.agents.version(agentID, input.candidate.agent.version)
+      if (!record) return finish("error", [], `Agent has no published version ${input.candidate.agent.version}`)
+      agentSpec = record.spec
+      agentVersion = record.version
+    }
+
+    const overrideItems = new Map<string, Registry.Item>()
+    const overrideVersions = new Map<string, number>()
+    for (const [index, override] of input.candidate.overrides.entries()) {
+      const live = items.get(override.id)
+      if (!live || live.kind !== override.kind)
+        return finish("error", [], `Override ${index}: unknown ${override.kind} '${override.id}'`)
+      const version = await options.registry.version(override.id, override.version)
+      if (!version)
+        return finish(
+          "error",
+          [],
+          `Override ${index}: ${override.kind} '${live.name}' has no version ${override.version}`,
+        )
+      const restored = itemAtVersion(live, version)
+      if ("error" in restored) return finish("error", [], `Override ${index}: ${restored.error}`)
+      overrideItems.set(override.id, restored.item)
+      overrideVersions.set(override.id, override.version)
+    }
+
+    const compiled = compile(agentSpec, undefined, {
+      items: overrideItems.size ? overrideItems : undefined,
+      versions: overrideVersions.size ? overrideVersions : undefined,
+      agentVersion,
+    })
+    if ("errors" in compiled) {
+      return finish("error", [], compiled.errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+    }
+
+    await agentTestStore.createRun(agentID, {
+      ...baseRun(),
+      status: "running",
+    })
+
+    const testAgents: Agent.Registry = {
+      get: (id) => (id === agentSpec.id ? compiled.agent : registry.get(id)),
+      list: () => {
+        const others = registry.list().filter((agent) => agent.id !== agentSpec.id)
+        return [compiled.agent, ...others]
+      },
+      default: () => compiled.agent,
+      recover: (input) => registry.recover?.(input),
+    }
+    const testStore = Store.memory()
+    // Scripted checks wiring with a fixed model; agent uses the candidate's configured provider (never options.model).
+    const testHost = Host.create(config, testAgents, {
+      store: testStore,
+      ...(input.model === "scripted" ? { model: options.model ?? ScriptedModel.create([{ text: "" }]).model } : {}),
+      settings: (agent?: Agent.Info): Host.Settings => {
+        const base = state.settings
+        if (!agent?.provider) return base
+        const record = providerRecords.get(agent.provider)
+        const apiKey = providerKeys.get(agent.provider)
+        const model = agent.model ?? record?.info.models[0]
+        if (!record || apiKey === undefined || model === undefined) return base
+        const price = record.info.pricing?.[model]
+        return {
+          ...base,
+          provider: {
+            model,
+            apiKey,
+            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+            ...(price ? { price } : {}),
+          },
+        }
+      },
+    })
+    // Auto-allow so wiring and behavior cases can exercise tools that ask for approval; permission.asked is still recorded.
+    testHost.engine.subscribeAll((event) => {
+      if (event.type === "permission.asked") void testHost.engine.permission.reply(event.request.id, "once")
+    })
+
+    try {
+      const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
+      const events = await testStore.events(outcome.runID)
+      const results = evaluateAgentTestAssertions(testCase.assertions, outcome, events)
+      const status: AgentTest.RunStatus = results.every((result) => result.passed) ? "passed" : "failed"
+      const secrets = redactionValues()
+      const finished = AgentTest.Run.parse(
+        redactValue(
+          {
+            id: runID,
+            caseID: testCase.id,
+            candidate: input.candidate,
+            model: input.model,
+            status,
+            results,
+            createdAt,
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
+    } catch (cause) {
+      const secrets = redactionValues()
+      const failed = AgentTest.Run.parse(
+        redactValue(
+          {
+            id: runID,
+            caseID: testCase.id,
+            candidate: input.candidate,
+            model: input.model,
+            status: "error",
+            results: [],
+            error: message(cause),
+            createdAt,
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    }
+  }
+
+  function gateKey(itemID: string, label: string) {
+    return `${itemID}\0${label}`
+  }
+
+  /**
+   * Movable labels reject the reserved `latest` name (auto-moved on publish in phase 2) and empty/invalid slugs.
+   */
+  function parseMovableLabel(label: string): { ok: true; label: string } | { ok: false; message: string } {
+    const name = label.trim()
+    if (!name) return { ok: false, message: "Label is required" }
+    if (name === "latest") return { ok: false, message: "The latest label is reserved" }
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || name.length > 40)
+      return { ok: false, message: "Use letters, digits, - and _, up to 40 characters" }
+    return { ok: true, label: name }
+  }
+
+  /**
+   * Move a label to a published version. When `requireTests` is on, runs every saved test case of agents that use the
+   * item against the candidate version; failures refuse the move unless an admin override reason is supplied and
+   * recorded on the release audit.
+   */
+  async function promoteLabel(
+    id: string,
+    label: string,
+    input: Registry.PromoteInput,
+    actor?: Auth.Actor,
+  ): Promise<SavedItem | undefined> {
+    const item = items.get(id)
+    if (!item) return undefined
+    if (item.kind === "mcp")
+      return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
+    if (actor) Access.requireAdmin(actor)
+    const parsedLabel = parseMovableLabel(label)
+    if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
+    const parsed = Registry.PromoteInput.safeParse(input)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const target = parsed.data
+    const history = await options.registry.versions(id)
+    if (!history.some((version) => version.version === target.version))
+      return {
+        errors: [
+          {
+            path: ["version"],
+            message: `The ${item.kind} '${item.name}' has no published version ${target.version}`,
+          },
+        ],
+      }
+
+    const stored = items.get(id)
+    const labels = { ...(stored && stored.kind !== "mcp" ? stored.labels : {}) }
+    const previous = labels[parsedLabel.label]
+    if (target.expectedVersion !== undefined && previous !== target.expectedVersion) {
+      return {
+        conflict: {
+          fields: conflictFields("The label changed; reload and retry."),
+          current: item,
+        },
+      }
+    }
+
+    const gate = labelGates.get(gateKey(id, parsedLabel.label)) ?? Registry.LabelGate.parse({})
+    let usedOverride = false
+    if (gate.requireTests) {
+      const failures = await evaluatePromotionGate(item, target.version, parsedLabel.label)
+      if (failures.length) {
+        if (!target.override) {
+          return {
+            errors: [
+              {
+                path: ["gate"],
+                message: `Label '${parsedLabel.label}' requires passing agent tests; ${failures.length} case(s) failed`,
+              },
+              ...failures.map((failure) => ({
+                path: ["gate", "tests"] as FieldError["path"],
+                message: failure,
+              })),
+            ],
+          }
+        }
+        usedOverride = true
+      }
+    }
+
+    const reason = target.override?.reason ?? target.reason
+    let promoted: Registry.Item
+    try {
+      promoted = await options.registry.promote(id, parsedLabel.label, target.version, {
+        actor: actor?.id ?? "system",
+        ...(target.expectedVersion === undefined ? {} : { expectedVersion: target.expectedVersion }),
+        ...(reason === undefined ? {} : { reason }),
+        override: usedOverride,
+      })
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      const current = cause.current as Revision.Entry<Registry.Item> | undefined
+      if (current) items.set(id, current.value)
+      recompileLabelFollowers(id, parsedLabel.label)
+      return {
+        conflict: {
+          fields: conflictFields("The label changed in storage; reload and retry."),
+          current: current?.value,
+        },
+      }
+    }
+    items.set(id, promoted)
+    recompileLabelFollowers(id, parsedLabel.label)
+    return { item: promoted }
+  }
+
+  /**
+   * Runs every saved test case of agents that reference the item, compiling each agent draft with the candidate part
+   * version pinned. Returns human-readable failure lines (empty when all pass or no cases exist).
+   */
+  async function evaluatePromotionGate(item: Registry.Item, version: number, label: string): Promise<string[]> {
+    if (item.kind === "mcp" || item.kind === "guardrail") return []
+    const kind = item.kind as "skill" | "prompt" | "policy"
+    const failures: string[] = []
+    for (const agent of usersOf(item.id)) {
+      const cases = await agentTestStore.listCases(agent.id)
+      for (const testCase of cases) {
+        const run = await runAgentTestCase(agent.id, {
+          caseID: testCase.id,
+          candidate: {
+            agent: { draft: true },
+            overrides: [{ kind, id: item.id, version, label }],
+          },
+          model: "scripted",
+        })
+        if (!run || "errors" in run) {
+          failures.push(
+            `Agent '${agent.name}' case '${testCase.name}': ${
+              run && "errors" in run ? run.errors.map((error) => error.message).join("; ") : "case could not run"
+            }`,
+          )
+          continue
+        }
+        if (run.status !== "passed") {
+          const detail =
+            run.status === "error"
+              ? (run.error ?? "error")
+              : run.results
+                  .filter((result) => !result.passed)
+                  .map((result) => result.message ?? `assertion ${result.index} failed`)
+                  .join("; ") || run.status
+          failures.push(`Agent '${agent.name}' case '${testCase.name}': ${detail}`)
+        }
+      }
+    }
+    return failures
+  }
+
+  /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
+  function itemAtVersion(
+    live: Registry.Item,
+    record: RegistryStore.VersionRecord,
+  ): { item: Registry.Item } | { error: string } {
+    if (live.kind === "mcp") return { error: "MCP items are not versioned" }
+    if (live.kind === "skill") {
+      const body = typeof record.spec.body === "string" ? record.spec.body : ""
+      const description = typeof record.spec.description === "string" ? record.spec.description : live.description
+      return {
+        item: {
+          ...live,
+          description,
+          spec: { body, files: SkillFiles.fromSnapshot(record.spec) },
+        },
+      }
+    }
+    if (live.kind === "prompt") {
+      const parsed = Registry.PromptSpec.safeParse(record.spec)
+      if (!parsed.success) return { error: `Invalid prompt snapshot for version ${record.version}` }
+      return { item: { ...live, spec: parsed.data } }
+    }
+    if (live.kind === "policy") {
+      const parsed = Registry.PolicySpec.safeParse(record.spec)
+      if (!parsed.success) return { error: `Invalid policy snapshot for version ${record.version}` }
+      return { item: { ...live, spec: parsed.data } }
+    }
+    return { item: live }
   }
 
   function latestVersionOfAgent(id: string): AgentStore.VersionRecord | undefined {
@@ -2821,15 +3328,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
+    const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
+    if (checkErrors.length) return { errors: checkErrors }
     // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
     // still compile against the new version before anything is stored.
     const willPublish =
-      options_.publish !== false &&
-      (existing === undefined || latestVersionOfAgent(spec.id)?.hash !== Hash.agent(spec))
+      options_.publish !== false && (existing === undefined || latestVersionOfAgent(spec.id)?.hash !== Hash.agent(spec))
     if (willPublish) {
       const failed = dependentFailure(spec.id, spec, publishLabels())
       if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
     }
+    // Agents that delegate to this one must still compile, for example after its mode changes.
+    const dependents = others.filter((other) => other.subagents.includes(spec.id))
+    const failed = dependents.find((other) => "errors" in compile(other, spec))
+    if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
     let entry: Revision.Entry<AgentSpecContract.Info>
     try {
       entry =
@@ -3212,6 +3724,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (failed) return fail(["spec", "transport"], `Cannot connect: ${failed}`)
       const connection = mcp.get(item.id)
       if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
+    } else {
+      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(item))
+      if (checkErrors.length) return { errors: checkErrors }
     }
     const saved = await persistItem(item, previous, {
       changelog,
@@ -3621,6 +4136,95 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return summary
   }
 
+  /**
+   * Cheap static checks for skill, prompt and policy items before publish. MCP is out of scope. Errors block publish;
+   * warnings are returned by `checks` and do not block.
+   */
+  function itemStaticChecks(item: Registry.Item): StaticFinding[] {
+    if (item.kind === "mcp") return []
+    const findings: StaticFinding[] = []
+    if (item.kind === "skill") {
+      // Description is what the model uses to decide when to load the skill; missing is a warning so older
+      // clients can still publish, but Studio and checks() surface it. An empty body blocks publish.
+      if (!item.description.trim())
+        findings.push({ level: "warning", path: ["description"], message: "A skill needs a description" })
+      if (!item.spec.body.trim()) findings.push({ level: "error", path: ["body"], message: "A skill needs a body" })
+    }
+    if (item.kind === "prompt") {
+      const max = promptMaxChars()
+      if (item.spec.body.length > max)
+        findings.push({
+          level: "error",
+          path: ["body"],
+          message: `Prompt body is ${item.spec.body.length} characters; the limit is ${max}`,
+        })
+    }
+    if (item.kind === "policy") {
+      const parsed = Registry.PolicySpec.safeParse(item.spec)
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          findings.push({
+            level: "error",
+            path: issue.path.length ? (issue.path as FieldError["path"]) : ["rules"],
+            message: issue.message,
+          })
+        }
+      } else if (state.ceiling !== null) {
+        // Only when a registry policy is the ceiling: settings permission is the fallback floor and is not used
+        // to refuse other policies (agents are still capped at compile time).
+        const ceilingRules = ceiling().policy
+        if (!policyWithinCeiling(parsed.data.rules, ceilingRules))
+          findings.push({
+            level: "error",
+            path: ["rules"],
+            message: "Policy rules exceed the policy ceiling",
+          })
+      }
+    }
+    findings.push(...labelDeprecatedFindings(item))
+    return findings
+  }
+
+  /** Agent static checks: every prompt, skill, policy, tool and subagent ref must resolve. */
+  function agentStaticChecks(spec: AgentSpecContract.Info): StaticFinding[] {
+    const result = compile(spec)
+    if ("errors" in result)
+      return result.errors.map((error) => ({ level: "error" as const, path: error.path, message: error.message }))
+    const findings: StaticFinding[] = (result.warnings ?? []).map((warning) => ({
+      level: "warning" as const,
+      path: warning.path,
+      message: warning.message,
+    }))
+    return findings
+  }
+
+  /** Prompt size limit from settings when present, otherwise the builder default. */
+  function promptMaxChars(): number {
+    const configured = (state.settings.registry as { promptMaxChars?: number }).promptMaxChars
+    return typeof configured === "number" && configured > 0 ? configured : DEFAULT_PROMPT_MAX_CHARS
+  }
+
+  /**
+   * A label must not point at a deprecated version. Version records come from the registry store, which carries
+   * optional `deprecated` / `deprecatedAt` flags.
+   */
+  function labelDeprecatedFindings(item: Registry.Item): StaticFinding[] {
+    const labels = item.kind === "mcp" ? undefined : item.labels
+    if (!labels || typeof labels !== "object") return []
+    const findings: StaticFinding[] = []
+    for (const [label, version] of Object.entries(labels)) {
+      if (typeof version !== "number") continue
+      const meta = deprecatedVersions.get(`${item.id}:${version}`)
+      if (!meta) continue
+      findings.push({
+        level: "error",
+        path: ["labels", label],
+        message: `Label '${label}' points to deprecated version ${version}`,
+      })
+    }
+    return findings
+  }
+
   function compile(
     spec: AgentSpecContract.Info,
     candidate?: AgentSpecContract.Info,
@@ -3661,11 +4265,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const override = overrides.subagentTargets?.get(subagentRefKey(ref))
       const candidateTarget =
         candidate !== undefined && subagentRefID(ref) === candidate.id ? { spec: candidate } : undefined
-      const resolved = override
-        ? { spec: override.spec }
-        : candidateTarget
-          ? candidateTarget
-          : resolveSubagentRef(ref)
+      const resolved = override ? { spec: override.spec } : candidateTarget ? candidateTarget : resolveSubagentRef(ref)
       if ("error" in resolved) {
         subagentErrors.push({ path: ["subagents", index], message: resolved.error })
         continue
@@ -8155,12 +8755,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  /** Stores a changed item and recompiles, as a save does, without the checks an edit by a person needs. */
+  /**
+   * Stores a changed item and recompiles, as a save does. Static checks still apply so file uploads cannot publish a
+   * skill that fails them.
+   */
   async function replaceItem(
     item: Registry.Item,
     actor?: Auth.Actor,
-  ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> }> {
+  ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> } | { ok: false; errors: FieldError[] }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
+    if (updated.kind !== "mcp") {
+      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(updated))
+      if (checkErrors.length) return { ok: false, errors: checkErrors }
+    }
     const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
     return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
   }
@@ -8283,8 +8890,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const versions = await options.registry.versions(id)
       itemHistory.set(id, new Map(versions.map((record) => [record.version, record])))
       const latest = versions.at(-1)
-      if (latest) itemVersions.set(id, latest.version)
-      else itemVersions.delete(id)
       if (latest) itemVersions.set(id, latest.version)
       else itemVersions.delete(id)
     }
@@ -8519,6 +9124,58 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 }
 
+/** One static-check finding before it is turned into a `Registry.Check` or field error. */
+interface StaticFinding {
+  level: "error" | "warning"
+  path: FieldError["path"]
+  message: string
+}
+
+function toRegistryCheck(finding: StaticFinding): Registry.Check {
+  return {
+    level: finding.level,
+    path: finding.path.map(String).join("."),
+    message: finding.message,
+  }
+}
+
+function fieldErrorsFromFindings(findings: StaticFinding[]): FieldError[] {
+  return findings
+    .filter((finding) => finding.level === "error")
+    .map((finding) => ({ path: finding.path, message: finding.message }))
+}
+
+const ACTION_RANK: Record<Permission.Action, number> = { allow: 0, ask: 1, deny: 2 }
+
+/**
+ * A policy stays within the ceiling when none of its tool rules is looser than the ceiling's rule for the same tool
+ * (stricter policies are fine).
+ */
+function policyWithinCeiling(policy: Permission.Ruleset, ceilingRules: Permission.Ruleset): boolean {
+  const normalized = AgentSpec.normalizeRules(policy)
+  const floor = AgentSpec.normalizeRules(ceilingRules)
+  const keys = new Set([...Object.keys(normalized), ...Object.keys(floor)])
+  for (const key of keys) {
+    const policyRule = normalized[key] ?? normalized["*"] ?? "ask"
+    const ceilingRule = floor[key] ?? floor["*"] ?? "ask"
+    if (ruleLooserThan(policyRule, ceilingRule)) return false
+  }
+  return true
+}
+
+function ruleLooserThan(policyRule: Permission.Ruleset[string], ceilingRule: Permission.Ruleset[string]): boolean {
+  const patterns = new Set<string>(["*"])
+  if (typeof policyRule === "object") Object.keys(policyRule).forEach((pattern) => patterns.add(pattern))
+  if (typeof ceilingRule === "object") Object.keys(ceilingRule).forEach((pattern) => patterns.add(pattern))
+  for (const pattern of patterns) {
+    const resource = pattern === "*" ? undefined : pattern
+    const policyAction = PermissionPolicy.evaluate({ tool: policyRule }, "tool", resource)
+    const ceilingAction = PermissionPolicy.evaluate({ tool: ceilingRule }, "tool", resource)
+    if (ACTION_RANK[policyAction] < ACTION_RANK[ceilingAction]) return true
+  }
+  return false
+}
+
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
 
 function higherBump(computed: Toolbox.Bump, requested: Toolbox.Bump | undefined): Toolbox.Bump {
@@ -8641,4 +9298,93 @@ function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknow
     idempotentHint: operation.idempotent === true,
     openWorldHint: true,
   }
+}
+/**
+ * Evaluates saved agent-test assertions against a finished engine run and its stored events.
+ * Answer checks use the run outcome; tool and permission checks fold the event log.
+ */
+function evaluateAgentTestAssertions(
+  assertions: readonly AgentTest.Assertion[],
+  outcome: { status: string; answer: string },
+  events: readonly Event.Info[],
+): AgentTest.AssertionResult[] {
+  const toolsCalled = new Set(events.flatMap((event) => (event.type === "tool.called" ? [event.tool] : [])))
+  const permissionsAsked = events.flatMap((event) => (event.type === "permission.asked" ? [event.request.tool] : []))
+  return assertions.map((assertion, index) => {
+    switch (assertion.type) {
+      case "answer_contains": {
+        const passed = outcome.answer.includes(assertion.text)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Answer did not contain '${assertion.text}'` }),
+        }
+      }
+      case "answer_not_contains": {
+        const passed = !outcome.answer.includes(assertion.text)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Answer contained '${assertion.text}'` }),
+        }
+      }
+      case "tool_called": {
+        const passed = toolsCalled.has(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Tool '${assertion.tool}' was not called` }),
+        }
+      }
+      case "tool_not_called": {
+        const passed = !toolsCalled.has(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Tool '${assertion.tool}' was called` }),
+        }
+      }
+      case "permission_asked": {
+        const passed =
+          assertion.tool === undefined ? permissionsAsked.length > 0 : permissionsAsked.includes(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed
+            ? {}
+            : {
+                message:
+                  assertion.tool === undefined
+                    ? "No permission was asked"
+                    : `Permission was not asked for tool '${assertion.tool}'`,
+              }),
+        }
+      }
+      case "finished_ok": {
+        const passed = outcome.status === "completed"
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Run finished as '${outcome.status}'` }),
+        }
+      }
+    }
+  })
+}
+
+function redactText(text: string, secrets: readonly string[]) {
+  return secrets
+    .filter((secret) => secret.length > 0)
+    .toSorted((a, b) => b.length - a.length)
+    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
+}
+
+function redactValue(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === "string") return redactText(value, secrets)
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets))
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
+    )
+  return value
 }

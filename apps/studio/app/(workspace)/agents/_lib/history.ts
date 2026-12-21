@@ -9,6 +9,7 @@ import { toIssues, type Issues } from "@/app/_lib/issues";
 
 export const AGENT_EDITOR_TABS = [
   "editor",
+  "tests",
   "test",
   "versions",
   "triggers",

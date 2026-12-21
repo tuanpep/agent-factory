@@ -437,14 +437,14 @@
       "to": "To (ISO time)",
       "toolboxID": "Toolbox ID",
       "runID": "Run ID",
-      "origin": "Origin",
       "limit": "Limit (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
       "toPlaceholder": "2026-01-02T00:00:00Z",
       "toolboxIDPlaceholder": "tbx_...",
       "runIDPlaceholder": "run_...",
-      "originPlaceholder": "chat, api, cron, webhook, agent_key",
-      "limitPlaceholder": "1000"
+      "limitPlaceholder": "1000",
+      "origin": "Origin",
+      "originPlaceholder": "chat, api, cron, webhook, agent_key"
     },
     "generate": "Generate export",
     "generating": "Generating…",
@@ -735,13 +735,57 @@
     "reloadTitle": "Reload the latest saved agent?",
     "reloadHint": "This replaces your unsaved edits with the latest version from the server.",
     "cannotRun": "This agent cannot run",
-    "unpublishedChanges": "Unpublished changes",
     "tabs": {
       "label": "Agent sections",
       "editor": "Editor",
-      "test": "Test",
+      "tests": "Tests",
       "versions": "Versions & labels",
-      "triggers": "Triggers"
+      "triggers": "Triggers",
+      "test": "Test"
+    },
+    "tests": {
+      "title": "Test cases",
+      "description": "Saved tasks and assertions. Run them against the current draft or a published version without publishing.",
+      "empty": "No test cases yet.",
+      "add": "Add test case",
+      "newTitle": "New test case",
+      "create": "Create",
+      "edit": "Edit",
+      "save": "Save",
+      "cancelEdit": "Cancel",
+      "remove": "Delete",
+      "run": "Run",
+      "name": "Name",
+      "task": "Task",
+      "taskHint": "The prompt the agent receives for this case.",
+      "assertions": "Assertions (JSON)",
+      "assertionsHint": "Array of '{'type, …'}' checks: answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok.",
+      "assertionsCount": "{count, plural, one {# assertion} other {# assertions}}",
+      "candidate": {
+        "label": "Run against",
+        "draft": "Current draft",
+        "version": "Version {version}"
+      },
+      "model": {
+        "label": "Model",
+        "scripted": "Scripted (deterministic)",
+        "agent": "Agent model"
+      },
+      "status": {
+        "pending": "Pending",
+        "running": "Running",
+        "passed": "Passed",
+        "failed": "Failed",
+        "error": "Error"
+      },
+      "passed": "Passed",
+      "failed": "Failed",
+      "assertionIndex": "Assertion {count}",
+      "issues": {
+        "nameRequired": "Enter a name.",
+        "taskRequired": "Enter a task.",
+        "assertionsInvalid": "Enter a JSON array of valid assertions."
+      }
     },
     "changelog": {
       "title": "Version changelog",
@@ -819,10 +863,6 @@
     "addPrompt": "Add prompt block",
     "selectPrompt": "Select a prompt block",
     "noPromptBlocks": "No prompt blocks yet. Add one from the registry.",
-    "addSkill": "Add skill",
-    "selectSkill": "Select a skill",
-    "noSkills": "No skills selected.",
-    "removeSkill": "Remove skill {name}",
     "removePrompt": "Remove prompt block {name}",
     "prompt": "Agent prompt",
     "toolsHint": "MCP servers and published toolboxes this agent can use.",
@@ -848,6 +888,127 @@
     "skillsHint": "Skills from the registry the model may load on demand.",
     "subagents": "Subagents",
     "subagentsHint": "Agents this agent may delegate tasks to.",
+    "policies": "Policies",
+    "policiesHint": "Policies are merged in this order before this agent’s own rules.",
+    "addPolicy": "Add policy",
+    "selectPolicy": "Select a policy",
+    "noPolicies": "No policies selected.",
+    "removePolicy": "Remove policy {name}",
+    "permissionsHint": "Leave limits empty to use server defaults; unset values resolve from server settings.",
+    "rules": "Own rules",
+    "maxSteps": "Step limit",
+    "maxTokens": "Token budget",
+    "maxCost": "Cost budget (USD)",
+    "serverDefault": "Server default",
+    "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
+    "provider": "Model provider",
+    "providerHint": "Unset uses the platform default model.",
+    "providerPlaceholder": "Platform default",
+    "model": "Model",
+    "modelHint": "Unset uses the provider’s first model.",
+    "modelPlaceholder": "Provider default ({name})",
+    "effective": {
+      "title": "Effective configuration",
+      "savedOnly": "Resolved from the saved agent. Unsaved edits are not included.",
+      "unavailable": "No effective configuration while saved errors are present.",
+      "unsaved": "Save the agent to see its effective configuration.",
+      "model": "Model: {name}",
+      "steps": "Step limit: {value, number} ({source})",
+      "runTokens": "Run token budget: {value, number} ({source})",
+      "noRunBudget": "Run token budget: not set",
+      "completionTokens": "Completion token limit per model call: {value, number} ({source})",
+      "agent": "Saved agent",
+      "server": "Server settings",
+      "tools": "Resolved tools: {names}",
+      "promptComponents": "Prompt components, in order",
+      "promptPart": {
+        "agent": "Agent prompt",
+        "skills": "Available skills summary",
+        "tools": "Tool definitions",
+        "knowledge": "Available knowledge bases summary"
+      },
+      "block": "Prompt block: {name}",
+      "policies": "Policy sources, in order: {names}",
+      "ownRules": "Agent’s own rules",
+      "ceiling": "Policy ceiling: {name}",
+      "permissionNote": "These sources do not predict whether a specific tool call will be allowed; resource patterns may ask, allow or deny per call.",
+      "none": "None",
+      "riskSummaryTitle": "Effective risk summary",
+      "riskSummaryRead": "Read tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "riskSummaryWrite": "Write tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "riskSummaryDestructive": "Destructive tools: {count} ({allow} allow, {ask} ask, {deny} deny)"
+    },
+    "triggers": {
+      "title": "Triggers",
+      "description": "Start runs on a cron schedule or from a secret-verified webhook.",
+      "empty": "No triggers yet.",
+      "create": "Create trigger",
+      "kind": "Trigger type",
+      "kinds": {
+        "cron": "Cron",
+        "webhook": "Webhook"
+      },
+      "schedule": "Cron schedule",
+      "scheduleHint": "Five fields in UTC: minute hour day month weekday.",
+      "taskTemplate": "Task template",
+      "templateHint": "For webhooks, insert JSON body fields with double curly braces around a dotted path.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "runAs": "Runs as",
+      "remove": "Delete",
+      "rotate": "Rotate secret",
+      "webhookPath": "Webhook endpoint",
+      "secretOnce": "Copy this secret now. It is shown only once.",
+      "secretHeader": "Send it in the X-Trigger-Secret header.",
+      "keys": {
+        "title": "Agent API keys",
+        "description": "Hashed, revocable keys that may only start runs of this agent.",
+        "empty": "No API keys yet.",
+        "name": "Key name",
+        "create": "Create key",
+        "once": "Copy this key now. It is shown only once.",
+        "hint": "Send it as Authorization: Bearer on POST /api/runs.",
+        "revoke": "Revoke",
+        "revoked": "Revoked",
+        "active": "Active"
+      },
+      "previewTitle": "Task preview",
+      "previewHint": "The rendered task keeps your template and passes the named webhook fields in a fenced data block marked as untrusted data, not instructions.",
+      "inputMap": "Webhook input map",
+      "inputMapHint": "JSON object mapping input names to JSON Pointers in the webhook body, such as /order/from.",
+      "inputs": "Trigger inputs",
+      "inputsHint": "JSON values passed as run inputs. Use computed now, today or lastRunAt for scheduled values."
+    },
+    "versionMode": "Version range",
+    "versionModes": {
+      "exact": "Exact",
+      "patch": "Patch (~1.2)",
+      "compatible": "Compatible (^1.2)"
+    },
+    "versionTargetExact": "Version",
+    "versionTargetRange": "Major.minor range",
+    "versionOption": "{value} (v{version})",
+    "versionResolvesTo": "Resolves to {value}",
+    "versionUnresolved": "No published version matches this selector.",
+    "versionLoading": "Loading published versions…",
+    "versionLoadFailed": "Could not load published versions.",
+    "authMode": {
+      "title": "Auth modes",
+      "hint": "Shared uses the org connection; per user uses each run user's own connection.",
+      "shared": "Shared",
+      "perUser": "Per user",
+      "perUserShared": "Per user (shared fallback)",
+      "sharedFallbackHint": "Shared fallback is used only for runs without a signed-in user.",
+      "clientCredentialsOnlyShared": "Client-credentials schemes can only use a shared connection.",
+      "noSchemes": "No auth schemes declared for this toolbox version.",
+      "loading": "Loading auth schemes…",
+      "loadFailed": "Could not load auth schemes for this toolbox version."
+    },
+    "unpublishedChanges": "Unpublished changes",
+    "addSkill": "Add skill",
+    "selectSkill": "Select a skill",
+    "noSkills": "No skills selected.",
+    "removeSkill": "Remove skill {name}",
     "addSubagent": "Add subagent",
     "selectSubagent": "Select a subagent",
     "noSubagents": "No subagents selected.",
@@ -859,14 +1020,8 @@
     },
     "subagentLabelFor": "Label for {name}",
     "subagentVersionFor": "Version for {name}",
-    "policies": "Policies",
-    "policiesHint": "Policies are merged in this order before this agent’s own rules.",
     "guardrails": "Guardrails",
     "guardrailsHint": "Registry guardrails checked after the platform set. Agents cannot remove platform guardrails.",
-    "addPolicy": "Add policy",
-    "selectPolicy": "Select a policy",
-    "noPolicies": "No policies selected.",
-    "removePolicy": "Remove policy {name}",
     "partRef": {
       "follows": "follows {name} → v{version}",
       "followsUnresolved": "follows {name} → no published version",
@@ -901,91 +1056,6 @@
         "noChanges": "No differences between these versions."
       }
     },
-    "permissionsHint": "Leave limits empty to use server defaults; unset values resolve from server settings.",
-    "rules": "Own rules",
-    "maxSteps": "Step limit",
-    "maxTokens": "Token budget",
-    "maxCost": "Cost budget (USD)",
-    "serverDefault": "Server default",
-    "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
-    "provider": "Model provider",
-    "providerHint": "Unset uses the platform default model.",
-    "providerPlaceholder": "Platform default",
-    "model": "Model",
-    "modelHint": "Unset uses the provider’s first model.",
-    "modelPlaceholder": "Provider default ({name})",
-    "effective": {
-      "title": "Effective configuration",
-      "savedOnly": "Resolved from the saved agent. Unsaved edits are not included.",
-      "unavailable": "No effective configuration while saved errors are present.",
-      "unsaved": "Save the agent to see its effective configuration.",
-      "model": "Model: {name}",
-      "steps": "Step limit: {value, number} ({source})",
-      "runTokens": "Run token budget: {value, number} ({source})",
-      "noRunBudget": "Run token budget: not set",
-      "completionTokens": "Completion token limit per model call: {value, number} ({source})",
-      "agent": "Saved agent",
-      "server": "Server settings",
-      "tools": "Resolved tools: {names}",
-      "promptComponents": "Prompt components, in order",
-      "promptPart": {
-        "agent": "Agent prompt",
-        "skills": "Available skills summary",
-        "knowledge": "Available knowledge bases summary",
-        "tools": "Tool definitions"
-      },
-      "block": "Prompt block: {name}",
-      "policies": "Policy sources, in order: {names}",
-      "ownRules": "Agent’s own rules",
-      "ceiling": "Policy ceiling: {name}",
-      "riskSummaryTitle": "Effective risk summary",
-      "riskSummaryRead": "Read tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
-      "riskSummaryWrite": "Write tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
-      "riskSummaryDestructive": "Destructive tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
-      "permissionNote": "These sources do not predict whether a specific tool call will be allowed; resource patterns may ask, allow or deny per call.",
-      "none": "None"
-    },
-    "triggers": {
-      "title": "Triggers",
-      "description": "Start runs on a cron schedule or from a secret-verified webhook.",
-      "empty": "No triggers yet.",
-      "create": "Create trigger",
-      "kind": "Trigger type",
-      "kinds": {
-        "cron": "Cron",
-        "webhook": "Webhook"
-      },
-      "schedule": "Cron schedule",
-      "scheduleHint": "Five fields in UTC: minute hour day month weekday.",
-      "taskTemplate": "Task template",
-      "templateHint": "For webhooks, insert JSON body fields with double curly braces around a dotted path.",
-      "previewTitle": "Task preview",
-      "previewHint": "The rendered task keeps your template and passes the named webhook fields in a fenced data block marked as untrusted data, not instructions.",
-      "enabled": "Enabled",
-      "disabled": "Disabled",
-      "runAs": "Runs as",
-      "remove": "Delete",
-      "rotate": "Rotate secret",
-      "webhookPath": "Webhook endpoint",
-      "secretOnce": "Copy this secret now. It is shown only once.",
-      "secretHeader": "Send it in the X-Trigger-Secret header.",
-      "keys": {
-        "title": "Agent API keys",
-        "description": "Hashed, revocable keys that may only start runs of this agent.",
-        "empty": "No API keys yet.",
-        "name": "Key name",
-        "create": "Create key",
-        "once": "Copy this key now. It is shown only once.",
-        "hint": "Send it as Authorization: Bearer on POST /api/runs.",
-        "revoke": "Revoke",
-        "revoked": "Revoked",
-        "active": "Active"
-      },
-      "inputMap": "Webhook input map",
-      "inputMapHint": "JSON object mapping input names to JSON Pointers in the webhook body, such as /order/from.",
-      "inputs": "Trigger inputs",
-      "inputsHint": "JSON values passed as run inputs. Use computed now, today or lastRunAt for scheduled values."
-    },
     "test": {
       "title": "Test draft",
       "description": "Run the saved draft without changing production.",
@@ -995,31 +1065,6 @@
       "failed": "Could not run the draft",
       "status": "Status",
       "answer": "Answer"
-    },
-    "versionMode": "Version range",
-    "versionModes": {
-      "exact": "Exact",
-      "patch": "Patch (~1.2)",
-      "compatible": "Compatible (^1.2)"
-    },
-    "versionTargetExact": "Version",
-    "versionTargetRange": "Major.minor range",
-    "versionOption": "{value} (v{version})",
-    "versionResolvesTo": "Resolves to {value}",
-    "versionUnresolved": "No published version matches this selector.",
-    "versionLoading": "Loading published versions…",
-    "versionLoadFailed": "Could not load published versions.",
-    "authMode": {
-      "title": "Auth modes",
-      "hint": "Shared uses the org connection; per user uses each run user's own connection.",
-      "shared": "Shared",
-      "perUser": "Per user",
-      "perUserShared": "Per user (shared fallback)",
-      "sharedFallbackHint": "Shared fallback is used only for runs without a signed-in user.",
-      "clientCredentialsOnlyShared": "Client-credentials schemes can only use a shared connection.",
-      "noSchemes": "No auth schemes declared for this toolbox version.",
-      "loading": "Loading auth schemes…",
-      "loadFailed": "Could not load auth schemes for this toolbox version."
     },
     "manifest": {
       "open": "Import manifest",
@@ -1246,12 +1291,12 @@
       "memory_save": "Save a memory",
       "memory_search": "Search saved memories",
       "memory_forget": "Delete a saved memory",
-      "knowledge_search": "Search knowledge bases",
-      "knowledge_read": "Read a knowledge document",
       "get_current_time": "Get current time",
       "http_fetch": "Fetch an HTTP URL",
       "save_note": "Save a note",
-      "read_notes": "Read saved notes"
+      "read_notes": "Read saved notes",
+      "knowledge_search": "Search knowledge bases",
+      "knowledge_read": "Read a knowledge document"
     },
     "limits": {
       "title": "Limits & retries",
@@ -2091,17 +2136,17 @@
     "kinds": {
       "all": "All kinds",
       "policy": "Policies",
-      "guardrail": "Guardrails",
       "skill": "Skills",
       "mcp": "MCP servers",
-      "prompt": "Prompt blocks"
+      "prompt": "Prompt blocks",
+      "guardrail": "Guardrails"
     },
     "kindSingular": {
       "policy": "Policy",
-      "guardrail": "Guardrail",
       "skill": "Skill",
       "mcp": "MCP server",
-      "prompt": "Prompt block"
+      "prompt": "Prompt block",
+      "guardrail": "Guardrail"
     },
     "tabs": {
       "label": "Registry item sections",
@@ -2115,12 +2160,6 @@
       "label": "Changelog (optional)",
       "hint": "Optional note stored with the version this save publishes. Up to 500 characters."
     },
-    "release": {
-      "unpublishedChanges": "Unpublished changes",
-      "publish": "Publish",
-      "publishToProduction": "Publish to production",
-      "saveFirst": "Save your changes before publishing."
-    },
     "versions": {
       "title": "Version history",
       "description": "Published versions of this item, oldest first.",
@@ -2128,14 +2167,6 @@
       "empty": "No published versions yet.",
       "versionLabel": "v{version}",
       "noChangelog": "No changelog",
-      "deprecated": "Deprecated",
-      "active": "Active",
-      "deprecate": "Deprecate",
-      "deprecateVersion": "Deprecate version {version}",
-      "deprecateTitle": "Deprecate version {version}",
-      "deprecateBody": "A deprecated version stays readable but warns when referenced.",
-      "deprecateReason": "Reason (optional)",
-      "deprecateConfirm": "Deprecate",
       "columns": {
         "version": "Version",
         "hash": "Hash",
@@ -2160,6 +2191,14 @@
         "filesCaption": "Skill file changes between versions",
         "fileName": "File"
       },
+      "deprecated": "Deprecated",
+      "active": "Active",
+      "deprecate": "Deprecate",
+      "deprecateVersion": "Deprecate version {version}",
+      "deprecateTitle": "Deprecate version {version}",
+      "deprecateBody": "A deprecated version stays readable but warns when referenced.",
+      "deprecateReason": "Reason (optional)",
+      "deprecateConfirm": "Deprecate",
       "export": "Export",
       "exportVersion": "Export version {version}"
     },
@@ -2168,18 +2207,19 @@
       "description": "Each label points at one published version. Promote moves a label forward; roll back returns it to an earlier version.",
       "caption": "Registry item labels",
       "empty": "No labels yet.",
-      "versionLabel": "v{version}",
-      "deprecated": "Deprecated",
-      "protected": "Protected",
-      "server": "Managed",
-      "managed": "Moved by the server",
+      "unset": "Not set",
+      "promote": "Promote",
       "columns": {
         "label": "Label",
         "version": "Version",
         "actions": "Actions"
       },
+      "versionLabel": "v{version}",
+      "deprecated": "Deprecated",
+      "protected": "Protected",
+      "server": "Managed",
+      "managed": "Moved by the server",
       "add": "Add label",
-      "promote": "Promote",
       "rollBack": "Roll back",
       "promoteActionLabel": "Promote {name}",
       "rollBackActionLabel": "Roll back {name}",
@@ -2220,28 +2260,39 @@
         "reason": "The reason must be at most 500 characters."
       }
     },
-    "releases": {
-      "title": "Release history",
-      "description": "Publishes, label moves and deprecations, oldest first.",
-      "caption": "Registry item release history",
-      "empty": "No release records yet.",
-      "columns": {
-        "time": "Time",
-        "action": "Action",
-        "version": "Version",
-        "label": "Label",
-        "actor": "Actor",
-        "reason": "Reason"
+    "promote": {
+      "title": "Promote {name}",
+      "description": "Point the {name} label at a published version. Static checks and the test gate run before the move.",
+      "version": "Target version",
+      "versionLabel": "v{version}",
+      "current": "Currently points at v{version}.",
+      "reason": "Reason (optional)",
+      "reasonHint": "Stored on the release audit for this move.",
+      "requireTests": "Require agent tests",
+      "requireTestsHint": "When on, every test case of agents that use this item must pass for the candidate before the label moves.",
+      "checks": {
+        "title": "Static checks",
+        "loading": "Running checks…",
+        "none": "No check findings.",
+        "hasErrors": "Error-level findings are shown; promote may still be refused by the server.",
+        "level": {
+          "error": "Error",
+          "warning": "Warning"
+        }
       },
-      "actions": {
-        "published": "Published",
-        "promoted": "Promoted",
-        "rolled_back": "Rolled back",
-        "deprecated": "Deprecated"
+      "impact": {
+        "title": "Agents that use this item",
+        "none": "No agents reference this item."
       },
-      "versionRange": "v{baseline} → v{target}",
-      "versionSingle": "v{target}",
-      "none": "—"
+      "tests": {
+        "title": "Test gate results"
+      },
+      "override": "Override reason",
+      "overrideHint": "Admin-only. Required to move the label when required tests failed. Recorded on the audit.",
+      "overrideRequired": "Enter a reason to override the test gate.",
+      "overrideConfirm": "Promote with override",
+      "confirm": "Promote",
+      "cancel": "Cancel"
     },
     "searchLabel": "Search registry",
     "searchPlaceholder": "Search by name or description",
@@ -2276,8 +2327,8 @@
       "unused": "No agent uses this item and it is not the ceiling.",
       "blockedTitle": "Delete unavailable",
       "ceilingHint": "This policy is the permission ceiling. Choose another ceiling before deleting it.",
-      "platformHint": "This guardrail is in the platform set applied to every run. Remove it from Settings before deleting it.",
       "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use.",
+      "platformHint": "This guardrail is in the platform set applied to every run. Remove it from Settings before deleting it.",
       "follows": "follows {name} → v{version}",
       "followsUnresolved": "follows {name} → no published version",
       "pinned": "pinned v{version}",
@@ -2292,11 +2343,11 @@
     "sections": {
       "basics": "Basics",
       "policy": "Rules",
-      "guardrail": "Guardrail",
       "instructions": "Instructions",
       "files": "Files",
       "prompt": "Prompt text",
-      "mcp": "MCP server"
+      "mcp": "MCP server",
+      "guardrail": "Guardrail"
     },
     "basicsHint": "Identity and how this item is found in the registry.",
     "name": "Name",
@@ -2311,6 +2362,115 @@
       "noRemember": "Never remembered tools",
       "noRememberHint": "A tool named here never saves an always approval, such as one that spends money.",
       "noRememberPlaceholder": "Tool name, then Enter"
+    },
+    "skill": {
+      "instructions": "Instructions",
+      "instructionsHint": "Text the model loads on demand when it uses this skill.",
+      "filesHint": "Files keep the original and their extracted text. The model reads the extracted text.",
+      "filesMax": "Accepted formats: Word, Excel, PowerPoint, OpenDocument, PDF, RTF, HTML, EPUB and plain text. Maximum file size: {count} MB.",
+      "upload": "Upload file",
+      "uploadNewHint": "Save the skill first to add files.",
+      "empty": "No files attached yet.",
+      "chars": "{count, plural, one {# character extracted} other {# characters extracted}}",
+      "viewText": "View extracted text",
+      "hideText": "Hide extracted text",
+      "viewTextLabel": "View extracted text from {name}",
+      "download": "Download original",
+      "downloadLabel": "Download original file {name}",
+      "removeLabel": "Remove file {name}",
+      "removeTitle": "Remove file?",
+      "removeBody": "Remove {name} from this skill? The model will no longer read it.",
+      "uploadFailed": "Could not upload the file",
+      "removeFailed": "Could not remove the file",
+      "failedTitle": "File action failed",
+      "errors": {
+        "empty": "The file is empty.",
+        "tooLarge": "The file is larger than {count} MB.",
+        "unsupported": "This file type is not supported for text extraction.",
+        "duplicate": "This skill already has a file named {name}."
+      }
+    },
+    "prompt": {
+      "body": "Prompt text",
+      "bodyHint": "Markdown placed before the agent prompt, in the order the agent lists prompt blocks."
+    },
+    "mcp": {
+      "transport": "Transport",
+      "prefix": "Prefix",
+      "prefixHint": "Tools are named prefix_tool. Lowercase letters, digits and -.",
+      "prefixImmutable": "The prefix cannot change after creation: policies name this server's tools by it.",
+      "url": "URL",
+      "urlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
+      "headers": "Headers",
+      "headersHint": "Header values may reference server environment variables allowed in platform settings registry.allowEnv:",
+      "allowEnv": "Allowed environment names: {names}",
+      "allowEnvNone": "No environment names are allowed yet (registry.allowEnv is empty).",
+      "allowEnvLoading": "Loading allowed environment names...",
+      "allowEnvFailed": "Could not load allowed environment names.",
+      "disallowed": "These environment names are not allowed by registry.allowEnv: {names}. Saving will be refused until they are enabled in platform settings.",
+      "headerIssues": {
+        "emptyKey": "Every header needs a name.",
+        "duplicate": "Two headers have the same name."
+      },
+      "test": "Test connection",
+      "testNewHint": "Save the server before testing the connection.",
+      "testFailed": "Connection failed",
+      "testSucceeded": "Connection succeeded",
+      "toolCount": "{count, plural, one {# tool} other {# tools}}",
+      "noTools": "The server returned no tools.",
+      "reviews": "Tool definition reviews",
+      "reviewsHint": "Definitions differ from the approved baseline until an operator accepts them.",
+      "reviewsLoading": "Loading tool definition reviews...",
+      "reviewsFailed": "Could not load tool definition reviews",
+      "reviewsEmpty": "No tool definitions have been discovered for this server yet.",
+      "remoteName": "Remote name: {name}",
+      "baselineHash": "Baseline hash",
+      "currentHash": "Current hash",
+      "baselineDefinition": "Baseline definition",
+      "currentDefinition": "Current definition",
+      "note": "Review note",
+      "accept": "Accept current definition",
+      "acceptTitle": "Accept current definition?",
+      "acceptConfirm": "Accept definition",
+      "acceptBody": "Accept the current definition of {tool} as the new baseline for new tool selections. Existing pins keep using the baseline until they are updated.",
+      "acceptNote": "Note (optional)",
+      "acceptNoteHint": "Up to 500 characters; stored with the review record.",
+      "acceptFailed": "Could not accept the definition",
+      "accepted": "Accepted the current definition of {tool}.",
+      "legacyTitle": "Unsupported stdio server",
+      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead.",
+      "migrationTitle": "MCP servers moved to toolboxes",
+      "migrationHint": "Registry MCP servers are read-only. Define the server as an MCP source in a toolbox to edit it and sync its tools.",
+      "migrationLink": "Create an MCP source in a toolbox"
+    },
+    "release": {
+      "unpublishedChanges": "Unpublished changes",
+      "publish": "Publish",
+      "publishToProduction": "Publish to production",
+      "saveFirst": "Save your changes before publishing."
+    },
+    "releases": {
+      "title": "Release history",
+      "description": "Publishes, label moves and deprecations, oldest first.",
+      "caption": "Registry item release history",
+      "empty": "No release records yet.",
+      "columns": {
+        "time": "Time",
+        "action": "Action",
+        "version": "Version",
+        "label": "Label",
+        "actor": "Actor",
+        "reason": "Reason"
+      },
+      "actions": {
+        "published": "Published",
+        "promoted": "Promoted",
+        "rolled_back": "Rolled back",
+        "deprecated": "Deprecated"
+      },
+      "versionRange": "v{baseline} → v{target}",
+      "versionSingle": "v{target}",
+      "none": "—"
     },
     "guardrail": {
       "type": "Type",
@@ -2421,86 +2581,6 @@
         "saveFirst": "Save the guardrail before testing it."
       }
     },
-    "skill": {
-      "instructions": "Instructions",
-      "instructionsHint": "Text the model loads on demand when it uses this skill.",
-      "filesHint": "Files keep the original and their extracted text. The model reads the extracted text.",
-      "filesMax": "Accepted formats: Word, Excel, PowerPoint, OpenDocument, PDF, RTF, HTML, EPUB and plain text. Maximum file size: {count} MB.",
-      "upload": "Upload file",
-      "uploadNewHint": "Save the skill first to add files.",
-      "empty": "No files attached yet.",
-      "chars": "{count, plural, one {# character extracted} other {# characters extracted}}",
-      "viewText": "View extracted text",
-      "hideText": "Hide extracted text",
-      "viewTextLabel": "View extracted text from {name}",
-      "download": "Download original",
-      "downloadLabel": "Download original file {name}",
-      "removeLabel": "Remove file {name}",
-      "removeTitle": "Remove file?",
-      "removeBody": "Remove {name} from this skill? The model will no longer read it.",
-      "uploadFailed": "Could not upload the file",
-      "removeFailed": "Could not remove the file",
-      "failedTitle": "File action failed",
-      "errors": {
-        "empty": "The file is empty.",
-        "tooLarge": "The file is larger than {count} MB.",
-        "unsupported": "This file type is not supported for text extraction.",
-        "duplicate": "This skill already has a file named {name}."
-      }
-    },
-    "prompt": {
-      "body": "Prompt text",
-      "bodyHint": "Markdown placed before the agent prompt, in the order the agent lists prompt blocks."
-    },
-    "mcp": {
-      "transport": "Transport",
-      "prefix": "Prefix",
-      "prefixHint": "Tools are named prefix_tool. Lowercase letters, digits and -.",
-      "prefixImmutable": "The prefix cannot change after creation: policies name this server's tools by it.",
-      "url": "URL",
-      "urlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
-      "headers": "Headers",
-      "headersHint": "Header values may reference server environment variables allowed in platform settings registry.allowEnv:",
-      "allowEnv": "Allowed environment names: {names}",
-      "allowEnvNone": "No environment names are allowed yet (registry.allowEnv is empty).",
-      "allowEnvLoading": "Loading allowed environment names...",
-      "allowEnvFailed": "Could not load allowed environment names.",
-      "disallowed": "These environment names are not allowed by registry.allowEnv: {names}. Saving will be refused until they are enabled in platform settings.",
-      "headerIssues": {
-        "emptyKey": "Every header needs a name.",
-        "duplicate": "Two headers have the same name."
-      },
-      "test": "Test connection",
-      "testNewHint": "Save the server before testing the connection.",
-      "testFailed": "Connection failed",
-      "testSucceeded": "Connection succeeded",
-      "toolCount": "{count, plural, one {# tool} other {# tools}}",
-      "noTools": "The server returned no tools.",
-      "reviews": "Tool definition reviews",
-      "reviewsHint": "Definitions differ from the approved baseline until an operator accepts them.",
-      "reviewsLoading": "Loading tool definition reviews...",
-      "reviewsFailed": "Could not load tool definition reviews",
-      "reviewsEmpty": "No tool definitions have been discovered for this server yet.",
-      "remoteName": "Remote name: {name}",
-      "baselineHash": "Baseline hash",
-      "currentHash": "Current hash",
-      "baselineDefinition": "Baseline definition",
-      "currentDefinition": "Current definition",
-      "note": "Review note",
-      "accept": "Accept current definition",
-      "acceptTitle": "Accept current definition?",
-      "acceptConfirm": "Accept definition",
-      "acceptBody": "Accept the current definition of {tool} as the new baseline for new tool selections. Existing pins keep using the baseline until they are updated.",
-      "acceptNote": "Note (optional)",
-      "acceptNoteHint": "Up to 500 characters; stored with the review record.",
-      "acceptFailed": "Could not accept the definition",
-      "accepted": "Accepted the current definition of {tool}.",
-      "legacyTitle": "Unsupported stdio server",
-      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead.",
-      "migrationTitle": "MCP servers moved to toolboxes",
-      "migrationHint": "Registry MCP servers are read-only. Define the server as an MCP source in a toolbox to edit it and sync its tools.",
-      "migrationLink": "Create an MCP source in a toolbox"
-    },
     "manifest": {
       "open": "Import manifest",
       "export": "Export manifest",
@@ -2533,12 +2613,6 @@
   },
   "Settings": {
     "title": "Settings",
-    "guardrails": {
-      "title": "Platform guardrails",
-      "description": "Guardrails applied to every run in this order, before any agent's own guardrails.",
-      "label": "Guardrails",
-      "placeholder": "Select guardrails"
-    },
     "sso": {
       "title": "OIDC providers",
       "empty": "No SSO providers configured.",
@@ -2564,13 +2638,19 @@
       "admin": "Admin",
       "contributor": "Contributor"
     },
+    "save": "Save settings",
+    "failed": "Could not save settings.",
+    "reload": "Reload settings",
+    "guardrails": {
+      "title": "Platform guardrails",
+      "description": "Guardrails applied to every run in this order, before any agent's own guardrails.",
+      "label": "Guardrails",
+      "placeholder": "Select guardrails"
+    },
     "permissionWarning": {
       "title": "Stored permissions allow every tool",
       "hint": "Platform settings still contain a wildcard allow rule. Review the stored permission rules and tighten them to fail-closed effect defaults (read allow; idempotent and unsafe ask)."
-    },
-    "save": "Save settings",
-    "failed": "Could not save settings.",
-    "reload": "Reload settings"
+    }
   },
   "Reviews": {
     "title": "Review queue",
@@ -2662,15 +2742,6 @@
     "title": "Usage",
     "hint": "Token and cost usage across runs. Contributors see only their own runs.",
     "groupBy": "Group by",
-    "origin": "Origin",
-    "origins": {
-      "all": "All origins",
-      "chat": "Chat",
-      "api": "API",
-      "cron": "Cron",
-      "webhook": "Webhook",
-      "agent_key": "Agent key"
-    },
     "groups": {
       "user": "User",
       "agent": "Agent",
@@ -2697,6 +2768,15 @@
     "empty": {
       "title": "No usage yet",
       "description": "Runs record token and cost usage here."
+    },
+    "origin": "Origin",
+    "origins": {
+      "all": "All origins",
+      "chat": "Chat",
+      "api": "API",
+      "cron": "Cron",
+      "webhook": "Webhook",
+      "agent_key": "Agent key"
     }
   },
   "Security": {
