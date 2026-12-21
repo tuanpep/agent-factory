@@ -72,4 +72,3 @@ test("close stops the server process", async () => {
   await connection.close()
   await expect(find(connection, "echo_echo").execute({ text: "x" }, context)).rejects.toBeInstanceOf(Tool.Error)
 })
-

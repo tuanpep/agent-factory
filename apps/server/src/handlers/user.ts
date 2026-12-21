@@ -63,7 +63,12 @@ export async function mailLink(
 
 export function userHandlers(
   identity: IdentityStore.Store,
-  options: { audit?: AuditStore.Store; mailer?: Mailer.Port; publicUrl?: string } = {},
+  options: {
+    audit?: AuditStore.Store
+    mailer?: Mailer.Port
+    publicUrl?: string
+    purgeMemory?: (userID: string) => Promise<number>
+  } = {},
 ) {
   const audit = options.audit ?? AuditStore.memory()
   return new Hono()
@@ -157,6 +162,21 @@ export function userHandlers(
           reason: next.disabled ? "disabled" : "enabled",
         })
       return Http.json(Account.publicUser(next))
+    })
+    .delete(Api.routes.user.remove.path, async (c) => {
+      const account = await identity.user(c.req.param("userID"))
+      if (!account) return missing()
+      const actor = Middleware.actorOf(c)
+      if (actor.id === account.id) return Http.error("bad_request", "You cannot delete your own account")
+      if (account.role === "admin" && !account.disabled) {
+        const otherAdmins = (await identity.listUsers()).filter(
+          (user) => user.id !== account.id && user.role === "admin" && !user.disabled,
+        )
+        if (!otherAdmins.length) return Http.error("bad_request", "The last admin account cannot be deleted")
+      }
+      await options.purgeMemory?.(account.id)
+      await identity.deleteUser(account.id)
+      return Http.empty()
     })
     .post(Api.routes.user.resetLink.path, async (c) => {
       const account = await identity.user(c.req.param("userID"))

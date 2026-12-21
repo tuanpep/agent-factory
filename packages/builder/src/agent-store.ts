@@ -1,6 +1,7 @@
 export * as AgentStore from "./agent-store"
 
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Memory } from "@xone/contracts/memory"
 
 import { Hash } from "./hash"
 import { Revision } from "./revision"
@@ -21,6 +22,16 @@ export interface PublishOptions {
   author: string
   changelog?: string | null
   expectedRevision?: number
+}
+
+/** A proposed instruction change opened by memory extraction; never mutates the agent head or published versions. */
+export type InstructionDraftRecord = Memory.InstructionDraft
+
+/** Evidence for opening or merging an instruction draft proposal. */
+export interface ProposeInstructionInput {
+  text: string
+  evidenceRunIDs: readonly string[]
+  now?: Date
 }
 
 /** The editable draft row of an agent, separate from its immutable versions. */
@@ -59,6 +70,14 @@ export interface Store {
   version(agentID: string, version: number): Promise<VersionRecord | undefined>
   /** Appends an immutable snapshot of the agent's current draft spec and moves `latest` to it. */
   publish(agentID: string, options: PublishOptions): Promise<VersionRecord>
+  /**
+   * Opens or merges a pending draft proposal that would append `text` to the agent's instructions.
+   * Same normalized text on one agent merges evidence runs; the agent head and published versions are never changed.
+   */
+  proposeInstruction(agentID: string, input: ProposeInstructionInput): Promise<InstructionDraftRecord>
+  /** Pending and decided instruction drafts for one agent, oldest first. */
+  instructionDrafts(agentID: string): Promise<InstructionDraftRecord[]>
+  instructionDraft(agentID: string, id: string): Promise<InstructionDraftRecord | undefined>
   /** Label to version pointers, empty when none. */
   labels(agentID: string): Promise<Record<string, number>>
   /** The version a label points to, or undefined when the label is absent. */
@@ -68,16 +87,27 @@ export interface Store {
   close(): Promise<void>
 }
 
+/** Stable draft id for one agent + normalized instruction text. */
+export function instructionDraftId(agentID: string, text: string) {
+  return Hash.sha256({ agentID, text: normalizeInstruction(text) }).slice(0, 32)
+}
+
+export function normalizeInstruction(text: string) {
+  return text.replace(/\s+/g, " ").trim()
+}
+
 /** In-memory adapter: tests, when nothing should be kept. */
 export function memory(): Store {
   const records = new Map<string, { value: AgentSpec.Info; revision: number; createdAt: string; updatedAt: string }>()
   const history = new Map<string, VersionRecord[]>()
   const labels = new Map<string, Map<string, number>>()
+  const drafts = new Map<string, InstructionDraftRecord[]>()
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
   })
   const cloneVersion = (record: VersionRecord): VersionRecord => structuredClone(record)
+  const cloneDraft = (record: InstructionDraftRecord): InstructionDraftRecord => structuredClone(record)
   const cloneLabels = (agentID: string): Record<string, number> =>
     Object.fromEntries([...(labels.get(agentID)?.entries() ?? [])].toSorted(([a], [b]) => a.localeCompare(b)))
   const setLabel = (agentID: string, label: string, version: number) => {
@@ -139,6 +169,7 @@ export function memory(): Store {
     async remove(id) {
       records.delete(id)
       history.delete(id)
+      drafts.delete(id)
       labels.delete(id)
     },
     versions: async (agentID) =>
@@ -168,6 +199,53 @@ export function memory(): Store {
       history.set(agentID, list)
       setLabel(agentID, "latest", record.version)
       return cloneVersion(record)
+    },
+    async proposeInstruction(agentID, input) {
+      const text = normalizeInstruction(input.text).slice(0, 500)
+      if (!text) throw new Error("Instruction draft text is empty")
+      const runIDs = [...new Set(input.evidenceRunIDs.map((id) => id.trim()).filter(Boolean))]
+      if (!runIDs.length) throw new Error("Instruction draft needs at least one evidence run")
+      const id = instructionDraftId(agentID, text)
+      const now = (input.now ?? new Date()).toISOString()
+      const list = drafts.get(agentID) ?? []
+      const existing = list.find((entry) => entry.id === id)
+      if (existing) {
+        const evidenceRunIDs = [...existing.evidenceRunIDs]
+        for (const runID of runIDs) {
+          if (!evidenceRunIDs.includes(runID)) evidenceRunIDs.push(runID)
+        }
+        const next: InstructionDraftRecord = {
+          ...existing,
+          text,
+          evidenceRunIDs,
+          updatedAt: now,
+        }
+        drafts.set(
+          agentID,
+          list.map((entry) => (entry.id === id ? next : entry)),
+        )
+        return cloneDraft(next)
+      }
+      const created: InstructionDraftRecord = {
+        id,
+        agentID,
+        text,
+        evidenceRunIDs: runIDs,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      }
+      list.push(created)
+      drafts.set(agentID, list)
+      return cloneDraft(created)
+    },
+    instructionDrafts: async (agentID) =>
+      (drafts.get(agentID) ?? [])
+        .map(cloneDraft)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    async instructionDraft(agentID, id) {
+      const found = drafts.get(agentID)?.find((entry) => entry.id === id)
+      return found && cloneDraft(found)
     },
     labels: async (agentID) => cloneLabels(agentID),
     async label(agentID, label) {

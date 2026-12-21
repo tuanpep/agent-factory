@@ -117,7 +117,11 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
   const latest = { ...spec, prompt: "version three" }
   try {
     await Migrations.applyAll(sql, [
-      { scope: PostgresAgentStore.migration.scope, steps: PostgresAgentStore.migration.steps.slice(0, -1) },
+      {
+        scope: PostgresAgentStore.migration.scope,
+        // Instruction drafts ship after the label backfill, so stop before both appended steps.
+        steps: PostgresAgentStore.migration.steps.slice(0, -2),
+      },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)
       VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json, 7)`

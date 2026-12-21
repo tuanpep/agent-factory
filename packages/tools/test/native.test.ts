@@ -6,8 +6,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { Native } from "../src/native"
 import { call, memoryStore, tmpWorkspace } from "./lib/project"
 
-const spec = (sources: object[]) =>
-  Toolbox.Spec.parse({ name: "core", prefix: "core", sources })
+const spec = (sources: object[]) => Toolbox.Spec.parse({ name: "core", prefix: "core", sources })
 
 const native = (tools: string[], overrides: object = {}) =>
   Toolbox.NativeSource.parse({ type: "native", tools, ...overrides })
@@ -25,9 +24,7 @@ describe("Native.validateSpec", () => {
       { path: ["sources", 0, "tools", 1], message: expect.stringContaining("listed twice") },
     ])
     expect(
-      Native.validateSpec(
-        spec([{ type: "api", baseUrl: "https://orders.example", operations: [] }]),
-      ),
+      Native.validateSpec(spec([{ type: "api", baseUrl: "https://orders.example", operations: [] }])),
     ).toMatchObject([{ path: ["sources", 0, "type"] }])
   })
 })
@@ -81,7 +78,7 @@ describe("Native.tools", () => {
     const context = {
       userID: "usr_alice",
       agentID: "agt_assistant",
-      memory: { scope: "user_agent" as const },
+      memory: { scope: "user_agent" as const, shared: { access: "none" as const } },
     }
     const saved = await call(tools, "memory_save", { text: "Remember this." }, context)
     expect(saved.output).toBe("ok")

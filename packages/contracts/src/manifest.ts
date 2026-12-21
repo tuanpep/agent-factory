@@ -203,10 +203,36 @@ const Lock = z
   })
   .optional()
 
-/** Strict copies of the stored memory and limit shapes so agent manifests refuse unknown nested keys. */
+/** Strict copy of the stored memory shape so agent manifests refuse unknown nested keys. */
 const AgentMemory = z.strictObject({
   scope: Memory.Scope.default("user_agent"),
   readOnly: z.boolean().optional(),
+  shared: z.strictObject({ access: Memory.SharedAccess.default("none") }).optional(),
+  recall: z
+    .strictObject({
+      budgetChars: z.number().int().positive().max(100_000).optional(),
+      mode: Memory.RecallMode.default("relevant"),
+    })
+    .optional(),
+  extraction: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      topics: z
+        .array(
+          z.strictObject({
+            label: z.string().trim().min(1).max(100),
+            instructions: z.string().trim().min(1).max(2000),
+            kind: Memory.Kind.default("fact"),
+            examples: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
+          }),
+        )
+        .max(20)
+        .default([]),
+      consolidate: z.boolean().default(true),
+      procedural: Memory.ProceduralTarget.default("personal"),
+      proceduralThreshold: z.number().int().positive().max(20).default(2),
+    })
+    .optional(),
 })
 
 const AgentLimits = z.strictObject({

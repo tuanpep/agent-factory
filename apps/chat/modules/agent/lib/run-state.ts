@@ -97,7 +97,7 @@ export type TraceItem =
     }
   | {
       kind: "memory";
-      action: "saved" | "forgotten";
+      action: "saved" | "updated" | "forgotten";
       id: string;
       namespace: string;
       text?: string;
@@ -499,6 +499,20 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           {
             kind: "memory",
             action: "saved",
+            id: event.id,
+            namespace: event.namespace,
+            text: event.text,
+          },
+        ],
+      };
+    case "memory.updated":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "memory",
+            action: "updated",
             id: event.id,
             namespace: event.namespace,
             text: event.text,

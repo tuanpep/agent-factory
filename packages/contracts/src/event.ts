@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Connection } from "./connection"
 import { Knowledge } from "./knowledge"
+import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
@@ -94,7 +95,27 @@ export const Info = z.discriminatedUnion("type", [
     /** Source passages a knowledge tool returned for this call. */
     citations: z.array(Knowledge.Citation).optional(),
   }),
-  z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal("memory.saved"),
+    id: z.string(),
+    namespace: z.string(),
+    text: z.string(),
+    kind: Memory.Kind.optional(),
+    status: Memory.Status.optional(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("memory.updated"),
+    id: z.string(),
+    namespace: z.string(),
+    text: z.string(),
+    kind: Memory.Kind.optional(),
+    status: Memory.Status.optional(),
+    revision: z.number().int().positive().optional(),
+    topic: z.string().optional(),
+    expiresAt: z.string().optional(),
+  }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
   z.object({

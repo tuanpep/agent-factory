@@ -5,6 +5,7 @@ import { Api } from "../src/api"
 import { Artifact } from "../src/artifact"
 import { Id } from "../src/id"
 import { Run } from "../src/run"
+import { Settings } from "../src/settings"
 
 describe("Id", () => {
   test("agent makes IDs the schema accepts", () => {
@@ -52,19 +53,110 @@ describe("AgentSpec.Info", () => {
       policies: [],
       guardrails: [],
       permission: {},
-      memory: { scope: "user_agent" },
+      memory: {
+        scope: "user_agent",
+        shared: { access: "none" },
+        extraction: {
+          enabled: false,
+          topics: [],
+          consolidate: true,
+          procedural: "personal",
+          proceduralThreshold: 2,
+        },
+      },
       limits: {},
       mode: "primary",
     })
   })
 
-  test("parses memory scope and readOnly, and rejects an unknown scope", () => {
-    expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "none" } }).memory).toEqual({ scope: "none" })
+  test("parses memory scope, readOnly and shared access, and rejects unknown values", () => {
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "none" } }).memory).toEqual({
+      scope: "none",
+      shared: { access: "none" },
+    })
     expect(AgentSpec.Info.parse({ ...minimal, memory: { scope: "user", readOnly: true } }).memory).toEqual({
       scope: "user",
       readOnly: true,
+      shared: { access: "none" },
+    })
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { shared: { access: "read_write" } } }).memory).toEqual({
+      scope: "user_agent",
+      shared: { access: "read_write" },
+    })
+    expect(AgentSpec.Info.parse(minimal).memory.extraction).toEqual({
+      enabled: false,
+      topics: [],
+      consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
     })
     expect(AgentSpec.Info.safeParse({ ...minimal, memory: { scope: "world" } }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, memory: { shared: { access: "write" } } }).success).toBe(false)
+  })
+
+  test("parses extraction topics with defaults and refuses invalid topics", () => {
+    const memory = AgentSpec.Info.parse({
+      ...minimal,
+      memory: {
+        extraction: {
+          enabled: true,
+          topics: [
+            {
+              label: "budget",
+              instructions: "Amounts the user mentions",
+              kind: "fact",
+              examples: ["Budget is 1,000 USD"],
+            },
+          ],
+        },
+      },
+    }).memory
+    expect(memory.extraction).toEqual({
+      enabled: true,
+      consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
+      topics: [
+        { label: "budget", instructions: "Amounts the user mentions", kind: "fact", examples: ["Budget is 1,000 USD"] },
+      ],
+    })
+    expect(AgentSpec.Info.parse({ ...minimal, memory: { extraction: { enabled: true } } }).memory.extraction).toEqual({
+      enabled: true,
+      topics: [],
+      consolidate: true,
+      procedural: "personal",
+      proceduralThreshold: 2,
+    })
+    expect(
+      AgentSpec.Info.safeParse({ ...minimal, memory: { extraction: { topics: [{ label: "", instructions: "x" }] } } })
+        .success,
+    ).toBe(false)
+    expect(
+      AgentSpec.Info.safeParse({
+        ...minimal,
+        memory: { extraction: { topics: [{ label: "x", instructions: "y", kind: "rumor" }] } },
+      }).success,
+    ).toBe(false)
+  })
+
+  test("settings memory holds optional extraction and maintenance fields", () => {
+    const parsed = Settings.Info.parse({
+      memory: {
+        extractionModel: "gpt-4.1-mini",
+        embedding: "text-embedding-3-small",
+        retentionDays: 30,
+        maxEntriesPerNamespace: 200,
+      },
+    })
+    expect(parsed.memory).toEqual({
+      extractionModel: "gpt-4.1-mini",
+      embedding: "text-embedding-3-small",
+      retentionDays: 30,
+      maxEntriesPerNamespace: 200,
+    })
+    expect(Settings.Info.parse({}).memory).toEqual({})
+    expect(Settings.Info.safeParse({ memory: { retentionDays: 0 } }).success).toBe(false)
+    expect(Settings.Info.safeParse({ memory: { maxEntriesPerNamespace: -1 } }).success).toBe(false)
   })
 
   test("parses a full spec", () => {

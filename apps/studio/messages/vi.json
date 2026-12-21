@@ -741,7 +741,8 @@
       "tests": "Kiểm thử",
       "versions": "Phiên bản & nhãn",
       "triggers": "Kích hoạt",
-      "test": "Kiểm thử"
+      "test": "Kiểm thử",
+      "memory": "Bộ nhớ"
     },
     "tests": {
       "title": "Các trường hợp kiểm thử",
@@ -851,6 +852,97 @@
       "references": "Tham chiếu",
       "permissions": "Quyền & giới hạn",
       "model": "Mô hình"
+    },
+    "memory": {
+      "title": "Bộ nhớ",
+      "description": "Phạm vi bộ nhớ dài hạn, truy hồi và trích xuất nền cho trợ lý này.",
+      "scope": "Phạm vi",
+      "scopeHint": "Trợ lý này đọc và ghi những bộ nhớ nào.",
+      "scopes": {
+        "user": "Mọi trợ lý của một người dùng",
+        "user_agent": "Một người dùng và trợ lý này",
+        "none": "Tắt"
+      },
+      "sharedAccess": "Bộ nhớ dùng chung",
+      "sharedAccessHint": "Quyền truy cập bộ nhớ dùng chung của trợ lý được quản lý trong tab này.",
+      "sharedAccessValues": {
+        "none": "Tắt",
+        "read": "Đọc",
+        "read_write": "Đọc và đề xuất"
+      },
+      "readOnly": "Chỉ đọc",
+      "readOnlyHint": "Giữ bộ nhớ hiện có đọc được; tắt công cụ lưu, cập nhật và xóa.",
+      "recall": {
+        "title": "Truy hồi",
+        "budget": "Ngân sách ký tự",
+        "budgetHint": "Số ký tự tối đa của văn bản bộ nhớ được chèn vào lời nhắc lượt chạy.",
+        "defaultBudget": "Mặc định",
+        "mode": "Chế độ truy hồi",
+        "modes": {
+          "relevant": "Liên quan đến nhiệm vụ",
+          "recent": "Mục mới nhất"
+        }
+      },
+      "extraction": {
+        "title": "Trích xuất nền",
+        "enabled": "Trích xuất bộ nhớ sau lượt chạy",
+        "enabledHint": "Xem lại các lượt chạy đã kết thúc trong nền theo các chủ đề bên dưới.",
+        "consolidate": "Hợp nhất mục",
+        "consolidateHint": "Cập nhật hoặc vô hiệu hóa mục trùng khớp thay vì chỉ thêm mới."
+      },
+      "topics": {
+        "title": "Chủ đề",
+        "add": "Thêm chủ đề",
+        "item": "Chủ đề #{count}",
+        "remove": "Xóa {name}",
+        "empty": "Chưa có chủ đề trích xuất nào.",
+        "label": "Nhãn",
+        "kind": "Loại",
+        "instructions": "Hướng dẫn",
+        "examples": "Ví dụ",
+        "examplesHint": "Ví dụ bộ nhớ để hướng dẫn trích xuất, mỗi mục một ví dụ."
+      },
+      "kinds": {
+        "fact": "Sự thật",
+        "preference": "Sở thích",
+        "episode": "Tình huống",
+        "instruction": "Chỉ dẫn"
+      },
+      "statuses": {
+        "active": "Đang dùng",
+        "pending": "Chờ duyệt",
+        "invalid": "Không hợp lệ"
+      },
+      "shared": {
+        "title": "Bộ nhớ dùng chung",
+        "description": "Các mục dùng chung cho trợ lý được chèn vào lượt chạy có quyền truy cập dùng chung.",
+        "adminOnly": "Chỉ quản trị viên mới quản lý được bộ nhớ dùng chung.",
+        "newText": "Bộ nhớ dùng chung mới",
+        "kind": "Loại",
+        "add": "Thêm",
+        "empty": "Chưa có bộ nhớ dùng chung nào.",
+        "approve": "Duyệt",
+        "edit": "Sửa bộ nhớ dùng chung",
+        "delete": "Xóa bộ nhớ dùng chung",
+        "text": "Nội dung",
+        "pin": "Luôn chèn",
+        "cancel": "Hủy",
+        "save": "Lưu"
+      },
+      "stats": {
+        "shared": "Mức dùng chung",
+        "personal": "Mức cá nhân",
+        "private": "Chỉ số đếm; không bao giờ hiển thị văn bản bộ nhớ riêng tư.",
+        "entries": "Mục",
+        "active": "Đang dùng",
+        "pending": "Chờ duyệt",
+        "revisions": "Phiên bản",
+        "characters": "Ký tự"
+      },
+      "pin": "Ghim bộ nhớ dùng chung",
+      "unpin": "Bỏ ghim bộ nhớ dùng chung",
+      "pinned": "Đã ghim",
+      "revision": "Phiên bản {count}"
     },
     "basicsHint": "Danh tính và cách trợ lý này được gọi.",
     "name": "Tên",
@@ -1291,6 +1383,7 @@
       "memory_save": "Lưu bộ nhớ",
       "memory_search": "Tìm bộ nhớ đã lưu",
       "memory_forget": "Xóa bộ nhớ đã lưu",
+      "memory_update": "Cập nhật bộ nhớ đã lưu",
       "get_current_time": "Lấy thời gian hiện tại",
       "http_fetch": "Gọi một URL HTTP",
       "save_note": "Lưu ghi chú",

@@ -741,7 +741,8 @@
       "tests": "Tests",
       "versions": "Versions & labels",
       "triggers": "Triggers",
-      "test": "Test"
+      "test": "Test",
+      "memory": "Memory"
     },
     "tests": {
       "title": "Test cases",
@@ -851,6 +852,97 @@
       "references": "References",
       "permissions": "Permissions & limits",
       "model": "Model"
+    },
+    "memory": {
+      "title": "Memory",
+      "description": "Long-term memory scope, recall and background extraction for this agent.",
+      "scope": "Scope",
+      "scopeHint": "Which memories this agent reads and writes.",
+      "scopes": {
+        "user": "All agents of one user",
+        "user_agent": "One user and this agent",
+        "none": "Off"
+      },
+      "sharedAccess": "Shared memory",
+      "sharedAccessHint": "Access to agent-wide shared memory maintained in this tab.",
+      "sharedAccessValues": {
+        "none": "Off",
+        "read": "Read",
+        "read_write": "Read and propose"
+      },
+      "readOnly": "Read-only",
+      "readOnlyHint": "Keep existing memories readable; disable save, update and forget tools.",
+      "recall": {
+        "title": "Recall",
+        "budget": "Character budget",
+        "budgetHint": "Maximum characters of memory text injected into a run prompt.",
+        "defaultBudget": "Default",
+        "mode": "Recall mode",
+        "modes": {
+          "relevant": "Relevant to the task",
+          "recent": "Newest entries"
+        }
+      },
+      "extraction": {
+        "title": "Background extraction",
+        "enabled": "Extract memories after runs",
+        "enabledHint": "Review finished runs in the background using the topics below.",
+        "consolidate": "Consolidate entries",
+        "consolidateHint": "Update or invalidate matching existing entries instead of only adding new ones."
+      },
+      "topics": {
+        "title": "Topics",
+        "add": "Add topic",
+        "item": "Topic #{count}",
+        "remove": "Remove {name}",
+        "empty": "No extraction topics yet.",
+        "label": "Label",
+        "kind": "Kind",
+        "instructions": "Instructions",
+        "examples": "Examples",
+        "examplesHint": "Example memories to guide extraction, one per item."
+      },
+      "kinds": {
+        "fact": "Fact",
+        "preference": "Preference",
+        "episode": "Episode",
+        "instruction": "Instruction"
+      },
+      "statuses": {
+        "active": "Active",
+        "pending": "Pending",
+        "invalid": "Invalid"
+      },
+      "shared": {
+        "title": "Shared memory",
+        "description": "Agent-wide entries injected into runs that have shared access.",
+        "adminOnly": "Only administrators can manage shared memory.",
+        "newText": "New shared memory",
+        "kind": "Kind",
+        "add": "Add",
+        "empty": "No shared memories yet.",
+        "approve": "Approve",
+        "edit": "Edit shared memory",
+        "delete": "Delete shared memory",
+        "text": "Text",
+        "pin": "Always inject",
+        "cancel": "Cancel",
+        "save": "Save"
+      },
+      "stats": {
+        "shared": "Shared usage",
+        "personal": "Personal usage",
+        "private": "Counts only; private memory text is never shown.",
+        "entries": "Entries",
+        "active": "Active",
+        "pending": "Pending",
+        "revisions": "Revisions",
+        "characters": "Characters"
+      },
+      "pin": "Pin shared memory",
+      "unpin": "Unpin shared memory",
+      "pinned": "Pinned",
+      "revision": "Revision {count}"
     },
     "basicsHint": "Identity and how this agent is invoked.",
     "name": "Name",
@@ -1291,6 +1383,7 @@
       "memory_save": "Save a memory",
       "memory_search": "Search saved memories",
       "memory_forget": "Delete a saved memory",
+      "memory_update": "Update a saved memory",
       "get_current_time": "Get current time",
       "http_fetch": "Fetch an HTTP URL",
       "save_note": "Save a note",

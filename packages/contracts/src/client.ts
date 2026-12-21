@@ -10,6 +10,7 @@ import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
 import type { Knowledge } from "./knowledge"
+import type { Memory } from "./memory"
 import type { Permission } from "./permission"
 import type { Registry } from "./registry"
 import type { Run } from "./run"
@@ -139,6 +140,7 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
       resetLink: async (userID: string) =>
         read(await send(Api.routes.user.resetLink, { params: { userID } }), Api.routes.user.resetLink.response),
+      remove: async (userID: string) => void (await send(Api.routes.user.remove, { params: { userID } })),
       service: async (input: z.input<typeof Api.routes.user.service.body>) =>
         read(await send(Api.routes.user.service, { body: input }), Api.routes.user.service.response),
     },
@@ -158,8 +160,49 @@ export function create(options: Options = {}) {
     },
 
     memory: {
-      list: async () => read(await send(Api.routes.memory.list), Api.routes.memory.list.response),
-      remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
+      list: async (query: Memory.ListQuery = {}) =>
+        read(await send(Api.routes.memory.list, { query: defined(query) }), Api.routes.memory.list.response),
+      approve: async (memoryID: string) =>
+        read(await send(Api.routes.memory.approve, { params: { memoryID } }), Api.routes.memory.approve.response),
+      discard: async (memoryID: string) => void (await send(Api.routes.memory.discard, { params: { memoryID } })),
+      update: async (memoryID: string, input: z.input<typeof Api.routes.memory.update.body>) =>
+        read(
+          await send(Api.routes.memory.update, { params: { memoryID }, body: input }),
+          Api.routes.memory.update.response,
+        ),
+      versions: async (memoryID: string) =>
+        read(await send(Api.routes.memory.versions, { params: { memoryID } }), Api.routes.memory.versions.response),
+      remove: async (memoryID: string, options: { purge?: boolean } = {}) =>
+        void (await send(Api.routes.memory.remove, {
+          params: { memoryID },
+          query: options.purge ? { purge: "true" } : undefined,
+        })),
+      export: async () => read(await send(Api.routes.memory.export), Api.routes.memory.export.response),
+      preferences: async () => read(await send(Api.routes.memory.preferences), Api.routes.memory.preferences.response),
+      updatePreferences: async (input: z.input<typeof Api.routes.memory.updatePreferences.body>) =>
+        read(
+          await send(Api.routes.memory.updatePreferences, { body: input }),
+          Api.routes.memory.updatePreferences.response,
+        ),
+    },
+
+    agentMemory: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentMemory.list, { params: { agentID } }), Api.routes.agentMemory.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentMemory.create.body>) =>
+        read(
+          await send(Api.routes.agentMemory.create, { params: { agentID }, body: input }),
+          Api.routes.agentMemory.create.response,
+        ),
+      update: async (agentID: string, memoryID: string, input: z.input<typeof Api.routes.agentMemory.update.body>) =>
+        read(
+          await send(Api.routes.agentMemory.update, { params: { agentID, memoryID }, body: input }),
+          Api.routes.agentMemory.update.response,
+        ),
+      remove: async (agentID: string, memoryID: string) =>
+        void (await send(Api.routes.agentMemory.remove, { params: { agentID, memoryID } })),
+      stats: async (agentID: string) =>
+        read(await send(Api.routes.agentMemory.stats, { params: { agentID } }), Api.routes.agentMemory.stats.response),
     },
 
     knowledge: {

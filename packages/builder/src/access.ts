@@ -92,7 +92,6 @@ export function requireLifecycleManager(ownerID: string | null, actor: Auth.Acto
 export function canDirectPublish(ownerID: string | null, actor: Auth.Actor): boolean {
   return isAdmin(actor) && (ownerID === null || ownerID === actor.id)
 }
-
 /**
  * Registry writes, publishing a version and moving a label (including the protected `production` label) belong to
  * admins until maintainers and change requests land.
@@ -104,4 +103,15 @@ export function canManageRegistry(actor: Auth.Actor): boolean {
 export function requireRegistryAdmin(actor: Auth.Actor): void {
   if (!canManageRegistry(actor))
     throw new ForbiddenError("Admin role required to change registry items, publish or move labels")
+}
+
+/** Shared agent memory belongs to the agent's maintainers; admins maintain every agent. */
+export function canMaintainSharedMemory(actor: Auth.Actor): boolean {
+  return isAdmin(actor)
+}
+
+/** Only an agent's maintainer may seed, review, edit, promote or purge its shared memory. */
+export function requireSharedMemoryMaintainer(actor: Auth.Actor): void {
+  if (!canMaintainSharedMemory(actor))
+    throw new ForbiddenError("Only an agent maintainer or an admin may manage shared memory")
 }

@@ -99,7 +99,7 @@ describe("declared run input validation", () => {
         policies: [],
         guardrails: [],
         permission: {},
-        memory: { scope: "user_agent" },
+        memory: { scope: "user_agent", shared: { access: "none" } },
         limits: {},
         mode: "primary",
         io: { input: { schema: { type: "string" } } },

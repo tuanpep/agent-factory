@@ -49,6 +49,7 @@ export const MATRIX: Record<string, Policy> = {
   "user.invite": "admin-recent",
   "user.update": "admin-recent",
   "user.resetLink": "admin-recent",
+  "user.remove": "admin-recent",
   "user.service": "admin-recent",
 
   "runAs.list": "authenticated",
@@ -60,7 +61,14 @@ export const MATRIX: Record<string, Policy> = {
   "secret.remove": "recent",
 
   "memory.list": "authenticated",
+  "memory.approve": "authenticated",
+  "memory.discard": "authenticated",
+  "memory.update": "authenticated",
+  "memory.versions": "authenticated",
   "memory.remove": "authenticated",
+  "memory.export": "authenticated",
+  "memory.preferences": "authenticated",
+  "memory.updatePreferences": "authenticated",
 
   "knowledge.list": "authenticated",
   "knowledge.create": "authenticated",
@@ -83,6 +91,12 @@ export const MATRIX: Record<string, Policy> = {
   "connection.remove": "authenticated",
   "connection.oauthStart": "authenticated",
   "connection.oauthCallback": "public",
+
+  "agentMemory.list": "authenticated",
+  "agentMemory.create": "authenticated",
+  "agentMemory.update": "authenticated",
+  "agentMemory.remove": "authenticated",
+  "agentMemory.stats": "authenticated",
 
   "agent.list": "authenticated",
   "agent.create": "admin-recent",

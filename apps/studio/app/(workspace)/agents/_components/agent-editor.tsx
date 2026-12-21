@@ -77,6 +77,8 @@ import { AgentTestsPanel } from "./tests-panel";
 import { AgentTestPanel } from "./agent-test-panel";
 import { InputSection } from "./input-section";
 import { TriggersPanel } from "./triggers-panel";
+import { AgentMemoryPanel } from "./agent-memory-panel";
+import { MemorySettingsSection } from "./memory-section";
 import { AgentVersionsPanel } from "./versions-panel";
 
 export type AgentDetail = AgentSpec.Detail & {
@@ -438,6 +440,14 @@ export function AgentEditor({
         providers={providers}
         disabled={fieldDisabled}
       />
+      {!versioned && (
+        <MemorySettingsSection
+          draft={draft}
+          onChange={update}
+          issues={issues}
+          disabled={fieldDisabled}
+        />
+      )}
       {!readOnly && !versioned && (
         <FormSection
           id="changelog"
@@ -595,6 +605,26 @@ export function AgentEditor({
                         <TriggersPanel agentID={id} readOnly={readOnly} />
                       ) : null,
                     },
+                    {
+                      value: "memory",
+                      label: t("tabs.memory"),
+                      content: (
+                        <Stack gap="xl">
+                          <MemorySettingsSection
+                            draft={draft}
+                            onChange={update}
+                            issues={issues}
+                            disabled={fieldDisabled}
+                          />
+                          {id ? (
+                            <AgentMemoryPanel
+                              agentID={id}
+                              readOnly={readOnly}
+                            />
+                          ) : null}
+                        </Stack>
+                      ),
+                    },
                   ]}
                 />
               ) : (
@@ -623,7 +653,7 @@ export function AgentEditor({
             </Stack>
           }
         />
-        {!readOnly && tab === "editor" && (
+        {!readOnly && (tab === "editor" || tab === "memory") && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}

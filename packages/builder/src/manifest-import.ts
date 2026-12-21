@@ -3,6 +3,7 @@ export * as ManifestImport from "./manifest-import"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Manifest } from "@xone/contracts/manifest"
 import { Manifest as ManifestSchema } from "@xone/contracts/manifest"
+import { Memory } from "@xone/contracts/memory"
 import type { Registry } from "@xone/contracts/registry"
 
 type FieldError = AgentSpecContract.FieldError
@@ -222,7 +223,7 @@ export async function agentInput(
       subagents,
       tools,
       permission: manifest.permission,
-      memory: manifest.memory,
+      memory: Memory.Settings.parse(manifest.memory),
       limits: manifest.limits,
       mode: manifest.mode,
       ...(provider === undefined ? {} : { provider }),

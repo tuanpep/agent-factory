@@ -187,8 +187,8 @@ export const Info = z.object({
   guardrails: z.array(Id.Guardrail).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
-  /** Long-term memory scope for this agent; default per-user and per-agent. */
-  memory: Memory.Settings.default({ scope: "user_agent" }),
+  /** Long-term memory scope for this agent; default per-user and per-agent, with extraction off and no shared memory. */
+  memory: Memory.Settings.default(Memory.DEFAULT_SETTINGS),
   limits: Limits.default({}),
   /** Declared input and output contracts. Unset keeps the free-text, no-expected-files behavior. */
   io: IO.optional(),

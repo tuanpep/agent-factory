@@ -30,7 +30,11 @@ export interface Options {
   /** Signed-in user who started the run, when there is one. */
   userID?: string
   /** Effective long-term memory settings for the running agent. */
-  memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
+  memory?: {
+    scope: "user" | "user_agent" | "none"
+    readOnly?: boolean
+    shared: { access: "none" | "read" | "read_write" }
+  }
   /** Knowledge base IDs the running agent's knowledge tools may search, when it has any. */
   knowledgeBases?: readonly string[]
   task: string
@@ -120,7 +124,7 @@ export interface Checkpoint {
   visual?: Visual
   /** Unsafe calls whose side effect may already have happened without a recorded result. */
   started?: StartedCall[]
-  /** True once the run has taken in untrusted content; carried so resumed runs stay tainted. */
+  /** True once the run has taken in untrusted content; memory writes after that wait for review and resumed runs stay tainted. */
   tainted?: boolean
   /** The validated structured result submitted with `submit_result`. */
   result?: { value: unknown }
@@ -256,7 +260,10 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
-        tainted: options.tainted === true || (options.history ?? []).some(Prompts.hasUntrustedData),
+        tainted:
+          options.tainted === true ||
+          (options.attachmentIDs?.length ?? 0) > 0 ||
+          (options.history ?? []).some(Prompts.hasUntrustedData),
       }
   const memory: Memory = { repeats: 0 }
   const end = (
@@ -1305,6 +1312,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
       ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
       ...(options.userID === undefined ? {} : { userID: options.userID }),
       ...(options.memory === undefined ? {} : { memory: options.memory }),
+      ...(state.tainted ? { tainted: true } : {}),
       ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
       publish: (event) => options.publish(event),
       signal: options.signal,

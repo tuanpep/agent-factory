@@ -257,6 +257,7 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
     }
   }
 
+  const { shared, ...memoryWithoutShared } = spec.memory
   if (errors.length) return { errors }
   const uniqueLock = [...new Map(lock.map((entry) => [`${entry.kind}:${entry.name.toLowerCase()}`, entry])).values()]
   const parsed = Manifest.AgentInfo.safeParse({
@@ -276,7 +277,7 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
     subagents,
     tools,
     permission: spec.permission,
-    memory: spec.memory,
+    memory: shared.access === "none" ? memoryWithoutShared : spec.memory,
     limits: spec.limits,
     ...(includeLock ? { lock: uniqueLock } : {}),
   })

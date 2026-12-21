@@ -130,7 +130,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     policies: [],
     guardrails: [],
     permission: {},
-    memory: { scope: "user_agent" },
+    memory: { scope: "user_agent", shared: { access: "none" } },
     limits: {},
     mode: "primary",
   }

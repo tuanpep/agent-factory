@@ -18,17 +18,62 @@ export async function tmpWorkspace() {
 /** A small real memory port for tool tests; namespace isolation is the store's job. */
 export function memoryStore() {
   const records = new Map<string, Memory.Info>()
+  const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase()
   const store: Notes.Store = {
-    async save(namespace, text) {
+    async save(namespace, text, options = {}) {
+      const duplicate = [...records.values()].find(
+        (record) =>
+          record.namespace === namespace && record.status !== "invalid" && normalize(record.text) === normalize(text),
+      )
+      if (duplicate) return duplicate
       const now = new Date().toISOString()
-      const record = { id: Id.create("memory"), namespace, text, createdAt: now, updatedAt: now }
+      const record: Memory.Info = {
+        id: Id.create("memory"),
+        namespace,
+        text,
+        kind: options.kind ?? "fact",
+        status: options.status ?? "active",
+        source: options.source ?? { by: "agent" },
+        revision: 1,
+        pinned: false,
+        ...(options.topic === undefined ? {} : { topic: options.topic }),
+        ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
+        createdAt: now,
+        updatedAt: now,
+      }
       records.set(record.id, record)
       return record
     },
+    async update(namespace, id, input) {
+      const record = records.get(id)
+      if (!record || record.namespace !== namespace) return undefined
+      const next: Memory.Info = {
+        ...record,
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(input.kind === undefined ? {} : { kind: input.kind }),
+        ...(input.status === undefined ? {} : { status: input.status }),
+        ...(input.source === undefined ? {} : { source: input.source }),
+        ...(input.topic === undefined ? {} : input.topic === null ? { topic: undefined } : { topic: input.topic }),
+        ...(input.expiresAt === undefined
+          ? {}
+          : input.expiresAt === null
+            ? { expiresAt: undefined }
+            : { expiresAt: input.expiresAt }),
+        ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+        revision: record.revision + 1,
+        updatedAt: new Date().toISOString(),
+      }
+      if (next.topic === undefined) delete next.topic
+      if (next.expiresAt === undefined) delete next.expiresAt
+      records.set(id, next)
+      return next
+    },
     async list(namespace, options = {}) {
       const query = options.query?.trim().toLowerCase()
+      const status = options.status
       const found = [...records.values()]
         .filter((record) => record.namespace === namespace)
+        .filter((record) => (status === "all" ? true : status ? record.status === status : record.status !== "invalid"))
         .filter((record) => !query || record.text.toLowerCase().includes(query))
         .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
       return options.limit === undefined ? found : found.slice(0, options.limit)

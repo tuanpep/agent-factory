@@ -140,6 +140,19 @@ export const Info = z.object({
     .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
+  /** Background memory extraction defaults and per-namespace maintenance limits. */
+  memory: z
+    .object({
+      /** Model name used for extraction instead of the finished agent's model. */
+      extractionModel: z.string().trim().min(1).max(200).optional(),
+      /** Embedding model name reserved for semantic memory retrieval. */
+      embedding: z.string().trim().min(1).max(200).optional(),
+      /** Days after which extracted memories are invalidated; unset keeps them until removed. */
+      retentionDays: z.number().int().positive().optional(),
+      /** Maximum active entries kept in one namespace; older extras are invalidated. */
+      maxEntriesPerNamespace: z.number().int().positive().optional(),
+    })
+    .prefault({}),
   /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
   sso: z
     .object({

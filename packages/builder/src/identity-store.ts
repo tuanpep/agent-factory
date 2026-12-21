@@ -129,6 +129,8 @@ export interface Store {
   updateUser(account: Account): Promise<void>
   /** Updates an account and revokes all its sessions, personal access tokens and link tokens in one transaction. */
   updateUserAndRevokeSessions(account: Account): Promise<void>
+  /** Deletes one account and its sessions, personal access tokens, link tokens and identities. */
+  deleteUser(userID: string): Promise<boolean>
   deleteSessionsForUser(userID: string): Promise<void>
   createAuthToken(token: AuthToken): Promise<void>
   /** Looks a link token up by its stored SHA-256 digest. */
@@ -213,6 +215,15 @@ export function memory(): Store {
       for (const [tokenHash, session] of sessions) if (session.userID === account.id) sessions.delete(tokenHash)
       for (const [id, token] of tokens) if (token.userID === account.id) tokens.delete(id)
       for (const [tokenHash, token] of authTokens) if (token.userID === account.id) authTokens.delete(tokenHash)
+    },
+    deleteUser: async (userID) => {
+      if (!accounts.has(userID)) return false
+      accounts.delete(userID)
+      for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)
+      for (const [id, token] of tokens) if (token.userID === userID) tokens.delete(id)
+      for (const [tokenHash, token] of authTokens) if (token.userID === userID) authTokens.delete(tokenHash)
+      for (const [key, identity] of identities) if (identity.userID === userID) identities.delete(key)
+      return true
     },
     deleteSessionsForUser: async (userID) => {
       for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)

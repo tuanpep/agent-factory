@@ -387,6 +387,10 @@ export function connect(sql: SQL): Store {
         await tx`DELETE FROM auth_token WHERE user_id = ${account.id}`
       })
     },
+    async deleteUser(userID) {
+      const rows: unknown[] = await sql`DELETE FROM account WHERE id = ${userID} RETURNING id`
+      return rows.length > 0
+    },
     async deleteSessionsForUser(userID) {
       await sql`DELETE FROM auth_session WHERE user_id = ${userID}`
     },

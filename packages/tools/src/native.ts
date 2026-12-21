@@ -14,6 +14,12 @@ export interface Options extends Files.Options {
   approvedInternalHosts?: () => readonly string[]
   /** Long-term memory store behind the core memory tools. */
   memory?: Notes.Store
+  /** Extra redaction applied to memory text before it is stored or emitted. */
+  redactMemory?: Notes.Options["redact"]
+  /** Known secret values redacted from memory text. */
+  knownSecrets?: Notes.Options["knownSecrets"]
+  /** Per-user memory opt-out check used by the core memory tools. */
+  isOptedOut?: Notes.Options["isOptedOut"]
   /** Knowledge base retrieval behind the core knowledge tools. */
   knowledge?: Knowledge.Store
 }
@@ -29,7 +35,12 @@ export interface ToolOptions extends Options {
 export function tools(options: ToolOptions): Tool.Info[] {
   const available = [
     ...Files.tools({ workspaceDir: options.workspaceDir, artifacts: options.artifacts }),
-    ...Notes.tools({ store: options.memory }),
+    ...Notes.tools({
+      store: options.memory,
+      ...(options.redactMemory ? { redact: options.redactMemory } : {}),
+      ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
+      ...(options.isOptedOut ? { isOptedOut: options.isOptedOut } : {}),
+    }),
     ...Knowledge.tools({ store: options.knowledge }),
     ...Time.tools(),
     ...Http.tools({

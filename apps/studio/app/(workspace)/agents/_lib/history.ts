@@ -13,6 +13,7 @@ export const AGENT_EDITOR_TABS = [
   "test",
   "versions",
   "triggers",
+  "memory",
 ] as const;
 export type AgentEditorTab = (typeof AGENT_EDITOR_TABS)[number];
 

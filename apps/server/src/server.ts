@@ -149,6 +149,7 @@ export async function compose(
       await identity.updateUserAndRevokeSessions(account)
       remember(account)
     },
+    deleteUser: (userID) => identity.deleteUser(userID),
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
     createAuthToken: (token) => identity.createAuthToken(token),
     authToken: (tokenHash) => identity.authToken(tokenHash),
@@ -278,7 +279,15 @@ export function create(
         }),
       )
       .route("/", tokenHandlers(identity, { audit }))
-      .route("/", userHandlers(identity, { audit, mailer, publicUrl }))
+      .route(
+        "/",
+        userHandlers(identity, {
+          audit,
+          mailer,
+          publicUrl,
+          purgeMemory: (userID) => app.memory.purgeUser(userID),
+        }),
+      )
       .route("/", runAsHandlers(identity))
       .route("/", secretHandlers(app))
       .route("/", memoryHandlers(app))
