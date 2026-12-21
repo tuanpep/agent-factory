@@ -347,6 +347,8 @@
     "argumentsEdited": "Tham số đã được sửa trước khi cho phép",
     "approvedEdited": "Đã cho phép sau khi sửa",
     "questionTitle": "Câu hỏi từ trợ lý",
+    "yourAnswer": "Câu trả lời của bạn",
+    "questionUnanswered": "Chưa có câu trả lời",
     "answerPlaceholder": "Nhập câu trả lời",
     "answer": "Gửi câu trả lời",
     "approvalTitle": "Cần cho phép",

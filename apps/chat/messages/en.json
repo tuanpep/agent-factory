@@ -347,6 +347,8 @@
     "argumentsEdited": "Arguments were edited before approval",
     "approvedEdited": "Approved with edits",
     "questionTitle": "Question from the agent",
+    "yourAnswer": "Your answer",
+    "questionUnanswered": "No answer recorded",
     "answerPlaceholder": "Type your answer",
     "answer": "Send answer",
     "approvalTitle": "Approval needed",

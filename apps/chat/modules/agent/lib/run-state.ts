@@ -49,6 +49,7 @@ export type TraceItem =
         | { state: "pending"; request: Permission.Question }
         | {
             state: "answered";
+            request: Permission.Question;
             requestID: string;
             answer: string | null;
             timedOut: boolean;
@@ -182,6 +183,47 @@ export function updateRunInfo(run: RunView, info: Run.Info): RunView {
 }
 
 export type ToolItem = Extract<TraceItem, { kind: "tool" }>;
+
+export interface QuestionExchange {
+  item: ToolItem;
+  request: Permission.Question;
+  state: "answered" | "unanswered";
+  answer: string | null;
+  timedOut: boolean;
+  /** The model's text from the step that asked the question, shown above the question in the transcript. */
+  text?: string;
+}
+
+/** Answered and unanswered ask_user questions, with the text written beside each question. */
+export function questionExchanges(run: RunView): QuestionExchange[] {
+  return run.trace.flatMap((item) => {
+    if (item.kind !== "tool" || !item.input || item.input.state === "pending")
+      return [];
+    const text = run.trace.find(
+      (entry): entry is Extract<TraceItem, { kind: "thought" }> =>
+        entry.kind === "thought" && entry.step === item.step,
+    )?.text;
+    return [
+      item.input.state === "answered"
+        ? {
+            item,
+            request: item.input.request,
+            state: "answered" as const,
+            answer: item.input.answer,
+            timedOut: item.input.timedOut,
+            ...(text ? { text } : {}),
+          }
+        : {
+            item,
+            request: item.input.request,
+            state: "unanswered" as const,
+            answer: null,
+            timedOut: false,
+            ...(text ? { text } : {}),
+          },
+    ];
+  });
+}
 
 /** Where one tool call stands. A rejection outranks the error result that follows it. */
 export type ToolState =
@@ -430,15 +472,19 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           (item) =>
             item.input?.state === "pending" &&
             item.input.request.id === event.requestID,
-          () => ({
-            input: {
-              state: "answered",
-              requestID: event.requestID,
-              answer: event.answer,
-              timedOut: event.timedOut,
-              ...(event.unattended ? { unattended: true } : {}),
-            },
-          }),
+          (item) => {
+            if (item.input?.state !== "pending") return {};
+            return {
+              input: {
+                state: "answered",
+                request: item.input.request,
+                requestID: event.requestID,
+                answer: event.answer,
+                timedOut: event.timedOut,
+                ...(event.unattended ? { unattended: true } : {}),
+              },
+            };
+          },
         ),
       };
     case "connection.required": {

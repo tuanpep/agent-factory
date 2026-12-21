@@ -11,10 +11,11 @@ import {
 import { useTranslations } from "next-intl";
 
 import type { OnAnswer, OnReply } from "../lib/reply";
-import { currentPlan, type RunView } from "../lib/run-state";
+import { currentPlan, questionExchanges, type RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
+import { QuestionHistory } from "./approval-prompt";
 import { CopyAction } from "./icon-action";
 import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
@@ -49,6 +50,7 @@ export function RunCard({
   const text = run.answer ?? run.typing?.text;
   const streaming = run.status === "running" && run.answer === null;
   const plan = currentPlan(run);
+  const questions = questionExchanges(run);
 
   return (
     <Stack component="article" id={`run-${run.runID}`} gap="md">
@@ -83,6 +85,14 @@ export function RunCard({
             run={item}
             onReply={onReply}
             onAnswer={onAnswer}
+          />
+        ))}
+        {questions.map((exchange) => (
+          <QuestionHistory
+            key={`${exchange.item.step}:${exchange.item.callID}:question`}
+            agentName={run.agent}
+            exchange={exchange}
+            showText={plan?.step !== exchange.item.step}
           />
         ))}
         {delegated.map((child) => (
