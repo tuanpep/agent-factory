@@ -49,6 +49,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
+import { Webhook } from "@xone/contracts/webhook"
 import { Egress } from "@xone/tools/egress"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { HttpRequest } from "@xone/tools/http-request"
@@ -86,6 +87,7 @@ import { ToolboxOpenApi } from "./toolbox-openapi"
 import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
 import { TriggerSignature } from "./trigger-signature"
+import { Webhooks } from "./webhooks"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
 
@@ -171,6 +173,8 @@ export interface Options {
   attachments?: Model.AttachmentSource
   /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
   lifecycleAudit?: AuditReport.LifecycleSink
+  /** Timeout in milliseconds for each outbound webhook delivery. Defaults to five seconds. */
+  webhookTimeoutMs?: number
 }
 
 type FieldError = AgentSpecContract.FieldError
@@ -997,6 +1001,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const classifierModels = new Map<string, Model.Info>()
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
   const guardrailSecrets = new Map<string, string>()
+  const webhookSecrets = new Map<string, string>()
   const rememberProvider = async (record: ProviderStore.Record) => {
     providerRecords.set(record.info.id, record)
     providerKeys.delete(record.info.id)
@@ -1155,9 +1160,107 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   })
   const redactionValues = () =>
-    [...new Set([...secrets.values(), ...providerKeys.values(), ...guardrailSecrets.values()])]
+    [
+      ...new Set([
+        ...secrets.values(),
+        ...providerKeys.values(),
+        ...guardrailSecrets.values(),
+        ...webhookSecrets.values(),
+      ]),
+    ]
       .filter((value) => value.length > 0)
       .toSorted((a, b) => b.length - a.length)
+  /** Resolves one webhook target's signing secret from the server resolver, then the environment. */
+  async function resolveWebhookSecret(name: string) {
+    let value: string | undefined
+    if (options.resolveSecret) {
+      try {
+        value = await options.resolveSecret(name)
+      } catch {
+        value = undefined
+      }
+    }
+    if (value === undefined || value.length === 0) {
+      try {
+        value = envResolver.resolve(name)
+      } catch {
+        value = undefined
+      }
+    }
+    if (value === undefined || value.length === 0) {
+      webhookSecrets.delete(name)
+      return undefined
+    }
+    webhookSecrets.set(name, value)
+    return value
+  }
+
+  /**
+   * Delivers one signed publish or label-move fact to every matching admin-configured target. Delivery is
+   * best-effort: failures never fail or roll back the publish or label move, and no secret value is ever written to
+   * the payload, headers, history or error text.
+   */
+  async function emitWebhook(fact: {
+    event: Webhook.Event
+    action: Webhook.Action
+    itemID: string
+    kind: string
+    name: string
+    version: number
+    label: string
+    hash: string
+    actor?: string
+    from?: number
+    reason?: string
+  }) {
+    try {
+      const targets = (state.settings.webhooks?.targets ?? []).filter((target) => Webhook.matches(target, fact.event))
+      if (!targets.length) return
+      const payload = Webhook.Payload.parse({
+        event: fact.event,
+        type: fact.event,
+        action: fact.action,
+        item: { id: fact.itemID, kind: fact.kind, name: fact.name },
+        itemID: fact.itemID,
+        kind: fact.kind,
+        name: fact.name,
+        version: fact.version,
+        label: fact.label,
+        hash: fact.hash,
+        time: new Date().toISOString(),
+        ...(fact.actor === undefined ? {} : { actor: fact.actor }),
+        ...(fact.from === undefined ? {} : { from: fact.from }),
+        ...(fact.reason === undefined ? {} : { reason: fact.reason }),
+      })
+      const rawBody = Webhooks.encode(payload)
+      const timestamp = String(Math.floor(Date.now() / 1000))
+      await Promise.allSettled(
+        targets.map(async (target) => {
+          const secretName =
+            target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
+          if (!secretName) return
+          const secret = await resolveWebhookSecret(secretName)
+          if (!secret) return
+          const url = new URL(target.url)
+          await HttpRequest.send({
+            url,
+            method: "POST",
+            headers: Webhooks.headers(target, secret, fact.event, rawBody, timestamp),
+            body: rawBody,
+            policy: {
+              allowHosts: [url.hostname],
+              approvedInternalHosts: [...approvedInternalHosts(), url.hostname],
+            },
+            timeoutMs: options.webhookTimeoutMs ?? 5000,
+            maxBytes: 8 * 1024,
+            maxRedirects: 2,
+          })
+        }),
+      )
+    } catch {
+      // Delivery is best-effort and never changes the outcome of a publish or label move.
+    }
+  }
   const mcp = McpServers.pool(
     options.env ?? {},
     () => state.settings.registry.allowEnv,
@@ -3343,6 +3446,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     items.set(id, promoted)
     recompileLabelFollowers(id, parsedLabel.label)
+    if (previous !== target.version) {
+      const action = previous !== undefined && target.version < previous ? "rolled_back" : "promoted"
+      const record = history.find((entry) => entry.version === target.version)
+      await emitWebhook({
+        event: `registry.${action}`,
+        action,
+        itemID: item.id,
+        kind: item.kind,
+        name: item.name,
+        version: target.version,
+        label: parsedLabel.label,
+        hash: record?.hash ?? "missing",
+        actor: actor?.id ?? "system",
+        ...(previous === undefined ? {} : { from: previous }),
+        ...(reason === undefined ? {} : { reason }),
+      })
+    }
     return { item: promoted }
   }
 
@@ -3458,6 +3578,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       (left, right) => left.version - right.version,
     )
     agentVersionRecords.set(spec.id, versions)
+    const previousProduction = agentLabels.get(spec.id)?.production
     const labels = { ...(agentLabels.get(spec.id) ?? {}), latest: record.version }
     agentLabels.set(spec.id, labels)
     if (meta.promote) {
@@ -3467,6 +3588,33 @@ export async function create(config: Config.Resolved, options: Options): Promise
       } catch (cause) {
         return { ok: false, cause }
       }
+    }
+    await emitWebhook({
+      event: "agent.published",
+      action: "published",
+      itemID: spec.id,
+      kind: "agent",
+      name: spec.name,
+      version: record.version,
+      label: "latest",
+      hash: record.hash,
+      actor: meta.author,
+    })
+    if (meta.promote && previousProduction !== record.version) {
+      const action =
+        previousProduction !== undefined && record.version < previousProduction ? "rolled_back" : "promoted"
+      await emitWebhook({
+        event: `agent.${action}`,
+        action,
+        itemID: spec.id,
+        kind: "agent",
+        name: spec.name,
+        version: record.version,
+        label: "production",
+        hash: record.hash,
+        actor: meta.author,
+        ...(previousProduction === undefined ? {} : { from: previousProduction }),
+      })
     }
     return { ok: true, record }
   }
@@ -3599,7 +3747,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     id: string,
     label: string,
     input: AgentSpecContract.PromoteInput,
-    _actor?: Auth.Actor,
+    actor?: Auth.Actor,
   ): Promise<PromotedAgent | undefined> {
     if (!specs.has(id)) return undefined
     if (!/^[a-z0-9][a-z0-9-]*$/.test(label) || label.length > 40)
@@ -3639,6 +3787,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     agentLabels.set(id, { ...(agentLabels.get(id) ?? {}), [promoted.label]: promoted.version })
     refresh()
+    if (current !== input.version) {
+      const action = current !== undefined && input.version < current ? "rolled_back" : "promoted"
+      await emitWebhook({
+        event: `agent.${action}`,
+        action,
+        itemID: id,
+        kind: "agent",
+        name: specs.get(id)!.name,
+        version: input.version,
+        label,
+        hash: target.hash,
+        actor: actor?.id ?? "system",
+        ...(current === undefined ? {} : { from: current }),
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      })
+    }
     return promoted
   }
 
@@ -9022,12 +9186,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     rememberItemVersion(record)
     const current = items.get(item.id) ?? item
+    const previousProduction = current.kind === "mcp" ? undefined : current.labels?.[Registry.DEFAULT_LABEL]
+    let promotedProduction = false
     if (state.settings.registry.autoPromote !== false && (published || meta.forcePromote)) {
       try {
         const promoted = await options.registry.promote(item.id, Registry.DEFAULT_LABEL, record.version, {
           actor: meta.author,
         })
         items.set(item.id, promoted)
+        promotedProduction = previousProduction !== record.version
       } catch (cause) {
         return itemConflict(cause, item.id)
       }
@@ -9035,6 +9202,34 @@ export async function create(config: Config.Resolved, options: Options): Promise
       items.set(item.id, {
         ...current,
         labels: { ...(current.labels ?? {}), latest: record.version },
+      })
+    }
+    if (published)
+      await emitWebhook({
+        event: "registry.published",
+        action: "published",
+        itemID: item.id,
+        kind: item.kind,
+        name: item.name,
+        version: record.version,
+        label: "latest",
+        hash: record.hash,
+        actor: meta.author,
+      })
+    if (promotedProduction) {
+      const action =
+        previousProduction !== undefined && record.version < previousProduction ? "rolled_back" : "promoted"
+      await emitWebhook({
+        event: `registry.${action}`,
+        action,
+        itemID: item.id,
+        kind: item.kind,
+        name: item.name,
+        version: record.version,
+        label: Registry.DEFAULT_LABEL,
+        hash: record.hash,
+        actor: meta.author,
+        ...(previousProduction === undefined ? {} : { from: previousProduction }),
       })
     }
     return { ok: true, record, published }
