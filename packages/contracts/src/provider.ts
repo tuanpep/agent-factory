@@ -38,12 +38,14 @@ const baseUrl = z
     }
   }, "Use an http or https URL with a host and no credentials, query or fragment")
 
-/** Optional US-dollar prices per million tokens for one model. */
+/** Optional US-dollar prices per million tokens for one model, and its context window. */
 export const Price = z.object({
   inputPerMTok: z.number().nonnegative(),
   outputPerMTok: z.number().nonnegative(),
   /** Cached prompt tokens; when unset they are charged at `inputPerMTok`. */
   cachedPerMTok: z.number().nonnegative().optional(),
+  /** Prompt tokens the model can take. Agent fallback checks warn when a fallback's is much smaller. */
+  contextTokens: z.number().int().positive().optional(),
 })
 export type Price = z.infer<typeof Price>
 

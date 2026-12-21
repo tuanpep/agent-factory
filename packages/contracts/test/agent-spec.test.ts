@@ -52,6 +52,7 @@ describe("AgentSpec.Info", () => {
       memory: { scope: "user_agent" },
       limits: {},
       mode: "primary",
+      fallbacks: [],
     })
   })
 

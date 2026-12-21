@@ -27,6 +27,30 @@ describe("Event.Info", () => {
     expect(Event.Info.safeParse({ ...base, seq: 0, type: "run.failed", message: "x" }).success).toBe(false)
   })
 
+  test("parses model.switched and the answering model on step.finished", () => {
+    expect(
+      Event.Info.parse({
+        ...base,
+        type: "model.switched",
+        step: 2,
+        from: "primary",
+        to: "backup",
+        reason: "rate_limit",
+      }),
+    ).toMatchObject({ type: "model.switched", from: "primary", to: "backup" })
+    const finished = {
+      ...base,
+      type: "step.finished",
+      step: 2,
+      text: null,
+      finishReason: null,
+      usage: null,
+    }
+    expect(Event.Info.parse({ ...finished, model: "backup" })).toMatchObject({ type: "step.finished", model: "backup" })
+    // Events stored before the field existed still parse.
+    expect(Event.Info.parse(finished).type).toBe("step.finished")
+  })
+
   test("retains future presentation versions and keeps text when a visual envelope is invalid", () => {
     const terminal = {
       ...base,

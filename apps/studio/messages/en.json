@@ -756,6 +756,13 @@
     "model": "Model",
     "modelHint": "Unset uses the provider’s first model.",
     "modelPlaceholder": "Provider default ({name})",
+    "fallbacks": "Fallback models",
+    "fallbacksHint": "Tried in order when the selected model’s retries run out.",
+    "fallbacksEmpty": "No fallback models.",
+    "addFallback": "Add fallback",
+    "fallbackProvider": "Fallback {index} provider",
+    "fallbackModel": "Fallback {index} model",
+    "removeFallback": "Remove fallback {index}",
     "effective": {
       "title": "Effective configuration",
       "savedOnly": "Resolved from the saved agent. Unsaved edits are not included.",

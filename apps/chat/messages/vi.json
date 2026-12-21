@@ -261,6 +261,7 @@
       "budget_exceeded": "Dừng: vượt ngân sách"
     },
     "retried": "Gọi mô hình thất bại ({reason}); đang thử lại (lần {attempt})",
+    "switched": "Đã chuyển mô hình từ {from} sang {to} ({reason})",
     "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",
     "loopStopped": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; lượt chạy đã dừng",
     "memorySaved": "Đã ghi nhớ: {text}",

@@ -34,6 +34,8 @@ export const Info = z.discriminatedUnion("type", [
     text: z.string().nullable(),
     finishReason: z.string().nullable(),
     usage: TokenUsage.Info.nullable(),
+    /** The model that answered this step: a fallback when the selected one could not. Older events lack it. */
+    model: z.string().optional(),
   }),
   z.object({
     ...base,
@@ -98,6 +100,17 @@ export const Info = z.discriminatedUnion("type", [
     delayMs: z.number().int().nonnegative(),
     reason: z.string(),
     message: z.string(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("model.switched"),
+    step: z.number().int(),
+    /** The model that ran out of retries. */
+    from: z.string(),
+    /** The fallback model that is tried next. */
+    to: z.string(),
+    /** Why the previous model failed: rate_limit, network, provider or auth. */
+    reason: z.string(),
   }),
   z.object({
     ...base,
