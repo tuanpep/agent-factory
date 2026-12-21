@@ -28,7 +28,7 @@ import {
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
-import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
+import { EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   fieldAnchorId,
@@ -36,7 +36,10 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import { SectionTabs } from "@/app/_components/section-tabs";
+import {
+  SectionPanels,
+  type SectionTabItem,
+} from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
@@ -502,10 +505,79 @@ export function RegistryEditor({
     </>
   );
 
+  const usageSection = (
+    <UsageSection
+      usage={usage}
+      error={usageError}
+      onRetry={onUsageRetry}
+      notSaved={!id}
+    />
+  );
+  const tabItems: SectionTabItem[] | undefined = versioned
+    ? [
+        {
+          value: "editor",
+          label: t("tabs.editor"),
+          content: <Stack gap="xl">{editorFields}</Stack>,
+        },
+        {
+          value: "versions",
+          label: t("tabs.versions"),
+          content: id ? (
+            <RegistryVersionsPanel
+              itemID={id}
+              usageAgents={usage?.agents ?? []}
+              name={detail?.name}
+              kind={detail?.kind}
+              readOnly={readOnly ?? locked}
+              onChanged={onReload}
+            />
+          ) : null,
+        },
+        {
+          value: "labels",
+          label: t("tabs.labels"),
+          content:
+            id && detail ? (
+              <RegistryLabelsPanel
+                item={detail}
+                usage={usage}
+                readOnly={readOnly}
+                onChanged={onReload}
+              />
+            ) : null,
+        },
+        ...(guardrail
+          ? [
+              {
+                value: "test",
+                label: t("tabs.test"),
+                content: id ? (
+                  <GuardrailTestBench itemID={id} />
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    {t("guardrail.test.saveFirst")}
+                  </Text>
+                ),
+              },
+            ]
+          : []),
+        { value: "usage", label: t("tabs.usage"), content: usageSection },
+      ]
+    : undefined;
+
   return (
     <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
       <EditorPage
         width="registry"
+        tabs={
+          tabItems && {
+            items: tabItems,
+            value: tab,
+            onChange: changeTab,
+            ariaLabel: t("tabs.label"),
+          }
+        }
         title={title}
         breadcrumbs={
           <Breadcrumbs>
@@ -571,117 +643,51 @@ export function RegistryEditor({
           ) : undefined
         }
       >
-        <EditorGrid
-          main={
-            <Stack gap="xl">
-              {mcpReadOnly && <McpMigrationNotice />}
-              {readOnly && !mcpReadOnly && (
-                <Alert color="blue" title={t("readOnlyTitle")}>
-                  {t("readOnlyHint")}
-                </Alert>
-              )}
-              {legacy && (
-                <Alert color="yellow" title={t("mcp.legacyTitle")}>
-                  {t("mcp.legacyHint")}
-                </Alert>
-              )}
-              {exportError && (
-                <Alert
-                  color="red"
-                  title={t("manifest.exportFailed")}
-                  role="alert"
-                >
-                  <Text size="sm">{exportError}</Text>
-                </Alert>
-              )}
-              {conflict && (
-                <Alert color="red" title={t("conflictTitle")} role="alert">
-                  <Stack gap="sm">
-                    <Text size="sm">{t("conflictHint")}</Text>
-                    {id && (
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="xs"
-                        w="fit-content"
-                        onClick={() => setReloadOpen(true)}
-                      >
-                        {t("reload")}
-                      </Button>
-                    )}
-                  </Stack>
-                </Alert>
-              )}
-              <FieldIssueSummary issues={issues} labels={labels} />
-              {versioned ? (
-                <SectionTabs
-                  ariaLabel={t("tabs.label")}
-                  value={tab}
-                  onChange={changeTab}
-                  items={[
-                    {
-                      value: "editor",
-                      label: t("tabs.editor"),
-                      content: <Stack gap="xl">{editorFields}</Stack>,
-                    },
-                    {
-                      value: "versions",
-                      label: t("tabs.versions"),
-                      content: id ? (
-                        <RegistryVersionsPanel
-                          itemID={id}
-                          usageAgents={usage?.agents ?? []}
-                          name={detail?.name}
-                          kind={detail?.kind}
-                          readOnly={readOnly ?? locked}
-                          onChanged={onReload}
-                        />
-                      ) : null,
-                    },
-                    {
-                      value: "labels",
-                      label: t("tabs.labels"),
-                      content:
-                        id && detail ? (
-                          <RegistryLabelsPanel
-                            item={detail}
-                            usage={usage}
-                            readOnly={readOnly}
-                            onChanged={onReload}
-                          />
-                        ) : null,
-                    },
-                    ...(guardrail
-                      ? [
-                          {
-                            value: "test",
-                            label: t("tabs.test"),
-                            content: id ? (
-                              <GuardrailTestBench itemID={id} />
-                            ) : (
-                              <Text size="sm" c="dimmed">
-                                {t("guardrail.test.saveFirst")}
-                              </Text>
-                            ),
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              ) : (
-                editorFields
-              )}
-            </Stack>
-          }
-          aside={
-            <UsageSection
-              usage={usage}
-              error={usageError}
-              onRetry={onUsageRetry}
-              notSaved={!id}
-            />
-          }
-        />
+        <Stack gap="xl">
+          {mcpReadOnly && <McpMigrationNotice />}
+          {readOnly && !mcpReadOnly && (
+            <Alert color="blue" title={t("readOnlyTitle")}>
+              {t("readOnlyHint")}
+            </Alert>
+          )}
+          {legacy && (
+            <Alert color="yellow" title={t("mcp.legacyTitle")}>
+              {t("mcp.legacyHint")}
+            </Alert>
+          )}
+          {exportError && (
+            <Alert color="red" title={t("manifest.exportFailed")} role="alert">
+              <Text size="sm">{exportError}</Text>
+            </Alert>
+          )}
+          {conflict && (
+            <Alert color="red" title={t("conflictTitle")} role="alert">
+              <Stack gap="sm">
+                <Text size="sm">{t("conflictHint")}</Text>
+                {id && (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="xs"
+                    w="fit-content"
+                    onClick={() => setReloadOpen(true)}
+                  >
+                    {t("reload")}
+                  </Button>
+                )}
+              </Stack>
+            </Alert>
+          )}
+          <FieldIssueSummary issues={issues} labels={labels} />
+          {tabItems ? (
+            <SectionPanels items={tabItems} />
+          ) : (
+            <>
+              {editorFields}
+              {usageSection}
+            </>
+          )}
+        </Stack>
         {!locked && !legacy && (
           <StickyActionBar>
             <SaveStatus

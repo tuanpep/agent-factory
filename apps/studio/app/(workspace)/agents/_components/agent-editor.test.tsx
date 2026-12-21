@@ -19,12 +19,13 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   get: vi.fn(),
   toolboxVersion: vi.fn(),
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
   usePathname: () => "/agents",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -230,6 +231,7 @@ function renderEditor(props: Partial<ComponentProps<typeof AgentEditor>> = {}) {
 const nameField = () => screen.getByRole("textbox", { name: /Name/ });
 
 beforeEach(() => {
+  mocks.search = "";
   mocks.push.mockReset();
   mocks.create.mockReset();
   mocks.update.mockReset();
@@ -383,10 +385,10 @@ it("renders read-only contributor view without save or delete actions", () => {
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   expect(nameField()).toBeDisabled();
-  expect(screen.getByText("Model: gpt-4.1")).toBeInTheDocument();
 });
 
-it("shows compile errors and saved effective configuration in the aside", () => {
+it("shows compile errors above the tabs and saved effective configuration in its tab", () => {
+  mocks.search = "tab=effective";
   renderEditor({
     detail: detail({
       errors: [{ path: ["subagents", 0], message: "Subagent 'x' cannot run" }],
@@ -397,6 +399,10 @@ it("shows compile errors and saved effective configuration in the aside", () => 
   expect(
     screen.getByText(/Subagents → #1: Subagent 'x' cannot run/),
   ).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Effective config" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(
     screen.getByText(
       "Resolved from the saved agent. Unsaved edits are not included.",

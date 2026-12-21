@@ -32,7 +32,7 @@ import {
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DeleteButton } from "@/app/_components/delete-button";
-import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
+import { EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   fieldAnchorId,
@@ -40,7 +40,10 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import { SectionTabs } from "@/app/_components/section-tabs";
+import {
+  SectionPanels,
+  type SectionTabItem,
+} from "@/app/_components/section-tabs";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
@@ -470,10 +473,89 @@ export function AgentEditor({
     </>
   );
 
+  const tabItems: SectionTabItem[] | undefined = versioned
+    ? [
+        {
+          value: "editor",
+          label: t("tabs.editor"),
+          content: <Stack gap="xl">{editorFields}</Stack>,
+        },
+        {
+          value: "tests",
+          label: t("tabs.tests"),
+          content: id ? (
+            <AgentTestsPanel agentID={id} readOnly={readOnly} />
+          ) : null,
+        },
+        {
+          value: "test",
+          label: t("tabs.test"),
+          content: id ? <AgentTestPanel agentID={id} /> : null,
+        },
+        {
+          value: "versions",
+          label: t("tabs.versions"),
+          content: id ? (
+            <AgentVersionsPanel
+              agentID={id}
+              labels={release.labels}
+              revision={release.revision}
+              dirty={guard.dirty}
+              readOnly={readOnly}
+              onDraftChange={applyRelease}
+              name={detail?.spec.name}
+            />
+          ) : null,
+        },
+        {
+          value: "triggers",
+          label: t("tabs.triggers"),
+          content: id ? (
+            <TriggersPanel agentID={id} readOnly={readOnly} />
+          ) : null,
+        },
+        {
+          value: "memory",
+          label: t("tabs.memory"),
+          content: (
+            <Stack gap="xl">
+              <MemorySettingsSection
+                draft={draft}
+                onChange={update}
+                issues={issues}
+                disabled={fieldDisabled}
+              />
+              {id ? (
+                <AgentMemoryPanel agentID={id} readOnly={readOnly} />
+              ) : null}
+            </Stack>
+          ),
+        },
+        {
+          value: "effective",
+          label: t("tabs.effective"),
+          content: (
+            <EffectiveConfiguration
+              effective={detail?.effective}
+              saved={Boolean(detail)}
+            />
+          ),
+        },
+      ]
+    : undefined;
+
   return (
     <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
       <EditorPage
         width="agent"
+        tabs={
+          tabItems && {
+            items: tabItems,
+            value: tab,
+            onChange: changeTab,
+            ariaLabel: t("tabs.label"),
+          }
+        }
         title={detail ? detail.spec.name : t("new")}
         breadcrumbs={
           <Breadcrumbs>
@@ -526,133 +608,48 @@ export function AgentEditor({
           ) : undefined
         }
       >
-        <EditorGrid
-          main={
-            <Stack gap="xl">
-              {readOnly && (
-                <Alert color="blue" title={t("readOnlyTitle")}>
-                  {t("readOnlyHint")}
-                </Alert>
-              )}
-              {exportError && (
-                <Alert
-                  color="red"
-                  title={t("manifest.exportFailed")}
-                  role="alert"
+        <Stack gap="xl">
+          {readOnly && (
+            <Alert color="blue" title={t("readOnlyTitle")}>
+              {t("readOnlyHint")}
+            </Alert>
+          )}
+          {exportError && (
+            <Alert color="red" title={t("manifest.exportFailed")} role="alert">
+              <Text size="sm">{exportError}</Text>
+            </Alert>
+          )}
+          {conflict && (
+            <Alert color="red" title={t("conflictTitle")} role="alert">
+              <Stack gap="sm">
+                <Text size="sm">{t("conflictHint")}</Text>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  w="fit-content"
+                  onClick={() => setReloadOpen(true)}
                 >
-                  <Text size="sm">{exportError}</Text>
-                </Alert>
-              )}
-              {conflict && (
-                <Alert color="red" title={t("conflictTitle")} role="alert">
-                  <Stack gap="sm">
-                    <Text size="sm">{t("conflictHint")}</Text>
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="xs"
-                      w="fit-content"
-                      onClick={() => setReloadOpen(true)}
-                    >
-                      {t("reload")}
-                    </Button>
-                  </Stack>
-                </Alert>
-              )}
-              <FieldIssueSummary issues={issues} labels={labels} />
-              {versioned ? (
-                <SectionTabs
-                  ariaLabel={t("tabs.label")}
-                  value={tab}
-                  onChange={changeTab}
-                  items={[
-                    {
-                      value: "editor",
-                      label: t("tabs.editor"),
-                      content: <Stack gap="xl">{editorFields}</Stack>,
-                    },
-                    {
-                      value: "tests",
-                      label: t("tabs.tests"),
-                      content: id ? (
-                        <AgentTestsPanel agentID={id} readOnly={readOnly} />
-                      ) : null,
-                    },
-                    {
-                      value: "test",
-                      label: t("tabs.test"),
-                      content: id ? <AgentTestPanel agentID={id} /> : null,
-                    },
-                    {
-                      value: "versions",
-                      label: t("tabs.versions"),
-                      content: id ? (
-                        <AgentVersionsPanel
-                          agentID={id}
-                          labels={release.labels}
-                          revision={release.revision}
-                          dirty={guard.dirty}
-                          readOnly={readOnly}
-                          onDraftChange={applyRelease}
-                          name={detail?.spec.name}
-                        />
-                      ) : null,
-                    },
-                    {
-                      value: "triggers",
-                      label: t("tabs.triggers"),
-                      content: id ? (
-                        <TriggersPanel agentID={id} readOnly={readOnly} />
-                      ) : null,
-                    },
-                    {
-                      value: "memory",
-                      label: t("tabs.memory"),
-                      content: (
-                        <Stack gap="xl">
-                          <MemorySettingsSection
-                            draft={draft}
-                            onChange={update}
-                            issues={issues}
-                            disabled={fieldDisabled}
-                          />
-                          {id ? (
-                            <AgentMemoryPanel
-                              agentID={id}
-                              readOnly={readOnly}
-                            />
-                          ) : null}
-                        </Stack>
-                      ),
-                    },
-                  ]}
-                />
-              ) : (
-                editorFields
-              )}
-            </Stack>
-          }
-          aside={
-            <Stack gap="xl">
-              {serverErrors.length > 0 && (
-                <Alert color="red" title={t("cannotRun")} role="alert">
-                  <List size="sm">
-                    {serverErrors.map((error, index) => (
-                      <List.Item key={index}>
-                        {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
-                        {error.message}
-                      </List.Item>
-                    ))}
-                  </List>
-                </Alert>
-              )}
-              <EffectiveConfiguration
-                effective={detail?.effective}
-                saved={Boolean(detail)}
-              />
-            </Stack>
-          }
-        />
+                  {t("reload")}
+                </Button>
+              </Stack>
+            </Alert>
+          )}
+          {serverErrors.length > 0 && (
+            <Alert color="red" title={t("cannotRun")} role="alert">
+              <List size="sm">
+                {serverErrors.map((error, index) => (
+                  <List.Item key={index}>
+                    {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
+                    {error.message}
+                  </List.Item>
+                ))}
+              </List>
+            </Alert>
+          )}
+          <FieldIssueSummary issues={issues} labels={labels} />
+          {tabItems ? <SectionPanels items={tabItems} /> : editorFields}
+        </Stack>
         {!readOnly && (tab === "editor" || tab === "memory") && (
           <StickyActionBar>
             <SaveStatus
@@ -706,8 +703,13 @@ function EffectiveConfiguration({
     );
   }
 
-  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling, riskSummary } =
-    effective;
+  const {
+    maxSteps,
+    runTokenBudget,
+    completionTokenLimit,
+    ceiling,
+    riskSummary,
+  } = effective;
   const riskCount = (
     risk: "read" | "write" | "destructive",
     action: "allow" | "ask" | "deny",

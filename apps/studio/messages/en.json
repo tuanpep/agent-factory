@@ -742,7 +742,8 @@
       "versions": "Versions & labels",
       "triggers": "Triggers",
       "test": "Test",
-      "memory": "Memory"
+      "memory": "Memory",
+      "effective": "Effective config"
     },
     "tests": {
       "title": "Test cases",
@@ -2246,7 +2247,8 @@
       "editor": "Editor",
       "versions": "Versions",
       "labels": "Labels",
-      "test": "Test bench"
+      "test": "Test bench",
+      "usage": "Usage"
     },
     "changelog": {
       "title": "Version changelog",

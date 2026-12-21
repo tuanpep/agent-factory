@@ -30,6 +30,8 @@ afterEach(() => {
 it("parses editor tabs and falls back for missing, unknown or unversioned items", () => {
   expect(parseRegistryEditorTab("versions", true)).toBe("versions");
   expect(parseRegistryEditorTab("labels", true)).toBe("labels");
+  expect(parseRegistryEditorTab("usage", true)).toBe("usage");
+  expect(parseRegistryEditorTab("usage", false)).toBe("editor");
   expect(parseRegistryEditorTab("editor", true)).toBe("editor");
   expect(parseRegistryEditorTab("unknown", true)).toBe("editor");
   expect(parseRegistryEditorTab("versions", false)).toBe("editor");

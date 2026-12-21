@@ -742,7 +742,8 @@
       "versions": "Phiên bản & nhãn",
       "triggers": "Kích hoạt",
       "test": "Kiểm thử",
-      "memory": "Bộ nhớ"
+      "memory": "Bộ nhớ",
+      "effective": "Cấu hình hiệu lực"
     },
     "tests": {
       "title": "Các trường hợp kiểm thử",
@@ -2246,7 +2247,8 @@
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
       "labels": "Nhãn",
-      "test": "Bàn thử nghiệm"
+      "test": "Bàn thử nghiệm",
+      "usage": "Mức sử dụng"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",

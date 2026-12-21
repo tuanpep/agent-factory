@@ -25,12 +25,13 @@ const mocks = vi.hoisted(() => ({
   reviews: vi.fn(),
   acceptReview: vi.fn(),
   settingsGet: vi.fn(),
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
   usePathname: () => "/registry",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -175,6 +176,7 @@ function review(
 const unused = { agents: [], ceiling: false };
 
 beforeEach(() => {
+  mocks.search = "";
   clearClientCache();
   mocks.push.mockReset();
   mocks.create.mockReset();
@@ -359,6 +361,7 @@ it("creates a prompt block and requires its body", async () => {
 });
 
 it("disables delete while agents use the item or it is the ceiling", async () => {
+  mocks.search = "tab=usage";
   const used = render(
     <RegistryEditor
       detail={policy()}
@@ -395,6 +398,7 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
 });
 
 it("shows each using agent's ref form and lag behind production", () => {
+  mocks.search = "tab=usage";
   render(
     <RegistryEditor
       detail={policy()}
