@@ -94,9 +94,9 @@ afterEach(() => clearClientCache());
 
 it("loads the default, disables Save until changed and saves a policy", async () => {
   mocks.ceiling
-    .mockResolvedValueOnce({ policyID: null })
-    .mockResolvedValue({ policyID: POLICY_A });
-  mocks.setCeiling.mockResolvedValue({ policyID: POLICY_A });
+    .mockResolvedValueOnce({ policyID: null, revision: 0 })
+    .mockResolvedValue({ policyID: POLICY_A, revision: 1 });
+  mocks.setCeiling.mockResolvedValue({ policyID: POLICY_A, revision: 1 });
   renderCeiling(admin);
 
   const select = await screen.findByRole("combobox", { name: "Policy" });
@@ -110,7 +110,10 @@ it("loads the default, disables Save until changed and saves a policy", async ()
   fireEvent.click(save);
 
   await waitFor(() =>
-    expect(mocks.setCeiling).toHaveBeenCalledWith({ policyID: POLICY_A }),
+    expect(mocks.setCeiling).toHaveBeenCalledWith({
+      policyID: POLICY_A,
+      revision: 0,
+    }),
   );
   await waitFor(() =>
     expect(screen.getByRole("status")).toHaveTextContent("Saved"),
@@ -119,7 +122,7 @@ it("loads the default, disables Save until changed and saves a policy", async ()
 });
 
 it("lets a contributor view the ceiling without saving", async () => {
-  mocks.ceiling.mockResolvedValue({ policyID: POLICY_A });
+  mocks.ceiling.mockResolvedValue({ policyID: POLICY_A, revision: 1 });
   renderCeiling(contributor);
 
   const select = await screen.findByRole("combobox", { name: "Policy" });
@@ -136,9 +139,9 @@ it("lets a contributor view the ceiling without saving", async () => {
 
 it("clears the ceiling to the platform settings default", async () => {
   mocks.ceiling
-    .mockResolvedValueOnce({ policyID: POLICY_A })
-    .mockResolvedValue({ policyID: null });
-  mocks.setCeiling.mockResolvedValue({ policyID: null });
+    .mockResolvedValueOnce({ policyID: POLICY_A, revision: 1 })
+    .mockResolvedValue({ policyID: null, revision: 2 });
+  mocks.setCeiling.mockResolvedValue({ policyID: null, revision: 2 });
   renderCeiling(admin);
 
   const select = await screen.findByRole("combobox", { name: "Policy" });
@@ -151,7 +154,10 @@ it("clears the ceiling to the platform settings default", async () => {
   fireEvent.click(save);
 
   await waitFor(() =>
-    expect(mocks.setCeiling).toHaveBeenCalledWith({ policyID: null }),
+    expect(mocks.setCeiling).toHaveBeenCalledWith({
+      policyID: null,
+      revision: 1,
+    }),
   );
   await waitFor(() =>
     expect(screen.getByRole("status")).toHaveTextContent("Saved"),
@@ -160,8 +166,8 @@ it("clears the ceiling to the platform settings default", async () => {
 
 it("shows a conflict error and recovers by reloading", async () => {
   mocks.ceiling
-    .mockResolvedValueOnce({ policyID: null })
-    .mockResolvedValue({ policyID: POLICY_B });
+    .mockResolvedValueOnce({ policyID: null, revision: 0 })
+    .mockResolvedValue({ policyID: POLICY_B, revision: 1 });
   mocks.setCeiling.mockRejectedValueOnce(
     Object.assign(
       new Error("The policy ceiling changed in storage; reload and retry."),

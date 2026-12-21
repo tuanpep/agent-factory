@@ -20,6 +20,7 @@ import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
 import { RunArtifacts } from "./run-artifacts";
 import { RunProgress } from "./run-progress";
+import { RunSources } from "./run-sources";
 import { RunSteps } from "./run-steps";
 
 /** One turn: the user's message, then the agent's reply from its steps to its actions. */
@@ -95,6 +96,7 @@ export function RunCard({
             {run.error}
           </Alert>
         )}
+        <RunSources citations={run.citations} />
         <RunArtifacts run={run} onRetry={onRetryArtifacts} />
         <RunProgress
           run={run}

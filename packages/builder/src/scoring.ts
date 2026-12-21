@@ -13,9 +13,9 @@ export function fraction(runID: string, scorerID: string): number {
   return Number.parseInt(hash.slice(0, 13), 16) / 2 ** 52
 }
 
-/** The run's origin: what started it, with older runs derived from their flags. */
+/** The run's origin kind: what started it, with older runs derived from their flags. */
 export function originOf(run: Run.Info): string {
-  if (run.origin) return run.origin
+  if (run.origin) return run.origin.kind
   if (run.parentRunID) return "subagent"
   return run.userID ? "user" : "system"
 }

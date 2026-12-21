@@ -26,6 +26,9 @@ export function useChatDraft({
   const t = useTranslations("Agent");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [attachments, setAttachments] = useState<Record<string, File[]>>({});
+  const [inputs, setInputsState] = useState<
+    Record<string, Record<string, unknown>>
+  >({});
   const [issues, setIssues] = useState<Record<string, SendIssue | null>>({});
   const [checkFailedKey, setCheckFailedKey] = useState<string | null>(null);
   const [checkingKey, setCheckingKey] = useState<string | null>(null);
@@ -75,11 +78,20 @@ export function useChatDraft({
     if (currentIssue?.kind === "rejected") recordIssue(key, null);
   }
 
+  function setInputs(values: Record<string, unknown>) {
+    setInputsState((current) => ({ ...current, [key]: values }));
+    if (currentIssue?.kind === "rejected") recordIssue(key, null);
+  }
+
   function recordIssue(id: string, next: SendIssue | null) {
     setIssues((current) => ({ ...current, [id]: next }));
   }
 
-  async function send(task: string, files: File[] = []) {
+  async function send(
+    task: string,
+    files: File[] = [],
+    values?: Record<string, unknown>,
+  ) {
     if (
       sending.current ||
       busy ||
@@ -118,6 +130,11 @@ export function useChatDraft({
             [id]: current[key] ?? [],
             [key]: [],
           }));
+          setInputsState((current) => ({
+            ...current,
+            [id]: current[key] ?? {},
+            [key]: {},
+          }));
           if (
             window.location.href === startedAt &&
             navigationVersion.current === version
@@ -126,6 +143,7 @@ export function useChatDraft({
           }
         },
         files,
+        values,
       );
       writeDispatch(target, null);
       setDrafts((current) =>
@@ -134,6 +152,7 @@ export function useChatDraft({
           : current,
       );
       setAttachments((current) => ({ ...current, [target]: [] }));
+      setInputsState((current) => ({ ...current, [target]: {} }));
     } catch (cause) {
       if (!(cause instanceof SendUncertainError)) writeDispatch(target, null);
       recordIssue(
@@ -177,6 +196,8 @@ export function useChatDraft({
     draft: drafts[key] ?? "",
     attachments: attachments[key] ?? [],
     setAttachments: setCurrentAttachments,
+    inputs: inputs[key] ?? {},
+    setInputs,
     currentIssue,
     checkError: checkFailedKey === key ? t("checkSendFailed") : null,
     checking: checkingKey === key,

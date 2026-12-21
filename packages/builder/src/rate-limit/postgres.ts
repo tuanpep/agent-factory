@@ -104,6 +104,31 @@ export function connect(sql: SQL): Store {
         RETURNING blocked_until`
       return status(toMs(rows[0]!.blocked_until), now)
     },
+    async hit(key, policy, now = Date.now()) {
+      const nowIso = new Date(now).toISOString()
+      const resetAt = new Date(now + policy.windowMs).toISOString()
+      const epoch = new Date(0).toISOString()
+      const rows = await sql<RateLimitRow[]>`
+        INSERT INTO rate_limit (key, failures, reset_at, blocked_until)
+        VALUES (${key}, 1, ${resetAt}::timestamptz, ${epoch}::timestamptz)
+        ON CONFLICT (key) DO UPDATE SET
+          failures = CASE
+            WHEN rate_limit.reset_at <= ${nowIso}::timestamptz THEN 1
+            ELSE rate_limit.failures + 1
+          END,
+          reset_at = CASE
+            WHEN rate_limit.reset_at <= ${nowIso}::timestamptz THEN ${resetAt}::timestamptz
+            ELSE rate_limit.reset_at
+          END,
+          blocked_until = CASE
+            WHEN rate_limit.blocked_until > ${nowIso}::timestamptz THEN rate_limit.blocked_until
+            WHEN rate_limit.reset_at <= ${nowIso}::timestamptz THEN ${epoch}::timestamptz
+            WHEN rate_limit.failures + 1 > ${policy.maxRequests} THEN rate_limit.reset_at
+            ELSE ${epoch}::timestamptz
+          END
+        RETURNING blocked_until`
+      return status(toMs(rows[0]!.blocked_until), now)
+    },
     async reset(key) {
       await sql`DELETE FROM rate_limit WHERE key = ${key}`
     },

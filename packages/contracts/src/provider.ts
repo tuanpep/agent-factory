@@ -74,6 +74,10 @@ export const Info = z.object({
 })
 export type Info = z.infer<typeof Info>
 
+/** A stored provider with its optimistic revision for compare-and-set updates. */
+export const Detail = Info.extend({ revision: z.number().int().positive() })
+export type Detail = z.infer<typeof Detail>
+
 /** Create or replace a provider's display settings and model list. */
 export const Input = z.object({
   name,
@@ -89,7 +93,10 @@ export type Input = z.infer<typeof Input>
 export const CreateInput = Input.extend({ apiKey: Secret.PutInput.shape.value })
 export type CreateInput = z.infer<typeof CreateInput>
 
-export const UpdateInput = Input.extend({ apiKey: Secret.PutInput.shape.value.optional() })
+export const UpdateInput = Input.extend({
+  apiKey: Secret.PutInput.shape.value.optional(),
+  revision: z.number().int().positive(),
+})
 export type UpdateInput = z.infer<typeof UpdateInput>
 
 /** One problem in a provider, at a path such as `["apiKey"]`. */

@@ -13,7 +13,11 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
 
   async function checkRunAs(runAs: string) {
     const account = await identity.user(runAs)
-    if (!account || account.disabled) return Http.error("bad_request", "runAs must name an enabled user")
+    if (!account || account.disabled)
+      return Http.invalid(
+        [{ path: ["runAs"], message: "runAs must name an enabled user" }],
+        "runAs must name an enabled user",
+      )
     return undefined
   }
 
@@ -58,8 +62,18 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
       const input = await Http.body(c.req.raw, Api.routes.trigger.webhook.body)
       if ("response" in input) return input.response
       const secret = c.req.header(Trigger.WEBHOOK_SECRET_HEADER) ?? ""
-      const outcome = await app.triggers.webhook(c.req.param("triggerID"), secret, input.data)
-      if ("error" in outcome) return Http.error(outcome.error, outcome.message)
+      const outcome = await app.triggers.webhook(c.req.param("triggerID"), secret, input.data, {
+        timestamp: c.req.header(Trigger.WEBHOOK_TIMESTAMP_HEADER),
+        signature: c.req.header(Trigger.WEBHOOK_SIGNATURE_HEADER),
+        rawBody: input.raw,
+      })
+      if ("error" in outcome) {
+        const headers =
+          outcome.retryAfterSeconds === undefined
+            ? undefined
+            : { "Retry-After": String(Math.max(1, Math.ceil(outcome.retryAfterSeconds))) }
+        return Http.error(outcome.error, outcome.message, undefined, headers)
+      }
       const response = Http.json(outcome.run, 201)
       response.headers.set("Cache-Control", "no-store")
       return response
@@ -75,7 +89,7 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
       const input = await Http.body(c.req.raw, Api.routes.agentKey.create.body)
       if ("response" in input) return input.response
       const created = await app.agentKeys.create(agentID, input.data, Middleware.actorOf(c))
-      return "errors" in created ? invalid(created.errors) : Http.json(created, 201)
+      return "errors" in created ? Http.invalid(created.errors) : Http.json(created, 201)
     })
     .post(Api.routes.agentKey.revoke.path, async (c) => {
       const revoked = await app.agentKeys.revoke(c.req.param("agentID"), c.req.param("keyID"), Middleware.actorOf(c))
@@ -85,9 +99,5 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
 
 function respond(saved: Builder.SavedTrigger, status = 200) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-  return "errors" in saved ? invalid(saved.errors) : Http.json(saved, status)
-}
-
-function invalid(errors: Trigger.FieldError[]) {
-  return Http.error("bad_request", errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved, status)
 }

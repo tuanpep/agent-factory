@@ -27,6 +27,7 @@ test("lists the server's tools as non-strict Tool.Info named <server>_<tool>", a
   const tool = find(connection, "echo_echo")
   expect(tool.description).toBe("[echo] Echo the text back.")
   expect(tool.strict).toBe(false)
+  expect(tool.trust).toBe("untrusted")
   expect(tool.readOnly).toBe(true)
   expect(find(connection, "echo_add").readOnly).toBe(false)
   expect(tool.parameters).toMatchObject({ type: "object", properties: { text: { type: "string" } } })
@@ -71,4 +72,3 @@ test("close stops the server process", async () => {
   await connection.close()
   await expect(find(connection, "echo_echo").execute({ text: "x" }, context)).rejects.toBeInstanceOf(Tool.Error)
 })
-

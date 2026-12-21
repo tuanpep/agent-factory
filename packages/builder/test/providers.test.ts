@@ -19,6 +19,7 @@ import { ProviderStore } from "../src/provider-store"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { SecretBox } from "../src/secret-box"
+import { adminActor } from "./lib/native"
 
 function keyring(active = "k1"): SecretBox.Keyring {
   const k1 = Buffer.alloc(32, 1).toString("base64")
@@ -204,7 +205,7 @@ async function createdProvider(builder: Builder.Info, input: Provider.CreateInpu
 }
 
 async function createdAgent(builder: Builder.Info, input: object) {
-  const result = await builder.agents.create(AgentSpec.Input.parse(input))
+  const result = await builder.agents.create(AgentSpec.Input.parse(input), adminActor)
   if (!("spec" in result)) throw new Error(JSON.stringify(result))
   return result.spec
 }
@@ -331,10 +332,11 @@ describe("managed model providers", () => {
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)
     await using ctx = await setup({ providers, agents })
-    expect(ctx.builder.providers.list()).toEqual([info])
+    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1 }])
     expect(ctx.builder.agents.get(spec.id)).toEqual({
       spec,
       errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
+      revision: 1,
     })
   })
 
@@ -418,10 +420,11 @@ describe("managed model providers", () => {
 
   test("agents can only select known providers, and a used provider cannot be removed", async () => {
     await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
-    const missing = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "missing-provider" }))
+    const missing = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "missing-provider" }), adminActor)
     expect(missing).toEqual({ errors: [{ path: ["provider"], message: "Select a model provider" }] })
     const unknown = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "broken", provider: Id.create("provider") }),
+      adminActor,
     )
     expect(unknown).toMatchObject({
       errors: [{ path: ["provider"], message: expect.stringContaining("Unknown model provider") }],
@@ -434,6 +437,7 @@ describe("managed model providers", () => {
     expect(
       await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "bad-model", provider: provider.id, model: "gpt-3.5" }),
+        adminActor,
       ),
     ).toEqual({
       errors: [{ path: ["model"], message: "Model 'gpt-3.5' is not available in provider 'OpenAI'" }],
@@ -447,7 +451,7 @@ describe("managed model providers", () => {
     expect(await ctx.builder.providers.remove(provider.id)).toEqual({
       errors: [{ path: ["id"], message: "Used by agents: runner" }],
     })
-    expect(await ctx.builder.agents.remove(agent.id)).toBe(true)
+    expect(await ctx.builder.agents.remove(agent.id, adminActor)).toBe(true)
     expect(await ctx.builder.providers.remove(provider.id)).toBe(true)
     expect(await ctx.builder.providers.remove(provider.id)).toBe(false)
     expect(ctx.builder.providers.get(provider.id)).toBeUndefined()

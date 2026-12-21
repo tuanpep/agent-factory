@@ -123,6 +123,15 @@ export interface Info {
   stream?(request: Request, onDelta: (delta: string) => void): Promise<Response>
 }
 
+/**
+ * The embedding model port: turns a batch of texts into one numeric vector per text, in the same order. Adapters
+ * live in `model/`; `id` names the model and provider so vectors from different models are never compared.
+ */
+export interface Embedder {
+  readonly id: string
+  embed(texts: readonly string[]): Promise<number[][]>
+}
+
 export type ErrorReason = "auth" | "rate_limit" | "bad_request" | "network" | "aborted" | "provider"
 
 /** Every failure from a model call, with one reason per failure kind. */

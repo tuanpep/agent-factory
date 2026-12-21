@@ -1,6 +1,7 @@
 export * as Store from "./store"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -19,23 +20,34 @@ export class SessionActiveError extends Error {
   }
 }
 
+/** A stored session also keeps the resolved policy pins its first run started with. */
+export interface SessionRecord extends Session.Info {
+  policyPins?: Run.PartPin[]
+}
+
+export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
+
 export interface CreateInput {
   id: string
   task: string
+  /** Validated declared run input values, kept for callers and display. */
+  inputs?: Record<string, unknown>
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
   model: string
   /** Set when another run delegated this one. */
   parentRunID?: string
-  /** Where the run came from, for sampling and display. */
-  origin?: string
   /** Set when the run continues a session. */
   sessionID?: string
   /** The process running it (`Engine` owner ID), so its lease tells a live run from an orphaned one. */
   owner: string
   /** The signed-in user who started it, when there is one. */
   userID?: string
+  /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
+  triggerID?: string
+  /** Server-set origin of the run, inherited by subagent runs. */
+  origin?: Run.Origin
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -45,6 +57,12 @@ export interface CreateInput {
 export interface Outcome {
   status: Run.Status
   answer: string
+  /** Validated structured result when the agent declared an output schema. */
+  output?: unknown
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
+  /** Run-level warnings, such as declared output files still missing at the end. */
+  warnings?: string[]
   presentation?: Presentation.Info
   steps: number
   toolCalls: number
@@ -108,6 +126,8 @@ export interface Store {
   list(limit?: number): Promise<Run.Info[]>
   /** Every run started by this user, newest first, without the list page limit. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
+  runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
   children(parentRunID: string): Promise<Run.Info[]>
   /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
@@ -130,11 +150,15 @@ export interface Store {
     id: string
     agentID: string
     agent: string
+    /** The agent version resolved when the session started. */
+    agentVersion?: number
+    /** The policy versions resolved when the session started, so a promotion never changes its permissions. */
+    policyPins?: Run.PartPin[]
     title: string
     userID?: string
-  }): Promise<Session.Info>
-  getSession(sessionID: string): Promise<Session.Info | undefined>
-  updateSession(sessionID: string, input: Session.UpdateInput): Promise<Session.Info | undefined>
+  }): Promise<SessionRecord>
+  getSession(sessionID: string): Promise<SessionRecord | undefined>
+  updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
   deleteSession(sessionID: string): Promise<boolean>
   /**
    * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
@@ -142,7 +166,7 @@ export interface Store {
    */
   renameSession(sessionID: string, from: string, to: string): Promise<boolean>
   /** Pinned first, then newest by last update. Answers one page, the matching total and archive counts. */
-  listSessions(query?: ListSessionsQuery): Promise<Session.Page>
+  listSessions(query?: ListSessionsQuery): Promise<SessionPage>
   /** A session's runs, oldest first. */
   runs(sessionID: string): Promise<Run.Info[]>
   /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
@@ -176,7 +200,7 @@ export function memory(): Store {
     string,
     { info: Run.Info; owner: string; events: Event.Info[]; messages?: Model.Message[]; checkpoint?: Loop.Checkpoint }
   >()
-  const sessions = new Map<string, Session.Info>()
+  const sessions = new Map<string, SessionRecord>()
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const entry = (runID: string) => {
@@ -237,6 +261,8 @@ export function memory(): Store {
         .filter((run) => run.info.userID === userID)
         .map((run) => run.info)
         .reverse(),
+    runningForTrigger: async (triggerID) =>
+      [...runs.values()].filter((run) => run.info.status === "running" && run.info.triggerID === triggerID).length,
     children: async (parentRunID) =>
       [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
     costSince: async (query) => {
@@ -267,8 +293,11 @@ export function memory(): Store {
     },
     async createSession(input) {
       const now = new Date().toISOString()
-      const info: Session.Info = {
-        ...input,
+      const { agentVersion, policyPins, ...fields } = input
+      const info: SessionRecord = {
+        ...fields,
+        ...(agentVersion === undefined ? {} : { agentVersion }),
+        ...(policyPins === undefined ? {} : { policyPins: structuredClone(policyPins) }),
         pinned: false,
         archived: false,
         createdAt: now,
@@ -276,15 +305,18 @@ export function memory(): Store {
         lastRunID: null,
       }
       sessions.set(input.id, info)
-      return info
+      return structuredClone(info)
     },
-    getSession: async (sessionID) => sessions.get(sessionID),
+    async getSession(sessionID) {
+      const found = sessions.get(sessionID)
+      return found && structuredClone(found)
+    },
     async updateSession(sessionID, input) {
       const found = sessions.get(sessionID)
       if (!found) return undefined
-      const next = { ...found, ...input, updatedAt: new Date().toISOString() }
+      const next: SessionRecord = { ...found, ...input, updatedAt: new Date().toISOString() }
       sessions.set(sessionID, next)
-      return next
+      return structuredClone(next)
     },
     async deleteSession(sessionID) {
       const active = [...runs.values()]
@@ -345,9 +377,11 @@ export function initial(input: CreateInput): Run.Info {
     agent: input.agent,
     model: input.model,
     parentRunID: input.parentRunID ?? null,
-    ...(input.origin ? { origin: input.origin } : {}),
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.triggerID ? { triggerID: input.triggerID } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
+    ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     status: "running",
@@ -367,6 +401,9 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
     status: outcome.status,
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
@@ -381,6 +418,9 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     type: "run.finished",
     status: outcome.status,
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,

@@ -10,6 +10,7 @@ import {
   IconPlayerPlay,
   IconRefresh,
   IconRepeat,
+  IconShieldExclamation,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
@@ -51,6 +52,7 @@ const noteIcon: Record<Note["kind"], typeof IconBulb> = {
   retried: IconRefresh,
   switched: IconArrowsExchange,
   loop: IconRepeat,
+  guard: IconShieldExclamation,
   memory: IconBrain,
   budget: IconCoin,
 };
@@ -59,6 +61,7 @@ const noteColor: Partial<Record<Note["kind"], string>> = {
   retried: "var(--mantine-color-orange-text)",
   switched: "var(--mantine-color-orange-text)",
   loop: "var(--mantine-color-orange-text)",
+  guard: "var(--mantine-color-red-text)",
   budget: "var(--mantine-color-red-text)",
 };
 
@@ -105,10 +108,19 @@ export function TraceNote({ item }: { item: Note }) {
         return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
           repeats: item.repeats,
         });
+      case "guard":
+        return t("guardrailTripped", {
+          guardrail: item.guardrailID,
+          action: item.action,
+          stage: item.stage,
+          reason: item.reason,
+        });
       case "memory":
-        return item.action === "saved"
-          ? t("memorySaved", { text: item.text ?? item.id })
-          : t("memoryForgotten");
+        if (item.action === "saved")
+          return t("memorySaved", { text: item.text ?? item.id });
+        if (item.action === "updated")
+          return t("memoryUpdated", { text: item.text ?? item.id });
+        return t("memoryForgotten");
       case "budget":
         return t("budgetExceeded", {
           limit: t(`budgetLimit.${item.limit}`),

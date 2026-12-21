@@ -24,13 +24,7 @@ export function create(deferred: Tool.Info[], activate: (tools: Tool.Info[]) => 
     input: z.object({
       query: z.string().nullish().describe("Keywords to match against tool names, descriptions and categories."),
       category: z.string().nullish().describe("Exact tool category to filter by."),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(MAX_LIMIT)
-        .nullish()
-        .describe("Maximum tools to activate. Defaults to 8."),
+      limit: z.number().int().min(1).max(MAX_LIMIT).nullish().describe("Maximum tools to activate. Defaults to 8."),
     }),
     async execute(input) {
       const query = input.query?.trim().toLowerCase() ?? ""
@@ -53,11 +47,7 @@ export function create(deferred: Tool.Info[], activate: (tools: Tool.Info[]) => 
           nameMatch: tokens.length > 0 && tokens.every((token) => tool.name.toLowerCase().includes(token)),
         }))
         .toSorted((left, right) =>
-          left.nameMatch === right.nameMatch
-            ? left.tool.name.localeCompare(right.tool.name)
-            : left.nameMatch
-              ? -1
-              : 1,
+          left.nameMatch === right.nameMatch ? left.tool.name.localeCompare(right.tool.name) : left.nameMatch ? -1 : 1,
         )
         .map((entry) => entry.tool)
       const selected = matches.slice(0, input.limit ?? DEFAULT_LIMIT)

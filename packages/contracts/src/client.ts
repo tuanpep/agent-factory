@@ -9,13 +9,13 @@ import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
+import type { Knowledge } from "./knowledge"
+import type { Memory } from "./memory"
 import type { Permission } from "./permission"
-import type { Preferences } from "./preferences"
 import type { Registry } from "./registry"
 import type { Run } from "./run"
 import type { Search } from "./search"
 import type { Session } from "./session"
-import type { Settings } from "./settings"
 import { Sse } from "./sse"
 import type { ToolboxReview } from "./toolbox-review"
 import type { Usage } from "./usage"
@@ -26,6 +26,13 @@ export interface Options {
   fetch?: typeof fetch
   /** Bearer token sent with every request when set. */
   token?: string
+}
+
+/** A manifest export as the server sends it: its encoded file bytes, media type and file name. */
+export interface ExportedFile {
+  content: Uint8Array
+  contentType: string
+  filename: string | undefined
 }
 
 export class Error extends globalThis.Error {
@@ -133,6 +140,16 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.user.update, { params: { userID }, body: input }), Api.routes.user.update.response),
       resetLink: async (userID: string) =>
         read(await send(Api.routes.user.resetLink, { params: { userID } }), Api.routes.user.resetLink.response),
+      remove: async (userID: string) => void (await send(Api.routes.user.remove, { params: { userID } })),
+      service: async (input: z.input<typeof Api.routes.user.service.body>) =>
+        read(await send(Api.routes.user.service, { body: input }), Api.routes.user.service.response),
+    },
+
+    runAs: {
+      list: async () => read(await send(Api.routes.runAs.list), Api.routes.runAs.list.response),
+      grant: async (input: z.input<typeof Api.routes.runAs.grant.body>) =>
+        read(await send(Api.routes.runAs.grant, { body: input }), Api.routes.runAs.grant.response),
+      revoke: async (granteeID: string) => void (await send(Api.routes.runAs.revoke, { params: { granteeID } })),
     },
 
     secret: {
@@ -143,8 +160,102 @@ export function create(options: Options = {}) {
     },
 
     memory: {
-      list: async () => read(await send(Api.routes.memory.list), Api.routes.memory.list.response),
-      remove: async (memoryID: string) => void (await send(Api.routes.memory.remove, { params: { memoryID } })),
+      list: async (query: Memory.ListQuery = {}) =>
+        read(await send(Api.routes.memory.list, { query: defined(query) }), Api.routes.memory.list.response),
+      approve: async (memoryID: string) =>
+        read(await send(Api.routes.memory.approve, { params: { memoryID } }), Api.routes.memory.approve.response),
+      discard: async (memoryID: string) => void (await send(Api.routes.memory.discard, { params: { memoryID } })),
+      update: async (memoryID: string, input: z.input<typeof Api.routes.memory.update.body>) =>
+        read(
+          await send(Api.routes.memory.update, { params: { memoryID }, body: input }),
+          Api.routes.memory.update.response,
+        ),
+      versions: async (memoryID: string) =>
+        read(await send(Api.routes.memory.versions, { params: { memoryID } }), Api.routes.memory.versions.response),
+      remove: async (memoryID: string, options: { purge?: boolean } = {}) =>
+        void (await send(Api.routes.memory.remove, {
+          params: { memoryID },
+          query: options.purge ? { purge: "true" } : undefined,
+        })),
+      export: async () => read(await send(Api.routes.memory.export), Api.routes.memory.export.response),
+      preferences: async () => read(await send(Api.routes.memory.preferences), Api.routes.memory.preferences.response),
+      updatePreferences: async (input: z.input<typeof Api.routes.memory.updatePreferences.body>) =>
+        read(
+          await send(Api.routes.memory.updatePreferences, { body: input }),
+          Api.routes.memory.updatePreferences.response,
+        ),
+    },
+
+    agentMemory: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentMemory.list, { params: { agentID } }), Api.routes.agentMemory.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentMemory.create.body>) =>
+        read(
+          await send(Api.routes.agentMemory.create, { params: { agentID }, body: input }),
+          Api.routes.agentMemory.create.response,
+        ),
+      update: async (agentID: string, memoryID: string, input: z.input<typeof Api.routes.agentMemory.update.body>) =>
+        read(
+          await send(Api.routes.agentMemory.update, { params: { agentID, memoryID }, body: input }),
+          Api.routes.agentMemory.update.response,
+        ),
+      remove: async (agentID: string, memoryID: string) =>
+        void (await send(Api.routes.agentMemory.remove, { params: { agentID, memoryID } })),
+      stats: async (agentID: string) =>
+        read(await send(Api.routes.agentMemory.stats, { params: { agentID } }), Api.routes.agentMemory.stats.response),
+    },
+
+    knowledge: {
+      list: async () => read(await send(Api.routes.knowledge.list), Api.routes.knowledge.list.response),
+      /** Fields left out take the base's defaults. */
+      create: async (input: z.input<typeof Api.routes.knowledge.create.body>) =>
+        read(await send(Api.routes.knowledge.create, { body: input }), Api.routes.knowledge.create.response),
+      get: async (knowledgeBaseID: string) =>
+        read(await send(Api.routes.knowledge.get, { params: { knowledgeBaseID } }), Api.routes.knowledge.get.response),
+      update: async (knowledgeBaseID: string, input: z.input<typeof Api.routes.knowledge.update.body>) =>
+        read(
+          await send(Api.routes.knowledge.update, { params: { knowledgeBaseID }, body: input }),
+          Api.routes.knowledge.update.response,
+        ),
+      remove: async (knowledgeBaseID: string) =>
+        void (await send(Api.routes.knowledge.remove, { params: { knowledgeBaseID } })),
+      documents: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.documents, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.documents.response,
+        ),
+      /** Uploads a document; its name keeps the extension, which decides how its text is read. */
+      upload: async (knowledgeBaseID: string, file: Blob, name: string) =>
+        read(
+          await send(Api.routes.knowledge.upload, { params: { knowledgeBaseID }, file, fileName: name }),
+          Api.routes.knowledge.upload.response,
+        ),
+      /** Copies one ready run artifact the caller can read into a knowledge base as a document. */
+      promote: async (knowledgeBaseID: string, input: z.input<typeof Api.routes.knowledge.promote.body>) =>
+        read(
+          await send(Api.routes.knowledge.promote, { params: { knowledgeBaseID }, body: input }),
+          Api.routes.knowledge.promote.response,
+        ),
+      download: async (knowledgeBaseID: string, documentID: string) =>
+        (await send(Api.routes.knowledge.download, { params: { knowledgeBaseID, documentID } })).blob(),
+      documentText: async (knowledgeBaseID: string, documentID: string) =>
+        read(
+          await send(Api.routes.knowledge.documentText, { params: { knowledgeBaseID, documentID } }),
+          Api.routes.knowledge.documentText.response,
+        ),
+      removeDocument: async (knowledgeBaseID: string, documentID: string) =>
+        void (await send(Api.routes.knowledge.removeDocument, { params: { knowledgeBaseID, documentID } })),
+      search: async (query: { q: string; knowledgeBaseID?: string; limit?: number; mode?: Knowledge.SearchMode }) =>
+        read(
+          await send(Api.routes.knowledge.search, { query: definedNumbers(query) }),
+          Api.routes.knowledge.search.response,
+        ),
+      /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
+      reindex: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.reindex, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.reindex.response,
+        ),
     },
 
     agent: {
@@ -154,7 +265,7 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.agent.create, { body: input }), Api.routes.agent.create.response),
       get: async (agentID: string) =>
         read(await send(Api.routes.agent.get, { params: { agentID } }), Api.routes.agent.get.response),
-      update: async (agentID: string, input: z.input<typeof AgentSpec.Input>) =>
+      update: async (agentID: string, input: z.input<typeof Api.routes.agent.update.body>) =>
         read(
           await send(Api.routes.agent.update, { params: { agentID }, body: input }),
           Api.routes.agent.update.response,
@@ -163,6 +274,29 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
+      versions: async (agentID: string) =>
+        read(await send(Api.routes.agent.versions, { params: { agentID } }), Api.routes.agent.versions.response),
+      version: async (agentID: string, version: number) =>
+        read(
+          await send(Api.routes.agent.version, { params: { agentID, version: String(version) } }),
+          Api.routes.agent.version.response,
+        ),
+      diff: async (agentID: string, from: number, to: number) =>
+        read(
+          await send(Api.routes.agent.diff, { params: { agentID, from: String(from), to: String(to) } }),
+          Api.routes.agent.diff.response,
+        ),
+      /** Exports the draft, or one published version, as its encoded YAML manifest file. */
+      export: async (agentID: string, query: z.output<typeof Api.routes.agent.export.query> = {}) =>
+        exported(await send(Api.routes.agent.export, { params: { agentID }, query: definedNumbers(query) })),
+      /** Imports a manifest as a draft; `created` is true when it created a new agent, false when it updated one. */
+      import: async (input: z.input<typeof Api.routes.agent.import.body>) => {
+        const response = await send(Api.routes.agent.import, { body: input })
+        return {
+          spec: await read(response, Api.routes.agent.import.response),
+          created: response.status === 201,
+        }
+      },
     },
 
     agentTest: {
@@ -423,6 +557,8 @@ export function create(options: Options = {}) {
         ),
       auth: async (query: Audit.AuthQuery = {}) =>
         read(await send(Api.routes.audit.auth, { query: definedNumbers(query) }), Api.routes.audit.auth.response),
+      config: async (query: Audit.ConfigQuery = {}) =>
+        read(await send(Api.routes.audit.config, { query: definedNumbers(query) }), Api.routes.audit.config.response),
     },
 
     registry: {
@@ -433,16 +569,33 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.registry.create, { body: input }), Api.routes.registry.create.response),
       get: async (itemID: string) =>
         read(await send(Api.routes.registry.get, { params: { itemID } }), Api.routes.registry.get.response),
-      update: async (itemID: string, input: z.input<typeof Registry.Input>) =>
+      update: async (itemID: string, input: z.input<typeof Api.routes.registry.update.body>) =>
         read(
           await send(Api.routes.registry.update, { params: { itemID }, body: input }),
           Api.routes.registry.update.response,
         ),
       remove: async (itemID: string) => void (await send(Api.routes.registry.remove, { params: { itemID } })),
+      versions: async (itemID: string) =>
+        read(await send(Api.routes.registry.versions, { params: { itemID } }), Api.routes.registry.versions.response),
+      version: async (itemID: string, version: number) =>
+        read(
+          await send(Api.routes.registry.version, { params: { itemID, version: String(version) } }),
+          Api.routes.registry.version.response,
+        ),
+      diff: async (itemID: string, from: number, to: number) =>
+        read(
+          await send(Api.routes.registry.diff, { params: { itemID, from: String(from), to: String(to) } }),
+          Api.routes.registry.diff.response,
+        ),
       usage: async (itemID: string) =>
         read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
       test: async (itemID: string) =>
         read(await send(Api.routes.registry.test, { params: { itemID } }), Api.routes.registry.test.response),
+      testGuardrail: async (itemID: string, input: z.input<typeof Api.routes.registry.testGuardrail.body>) =>
+        read(
+          await send(Api.routes.registry.testGuardrail, { params: { itemID }, body: input }),
+          Api.routes.registry.testGuardrail.response,
+        ),
       reviews: async (itemID: string) =>
         read(await send(Api.routes.registry.reviews, { params: { itemID } }), Api.routes.registry.reviews.response),
       acceptReview: async (
@@ -470,6 +623,17 @@ export function create(options: Options = {}) {
         ),
       removeFile: async (itemID: string, fileID: string) =>
         void (await send(Api.routes.registry.removeFile, { params: { itemID, fileID } })),
+      /** Exports the draft, or one published version, as its encoded manifest file (Markdown, YAML or skill zip). */
+      export: async (itemID: string, query: z.output<typeof Api.routes.registry.export.query> = {}) =>
+        exported(await send(Api.routes.registry.export, { params: { itemID }, query: definedNumbers(query) })),
+      /** Imports a manifest as a draft; `created` is true when it created a new item, false when it updated one. */
+      import: async (input: z.input<typeof Api.routes.registry.import.body>) => {
+        const response = await send(Api.routes.registry.import, { body: input })
+        return {
+          item: await read(response, Api.routes.registry.import.response),
+          created: response.status === 201,
+        }
+      },
     },
 
     usage: {
@@ -479,14 +643,14 @@ export function create(options: Options = {}) {
 
     settings: {
       get: async () => read(await send(Api.routes.settings.get), Api.routes.settings.get.response),
-      update: async (input: Settings.Info) =>
+      update: async (input: z.input<typeof Api.routes.settings.update.body>) =>
         read(await send(Api.routes.settings.update, { body: input }), Api.routes.settings.update.response),
       ceiling: async () => read(await send(Api.routes.settings.ceiling), Api.routes.settings.ceiling.response),
-      setCeiling: async (input: Registry.Ceiling) =>
+      setCeiling: async (input: z.input<typeof Api.routes.settings.setCeiling.body>) =>
         read(await send(Api.routes.settings.setCeiling, { body: input }), Api.routes.settings.setCeiling.response),
       preferences: async () =>
         read(await send(Api.routes.settings.preferences), Api.routes.settings.preferences.response),
-      updatePreferences: async (input: Preferences.UpdateInput) =>
+      updatePreferences: async (input: z.input<typeof Api.routes.settings.updatePreferences.body>) =>
         read(
           await send(Api.routes.settings.updatePreferences, { body: input }),
           Api.routes.settings.updatePreferences.response,
@@ -496,6 +660,15 @@ export function create(options: Options = {}) {
     artifact: {
       list: async (query: Artifact.ListQuery = {}) =>
         read(await send(Api.routes.artifact.list, { query: definedNumbers(query) }), Api.routes.artifact.list.response),
+      /** Creates a signed, expiring download URL for one artifact. */
+      link: async (artifactID: string, input: Artifact.LinkInput = {}) =>
+        read(
+          await send(Api.routes.artifact.link, { params: { artifactID }, body: input }),
+          Api.routes.artifact.link.response,
+        ),
+      /** Public signed download; no authentication is needed when given a valid token. */
+      download: async (artifactID: string, token: string, signal?: AbortSignal) =>
+        send(Api.routes.artifact.download, { params: { artifactID }, query: { token }, signal }),
     },
 
     run: {
@@ -504,8 +677,19 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.run.get, { params: { runID } }), Api.routes.run.get.response),
       artifacts: async (runID: string, signal?: AbortSignal) =>
         read(await send(Api.routes.run.artifacts, { params: { runID }, signal }), Api.routes.run.artifacts.response),
-      download: (runID: string, artifactID: string, signal?: AbortSignal) =>
-        send(Api.routes.run.download, { params: { runID, artifactID }, signal }),
+      /** Downloads an artifact, optionally selecting a version of the same filename in the run's workspace. */
+      download: (
+        runID: string,
+        artifactID: string,
+        options?: AbortSignal | { version?: number; signal?: AbortSignal },
+      ) => {
+        const resolved = options instanceof AbortSignal ? { signal: options } : (options ?? {})
+        return send(Api.routes.run.download, {
+          params: { runID, artifactID },
+          ...(resolved.version === undefined ? {} : { query: { version: resolved.version } }),
+          signal: resolved.signal,
+        })
+      },
       /** Starts a run on the server and returns at once. Follow it with `events`. */
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
@@ -587,6 +771,16 @@ export function create(options: Options = {}) {
   }
 }
 export type Client = ReturnType<typeof create>
+
+async function exported(response: Response): Promise<ExportedFile> {
+  const disposition = response.headers.get("content-disposition")
+  const filename = disposition ? /filename="?([^";]+)"?/.exec(disposition)?.[1]?.trim() : undefined
+  return {
+    content: new Uint8Array(await response.arrayBuffer()),
+    contentType: response.headers.get("content-type") ?? "",
+    filename,
+  }
+}
 
 /** Query values without the unset ones, so `undefined` never reaches the URL. */
 function defined(query: Record<string, string | undefined>) {

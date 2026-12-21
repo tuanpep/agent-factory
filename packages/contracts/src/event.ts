@@ -3,6 +3,8 @@ export * as Event from "./event"
 import { z } from "zod"
 
 import { Connection } from "./connection"
+import { Knowledge } from "./knowledge"
+import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
@@ -64,6 +66,8 @@ export const Info = z.discriminatedUnion("type", [
     reply: Permission.Reply,
     /** True when nobody answered in time and the request was rejected for them. */
     timedOut: z.boolean(),
+    /** True when the run is unattended and asked policy rejected immediately instead of waiting for a person. */
+    unattended: z.boolean().optional(),
     /** The person's feedback on a `reject`, passed to the model. */
     message: z.string().optional(),
     /** True when an `always` was saved as a rule that outlives the run. */
@@ -88,8 +92,32 @@ export const Info = z.discriminatedUnion("type", [
     resources: z.array(z.string()).optional(),
     /** Outcome of the permission gate for this call. */
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
+    /** Trust label of the tool that produced the output. Absent on events stored before trust labels. */
+    trust: Toolbox.Trust.optional(),
+    /** Source passages a knowledge tool returned for this call. */
+    citations: z.array(Knowledge.Citation).optional(),
   }),
-  z.object({ ...base, type: z.literal("memory.saved"), id: z.string(), namespace: z.string(), text: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal("memory.saved"),
+    id: z.string(),
+    namespace: z.string(),
+    text: z.string(),
+    kind: Memory.Kind.optional(),
+    status: Memory.Status.optional(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("memory.updated"),
+    id: z.string(),
+    namespace: z.string(),
+    text: z.string(),
+    kind: Memory.Kind.optional(),
+    status: Memory.Status.optional(),
+    revision: z.number().int().positive().optional(),
+    topic: z.string().optional(),
+    expiresAt: z.string().optional(),
+  }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
   z.object({
@@ -146,12 +174,29 @@ export const Info = z.discriminatedUnion("type", [
     /** `nudged` told the model to change approach; `stopped` ended the run as `looped`. */
     action: z.enum(["nudged", "stopped"]),
   }),
+  z.object({
+    ...base,
+    type: z.literal("guardrail.tripped"),
+    stage: z.enum(["input", "tool.input", "tool.output", "output", "memory.write"]),
+    guardrailID: z.string(),
+    version: z.number().int().positive(),
+    action: z.enum(["redact", "block", "trip"]),
+    reason: z.string(),
+    /** Set for tool-related stages. */
+    callID: z.string().optional(),
+  }),
   z.object({ ...base, type: z.literal("run.failed"), message: z.string() }),
   z.object({
     ...base,
     type: z.literal("run.finished"),
     status: Run.Status,
     answer: z.string(),
+    /** The validated structured result, when the run produced one. */
+    output: z.unknown().optional(),
+    /** Source passages the run's knowledge tools returned, oldest first, without duplicates. */
+    citations: z.array(Knowledge.Citation).optional(),
+    /** Declared output files still missing when the run ended. */
+    warnings: z.array(z.string()).optional(),
     presentation: Presentation.Optional,
     steps: z.number().int(),
     toolCalls: z.number().int(),

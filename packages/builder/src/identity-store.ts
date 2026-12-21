@@ -52,6 +52,8 @@ export interface Account {
   role: Auth.Role
   passwordHash: string | null
   disabled: boolean
+  /** Non-signing service accounts may be selected as a run-as identity without a grant. */
+  service?: boolean
   createdAt: string
   updatedAt: string
   mfa?: Mfa
@@ -127,6 +129,8 @@ export interface Store {
   updateUser(account: Account): Promise<void>
   /** Updates an account and revokes all its sessions, personal access tokens and link tokens in one transaction. */
   updateUserAndRevokeSessions(account: Account): Promise<void>
+  /** Deletes one account and its sessions, personal access tokens, link tokens and identities. */
+  deleteUser(userID: string): Promise<boolean>
   deleteSessionsForUser(userID: string): Promise<void>
   createAuthToken(token: AuthToken): Promise<void>
   /** Looks a link token up by its stored SHA-256 digest. */
@@ -156,6 +160,16 @@ export interface Store {
   createIdentity(identity: Identity): Promise<void>
   /** Removes one identity from one account; false when it was not linked there. */
   deleteIdentity(provider: string, subject: string, userID: string): Promise<boolean>
+  /**
+   * Run-as grants, oldest first. With `userID`, grants that user gave or received; without, every grant.
+   */
+  listRunAsGrants(userID?: string): Promise<Auth.RunAsGrant[]>
+  /** Whether `userID` explicitly allows `granteeID` to start triggers and agent-key runs as them. */
+  hasRunAsGrant(userID: string, granteeID: string): Promise<boolean>
+  /** Records consent; granting the same pair again keeps the original record. */
+  createRunAsGrant(grant: Auth.RunAsGrant): Promise<void>
+  /** False when no such grant existed. */
+  deleteRunAsGrant(userID: string, granteeID: string): Promise<boolean>
   /** Appends one identity audit event. */
   recordAuthEvent(event: AuthEvent): Promise<void>
   /** All identity audit events, oldest first. */
@@ -176,8 +190,10 @@ export function memory(): Store {
   const accounts = new Map<string, Account>()
   const sessions = new Map<string, Session>()
   const identities = new Map<string, Identity>()
+  const runAsGrants = new Map<string, Auth.RunAsGrant>()
   const events: AuthEvent[] = []
   const identityKey = (provider: string, subject: string) => `${provider}\u0000${subject}`
+  const grantKey = (userID: string, granteeID: string) => `${userID}\u0000${granteeID}`
   const tokens = new Map<string, PersonalAccessToken>()
   const authTokens = new Map<string, AuthToken>()
   const clone = <T>(value: T): T => structuredClone(value)
@@ -199,6 +215,15 @@ export function memory(): Store {
       for (const [tokenHash, session] of sessions) if (session.userID === account.id) sessions.delete(tokenHash)
       for (const [id, token] of tokens) if (token.userID === account.id) tokens.delete(id)
       for (const [tokenHash, token] of authTokens) if (token.userID === account.id) authTokens.delete(tokenHash)
+    },
+    deleteUser: async (userID) => {
+      if (!accounts.has(userID)) return false
+      accounts.delete(userID)
+      for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)
+      for (const [id, token] of tokens) if (token.userID === userID) tokens.delete(id)
+      for (const [tokenHash, token] of authTokens) if (token.userID === userID) authTokens.delete(tokenHash)
+      for (const [key, identity] of identities) if (identity.userID === userID) identities.delete(key)
+      return true
     },
     deleteSessionsForUser: async (userID) => {
       for (const [tokenHash, session] of sessions) if (session.userID === userID) sessions.delete(tokenHash)
@@ -293,6 +318,22 @@ export function memory(): Store {
       identities.delete(key)
       return true
     },
+    listRunAsGrants: async (userID) =>
+      [...runAsGrants.values()]
+        .filter((grant) => userID === undefined || grant.userID === userID || grant.granteeID === userID)
+        .toSorted(
+          (a, b) =>
+            a.createdAt.localeCompare(b.createdAt) ||
+            a.userID.localeCompare(b.userID) ||
+            a.granteeID.localeCompare(b.granteeID),
+        )
+        .map(clone),
+    hasRunAsGrant: async (userID, granteeID) => runAsGrants.has(grantKey(userID, granteeID)),
+    createRunAsGrant: async (grant) => {
+      const key = grantKey(grant.userID, grant.granteeID)
+      if (!runAsGrants.has(key)) runAsGrants.set(key, clone(grant))
+    },
+    deleteRunAsGrant: async (userID, granteeID) => runAsGrants.delete(grantKey(userID, granteeID)),
     recordAuthEvent: async (event) => void events.push(clone(event)),
     authEvents: async () => events.map(clone),
     close: async () => {},

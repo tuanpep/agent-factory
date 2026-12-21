@@ -3,12 +3,48 @@ import { describe, expect, test } from "bun:test"
 import { AgentTest } from "../src/agent-test"
 import { Api } from "../src/api"
 import { Id } from "../src/id"
+import { Registry } from "../src/registry"
 
 const agentID = "agt_00000000-0000-7000-8000-000000000001"
 const testID = "ats_00000000-0000-7000-8000-000000000001"
 const runID = "atr_00000000-0000-7000-8000-000000000001"
 const skillID = "skl_00000000-0000-7000-8000-000000000001"
 const now = "2026-12-20T00:00:00.000Z"
+
+describe("Registry checks, label gate and promote override", () => {
+  test("Check carries level, path and message", () => {
+    expect(Registry.Check.parse({ level: "error", path: "skills.0", message: "Unknown skill" })).toEqual({
+      level: "error",
+      path: "skills.0",
+      message: "Unknown skill",
+    })
+    expect(Registry.Check.parse({ level: "warning", path: "body", message: "Empty body" }).level).toBe("warning")
+    expect(Registry.Check.safeParse({ level: "info", path: "x", message: "y" }).success).toBe(false)
+    expect(Registry.Check.safeParse({ level: "error", path: 1, message: "y" }).success).toBe(false)
+  })
+
+  test("LabelGate defaults requireTests to false", () => {
+    expect(Registry.LabelGate.parse({})).toEqual({ requireTests: false })
+    expect(Registry.LabelGate.parse({ requireTests: true })).toEqual({ requireTests: true })
+    expect(Registry.LabelGate.safeParse({ requireTests: "yes" }).success).toBe(false)
+  })
+
+  test("PromoteInput accepts an admin override with a reason", () => {
+    expect(Registry.PromoteInput.parse({ version: 3, expectedVersion: 2, reason: "  Ship  " })).toEqual({
+      version: 3,
+      expectedVersion: 2,
+      reason: "Ship",
+    })
+    expect(Registry.PromoteInput.parse({ version: 4, override: { reason: "  Hotfix after failed gate  " } })).toEqual({
+      version: 4,
+      override: { reason: "Hotfix after failed gate" },
+    })
+    expect(Registry.PromoteInput.safeParse({ version: 0 }).success).toBe(false)
+    expect(Registry.PromoteInput.safeParse({ version: 1, override: { reason: "" } }).success).toBe(false)
+    expect(Registry.PromoteInput.safeParse({ version: 1, override: { reason: "   " } }).success).toBe(false)
+    expect(Registry.PromoteInput.safeParse({ version: 1, override: {} }).success).toBe(false)
+  })
+})
 
 describe("AgentTest IDs, cases, runs and routes", () => {
   test("agentTest and agentTestRun IDs are prefixed and sort by creation", () => {
@@ -116,7 +152,7 @@ describe("AgentTest IDs, cases, runs and routes", () => {
     expect(AgentTest.Run.safeParse({ ...draftRun, model: "other" }).success).toBe(false)
   })
 
-  test("agent test routes are wired under /api", () => {
+  test("agent test and promote/gate/check routes are wired under /api", () => {
     expect(Api.routes.agentTest.list).toMatchObject({ method: "GET", path: "/api/agents/:agentID/tests" })
     expect(Api.routes.agentTest.create).toMatchObject({ method: "POST", path: "/api/agents/:agentID/tests" })
     expect(Api.routes.agentTest.get).toMatchObject({ method: "GET", path: "/api/agents/:agentID/tests/:testID" })
@@ -146,5 +182,35 @@ describe("AgentTest IDs, cases, runs and routes", () => {
         model: "scripted",
       }).success,
     ).toBe(true)
+
+    expect(Api.routes.registry.checks).toMatchObject({
+      method: "POST",
+      path: "/api/registry/:itemID/checks",
+    })
+    expect(Api.routes.registry.checks.response.safeParse([{ level: "error", path: "x", message: "y" }]).success).toBe(
+      true,
+    )
+    expect(Api.routes.registry.promote).toMatchObject({
+      method: "PUT",
+      path: "/api/registry/:itemID/labels/:label",
+    })
+    expect(
+      Api.routes.registry.promote.body.safeParse({ version: 2, override: { reason: "Ship anyway" } }).success,
+    ).toBe(true)
+    expect(Api.routes.registry.labelGate).toMatchObject({
+      method: "PUT",
+      path: "/api/registry/:itemID/labels/:label/gate",
+    })
+    expect(Api.routes.registry.getLabelGate).toMatchObject({
+      method: "GET",
+      path: "/api/registry/:itemID/labels/:label/gate",
+    })
+    expect(Api.routes.registry.labelGate.body.parse({ requireTests: true })).toEqual({ requireTests: true })
+    expect(Api.path(Api.routes.registry.promote.path, { itemID: skillID, label: "production" })).toBe(
+      `/api/registry/${skillID}/labels/production`,
+    )
+    expect(Api.path(Api.routes.registry.labelGate.path, { itemID: skillID, label: "staging" })).toBe(
+      `/api/registry/${skillID}/labels/staging/gate`,
+    )
   })
 })

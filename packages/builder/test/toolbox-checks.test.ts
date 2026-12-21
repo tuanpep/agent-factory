@@ -630,9 +630,11 @@ describe("ToolboxChecks", () => {
         parameters: { type: "object", additionalProperties: false, properties: {} },
         fixed: { query: {} },
       })
-      const statusOnly = apiSpec(ctx.url, [missing], [
-        { operation: "missing_select", arguments: {}, assertions: [{ status: "4xx" }] },
-      ])
+      const statusOnly = apiSpec(
+        ctx.url,
+        [missing],
+        [{ operation: "missing_select", arguments: {}, assertions: [{ status: "4xx" }] }],
+      )
       const live = await run(statusOnly)
       expect(live.find((check) => check.kind === "test")).toMatchObject({ state: "passed" })
       expect(ctx.seen).toHaveLength(1)
@@ -646,13 +648,17 @@ describe("ToolboxChecks", () => {
       expect(replayedCheck.tests[0]!.result?.output).toBeUndefined()
       expect(ctx.seen).toHaveLength(1)
 
-      const pathSpec = apiSpec(ctx.url, [missing], [
-        {
-          operation: "missing_select",
-          arguments: {},
-          assertions: [{ status: "4xx" }, { path: "$.status", equals: "gone" }],
-        },
-      ])
+      const pathSpec = apiSpec(
+        ctx.url,
+        [missing],
+        [
+          {
+            operation: "missing_select",
+            arguments: {},
+            assertions: [{ status: "4xx" }, { path: "$.status", equals: "gone" }],
+          },
+        ],
+      )
       const pathReplayed = await run(pathSpec, {
         replay: true,
         fixtures: [
