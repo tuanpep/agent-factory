@@ -165,6 +165,40 @@ export function create(options: Options = {}) {
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
     },
 
+    agentTest: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentTest.list, { params: { agentID } }), Api.routes.agentTest.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentTest.create.body>) =>
+        read(
+          await send(Api.routes.agentTest.create, { params: { agentID }, body: input }),
+          Api.routes.agentTest.create.response,
+        ),
+      get: async (agentID: string, testID: string) =>
+        read(await send(Api.routes.agentTest.get, { params: { agentID, testID } }), Api.routes.agentTest.get.response),
+      update: async (agentID: string, testID: string, input: z.input<typeof Api.routes.agentTest.update.body>) =>
+        read(
+          await send(Api.routes.agentTest.update, { params: { agentID, testID }, body: input }),
+          Api.routes.agentTest.update.response,
+        ),
+      remove: async (agentID: string, testID: string) =>
+        void (await send(Api.routes.agentTest.remove, { params: { agentID, testID } })),
+      run: async (agentID: string, input: z.input<typeof Api.routes.agentTest.run.body>) =>
+        read(
+          await send(Api.routes.agentTest.run, { params: { agentID }, body: input }),
+          Api.routes.agentTest.run.response,
+        ),
+      runs: async (agentID: string, testID: string) =>
+        read(
+          await send(Api.routes.agentTest.runs, { params: { agentID, testID } }),
+          Api.routes.agentTest.runs.response,
+        ),
+      getRun: async (agentID: string, runID: string) =>
+        read(
+          await send(Api.routes.agentTest.getRun, { params: { agentID, runID } }),
+          Api.routes.agentTest.getRun.response,
+        ),
+    },
+
     trigger: {
       list: async (agentID: string) =>
         read(await send(Api.routes.trigger.list, { params: { agentID } }), Api.routes.trigger.list.response),
@@ -481,6 +515,8 @@ export function create(options: Options = {}) {
         void (await send(Api.routes.run.input, { params: { runID }, body: input })),
       scores: async (runID: string) =>
         read(await send(Api.routes.run.scores, { params: { runID } }), Api.routes.run.scores.response),
+      feedback: async (runID: string, input: z.input<typeof Api.routes.run.feedback.body>) =>
+        read(await send(Api.routes.run.feedback, { params: { runID }, body: input }), Api.routes.run.feedback.response),
 
       /**
        * Calls `onEvent` for every event after `after` (0 = from the start), then for live ones, until the run

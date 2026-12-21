@@ -76,6 +76,15 @@ export const MATRIX: Record<string, Policy> = {
   "agent.specs": "authenticated",
   "agent.scores": "authenticated",
 
+  "agentTest.list": "authenticated",
+  "agentTest.create": "admin",
+  "agentTest.get": "authenticated",
+  "agentTest.update": "admin",
+  "agentTest.remove": "admin",
+  "agentTest.run": "admin",
+  "agentTest.runs": "authenticated",
+  "agentTest.getRun": "authenticated",
+
   "trigger.list": "authenticated",
   "trigger.create": "admin",
   "trigger.update": "admin",
@@ -175,6 +184,7 @@ export const MATRIX: Record<string, Policy> = {
   "run.cancel": "authenticated",
   "run.input": "authenticated",
   "run.scores": "authenticated",
+  "run.feedback": "authenticated",
 
   "mcp.post": "authenticated",
   "mcp.stream": "authenticated",

@@ -54,6 +54,7 @@ const allowed = [
   run.download,
   run.cancel,
   run.input,
+  run.feedback,
   search.query,
   session.list,
   session.create,

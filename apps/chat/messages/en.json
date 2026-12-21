@@ -330,6 +330,9 @@
     },
     "subagentRunning": "Delegated to {agent}",
     "subagentFinished": "{agent} finished: {status} · {tokens} tokens",
-    "security": "Security"
+    "security": "Security",
+    "thumbsUp": "Good answer",
+    "thumbsDown": "Bad answer",
+    "feedbackFailed": "Couldn’t save feedback. Try again."
   }
 }

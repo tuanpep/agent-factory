@@ -30,6 +30,8 @@ export const prefixes = {
   trigger: "trg",
   score: "scr",
   agentKey: "aak",
+  agentTest: "ats",
+  agentTestRun: "atr",
   pat: "pat",
   authToken: "atk",
 } as const
@@ -59,6 +61,8 @@ export const Memory = schema(prefixes.memory)
 export const Trigger = schema(prefixes.trigger)
 export const Score = schema(prefixes.score)
 export const AgentKey = schema(prefixes.agentKey)
+export const AgentTest = schema(prefixes.agentTest)
+export const AgentTestRun = schema(prefixes.agentTestRun)
 export const Token = schema(prefixes.pat)
 export const AuthToken = schema(prefixes.authToken)
 

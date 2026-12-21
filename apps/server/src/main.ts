@@ -5,6 +5,7 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
@@ -46,6 +47,7 @@ const adapters = [
   PostgresMemoryStore,
   PostgresTriggerStore,
   PostgresScoreStore,
+  PostgresAgentTestStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -68,6 +70,7 @@ const [
   memoryAdapter,
   triggerAdapter,
   scoreAdapter,
+  agentTestAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -81,6 +84,7 @@ const rateLimit = rateLimitAdapter.connect(sql)
 const memoryStore = memoryAdapter.connect(sql)
 const triggers = triggerAdapter.connect(sql)
 const scores = scoreAdapter.connect(sql)
+const agentTests = agentTestAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -114,6 +118,7 @@ const application = await Server.compose(config, {
   memoryStore,
   triggers,
   scores,
+  agentTests,
   files,
   artifacts,
   env: process.env,
@@ -121,7 +126,9 @@ const application = await Server.compose(config, {
   publicUrl: process.env.XONE_PUBLIC_URL,
 })
 // Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
-const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env))
+const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
+  scores: application.builder.scores,
+})
 const app = application.builder
 activeApp = app
 void artifacts.sweep()

@@ -62,6 +62,7 @@ import {
   ToolsSection,
 } from "./agent-sections";
 import { McpPanel } from "./mcp-panel";
+import { ScoresPanel } from "./scores-panel";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
@@ -414,6 +415,17 @@ export function AgentEditor({
                       value: "versions",
                       label: t("tabs.versions"),
                       content: id ? <AgentVersionsPanel agentID={id} /> : null,
+                    },
+                    {
+                      value: "scores",
+                      label: t("tabs.scores"),
+                      content: id ? (
+                        <ScoresPanel
+                          agentID={id}
+                          spec={detail.spec}
+                          readOnly={readOnly}
+                        />
+                      ) : null,
                     },
                     {
                       value: "triggers",

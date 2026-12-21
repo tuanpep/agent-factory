@@ -10,6 +10,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { Tool } from "@xone/agent/tool"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
@@ -49,6 +50,7 @@ function makeStores(databaseUrl: string) {
     providers: PostgresProviderStore.connect(sql),
     memoryStore: PostgresMemoryStore.connect(sql),
     scores: PostgresScoreStore.connect(sql),
+    agentTests: PostgresAgentTestStore.connect(sql),
   }
 }
 
@@ -69,6 +71,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     PostgresProviderStore.migration,
     PostgresMemoryStore.migration,
     PostgresScoreStore.migration,
+    PostgresAgentTestStore.migration,
   ])
   await setupSql.close()
   const one = makeStores(database.url)
@@ -93,6 +96,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
       providers: stores.providers,
       memoryStore: stores.memoryStore,
       scores: stores.scores,
+      agentTests: stores.agentTests,
       files,
       artifacts,
       env: {},

@@ -9,12 +9,14 @@ import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
+import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -43,6 +45,7 @@ import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
+import { AgentTestStore } from "./agent-test-store"
 import type { AgentStore } from "./agent-store"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
@@ -92,6 +95,8 @@ export interface Options {
   triggers?: TriggerStore.Store
   /** Scores for finished runs. Defaults to memory. */
   scores?: ScoreStore.Store
+  /** Saved agent test cases. Defaults to memory. */
+  agentTests?: AgentTestStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
@@ -433,6 +438,46 @@ export interface Info extends Host.Info {
   scores: {
     listByAgent(agentID: string): Promise<Score.Info[]>
     listByRun(runID: string): Promise<Score.Info[]>
+    /** Records the owner's thumbs-up/down feedback on a finished run as a user score. Undefined when missing. */
+    feedback(runID: string, input: Score.FeedbackInput): Promise<Score.Info | undefined>
+    /** Calls `listener` with every new score. Returns an unsubscribe function. */
+    subscribe(listener: (score: Score.Info) => void): () => void
+  }
+  /**
+   * Saved agent test cases: compile a draft or versioned candidate with part overrides, run the case, evaluate
+   * assertions over events. Never publishes or moves labels. Results redact known secret values.
+   */
+  agentTests: {
+    /** Undefined when there is no such agent. */
+    list(agentID: string): Promise<AgentTest.Case[] | undefined>
+    get(agentID: string, caseID: string): Promise<AgentTest.Case | undefined>
+    create(agentID: string, input: AgentTest.CaseInput): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    /** Undefined when there is no such case on that agent. */
+    update(
+      agentID: string,
+      caseID: string,
+      input: AgentTest.CaseInput,
+    ): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    /** False when there is no such case on that agent. */
+    remove(agentID: string, caseID: string): Promise<boolean>
+    /**
+     * Runs one saved case against a candidate resolution. Undefined when the agent or case is missing. Cases run
+     * one at a time on this builder. `overrides` and `model` default when omitted (scripted model, no part pins).
+     */
+    run(
+      agentID: string,
+      input: {
+        caseID: string
+        candidate: {
+          agent: { version: number } | { draft: true }
+          overrides?: AgentTest.PartOverride[]
+        }
+        model?: AgentTest.Model
+      },
+    ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined>
+    /** Newest first. Undefined when there is no such agent or case. */
+    runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
+    getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
   }
   /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
   usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
@@ -578,6 +623,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
   const scoreStore = options.scores ?? ScoreStore.memory()
+  const agentTestStore = options.agentTests ?? AgentTestStore.memory()
+  /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
+  let agentTestQueue: Promise<unknown> = Promise.resolve()
+  const scoreListeners = new Set<(score: Score.Info) => void>()
   const scoringQueue = Queue.create()
   const scoringScheduled = new Set<string>()
   const providerRecords = new Map<string, ProviderStore.Record>()
@@ -816,6 +865,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return state.settings.scoring.budget - judgeSpend.cost
   }
 
+  async function recordScore(score: Score.Info) {
+    const saved = await scoreStore.create(score)
+    for (const listener of scoreListeners) {
+      try {
+        listener(saved)
+      } catch (cause) {
+        console.error("A score listener failed:", cause)
+      }
+    }
+    return saved
+  }
+
+  function agentVersionFor(run: Run.Info) {
+    const pin = run.parts?.find((part) => part.kind === "agent" && part.id === run.agentID)
+    return pin?.version ?? agentVersions.get(run.agentID) ?? 0
+  }
+
   function scheduleScoring(runID: string) {
     if (scoringScheduled.has(runID)) return
     scoringScheduled.add(runID)
@@ -840,7 +906,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const spec = record?.spec ?? specs.get(run.agentID)
     const scorers = spec?.scoring?.scorers ?? []
     if (!spec || !scorers.length) return
-    const agentVersion = version ?? 0
+    const agentVersion = agentVersionFor(run)
     const events = await options.runs.events(runID)
     const messages = await options.runs.messages(runID)
     const existing = new Set(
@@ -879,7 +945,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         source: "scorer",
         createdAt: new Date().toISOString(),
       })
-      await scoreStore.create(score)
+      await recordScore(score)
     }
   }
 
@@ -918,6 +984,75 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scores: {
       listByAgent: (agentID) => scoreStore.listByAgent(agentID),
       listByRun: (runID) => scoreStore.listByRun(runID),
+      feedback: async (runID, input) => {
+        const run = await options.runs.get(runID)
+        if (!run || run.status === "running") return undefined
+        const secrets = await runSecretValues(runID)
+        const reason = input.reason?.trim() || (input.rating === "up" ? "Thumbs up" : "Thumbs down")
+        return recordScore(
+          Score.Info.parse({
+            id: Id.create("score"),
+            runID,
+            agentID: run.agentID,
+            agentVersion: agentVersionFor(run),
+            scorerID: Score.FEEDBACK_SCORER_ID,
+            value: input.rating === "up" ? 1 : 0,
+            reason: Scoring.redactReason(reason, secrets),
+            source: "user",
+            createdAt: new Date().toISOString(),
+          }),
+        )
+      },
+      subscribe: (listener) => {
+        scoreListeners.add(listener)
+        return () => scoreListeners.delete(listener)
+      },
+    },
+    agentTests: {
+      list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
+      get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
+      create: (agentID, input) =>
+        serialize(async () => {
+          if (!specs.has(agentID)) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const now = new Date().toISOString()
+          return agentTestStore.createCase(
+            AgentTest.Case.parse({
+              ...parsed.data,
+              id: Id.create("agentTest"),
+              agentID,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          )
+        }),
+      update: (agentID, caseID, input) =>
+        serialize(async () => {
+          const existing = await agentTestStore.getCase(agentID, caseID)
+          if (!existing) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          return agentTestStore.updateCase(
+            AgentTest.Case.parse({
+              ...existing,
+              ...parsed.data,
+              updatedAt: new Date().toISOString(),
+            }),
+          )
+        }),
+      remove: (agentID, caseID) => agentTestStore.removeCase(agentID, caseID),
+      run: (agentID, input) => {
+        const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
+        agentTestQueue = next.catch(() => undefined)
+        return next
+      },
+      runs: async (agentID, caseID) => {
+        if (!specs.has(agentID)) return undefined
+        if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
+        return agentTestStore.listRuns(agentID, caseID)
+      },
+      getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
     },
     usage: usageReport,
     memory: {
@@ -972,6 +1107,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           await options.agents.remove(id)
           await triggerStore.removeForAgent(id)
+          await agentTestStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
           refresh()
@@ -1919,7 +2055,225 @@ export async function create(config: Config.Resolved, options: Options): Promise
     close: async () => {
       unwatchConnections()
       await mcp.closeAll()
+      await agentTestStore.close()
     },
+  }
+
+  /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
+  function itemAtVersion(
+    live: Registry.Item,
+    record: RegistryStore.VersionRecord,
+  ): { item: Registry.Item } | { error: string } {
+    if (live.kind === "mcp") return { error: "MCP items are not versioned" }
+    if (live.kind === "skill") {
+      const body = typeof record.spec.body === "string" ? record.spec.body : ""
+      const description = typeof record.spec.description === "string" ? record.spec.description : live.description
+      return {
+        item: {
+          ...live,
+          description,
+          spec: { body, files: SkillFiles.fromSnapshot(record.spec) },
+        },
+      }
+    }
+    if (live.kind === "prompt") {
+      const parsed = Registry.PromptSpec.safeParse(record.spec)
+      if (!parsed.success) return { error: `Invalid prompt snapshot for version ${record.version}` }
+      return { item: { ...live, spec: parsed.data } }
+    }
+    if (live.kind === "policy") {
+      const parsed = Registry.PolicySpec.safeParse(record.spec)
+      if (!parsed.success) return { error: `Invalid policy snapshot for version ${record.version}` }
+      return { item: { ...live, spec: parsed.data } }
+    }
+    return { item: live }
+  }
+
+  /**
+   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
+   * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
+   * not move labels.
+   */
+  async function runAgentTestCase(
+    agentID: string,
+    raw: {
+      caseID: string
+      candidate: {
+        agent: { version: number } | { draft: true }
+        overrides?: AgentTest.PartOverride[]
+      }
+      model?: AgentTest.Model
+    },
+  ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined> {
+    if (!specs.has(agentID)) return undefined
+    const parsed = AgentTest.RunInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const input = parsed.data
+    const testCase = await agentTestStore.getCase(agentID, input.caseID)
+    if (!testCase) return undefined
+
+    const createdAt = new Date().toISOString()
+    const runID = Id.create("agentTestRun")
+    const baseRun = (): AgentTest.Run =>
+      AgentTest.Run.parse({
+        id: runID,
+        caseID: testCase.id,
+        candidate: input.candidate,
+        model: input.model,
+        status: "pending",
+        results: [],
+        createdAt,
+        finishedAt: null,
+      })
+
+    const finish = async (
+      status: AgentTest.RunStatus,
+      results: AgentTest.AssertionResult[] = [],
+      error?: string,
+    ): Promise<AgentTest.Run> => {
+      const secrets = redactionValues()
+      const record = AgentTest.Run.parse(
+        redactValue(
+          {
+            ...baseRun(),
+            status,
+            results,
+            ...(error === undefined ? {} : { error }),
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return agentTestStore.createRun(agentID, record)
+    }
+
+    let agentSpec: AgentSpecContract.Info
+    let agentVersion: number | undefined
+    if ("draft" in input.candidate.agent) {
+      const draft = specs.get(agentID)
+      if (!draft) return undefined
+      agentSpec = draft
+    } else {
+      const record = await options.agents.version(agentID, input.candidate.agent.version)
+      if (!record) return finish("error", [], `Agent has no published version ${input.candidate.agent.version}`)
+      agentSpec = record.spec
+      agentVersion = record.version
+    }
+
+    const overrideItems = new Map<string, Registry.Item>()
+    const overrideVersions = new Map<string, number>()
+    for (const [index, override] of input.candidate.overrides.entries()) {
+      const live = items.get(override.id)
+      if (!live || live.kind !== override.kind)
+        return finish("error", [], `Override ${index}: unknown ${override.kind} '${override.id}'`)
+      const version = await options.registry.version(override.id, override.version)
+      if (!version)
+        return finish(
+          "error",
+          [],
+          `Override ${index}: ${override.kind} '${live.name}' has no version ${override.version}`,
+        )
+      const restored = itemAtVersion(live, version)
+      if ("error" in restored) return finish("error", [], `Override ${index}: ${restored.error}`)
+      overrideItems.set(override.id, restored.item)
+      overrideVersions.set(override.id, override.version)
+    }
+
+    const compiled = compile(agentSpec, undefined, {
+      items: overrideItems.size ? overrideItems : undefined,
+      versions: overrideVersions.size ? overrideVersions : undefined,
+      agentVersion,
+    })
+    if ("errors" in compiled) {
+      return finish("error", [], compiled.errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+    }
+
+    await agentTestStore.createRun(agentID, {
+      ...baseRun(),
+      status: "running",
+    })
+
+    const testAgents: Agent.Registry = {
+      get: (id) => (id === agentSpec.id ? compiled.agent : registry.get(id)),
+      list: () => {
+        const others = registry.list().filter((agent) => agent.id !== agentSpec.id)
+        return [compiled.agent, ...others]
+      },
+      default: () => compiled.agent,
+      recover: (input) => registry.recover?.(input),
+    }
+    const testStore = Store.memory()
+    // Scripted checks wiring with a fixed model; agent uses the candidate's configured provider (never options.model).
+    const testHost = Host.create(config, testAgents, {
+      store: testStore,
+      ...(input.model === "scripted" ? { model: options.model ?? ScriptedModel.create([{ text: "" }]).model } : {}),
+      settings: (agent?: Host.Choice): Host.Settings => {
+        const base = state.settings
+        if (!agent?.provider) return base
+        const record = providerRecords.get(agent.provider)
+        const apiKey = providerKeys.get(agent.provider)
+        const model = agent.model ?? record?.info.models[0]
+        if (!record || apiKey === undefined || model === undefined) return base
+        const price = record.info.pricing?.[model]
+        return {
+          ...base,
+          provider: {
+            kind: record.info.kind,
+            model,
+            apiKey,
+            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+            ...(price ? { price } : {}),
+          },
+        }
+      },
+    })
+    // Auto-allow so wiring and behavior cases can exercise tools that ask for approval; permission.asked is still recorded.
+    testHost.engine.subscribeAll((event) => {
+      if (event.type === "permission.asked") void testHost.engine.permission.reply(event.request.id, "once")
+    })
+
+    try {
+      const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
+      const events = await testStore.events(outcome.runID)
+      const results = evaluateAgentTestAssertions(testCase.assertions, outcome, events)
+      const status: AgentTest.RunStatus = results.every((result) => result.passed) ? "passed" : "failed"
+      const secrets = redactionValues()
+      const finished = AgentTest.Run.parse(
+        redactValue(
+          {
+            id: runID,
+            caseID: testCase.id,
+            candidate: input.candidate,
+            model: input.model,
+            status,
+            results,
+            createdAt,
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
+    } catch (cause) {
+      const secrets = redactionValues()
+      const failed = AgentTest.Run.parse(
+        redactValue(
+          {
+            id: runID,
+            caseID: testCase.id,
+            candidate: input.candidate,
+            model: input.model,
+            status: "error",
+            results: [],
+            error: message(cause),
+            createdAt,
+            finishedAt: new Date().toISOString(),
+          },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    }
   }
 
   async function saveAgent(
@@ -6537,6 +6891,79 @@ function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknow
     idempotentHint: operation.idempotent === true,
     openWorldHint: true,
   }
+}
+
+/**
+ * Evaluates saved agent-test assertions against a finished engine run and its stored events.
+ * Answer checks use the run outcome; tool and permission checks fold the event log.
+ */
+function evaluateAgentTestAssertions(
+  assertions: readonly AgentTest.Assertion[],
+  outcome: { status: string; answer: string },
+  events: readonly Event.Info[],
+): AgentTest.AssertionResult[] {
+  const toolsCalled = new Set(events.flatMap((event) => (event.type === "tool.called" ? [event.tool] : [])))
+  const permissionsAsked = events.flatMap((event) => (event.type === "permission.asked" ? [event.request.tool] : []))
+  return assertions.map((assertion, index) => {
+    switch (assertion.type) {
+      case "answer_contains": {
+        const passed = outcome.answer.includes(assertion.text)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Answer did not contain '${assertion.text}'` }),
+        }
+      }
+      case "answer_not_contains": {
+        const passed = !outcome.answer.includes(assertion.text)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Answer contained '${assertion.text}'` }),
+        }
+      }
+      case "tool_called": {
+        const passed = toolsCalled.has(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Tool '${assertion.tool}' was not called` }),
+        }
+      }
+      case "tool_not_called": {
+        const passed = !toolsCalled.has(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Tool '${assertion.tool}' was called` }),
+        }
+      }
+      case "permission_asked": {
+        const passed =
+          assertion.tool === undefined ? permissionsAsked.length > 0 : permissionsAsked.includes(assertion.tool)
+        return {
+          index,
+          passed,
+          ...(passed
+            ? {}
+            : {
+                message:
+                  assertion.tool === undefined
+                    ? "No permission was asked"
+                    : `Permission was not asked for tool '${assertion.tool}'`,
+              }),
+        }
+      }
+      case "finished_ok": {
+        const passed = outcome.status === "completed"
+        return {
+          index,
+          passed,
+          ...(passed ? {} : { message: `Run finished as '${outcome.status}'` }),
+        }
+      }
+    }
+  })
 }
 
 function redactText(text: string, secrets: readonly string[]) {

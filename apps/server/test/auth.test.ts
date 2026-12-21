@@ -254,6 +254,14 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.undeprecate"]).toBe("authenticated")
   expect(Policy.MATRIX["agent.scores"]).toBe("authenticated")
   expect(Policy.MATRIX["run.scores"]).toBe("authenticated")
+  expect(Policy.MATRIX["run.feedback"]).toBe("authenticated")
+  expect(Policy.MATRIX["agentTest.list"]).toBe("authenticated")
+  expect(Policy.MATRIX["agentTest.create"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.update"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.remove"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.run"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.runs"]).toBe("authenticated")
+  expect(Policy.MATRIX["agentTest.getRun"]).toBe("authenticated")
 })
 
 test("HEAD requests take the GET route's policy", async () => {
