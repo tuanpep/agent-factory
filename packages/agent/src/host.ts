@@ -2,20 +2,29 @@ export * as Host from "./host"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider as ProviderContract } from "@xone/contracts/provider"
 import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { Model } from "./model"
 import type { Agent } from "./agent"
 import type { Config } from "./config"
 import { Engine } from "./engine"
 import type { Store } from "./store"
+import { AnthropicModel } from "./model/anthropic"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
 import { FallbackModel } from "./model/fallback"
 
-type Price = { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
+type Price = {
+  inputPerMTok: number
+  outputPerMTok: number
+  cachedPerMTok?: number
+  cacheWritePerMTok?: number
+}
 
 /** One model endpoint a run can call: what Studio stores for a provider, with its write-only key. */
 export interface ModelSettings {
+  /** Wire protocol; OpenAI-compatible when unset. */
+  kind?: ProviderContract.Kind
   model: string
   apiKey: string
   baseURL?: string
@@ -81,12 +90,13 @@ const unconfigured: Model.Info = {
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
   const build = (settings: Settings, entry: ModelSettings) => {
-    const base = OpenAIModel.create({
+    const shared = {
       apiKey: entry.apiKey,
       baseURL: entry.baseURL,
       model: entry.model,
       maxTokens: settings.maxTokens,
-    })
+    }
+    const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
     const priced = entry.price ? withPrice(base, entry.price) : base
     return RetryModel.wrap(priced, settings.retry)
   }
@@ -145,9 +155,16 @@ function withPrice(model: Model.Info, price: Price): Model.Info {
   }
 }
 
-export function costOf(usage: { input: number; output: number; cached?: number }, price: Price): number {
+export function costOf(
+  usage: { input: number; output: number; cached?: number; cacheWrite?: number },
+  price: Price,
+): number {
   const cached = Math.min(Math.max(usage.cached ?? 0, 0), usage.input)
-  const uncached = usage.input - cached
-  const inputCost = uncached * price.inputPerMTok + cached * (price.cachedPerMTok ?? price.inputPerMTok)
+  const cacheWrite = Math.min(Math.max(usage.cacheWrite ?? 0, 0), usage.input - cached)
+  const uncached = usage.input - cached - cacheWrite
+  const inputCost =
+    uncached * price.inputPerMTok +
+    cached * (price.cachedPerMTok ?? price.inputPerMTok) +
+    cacheWrite * (price.cacheWritePerMTok ?? price.inputPerMTok)
   return (inputCost + usage.output * price.outputPerMTok) / 1_000_000
 }

@@ -66,6 +66,8 @@ export interface Usage {
   total: number
   /** Prompt tokens served from the provider's cache; included in `input`. */
   cached?: number
+  /** Prompt tokens written to the provider's cache; included in `input`. */
+  cacheWrite?: number
   /** US-dollar cost when an adapter or wrapper knows it. */
   cost?: number
 }

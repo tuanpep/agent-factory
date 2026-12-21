@@ -115,6 +115,88 @@ function openAIStub(apiKey: string, seen: { model?: string; authorization: strin
   })
 }
 
+function anthropicStub(
+  apiKey: string,
+  seen: { model?: string; authorization: string | null; path: string }[],
+  failingModel?: string,
+) {
+  return Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const body = (await request.json()) as { model?: string; stream?: boolean }
+      const url = new URL(request.url)
+      seen.push({
+        model: body.model,
+        authorization: request.headers.get("authorization"),
+        path: url.pathname,
+      })
+      if (body.model === failingModel)
+        return Response.json(
+          { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+          { status: 429 },
+        )
+      const usage = { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 }
+      if (body.stream) {
+        const events = [
+          {
+            event: "message_start",
+            data: {
+              type: "message_start",
+              message: {
+                id: "msg_1",
+                type: "message",
+                role: "assistant",
+                model: body.model ?? "provider-model",
+                content: [],
+                stop_reason: null,
+                stop_sequence: null,
+                usage: { ...usage, output_tokens: 0 },
+              },
+            },
+          },
+          {
+            event: "content_block_start",
+            data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+          },
+          {
+            event: "content_block_delta",
+            data: {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "text_delta", text: `Done with ${apiKey}` },
+            },
+          },
+          { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
+          {
+            event: "message_delta",
+            data: {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn", stop_sequence: null },
+              usage: { output_tokens: usage.output_tokens },
+            },
+          },
+          { event: "message_stop", data: { type: "message_stop" } },
+        ]
+        return new Response(
+          events.map((item) => `event: ${item.event}\ndata: ${JSON.stringify(item.data)}\n\n`).join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      }
+      return Response.json({
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: body.model ?? "provider-model",
+        content: [{ type: "text", text: `Done with ${apiKey}` }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage,
+      })
+    },
+  })
+}
+
 async function createdProvider(builder: Builder.Info, input: Provider.CreateInput) {
   const result = await builder.providers.create(input)
   if (!("provider" in result)) throw new Error(JSON.stringify(result))
@@ -493,6 +575,89 @@ describe("managed model providers", () => {
       expect(JSON.stringify(events)).not.toContain(apiKey)
       expect(JSON.stringify(stored)).not.toContain(apiKey)
       expect(JSON.stringify(events)).toContain("***")
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("a provider's kind selects the native Anthropic adapter", async () => {
+    const apiKey = "sk-ant-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = anthropicStub(apiKey, seen)
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude",
+          kind: "anthropic",
+          models: ["claude-sonnet-5"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+          pricing: {
+            "claude-sonnet-5": {
+              inputPerMTok: 3_000_000,
+              outputPerMTok: 15_000_000,
+              cachedPerMTok: 300_000,
+              cacheWritePerMTok: 3_750_000,
+            },
+          },
+        }),
+      )
+      expect(provider.kind).toBe("anthropic")
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      // 3 uncached + 4 cached + 2 cache writes at their own prices, 2 output tokens.
+      expect(run.usage).toMatchObject({ input: 9, output: 2, total: 11, cached: 4, cost: 47.7 })
+      expect(seen).toEqual([{ model: "claude-sonnet-5", authorization: `Bearer ${apiKey}`, path: "/v1/messages" }])
+      const events = await ctx.builder.engine.store.events(run.runID)
+      expect(JSON.stringify(events)).not.toContain(apiKey)
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("an Anthropic fallback provider also uses the native adapter", async () => {
+    const apiKey = "sk-ant-fallback-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = anthropicStub(apiKey, seen, "claude-primary")
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      await ctx.builder.settings.update(
+        Settings.Info.parse({ ...ctx.builder.settings.get(), retry: { attempts: 0, baseMs: 1, maxMs: 1 } }),
+      )
+      const primary = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude primary",
+          kind: "anthropic",
+          models: ["claude-primary"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const fallback = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude fallback",
+          kind: "anthropic",
+          models: ["claude-fallback"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: primary.id,
+        fallbacks: [{ provider: fallback.id, model: "claude-fallback" }],
+      })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(seen).toEqual([
+        { model: "claude-primary", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
+        { model: "claude-fallback", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
+      ])
     } finally {
       await server.stop(true)
     }

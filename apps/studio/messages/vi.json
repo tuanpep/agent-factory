@@ -1796,12 +1796,18 @@
     },
     "fields": {
       "name": "Tên",
+      "kind": "Loại nhà cung cấp",
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
       "pricing": "Giá mô hình",
       "apiKey": "Khóa API"
     },
-    "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok và cachedPerMTok tùy chọn.",
+    "kindHint": "Giao thức mà nhà cung cấp này sử dụng. Tương thích OpenAI bao gồm OpenAI, Azure, Ollama, OpenRouter và hầu hết cổng kết nối; Anthropic dùng Messages API gốc.",
+    "kinds": {
+      "openai-compatible": "Tương thích OpenAI",
+      "anthropic": "Anthropic"
+    },
+    "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok, cachedPerMTok và cacheWritePerMTok tùy chọn.",
     "pricingPlaceholder": "Nhập giá mô hình dạng JSON",
     "modelsHint": "Thêm ít nhất một mô hình. Mô hình đầu tiên là mặc định.",
     "modelsPlaceholder": "Nhập tên mô hình và nhấn Enter",
