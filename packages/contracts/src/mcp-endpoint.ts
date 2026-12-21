@@ -20,6 +20,14 @@ export const Query = z.object({
    * agents; `production` is the default.
    */
   label: z.string().trim().min(1).max(64).default("production"),
+  /**
+   * Opt in to mapping this MCP session to one Xone session: the first `ask_<agent>` call creates it and later
+   * calls in the same MCP session continue that conversation. Accepts `true`/`1` to enable.
+   */
+  session: z
+    .enum(["true", "false", "1", "0"])
+    .default("false")
+    .transform((value) => value === "true" || value === "1"),
 })
 export type Query = z.infer<typeof Query>
 
@@ -51,6 +59,8 @@ export type Tool = {
   name: string
   description: string
   inputSchema: typeof TASK_INPUT_SCHEMA
+  /** The tool can run synchronously or as an MCP task the client polls. */
+  execution: { taskSupport: "optional" }
 }
 
 /** The MCP tool for one agent: its name, description and the shared `task` input schema. */
@@ -59,6 +69,7 @@ export function tool(agent: { name: string; description: string }): Tool {
     name: toolName(agent.name),
     description: agent.description,
     inputSchema: TASK_INPUT_SCHEMA,
+    execution: { taskSupport: "optional" },
   }
 }
 
@@ -72,5 +83,7 @@ export const RunResult = z.object({
   status: Run.Info.shape.status,
   answer: z.string(),
   presentation: Presentation.Info.optional(),
+  /** The Xone session when the MCP session is mapped to one. */
+  sessionID: z.string().optional(),
 })
 export type RunResult = z.infer<typeof RunResult>
