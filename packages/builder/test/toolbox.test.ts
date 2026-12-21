@@ -269,6 +269,7 @@ test("the operator publishes an API toolbox and a real run uses the pinned publi
         prompt: "Look up orders.",
         tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
@@ -413,12 +414,13 @@ test("toolbox writes validate field errors, enforce unique names and prefixes, a
         name: "user",
         tools: [{ toolbox: first.id, version: 2 }],
       }),
+      admin,
     )
     if (!("spec" in using)) throw new Error(JSON.stringify(using))
     expect(await ctx.builder.toolboxes.remove(first.id)).toMatchObject({
       errors: [{ path: ["id"], message: "Used by: user" }],
     })
-    await ctx.builder.agents.remove(using.spec.id)
+    await ctx.builder.agents.remove(using.spec.id, admin)
     expect(await ctx.builder.toolboxes.remove(first.id)).toBe(true)
     expect(await ctx.builder.toolboxes.remove(first.id)).toBe(false)
   } finally {
@@ -526,6 +528,7 @@ test("native toolbox tools publish, catalog and run with canonical names and pin
   expect(published).toHaveProperty("detail")
   const agent = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "timer", tools: [{ toolbox: created.id, version: 2 }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
@@ -777,6 +780,7 @@ test("rollback publishes a new version without changing existing pinned agents o
 
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const beforeRun = await ctx.builder.engine.run({ task: "one", agentID: agent.spec.id })
@@ -856,6 +860,7 @@ test("known secret values are redacted from saved specs, versions, catalog, test
         name: "leaker",
         tools: [{ toolbox: created.id, version: published.detail.publishedVersion! }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const run = await ctx.builder.engine.run({ task: "leak", agentID: agent.spec.id })
@@ -1000,6 +1005,7 @@ test("write operations default to ask, destructive ones are never remembered, an
         name: "assistant",
         tools: [{ toolbox: created.id, version: 2 }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const compiled = ctx.builder.engine.agents.get(agent.spec.id)!
@@ -1066,6 +1072,7 @@ test("a saved allow rule never auto-allows a destructive toolbox tool", async ()
         name: "assistant",
         tools: [{ toolbox: created.id, version: 2 }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     await ctx.builder.engine.store.saveRule({
@@ -1100,6 +1107,7 @@ test("tool name collisions, missing versions, operations and unpublished refs ar
     expect(
       await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "draft-ref", tools: [{ toolbox: created.id, version: 1 }] }),
+        admin,
       ),
     ).toMatchObject({
       errors: [{ path: ["tools", 0, "toolbox"], message: expect.stringContaining("no published version 1") }],
@@ -1116,11 +1124,13 @@ test("tool name collisions, missing versions, operations and unpublished refs ar
           { toolbox: clockB.id, version: clockB.version },
         ],
       }),
+      admin,
     )
     expect("errors" in collision && collision.errors[0]?.message).toContain("Tool name collision")
     expect(
       await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "missing-op", tools: [{ toolbox: created.id, version: 2, tools: ["nope"] }] }),
+        admin,
       ),
     ).toMatchObject({
       errors: [{ path: ["tools", 0, "tools"], message: expect.stringContaining("no operation nope") }],
@@ -1131,6 +1141,7 @@ test("tool name collisions, missing versions, operations and unpublished refs ar
           name: "missing-box",
           tools: [{ toolbox: "tbx_00000000-0000-7000-8000-000000000099", version: 1 }],
         }),
+        admin,
       ),
     ).toMatchObject({
       errors: [{ path: ["tools", 0, "toolbox"], message: expect.stringContaining("Unknown toolbox") }],
@@ -1148,6 +1159,7 @@ test("recovery recompiles the original pin and refuses a disabled, missing or in
     await ctx.builder.toolboxes.publish(created.id)
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const tool = ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!
@@ -1213,7 +1225,7 @@ test("recovery recompiles the original pin and refuses a disabled, missing or in
     // Re-enable, then a missing live agent refuses a pinned orphan with field errors.
     await ctx.builder.toolboxes.update(created.id, toolboxInput(api.url, [getOrderOperation()]))
     await createOrphan("run_agent_missing", [pin])
-    await ctx.builder.agents.remove(agent.spec.id)
+    await ctx.builder.agents.remove(agent.spec.id, admin)
     const agentMissing = await ctx.builder.engine.recover({ resume: true })
     expect(agentMissing).toMatchObject({
       refused: [
@@ -1257,6 +1269,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
     await ctx.builder.toolboxes.publish(created.id)
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "assistant", tools: [{ toolbox: created.id, version: 2 }] }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const pinnedTool = ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!
@@ -1295,6 +1308,7 @@ test("recovery resumes from the pinned toolbox version even after the agent sele
         name: "assistant",
         tools: [{ toolbox: created.id, version: 4 }],
       }),
+      admin,
     )
     expect(updated).toHaveProperty("spec")
     expect(ctx.builder.engine.agents.get(agent.spec.id)!.tools[0]!.pin!.toolboxVersion).toBe(4)
@@ -1337,6 +1351,7 @@ test("recovery refuses a run when the live agent no longer includes the pinned t
         name: "assistant",
         tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const pin = ctx.builder.engine.agents
@@ -1365,6 +1380,7 @@ test("recovery refuses a run when the live agent no longer includes the pinned t
         name: "assistant",
         tools: [{ toolbox: created.id, version: 2, tools: ["get_status"] }],
       }),
+      admin,
     )
     expect(updated).toHaveProperty("spec")
     const recovered = await ctx.builder.engine.recover({ resume: true })
@@ -1840,7 +1856,10 @@ test("MCP output, tool errors and connection errors redact every known secret va
     }),
   )
   if (!("item" in created)) throw new Error(JSON.stringify(created))
-  const agent = await ctx.builder.agents.create(legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }))
+  const agent = await ctx.builder.agents.create(
+    legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }),
+    admin,
+  )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
   const leak = tools.find((tool) => tool.name === "secret_leak")!
@@ -1912,7 +1931,10 @@ test("MCP tool names, resources and provenance redact known secrets while execut
     }),
   )
   if (!("item" in created)) throw new Error(JSON.stringify(created))
-  const agent = await ctx.builder.agents.create(legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }))
+  const agent = await ctx.builder.agents.create(
+    legacySpec({ name: "assistant", tools: [{ mcp: created.item.id }] }),
+    admin,
+  )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const tools = ctx.builder.engine.agents.get(agent.spec.id)!.tools
   const named = tools.find((tool) => tool.name === "secret_named_***")
@@ -1922,6 +1944,9 @@ test("MCP tool names, resources and provenance redact known secrets while execut
   expect(named!.resources?.({})).toEqual(["named_***"])
   expect(JSON.stringify(named!.resources?.({}))).not.toContain(token)
   expect(JSON.stringify(ctx.builder.catalogTools())).not.toContain(token)
+  ctx.builder.engine.subscribeAll((event) => {
+    if (event.type === "permission.asked") void ctx.builder.engine.permission.reply(event.request.id, "once")
+  })
   const run = await ctx.builder.engine.run({ task: "named", agentID: agent.spec.id })
   expect(run.status).toBe("completed")
   const events = await ctx.builder.engine.store.events(run.runID)
@@ -1970,6 +1995,7 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
 
   const agent = await ctx.builder.agents.create(
     legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const firstPin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!.pin!
@@ -2005,7 +2031,10 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
 
   // New selection is blocked until an operator accepts the changed definition.
   expect(
-    await ctx.builder.agents.create(legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] })),
+    await ctx.builder.agents.create(
+      legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+      admin,
+    ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
@@ -2029,6 +2058,7 @@ test("MCP full-definition hashes persist baselines, mark changes for review and 
   expect(ctx.builder.catalogTools().find((tool) => tool.name === "echo_ping")!.review.state).toBe("approved")
   const afterAccept = await ctx.builder.agents.create(
     legacySpec({ name: "after", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in afterAccept)) throw new Error(JSON.stringify(afterAccept))
   const acceptedTool = ctx.builder.engine.agents
@@ -2084,6 +2114,7 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
     legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const firstPin = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!.pin!
@@ -2104,13 +2135,14 @@ test("existing MCP tools keep the approved readOnly and remote target across a s
   expect(await existing.execute({}, { runID: "r", callID: "c", step: 1 })).toBe("called:a.b")
   expect(remote.called.at(-1)).toBe("a.b")
   expect(
-    await ctx.builder.agents.create(legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] })),
+    await ctx.builder.agents.create(legacySpec({ name: "blocked", tools: [{ mcp: serverID, tools: ["a_b"] }] }), admin),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   await ctx.builder.mcpReviews.accept(serverID, "echo_a_b", {})
   const after = await ctx.builder.agents.create(
     legacySpec({ name: "after", tools: [{ mcp: serverID, tools: ["a_b"] }] }),
+    admin,
   )
   if (!("spec" in after)) throw new Error(JSON.stringify(after))
   const accepted = ctx.builder.engine.agents.get(after.spec.id)!.tools.find((tool) => tool.name === "echo_a_b")!
@@ -2130,6 +2162,7 @@ test("existing MCP tools keep the approved effect when the live readOnly hint fl
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
     legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const before = ctx.builder.engine.agents.get(agent.spec.id)!.tools.find((tool) => tool.name === "echo_ping")!
@@ -2180,14 +2213,20 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
   expect(withNew.find((record) => record.toolName === "echo_ping")).toMatchObject({ state: "approved" })
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(false)
   expect(
-    await ctx.builder.agents.create(legacySpec({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] })),
+    await ctx.builder.agents.create(
+      legacySpec({ name: "blocked-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
+      admin,
+    ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   await ctx.builder.mcpReviews.accept(serverID, "echo_new", {})
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_new")).toBe(true)
   expect(
-    await ctx.builder.agents.create(legacySpec({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] })),
+    await ctx.builder.agents.create(
+      legacySpec({ name: "allowed-new", tools: [{ mcp: serverID, tools: ["new"] }] }),
+      admin,
+    ),
   ).toHaveProperty("spec")
 
   names = ["renamed"]
@@ -2199,12 +2238,16 @@ test("new and renamed MCP tools on an existing server stay hidden until review a
   expect(
     await ctx.builder.agents.create(
       legacySpec({ name: "blocked-renamed", tools: [{ mcp: serverID, tools: ["renamed"] }] }),
+      admin,
     ),
   ).toMatchObject({
     errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("needs operator review") }],
   })
   expect(
-    await ctx.builder.agents.create(legacySpec({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] })),
+    await ctx.builder.agents.create(
+      legacySpec({ name: "old-name", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+      admin,
+    ),
   ).toMatchObject({ errors: [{ path: ["tools", 0, "tools"], message: expect.stringContaining("has no tool") }] })
   await ctx.builder.mcpReviews.accept(serverID, "echo_renamed", {})
   expect(ctx.builder.catalogTools().some((tool) => tool.name === "echo_renamed")).toBe(true)
@@ -2230,6 +2273,7 @@ test("a secret that becomes known later is scrubbed from MCP review baselines, c
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
     legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
 
@@ -2303,6 +2347,7 @@ test("an allowEnv change scrubs newly known MCP secrets from stored baselines an
   const serverID = created.item.id
   const agent = await ctx.builder.agents.create(
     legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   await ctx.builder.settings.update({
@@ -2334,6 +2379,7 @@ test("a pre-existing MCP server with no stored review rows keeps its tools appro
   const serverID = created.item.id
   const agent = await first.builder.agents.create(
     legacySpec({ name: "assistant", tools: [{ mcp: serverID, tools: ["ping"] }] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
 
@@ -2412,6 +2458,7 @@ test("late-known secrets are redacted from stored toolbox drafts, versions, test
         name: "leak-agent",
         tools: [{ toolbox: first.id, version: published.detail.publishedVersion }],
       }),
+      admin,
     )
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     expect(JSON.stringify(ctx.builder.engine.agents.get(agent.spec.id)?.tools ?? [])).not.toContain(otherSecret)
@@ -2427,6 +2474,7 @@ test("known secrets are redacted from run tasks, session titles and live streame
   })
   const agent = await ctx.builder.agents.create(
     AgentSpec.Input.parse({ name: "assistant", prompt: "Help.", tools: [] }),
+    admin,
   )
   if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
   const custom = await ctx.builder.engine.createSession({ agentID: agent.spec.id, title: `Custom ${token}` })

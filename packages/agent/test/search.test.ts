@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { z } from "zod"
 
-import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 
 import { AgentSpec } from "../src/agent-spec"
 import { Engine } from "../src/engine"
@@ -128,6 +128,7 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     skills: [],
     subagents: [],
     policies: [],
+    guardrails: [],
     permission: {},
     memory: { scope: "user_agent", shared: { access: "none" } },
     limits: {},
@@ -179,5 +180,30 @@ describe("AgentSpec discovery compile", () => {
     expect(compiled).toMatchObject({
       errors: [{ path: ["tools"], message: expect.stringContaining("Tool name collision: tool_search") }],
     })
+  })
+
+  test("clamps limits to platform ceilings and warns about oversized stored fields", () => {
+    const { spec, catalog, defaults } = compileSetup()
+    const compiled = AgentSpec.compile(
+      {
+        ...spec,
+        prompt: "x".repeat(AgentSpecContract.Bounds.prompt + 1),
+        limits: { maxSteps: 500, budget: { maxTokens: 50_000, maxCost: 2 } },
+      },
+      catalog,
+      { ...defaults, maxStepsCeiling: 20, maxTokensCeiling: 5000 },
+    )
+    if ("errors" in compiled) throw new Error(JSON.stringify(compiled.errors))
+    expect(compiled.agent.maxSteps).toBe(20)
+    expect(compiled.agent.budget).toEqual({ maxTokens: 5000, maxCost: 2 })
+    expect(compiled.sources.maxSteps).toEqual({ value: 20, source: "agent" })
+    expect(compiled.warnings).toEqual([
+      expect.objectContaining({ path: ["prompt"], message: expect.stringContaining("at most") }),
+      expect.objectContaining({ path: ["limits", "maxSteps"], message: expect.stringContaining("ceiling 20") }),
+      expect.objectContaining({
+        path: ["limits", "budget", "maxTokens"],
+        message: expect.stringContaining("ceiling 5000"),
+      }),
+    ])
   })
 })

@@ -4,6 +4,8 @@ import { z } from "zod"
 
 import { Agent } from "./agent"
 import { Id } from "./id"
+import { Inputs } from "./inputs"
+import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
@@ -42,6 +44,70 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
+/** A label name such as `production`, `staging` or `team-finance`. */
+export const Label = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Use lowercase letters, digits and -")
+  .max(40)
+export type Label = z.infer<typeof Label>
+
+/** A subagent: a bare ID follows `production`; an object follows a label or pins an exact version. */
+export const SubagentRef = z.union([
+  Id.Agent,
+  z.strictObject({ agent: Id.Agent, label: Label }),
+  z.strictObject({ agent: Id.Agent, version: z.number().int().positive() }),
+])
+export type SubagentRef = z.infer<typeof SubagentRef>
+
+/** A label pointer: the version a label resolves to for one agent. */
+export const LabelTarget = z.object({
+  label: Label,
+  version: z.number().int().positive(),
+})
+export type LabelTarget = z.infer<typeof LabelTarget>
+
+/** A prompt reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const PromptRef = z.union([
+  Id.Prompt,
+  z.strictObject({ prompt: Id.Prompt, label: Registry.Label }),
+  z.strictObject({ prompt: Id.Prompt, version: z.number().int().positive() }),
+])
+export type PromptRef = z.infer<typeof PromptRef>
+
+/** A skill reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const SkillRef = z.union([
+  Id.Skill,
+  z.strictObject({ skill: Id.Skill, label: Registry.Label }),
+  z.strictObject({ skill: Id.Skill, version: z.number().int().positive() }),
+])
+export type SkillRef = z.infer<typeof SkillRef>
+
+/** A policy reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
+export const PolicyRef = z.union([
+  Id.Policy,
+  z.strictObject({ policy: Id.Policy, label: Registry.Label }),
+  z.strictObject({ policy: Id.Policy, version: z.number().int().positive() }),
+])
+export type PolicyRef = z.infer<typeof PolicyRef>
+
+/** Any registry part reference: a bare ID (follows `production`), a label, or an exact version. */
+export const PartRef = z.union([PromptRef, SkillRef, PolicyRef])
+export type PartRef = z.infer<typeof PartRef>
+
+/** Field size limits for new agent specs. Stored specs written before these limits still load and warn. */
+export const Bounds = {
+  name: 100,
+  description: 2000,
+  prompt: 100_000,
+  references: 100,
+  tools: 100,
+  toolNames: 500,
+  toolName: 200,
+  permissionRules: 500,
+  permissionPatterns: 1000,
+  resourcePattern: 500,
+} as const
+
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
@@ -55,6 +121,49 @@ export const Limits = z.object({
 })
 export type Limits = z.infer<typeof Limits>
 
+/** A file a run is expected to leave in its session workspace. */
+export const OutputFile = z.strictObject({
+  name: z
+    .string()
+    .min(1)
+    .refine(
+      (name) => name !== "." && name !== ".." && !/[\\/\p{Cc}\p{Cf}\p{Cs}]/u.test(name),
+      "Use a plain filename without separators or control characters",
+    )
+    .refine((name) => new TextEncoder().encode(name).length <= 255, "Keep the filename to 255 UTF-8 bytes or fewer")
+    .describe("Display filename without a folder, such as report.md."),
+  mediaType: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+*-]+(\s*;.*)?$/, "Use a media type such as text/csv")
+    .optional(),
+  /** Missing required files are reported back to the model once and then warned about on the run. */
+  required: z.boolean().optional(),
+})
+export type OutputFile = z.infer<typeof OutputFile>
+
+/** The run's declared output contract: a machine result schema and/or expected workspace files. */
+export const Output = z.strictObject({
+  /** JSON Schema of the run's result, submitted with the built-in `submit_result` tool. */
+  schema: JsonSchema.Info.optional(),
+  files: z.array(OutputFile).optional(),
+})
+export type Output = z.infer<typeof Output>
+
+export const InputSpec = Inputs.Spec
+export type InputSpec = z.infer<typeof InputSpec>
+
+export const InputFiles = Inputs.Files
+export type InputFiles = z.infer<typeof InputFiles>
+
+export const IO = z.strictObject({
+  input: InputSpec.optional(),
+  output: Output.optional(),
+})
+export type IO = z.infer<typeof IO>
+
 /** An agent as pure data: what the server stores and `compile` turns into an engine agent. Unknown keys are dropped. */
 export const Info = z.object({
   id: Id.Agent,
@@ -63,20 +172,26 @@ export const Info = z.object({
   description: z.string().default(""),
   category: Registry.Category,
   /** Prompt blocks from the registry, put before `prompt` in this order. */
-  prompts: z.array(Id.Prompt).default([]),
+  prompts: z.array(PromptRef).default([]),
   prompt: z.string().default(""),
   tools: z.array(ToolRef).default([]),
   /** Skills from the registry the model may load. */
-  skills: z.array(Id.Skill).default([]),
-  /** Agents this one may delegate to. */
-  subagents: z.array(Id.Agent).default([]),
+  skills: z.array(SkillRef).default([]),
+  /** Knowledge bases the agent's knowledge tools may search. */
+  knowledgeBases: z.array(Id.KnowledgeBase).optional(),
+  /** Agents this one may delegate to, each following a label or pinned to a version. */
+  subagents: z.array(SubagentRef).default([]),
   /** Policies from the registry, merged in this order before `permission`. */
-  policies: z.array(Id.Policy).default([]),
+  policies: z.array(PolicyRef).default([]),
+  /** Guardrails from the registry, evaluated after the platform set in this order. */
+  guardrails: z.array(Id.Guardrail).default([]),
   /** The agent's own rules, applied last. Everything is capped by the policy ceiling. */
   permission: Permission.Ruleset.default({}),
   /** Long-term memory scope for this agent; default per-user and per-agent, with extraction off and no shared memory. */
   memory: Memory.Settings.default(Memory.DEFAULT_SETTINGS),
   limits: Limits.default({}),
+  /** Declared input and output contracts. Unset keeps the free-text, no-expected-files behavior. */
+  io: IO.optional(),
   mode: Agent.Mode.default("primary"),
   /** A Studio-managed model provider; unset uses the platform default model. */
   provider: Id.Provider.optional(),
@@ -90,19 +205,58 @@ export type Info = z.infer<typeof Info>
  * version this save publishes; it is not stored on the spec. A legacy registry `McpRef` is still read from stored
  * specs, but refused here so new and updated agents reference toolboxes instead.
  */
-export const Input = Info.omit({ id: true })
-  .extend({ changelog: z.string().trim().max(500).optional() })
-  .superRefine((input, ctx) => {
-    input.tools.forEach((tool, index) => {
-      if ("mcp" in tool)
-        ctx.addIssue({
-          code: "custom",
-          path: ["tools", index],
-          message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
-        })
-    })
+const inputFields = Info.omit({ id: true })
+
+function refuseMcpRefs(
+  input: { tools: ToolRef[] },
+  ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
+) {
+  input.tools.forEach((tool, index) => {
+    if ("mcp" in tool)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tools", index],
+        message: "MCP refs are read-only; add an MCP source to a toolbox and select the toolbox instead",
+      })
   })
+}
+
+function validateInput(
+  input: ReturnType<typeof inputFields.parse>,
+  ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
+) {
+  refuseMcpRefs(input, ctx)
+  for (const issue of boundViolations(input))
+    ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+}
+
+export const Input = inputFields.extend({ changelog: z.string().trim().max(500).optional() }).superRefine(validateInput)
 export type Input = z.infer<typeof Input>
+
+/** Save the agent draft, optionally only while the stored draft is still at `expectedRevision`. */
+export const SaveDraftInput = inputFields
+  .extend({ expectedRevision: z.number().int().positive().optional() })
+  .superRefine(validateInput)
+export type SaveDraftInput = z.infer<typeof SaveDraftInput>
+
+/** Publish the draft as a new immutable agent version, optionally compare-and-set on its revision. */
+export const PublishInput = z.object({
+  changelog: z.string().trim().max(500).optional(),
+  expectedDraftRevision: z.number().int().positive().optional(),
+})
+export type PublishInput = z.infer<typeof PublishInput>
+
+/** Move a label to a version, optionally compare-and-set and with a reason for the audit record. */
+export const PromoteInput = z.object({
+  version: z.number().int().positive(),
+  expectedVersion: z.number().int().positive().nullable().optional(),
+  reason: z.string().trim().max(500).optional(),
+})
+export type PromoteInput = z.infer<typeof PromoteInput>
+
+/** Replace an agent only while it is still at the revision the editor read. */
+export const UpdateInput = Input.extend({ revision: z.number().int().positive() })
+export type UpdateInput = z.infer<typeof UpdateInput>
 
 const versionFields = {
   agentID: Id.Agent,
@@ -111,6 +265,7 @@ const versionFields = {
   changelog: z.string().nullable(),
   author: z.string(),
   createdAt: z.string(),
+  deprecatedAt: z.string().nullable().optional(),
 }
 
 /** One published version of an agent in a history list, without its spec snapshot. */
@@ -128,6 +283,80 @@ export const FieldError = z.object({
 })
 export type FieldError = z.infer<typeof FieldError>
 
-/** A stored agent with what keeps it from running, if anything. */
-export const Detail = z.object({ spec: Info, errors: z.array(FieldError) })
+/** A stored agent with its optimistic revision and what keeps it from running, if anything. */
+export const Detail = z.object({
+  spec: Info,
+  errors: z.array(FieldError),
+  revision: z.number().int().positive(),
+  /** Non-blocking compile findings, such as clamped limits or oversized stored fields. */
+  warnings: z.array(FieldError).optional(),
+})
 export type Detail = z.infer<typeof Detail>
+
+/** The editable agent draft: one revision of the spec with its hash, validation errors and labels. */
+export const Draft = z.object({
+  agentID: Id.Agent,
+  revision: z.number().int().positive(),
+  hash: z.string(),
+  spec: Info,
+  errors: z.array(FieldError).default([]),
+  labels: z.record(Label, z.number().int().positive()).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Draft = z.infer<typeof Draft>
+
+type Path = FieldError["path"]
+
+const tooLong = (value: string | undefined, max: number, path: Path, label: string): FieldError[] =>
+  value !== undefined && value.length > max ? [{ path, message: `Use a ${label} of at most ${max} characters` }] : []
+
+const tooMany = (size: number, max: number, path: Path, label: string): FieldError[] =>
+  size > max ? [{ path, message: `Use at most ${max} ${label}` }] : []
+
+/**
+ * Sizes in one spec beyond `Bounds`, at their field paths. New saves refuse these; stored specs still load and
+ * report them as compile warnings.
+ */
+export function boundViolations(
+  spec: Pick<
+    Info,
+    "name" | "description" | "prompt" | "prompts" | "tools" | "skills" | "subagents" | "policies" | "permission"
+  >,
+): FieldError[] {
+  const violations: FieldError[] = [
+    ...tooLong(spec.name, Bounds.name, ["name"], "name"),
+    ...tooLong(spec.description, Bounds.description, ["description"], "description"),
+    ...tooLong(spec.prompt, Bounds.prompt, ["prompt"], "prompt"),
+    ...tooMany(spec.prompts.length, Bounds.references, ["prompts"], "prompt blocks"),
+    ...tooMany(spec.tools.length, Bounds.tools, ["tools"], "tools"),
+    ...tooMany(spec.skills.length, Bounds.references, ["skills"], "skills"),
+    ...tooMany(spec.subagents.length, Bounds.references, ["subagents"], "subagents"),
+    ...tooMany(spec.policies.length, Bounds.references, ["policies"], "policies"),
+  ]
+  spec.tools.forEach((tool, index) => {
+    if (tool.tools !== undefined) {
+      violations.push(...tooMany(tool.tools.length, Bounds.toolNames, ["tools", index, "tools"], "tool names"))
+      tool.tools.forEach((name, at) =>
+        violations.push(...tooLong(name, Bounds.toolName, ["tools", index, "tools", at], "tool name")),
+      )
+    }
+    if ("toolbox" in tool && tool.auth !== undefined)
+      violations.push(
+        ...tooMany(Object.keys(tool.auth).length, Bounds.references, ["tools", index, "auth"], "auth schemes"),
+      )
+  })
+  const rules = Object.entries(spec.permission)
+  violations.push(...tooMany(rules.length, Bounds.permissionRules, ["permission"], "permission rules"))
+  let patterns = 0
+  for (const [tool, rule] of rules) {
+    violations.push(...tooLong(tool, Bounds.toolName, ["permission", tool], "tool name"))
+    if (typeof rule === "string") continue
+    const entries = Object.entries(rule)
+    patterns += entries.length
+    for (const [pattern] of entries)
+      violations.push(...tooLong(pattern, Bounds.resourcePattern, ["permission", tool, pattern], "resource pattern"))
+  }
+  violations.push(...tooMany(patterns, Bounds.permissionPatterns, ["permission"], "permission patterns"))
+  return violations
+}

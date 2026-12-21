@@ -9,6 +9,7 @@ import {
   IconPlayerPlay,
   IconRefresh,
   IconRepeat,
+  IconShieldExclamation,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
@@ -49,6 +50,7 @@ const noteIcon: Record<Note["kind"], typeof IconBulb> = {
   resumed: IconPlayerPlay,
   retried: IconRefresh,
   loop: IconRepeat,
+  guard: IconShieldExclamation,
   memory: IconBrain,
   budget: IconCoin,
 };
@@ -56,6 +58,7 @@ const noteIcon: Record<Note["kind"], typeof IconBulb> = {
 const noteColor: Partial<Record<Note["kind"], string>> = {
   retried: "var(--mantine-color-orange-text)",
   loop: "var(--mantine-color-orange-text)",
+  guard: "var(--mantine-color-red-text)",
   budget: "var(--mantine-color-red-text)",
 };
 
@@ -95,6 +98,13 @@ export function TraceNote({ item }: { item: Note }) {
       case "loop":
         return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
           repeats: item.repeats,
+        });
+      case "guard":
+        return t("guardrailTripped", {
+          guardrail: item.guardrailID,
+          action: item.action,
+          stage: item.stage,
+          reason: item.reason,
         });
       case "memory":
         if (item.action === "saved")

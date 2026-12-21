@@ -16,6 +16,7 @@ const draft: AgentDraft = {
   skills: [],
   subagents: [],
   policies: [],
+  guardrails: [],
   memory: {
     scope: "user_agent",
     shared: { access: "none" },
@@ -39,6 +40,8 @@ const draft: AgentDraft = {
   maxSteps: "",
   maxTokens: "",
   maxCost: "",
+  inputFields: [],
+  inputFiles: { accept: "", min: "", max: "", description: "" },
 };
 
 it("renders scope, recall budget and topics with examples", () => {

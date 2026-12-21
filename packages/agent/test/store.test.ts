@@ -117,6 +117,22 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_pins")).toMatchObject({ pins, parts })
     })
 
+    test("records the server-set origin on the run record", async () => {
+      await using made = await make()
+      const store = made.store
+      const origin = { kind: "webhook" as const, triggerID: "trg_1" }
+      await store.create({
+        id: "run_origin",
+        task: "t",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        origin,
+      })
+      expect(await store.get("run_origin")).toMatchObject({ origin })
+    })
+
     test("records the agent and the parent run", async () => {
       await using made = await make()
       const store = made.store
@@ -226,6 +242,58 @@ for (const [name, make] of Object.entries(adapters)) {
       expect((await store.runs("session_a")).map((info) => info.id)).toEqual(["run_1", won[0]!.id])
       expect(await store.getSession("session_a")).toMatchObject({ lastRunID: won[0]!.id, title: "Renamed" })
       expect(await store.getSession("session_none")).toBeUndefined()
+    })
+
+    test("sessions: pins the resolved agent version and policies", async () => {
+      await using made = await make()
+      const store = made.store
+      const policyPins = [
+        {
+          kind: "policy" as const,
+          id: "pol_00000000-0000-7000-8000-000000000001",
+          version: 2,
+          label: "production",
+          hash: "a".repeat(64),
+        },
+        {
+          kind: "policy" as const,
+          id: "pol_00000000-0000-7000-8000-000000000002",
+          version: 1,
+          hash: "b".repeat(64),
+        },
+      ]
+      const created = await store.createSession({
+        id: "session_pins",
+        agentID: "agent_a",
+        agent: "Assistant",
+        agentVersion: 5,
+        policyPins,
+        title: "Pinned",
+      })
+      expect(created).toMatchObject({ agentVersion: 5, policyPins })
+      // Stored pins do not share mutable input arrays.
+      policyPins[0]!.version = 99
+      expect(await store.getSession("session_pins")).toMatchObject({
+        agentVersion: 5,
+        policyPins: [
+          { id: "pol_00000000-0000-7000-8000-000000000001", version: 2, label: "production" },
+          { id: "pol_00000000-0000-7000-8000-000000000002", version: 1 },
+        ],
+      })
+      expect((await store.listSessions()).items.find((session) => session.id === "session_pins")).toMatchObject({
+        agentVersion: 5,
+        policyPins: [{ version: 2 }, { version: 1 }],
+      })
+
+      const legacy = await store.createSession({
+        id: "session_old",
+        agentID: "agent_a",
+        agent: "Assistant",
+        title: "Old",
+      })
+      expect(legacy).not.toHaveProperty("agentVersion")
+      expect(legacy).not.toHaveProperty("policyPins")
+      expect(await store.getSession("session_old")).not.toHaveProperty("policyPins")
     })
 
     test("sessions: filter, search, paginate and count", async () => {
@@ -482,6 +550,39 @@ for (const [name, make] of Object.entries(adapters)) {
     })
   })
 }
+
+test.skipIf(!url)("PostgreSQL upgrades sessions with agent version and policy pin columns", async () => {
+  await using database = await tmpDatabase()
+  const sql = new SQL(database.url)
+  try {
+    await Migrations.applyAll(sql, [
+      { scope: PostgresStore.migration.scope, steps: PostgresStore.migration.steps.slice(0, -1) },
+    ])
+    await sql`INSERT INTO session (id, agent_id, agent, title) VALUES ('session_legacy', 'a', 'A', 'Old')`
+    await Migrations.applyAll(sql, [PostgresStore.migration])
+    const store = PostgresStore.connect(sql)
+    const legacy = await store.getSession("session_legacy")
+    expect(legacy).toMatchObject({ id: "session_legacy", title: "Old" })
+    expect(legacy).not.toHaveProperty("agentVersion")
+    expect(legacy).not.toHaveProperty("policyPins")
+
+    const policyPins = [
+      { kind: "policy" as const, id: "pol_00000000-0000-7000-8000-000000000001", version: 3, hash: "c".repeat(64) },
+    ]
+    const created = await store.createSession({
+      id: "session_new",
+      agentID: "a",
+      agent: "A",
+      agentVersion: 4,
+      policyPins,
+      title: "New",
+    })
+    expect(created).toMatchObject({ agentVersion: 4, policyPins })
+    expect(await store.getSession("session_new")).toMatchObject({ agentVersion: 4, policyPins })
+  } finally {
+    await sql.close()
+  }
+})
 
 describe.skipIf(!url)("Migrations", () => {
   test("each step runs once, servers starting together included, and a newer database is refused", async () => {

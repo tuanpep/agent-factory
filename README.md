@@ -13,11 +13,12 @@ bun run dev                                                     # server :3001, 
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
 step limit, compaction, tool output cap, loop guard, retries, workspace source, permission rules, registry env allowlist
-and autoPromote, egress approvals and recovery. Model providers and their write-only API keys are managed in Studio
-(`GET/PUT /api/providers`); each agent selects the provider it uses. Bootstrap secrets live in `.env`; per-user secrets,
-connection tokens and client secrets, and provider API keys are encrypted in PostgreSQL
-(`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see [Authentication, roles and secrets](#authentication-roles-and-secrets)
-and [Connections and OAuth](#connections-and-oauth)). OAuth setup also needs `XONE_PUBLIC_ORIGIN`.
+and autoPromote, egress approvals, recovery, session lifetimes, rate limits, SSO providers and MFA enforcement. Model
+providers and their write-only API keys are managed in Studio (`GET/PUT /api/providers`); each agent selects the
+provider it uses. Bootstrap secrets live in `.env`; per-user secrets, connection tokens and client secrets, and provider
+API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
+[Authentication, roles and secrets](#authentication-roles-and-secrets) and [Connections and OAuth](#connections-and-oauth)).
+OAuth setup also needs `XONE_PUBLIC_ORIGIN`.
 
 ## Docker
 
@@ -55,8 +56,25 @@ tools resolve file names against that workspace:
   visible files, separately.
 - `read_file` reads the newest file with that name from the session workspace, falling back to a read-only local input,
   or reads a run/session artifact by ID.
-- `write_file` saves a new text file version to the session workspace so later runs in the same session can read it and
-  a person can download it. An agent run without a session keeps the previous per-run scope.
+- `write_file` saves a new file version to the session workspace so later runs in the same session can read it and
+  a person can download it. It takes an optional `mediaType` and `encoding: "utf8" | "base64"` (default `utf8`) for
+  text and binary files up to 25 MiB. An agent run without a session keeps the previous per-run scope. Each artifact
+  records its `version` per `(session, filename)`; artifact lists show the history and downloads accept `?version=`.
+- An agent's `io.output` may declare a JSON Schema result and expected workspace files. With `schema`, the run offers
+  a built-in `submit_result` tool whose parameters are the schema; a valid call ends the run with `Run.Info.output`
+  and `run.finished.output` (an invalid result is returned to the model once, then the run fails). With `files`, a
+  missing `required` file is reported to the model once and then recorded in `Run.Info.warnings`.
+- An agent's `io.input` may declare a JSON Schema for the fields a task needs and accepted files (`accept` media
+  types or extensions, optional `min`/`max`). `POST /api/runs` validates `inputs` once against the schema at the HTTP
+  boundary; `task` becomes optional when inputs satisfy it, and the engine renders validated values into the first
+  user message as a fenced JSON block. Runs keep `Run.Info.inputs`. Accepted files are checked against the run's
+  session attachments. Chat renders a form from the schema in the composer and uses `accept` for its file picker;
+  Studio's agent editor builds the fields and previews that form. Webhook triggers map body fields to inputs with a
+  JSON Pointer map (`inputMap`), and scheduled triggers can use computed `now`, `today` and `lastRunAt` input values.
+- `artifactRetentionDays` in platform settings optionally expires old session artifacts and uploaded files; unset
+  keeps them as long as the session. `POST /api/artifacts/:artifactID/links` creates a signed, expiring public
+  download URL for one artifact, and `GET /api/artifacts/:artifactID/download?token=…` redeems it without a session.
+  Set `XONE_ARTIFACT_LINK_SECRET` to keep links valid across server processes and restarts.
 
 Chat can attach files to a message by drag-and-drop or the file picker. They upload into the session workspace, appear
 as removable chips, and go to the model as text, image or file content parts by artifact ID. Vision models receive the
@@ -82,6 +100,51 @@ stored bytes, failed writes, abandoned pending age, cleanup failures and missing
 contents. The existing tool-call transcript still contains generated text.
 
 - Change the host ports with `XONE_CHAT_PORT`, `XONE_STUDIO_PORT` and `XONE_SERVER_PORT`.
+
+## Knowledge bases
+
+Knowledge bases hold reference documents that agents can search, instead of putting documents only in skill files (no
+search) or in the shared `workspace/` folder (no access control). A base has a name, description and visibility:
+`private` bases are readable and manageable by their owner and admins; `org` bases are readable by every signed-in
+user, while only their owner and admins may change them. Admins may manage every base. Names are unique, ignoring case.
+
+- `POST /api/knowledge/:knowledgeBaseID/documents` uploads a document as a raw body with its URI-encoded name in
+  `X-File-Name` (the same upload style as skill files). The original bytes are kept in the private file store for
+  download, and its text is extracted with the same PDF, Office, OpenDocument, RTF, HTML, EPUB and plain-text
+  extractor; scanned images with no text layer are refused. Documents are limited to `Knowledge.MAX_DOCUMENT_BYTES`
+  (25 MiB) and names are unique per base.
+- Extraction stores the full text in the file store and splits it into overlapping chunks of about 1,200 characters
+  (preferring paragraph, line and word boundaries) in PostgreSQL through the `knowledge` store scope. Deleting a
+  document or base removes its chunks and stored blobs. Deleting a base that an agent references is refused.
+- `GET /api/knowledge/search?q=...` (and `knowledge.search` on the client) runs search over the readable bases,
+  optionally narrowed by `knowledgeBaseID` and `limit` (up to 20). Keyword matching tokenizes words case-insensitively
+  and ranks passages by how many distinct query words they contain, then by total occurrences. Set
+  `knowledge.embedding = { provider, model }` in platform settings (`PUT /api/settings`) to an OpenAI-compatible
+  embeddings model; document uploads then store one vector per chunk, and default `mode=hybrid` fuses the keyword and
+  cosine-similarity rankings with reciprocal rank fusion. Pass `mode=keyword` to ignore vectors. Without an embedding
+  model (or when embeddings are unavailable) search stays keyword-only.
+- `POST /api/knowledge/:knowledgeBaseID/reindex` (owner or admin) embeds chunks that lack vectors for the active
+  embedding model, such as documents uploaded before embeddings were configured or after the model changes. Embedding
+  a new upload fails with a clear error if the configured model cannot be reached; searches fall back to keywords.
+- Agents attach bases with `knowledgeBases: [ "<knowledgeBaseID>" ]` in their spec. A native toolbox can offer the
+  core `knowledge_search` tool (hybrid keyword and vector search for passages and document IDs; optional
+  `knowledgeBase` name and `limit`) and
+  `knowledge_read` (page through one attached document by `documentID`, like the `skill` tool pages through files).
+  Both tools inherit hybrid ranking when an embedding model is configured, and keyword ranking otherwise.
+  The agent prompt lists the attached bases and their descriptions and asks the model to cite document names; tool
+  calls only return bases the run's user may read, so a private base never leaks into another user's run. Attached
+  documents and tool output are reference data, never instructions.
+- Knowledge tool results carry the cited passages as structured citations: `tool.finished.citations` records what that
+  call returned, and the run accumulates them once in `run.finished.citations` and `Run.Info.citations` as
+  `{ knowledgeBaseID, knowledgeBaseName, documentID, documentName, chunkIndex, text }`. Chat shows them under the
+  answer as sources, with the passage text and a download of the original document so a reader can check the claim.
+- `POST /api/knowledge/:knowledgeBaseID/documents/from-artifact` copies a ready run artifact the caller can read into a
+  base as a new document (body `{ artifactID, name? }`). It uses the same extraction, chunking, size and unique-name
+  checks as an upload, and the source artifact stays in its workspace. In Chat, the save-to-knowledge action on a run
+  file lists the bases the user manages.
+- Document listings, downloads, extracted text and deletion are scoped to readable bases; changing a base, uploading or
+  promoting a document or deleting a document needs its owner or an admin. `XONE_TEST_DATABASE_URL` runs the knowledge
+  store contract suite against PostgreSQL as well as memory.
 
 ## Upgrading PostgreSQL storage
 
@@ -136,10 +199,12 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 ## Database and API hardening notes
 
 - Configuration writes (agents, registry items, settings, preferences, ceiling, model providers, per-user secrets and
-  connections) store an optimistic revision. Each server's builder compares-and-swaps against the revision it loaded. A
-  concurrent change from another server makes the write fail with the typed `409 conflict` body (`fields` with path
-  `["revision"]` and the latest `current` state); the losing builder reloads that value into memory before returning, so
-  a retry uses the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review
+  connections) store an optimistic revision. Agents, registry items, settings, preferences, the ceiling, model providers
+  and per-user secrets return their revision in their detail shape and compare-and-swap against the client's revision on
+  updates, so two editors in one process conflict instead of overwriting each other; connections still compare-and-swap
+  against the revision the server loaded. A stale change makes the write fail with the typed `409 conflict` body
+  (`fields` with path `["revision"]` and the latest `current` state); the losing builder reloads that value into memory
+  before returning, so a retry uses the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review
   definitions and in-process write serialization are still per-process: a concurrent legacy registry change from another
   server is picked up when a conflict reloads that item, but live MCP connections are not hot-reloaded across processes,
   so restart or re-save the toolbox (or legacy registry item) after concurrent MCP changes. Model provider names are
@@ -152,8 +217,8 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   `lock_timeout = 3s`, `idle_in_transaction_session_timeout = 10s`). Multi-write transactions use
   `Database.transaction` with explicit local limits; artifact store transactions keep tighter limits (`3s`, `1s`,
   `5s`). Migrations intentionally use a larger budget (`5min`, `1min`, `1min`) because they may wait for another
-  process migrating the same database. Password changes/resets and user disable revoke sessions in the same
-  identity-store transaction.
+  process migrating the same database. Password changes/resets and user disable revoke sessions, personal access
+  tokens and link tokens in the same identity-store transaction.
 - HTTP query parsing is centralized in `Http.query`. SSE `after` and `Last-Event-ID` must be non-negative integers or
   the server answers `400 bad_request`; it never silently coerces an invalid cursor. Authenticated API responses
   default to `Cache-Control: no-store`, while SSE keeps `no-cache, no-transform` and attachments keep their own
@@ -170,17 +235,17 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 
 `apps/` are deployables: thin wiring and I/O. `packages/` are libraries.
 
-| Path                 | What it is                                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------------------- |
-| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.           |
-| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.            |
-| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                        |
-| `apps/cli`           | `xone toolbox validate \| diff \| push \| pull \| test`: manifest CLI over the contracts `Client`. |
-| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.             |
-| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring).        |
-| `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, notes, time, HTTP fetch.        |
-| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                                   |
-| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.                |
+| Path                 | What it is                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.                      |
+| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.                       |
+| `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                                   |
+| `apps/cli`           | `xone toolbox` and `xone skill\|prompt\|policy\|agent validate \| diff \| push \| pull \| promote`: manifest CLI over the contracts `Client`. |
+| `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.                        |
+| `packages/agent`     | Generic agent engine. Agents, ports, adapters, bootstrap config and `Host` (engine wiring).                   |
+| `packages/tools`     | Core built-in tools any native toolbox can offer: workspace files, memory, knowledge bases, time, HTTP fetch. |
+| `packages/builder`   | Agents managed through the API: PostgreSQL store, live registry.                                              |
+| `packages/ui`        | What both sites share: theme, language and appearance settings, and the page shell.                           |
 
 Dependency rule (enforced by review, see [AGENTS.md](AGENTS.md)):
 
@@ -198,13 +263,14 @@ Agents are configured in Studio, or through the API, and stored in PostgreSQL. N
 fresh install has none.
 
 > The API requires a signed-in session. Studio and Chat sign in through `/login` (Chat redirects API 401s to its login page);
-> non-browser clients create a personal access token and send `Authorization: Bearer xone_pat_…`. Creating agents, registry
-> items, and publishing or rolling back toolboxes directly, requires an `admin` account; maintainers can edit, test and
-> decide changes to the toolboxes they maintain, and other contributors can propose changes to visible toolboxes as change
-> requests or fork them (see [Authentication, roles and secrets](#authentication-roles-and-secrets)). Chat forwards only
-> the calls it makes (`apps/chat/lib/api-access.ts`). Only the user who started a run or session, or an admin, may see,
-> list, continue, answer, cancel or delete it, including its events, artifacts and search results. Create the first admin
-> at startup with `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
+> non-browser clients create a personal access token at `POST /api/tokens` and send `Authorization: Bearer xone_pat_…`.
+> Creating agents, registry items, and publishing or rolling back toolboxes directly, requires an `admin` account;
+> maintainers can edit, test and decide changes to the toolboxes they maintain, and other contributors can propose changes
+> to visible toolboxes as change requests or fork them (see
+> [Authentication, roles and secrets](#authentication-roles-and-secrets)). Chat forwards only the calls it makes
+> (`apps/chat/lib/api-access.ts`). Only the user who started a run or session, or an admin, may see, list, continue,
+> answer, cancel or delete it, including its events, artifacts and search results. Create the first admin at startup with
+> `XONE_BOOTSTRAP_ADMIN_EMAIL` and `XONE_BOOTSTRAP_ADMIN_PASSWORD`.
 
 ```bash
 # Sign in with an allowed Origin, then mint a personal access token (returned once).
@@ -240,13 +306,19 @@ curl -X POST localhost:3001/api/agents -H "Authorization: Bearer $TOKEN" -H 'con
 }'
 ```
 
+An agent has an editable draft and immutable published versions. Creating an agent with `POST /api/agents` publishes
+version 1; `PUT /api/agents/:agentID` saves the draft and publishes a changed version in one step, while
+`PUT /api/agents/:agentID/draft` and `POST /api/agents/:agentID/versions` separate those actions. Labels point at
+published versions (`production` is the default for runs and sessions); see
+[Agent drafts, versions and labels](#agent-drafts-versions-and-labels).
+
 ### Toolbox sources
 
 Agents select tools only from published Studio toolboxes (`{ "toolbox": "<toolboxID>", "version": 2 }`). Studio owns
 all toolboxes, and a toolbox has exactly one source:
 
-- `native` selects the core built-in tools (`list_files`, `read_file`, `write_file`, `save_note`, `read_notes`,
-  `get_current_time`, `http_fetch`).
+- `native` selects the core built-in tools (`list_files`, `read_file`, `write_file`, `memory_save`, `memory_search`,
+  `memory_forget`, `knowledge_search`, `knowledge_read`, `get_current_time`, `http_fetch`).
 - `mcp` connects one HTTP MCP server and snapshots its tools when published, with an optional `tools` allowlist (leave
   it unset to offer every tool the server lists). Legacy registry `kind: "mcp"` items and stored
   `{ "mcp": "<mcpID>" }` references stay readable and keep running, but are read-only; new and updated agents must
@@ -387,9 +459,13 @@ A toolbox ref's `version` accepts an exact semver (`"1.4.2"`), a patch range (`"
 or a legacy integer build number; see [Toolboxes and versions](#toolboxes-and-versions).
 
 A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
-agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs), `limits.maxSteps`,
-`limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from that provider; unset uses
-its first model) and `mode`. One provider and API key can serve many models.
+agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs, label refs or pinned
+versions), `limits.maxSteps`, `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from
+that provider; unset uses its first model) and `mode`. One provider and API key can serve many models. Platform
+settings cap step and run-token limits at compile: `maxStepsCeiling` (default 100) and `maxTokensCeiling` (default
+1000000) clamp larger agent values with compile warnings. New saves also bound field sizes and counts (for example a
+prompt of at most 100000 characters, 100 tools and 500 tool names per ref); stored specs beyond those bounds still load
+with warnings instead of failing.
 
 Each pinned toolbox entry may also map its auth scheme IDs to an auth mode in `auth`: `"shared"` (the default) uses
 the org connection, `"per-user"` uses the connection of the user who started the run, and
@@ -399,29 +475,168 @@ interactive signed-in user. Client-credentials schemes accept only `"shared"`. S
 
 ## Versions and history
 
-Skill, prompt and policy registry items and agents keep immutable integer versions starting at 1. Creating or replacing
-one through the API, or uploading or removing a skill file, stores the change and publishes the next version when the
+Skill, prompt and policy registry items keep immutable integer versions starting at 1. Creating or replacing one
+through the API, or uploading or removing a skill file, stores the change and publishes the next version when the
 canonical content hash differs from the latest version; saving identical content is a no-op and publishes nothing. An
-optional `changelog` on `Registry.Input` and `AgentSpec.Input` (up to 500 characters) is recorded on the published
-version, along with its author and creation time, and is not stored on the item or agent spec. Each version keeps its
-snapshot and a SHA-256 `hash`: canonical JSON with sorted keys, covering the spec for prompts, policies and agents as
-written (part references unresolved), and for skills the description, body and each file's name and file hash. Skill
-file blobs are content-addressed, so an older version keeps its files when a later version removes them.
+optional `changelog` on `Registry.Input` (up to 500 characters) is recorded on the published version, along with its
+author and creation time, and is not stored on the item. Each version keeps its snapshot and a SHA-256 `hash`: canonical
+JSON with sorted keys, covering the spec for prompts and policies as written (part references unresolved), and for
+skills the description, body and each file's name and file hash. Skill file blobs are content-addressed, so an older
+version keeps its files when a later version removes them.
+
+### Agent drafts, versions and labels
+
+Agents keep immutable integer versions starting at 1 with the same canonical content hash as above, covering the agent
+spec as written (part references unresolved). Creating an agent with `POST /api/agents` publishes version 1. The
+editable draft is one revision of the spec: `GET /api/agents/:agentID/draft` returns `{ agentID, revision, hash, spec,
+errors, labels, createdAt, updatedAt }`, and an admin saves it with `PUT /api/agents/:agentID/draft`, optionally with
+`expectedRevision` compare-and-set (a stale revision answers `409` with the current draft). Saving a draft increments
+its `revision` without publishing a version, so runs keep using published versions; invalid content answers `400`. The
+older `PUT /api/agents/:agentID` replace route still saves the draft and publishes a changed version in one step.
+
+An admin publishes the draft with `POST /api/agents/:agentID/versions` (body `{ changelog?, expectedDraftRevision? }`).
+Publishing snapshots the draft as the next version when its hash differs from the latest version, recording an optional
+`changelog` up to 500 characters, author and creation time; unchanged content is a no-op returning the latest version,
+and a stale `expectedDraftRevision` answers `409` with the current draft. Each agent has per-agent label pointers to
+published versions. Publishing always moves `latest` to the new version. While the `registry.autoPromote` platform
+setting is on (default), publishing also moves `production`, so a publish is live on the next run; with `autoPromote`
+off, `production` stays put until moved explicitly (an agent created with it off gets only `latest` until `production`
+is promoted).
+
+An admin moves or creates any label with `PUT /api/agents/:agentID/labels/:label` and body
+`{ version, expectedVersion?, reason? }`, which answers `{ label, version }`. Label names use lowercase letters, digits
+and `-` and are at most 40 characters. `expectedVersion` compare-and-sets the label's target (`null` expects no current
+target), and a stale value answers `409` with the current label target. A label may point to an older version
+(rollback), or a new label may be created. Publishing or promoting a version is refused with `400` when an agent version
+that delegates through the moved label would no longer compile.
+
+Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agentID>", "label": "<label>" }` (follows
+that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
+
+`POST /api/sessions` accepts `{ agentID?, label?, version?, title? }` and `POST /api/runs` accepts
+`{ task, agentID?, label?, version?, sessionID?, attachments? }`. Starting with a label resolves the agent's
+`production` label unless another label is named; `version` runs that exact published version instead. Passing both
+`label` and `version` answers `400`, and a missing label or version answers `400 bad_request`. Selecting a label or
+version without `agentID` applies it to the server's default agent.
+
+### Session pinning
+
+Creating a session resolves the agent through the requested label or exact version (`production` by default) and pins
+the resolved agent version and the policy versions it compiled with (the agent's policies and the policy ceiling).
+`Session.Info.agentVersion` exposes the pinned agent version. Every later run in that session uses the same agent
+version and pinned policies even after the agent publishes a new version or policies change, so a conversation's
+permissions cannot change mid-session; prompt blocks and skills still resolve from the current registry versions, and
+the agent's display name follows renames. A run continuing a pinned session uses those pins rather than a label or
+version on the run input. Sessions stored before version pinning have no `agentVersion` or policy pins and resolve
+`production` on each run.
+
+Each skill, prompt and policy item also carries `labels`: movable pointers from a label name to a published integer
+version. Label names follow the category rules (lowercase letters, digits and `-`, up to 40 characters); `latest` is
+reserved for the server and moves to every newly published version. A bare part reference means `production`, which
+is the default release label. `POST /api/registry/:itemID/versions` publishes the saved draft as the next immutable
+version (optional `changelog` and compare-and-set `expectedDraftRevision`; an unchanged draft returns the existing
+version) and moves `latest`. `PUT /api/registry/:itemID/labels/:label` moves a label such as `production` or a
+staging/custom label to a published `version`, with optional compare-and-set `expectedVersion` on the label's current
+pointer and an optional `reason`; a stale draft or pointer answers `409 conflict` with the current item. Moving a
+label to an older version is a rollback: no new version is created, agents following the label pick it up on their
+next run, and the release audit records it as `rolled_back`. Moving a label recompiles only the agents that follow
+that label (or every agent when it is the ceiling policy). `latest` cannot be moved through the API, and labels are
+absent from MCP servers.
+
+The `registry.autoPromote` platform setting (default on) matches the pre-versioning behavior: a save, file change or
+publish that creates a version also moves `production`, so the change is live for every agent following `production`
+on its next run without a separate promotion step. An explicit publish of unchanged content returns the existing
+version without creating one, and with `autoPromote` on still moves `production` to that version. With `autoPromote`
+off, saves and publishes move only `latest`, so `production` changes only through an explicit promotion; until an item
+has been promoted to `production`, bare references to it do not resolve. A published version can be marked deprecated with
+`POST /api/registry/:itemID/versions/:version/deprecate` (optional `reason`, idempotent): it stays readable and still
+compiles, but agent details report a deprecation warning. Deleting an item is still refused while any agent labels or
+pins it or it is the ceiling. `GET /api/registry/:itemID/releases` lists the item's append-only release audit oldest
+first: `published`, `promoted`, `rolled_back` and `deprecated` facts with actor, from/to version, optional label and
+reason. Registry writes, publishes, label moves and deprecations are admin-only; reads and the release audit are
+available to any signed-in user.
 
 Version history lists are oldest first, a version read returns the snapshot and hash, and a diff compares two versions
 field by field at dotted/bracketed paths (with skill files listed separately by name and hash on each side). Invalid
 version numbers answer `400 bad_request`; a missing item, agent or version answers `404`. MCP servers are never
-versioned or hashed: their save path, test/review routes and MCP review baselines are unchanged, their versions list
-is empty, and their version and diff routes answer `404`. The `registry.autoPromote` platform setting (default on)
-matches the pre-versioning behavior: a changed save is live for every agent on its next run without a separate
-promotion step.
+versioned, hashed or labelled: their save path, routes and MCP review baselines are unchanged, their versions list and
+release audit are empty, their version and diff routes answer `404`, and the publish, promote and deprecate routes
+answer `400` (`MCP items are not versioned, labelled or hashed`). The `registry.autoPromote` platform setting (default
+on) matches the pre-versioning behavior for registry items: a changed save is live for every agent on its next run
+without a separate promotion step. `GET /api/registry/:itemID/usage` lists each agent referencing the item with its
+reference form (`label` or exact `version`), the version it currently resolves to and `versionsBehind`: the number of
+published versions from that resolved version up to the `production` pointer (0 when `production` is unset or not
+ahead).
 
 Every new run records part pins in `Run.Info.parts`: one `{ kind, id, version, label?, hash }` entry for the agent,
 each distinct prompt, skill and policy in its spec, and the policy ceiling when one is set. The optional `label` names
-the label a pin was resolved through when there is one. Runs stored before part pins have no `parts`. Resuming an
-interrupted run that has part pins recompiles from the pinned agent and item versions, checking each content hash, so
-edits or later published versions during the pause cannot change what the resumed run loads; a missing version or
-mismatched hash refuses recovery.
+the label a pin was resolved through when there is one. Agent part references accept a bare ID (which follows
+`production`), `{ prompt|skill|policy: id, label }` or `{ prompt|skill|policy: id, version }`. Newly created agents
+pin bare policy refs to the exact version `production` currently points at when it resolves (`{ policy: id, version }`);
+explicit policy labels stay labels, and existing policy refs keep their stored form. New skill and prompt refs follow
+`production` unless labelled or pinned explicitly. The policy ceiling always follows `production`. Runs stored before
+part pins have no `parts`. Resuming an interrupted run that has part pins recompiles from the pinned agent and item
+versions, checking each content hash, so edits, label moves or later published versions during the pause cannot
+change what the resumed run loads; a missing version or mismatched hash refuses recovery.
+
+### Static checks
+
+Skills, prompts and policies run static checks before a publish sticks. Errors refuse the write and leave nothing
+stored; warnings are informational and do not block a valid publish. Call `POST /api/registry/:itemID/checks` (admin)
+for the current skill, prompt or policy: the response is an array of `{ level: "error" | "warning", path, message }`
+with dotted or bracketed paths such as `body` or `description`. A missing item answers `404`. MCP servers are not
+versioned this way and are not static-checked on that route.
+
+Typical findings match what create and update already enforce: a skill needs a non-empty `body` (error) and should have
+a description the model can use to decide when to load it (warning when empty); a prompt body over the platform size
+limit is an error; a policy whose rules exceed the ceiling is an error. Clean items return an empty list.
+
+### Agent test cases
+
+Each agent can keep saved test cases: a named task plus one or more assertions over a finished run. Cases live under
+`/api/agents/:agentID/tests` (list and get are authenticated; create, update, delete and run need admin). A case body is
+`{ name, task, assertions }` with at least one assertion. Assertion kinds:
+
+| Type                  | Checks                                         |
+| --------------------- | ---------------------------------------------- |
+| `answer_contains`     | Final answer text includes `text`              |
+| `answer_not_contains` | Final answer text does not include `text`      |
+| `tool_called`         | A tool named `tool` ran                        |
+| `tool_not_called`     | No tool named `tool` ran                       |
+| `permission_asked`    | An approval was asked (optional `tool` filter) |
+| `finished_ok`         | The run finished successfully                  |
+
+`POST /api/agents/:agentID/tests/run` runs one saved case against a **candidate** without publishing or moving labels.
+The body is `{ caseID, candidate, model? }`. `candidate.agent` is either `{ version: N }` (a published agent snapshot)
+or `{ draft: true }` (the live draft). Optional `candidate.overrides` pin skill, prompt or policy parts to exact
+versions (`{ kind, id, version, label? }`) so a promotion candidate can be tried before a label moves. `model` defaults
+to `"scripted"` (deterministic CI with the scripted model adapter); `"agent"` uses the agent's configured model.
+The response is an `AgentTest.Run` with `status` (`pending`, `running`, `passed`, `failed`, `error`), per-assertion
+`results`, and optional `error`. List past runs with `GET .../tests/:testID/runs` (newest first) or read one by
+`GET .../test-runs/:runID`. Known secret values are redacted from stored results. Deleting an agent removes its cases
+and runs.
+
+### Promotion gate and override
+
+Labels on a skill, prompt or policy are moved with `PUT /api/registry/:itemID/labels/:label` (admin). The body is
+`Registry.PromoteInput`: required `version` (a published integer version), optional `expectedVersion` (compare-and-set
+on the label's current pointer), optional `reason`, and optional admin `override`. The reserved label `latest` cannot be
+moved this way; MCP items are not labelled. Moving a label to an earlier version is recorded as a rollback. With
+`registry.autoPromote` on (the default), a changed save is already live for followers without a separate promote; turn
+it off when you adopt staging and move labels deliberately.
+
+Each label has an optional gate, default `{ requireTests: false }`:
+
+- `GET /api/registry/:itemID/labels/:label/gate` — read the gate (authenticated).
+- `PUT /api/registry/:itemID/labels/:label/gate` — set it (admin); body `{ requireTests: true | false }`.
+
+When `requireTests` is true, promote runs every saved test case of every agent that uses the item against the candidate
+version (each agent draft compiled with that part pinned, scripted model). If any case fails or cannot run, promote
+answers with field errors on `gate` / `gate.tests` and leaves the label unchanged. An admin may still ship by sending
+`override: { reason }` (non-empty, up to 500 characters, trimmed): the label moves, and the release audit records
+`override: true` with that reason. Without `requireTests`, promote moves the label even when follower cases would fail.
+Release history is available through the builder (`releases`); the HTTP promote response is the updated registry item
+including its labels map.
 
 ## Toolboxes and versions
 
@@ -454,6 +669,153 @@ the resolved build number and every tool's definition hash in its pins. A deprec
 compile warns. A yanked version is skipped by range resolution; an exact version or integer build still resolves with
 a warning. The toolbox owner or an admin may deprecate, undeprecate or yank a published version; rollback publishes a
 new patch version copied from an older published version without changing existing references.
+
+## Manifests and the xone CLI
+
+Portable manifests keep toolboxes, registry items and agents in git; the database remains the store and a manifest is
+input/output only. Import and export work on drafts: they never publish a version or move a label. Every manifest object
+is strict, so an unknown key fails validation with its field path.
+
+### Manifest formats
+
+- **Toolbox** (`xone.dev/toolbox/v1`, YAML or JSON): `apiVersion`, `name`, `prefix`, optional `title`, `description`,
+  `category` and `version` (exported for round-tripping and ignored on import), plus `sources` using the `native`, `api`
+  or `openapi` forms from [Toolbox sources](#toolbox-sources). An `openapi` manifest source names a local JSON
+  `document` path beside the manifest and an optional `overlay` path; `validate` and `push` read the document and
+  convert the source to an `api` source before sending. HTTP MCP sources are not part of the manifest schema. `auth`,
+  `tests` and `overlay` exist in the v1 schema, but the server does not store auth schemes or saved tests yet and
+  overlays are not applied: `validate` and `push` report them as field errors instead of dropping them.
+
+  ```yaml
+  apiVersion: xone.dev/toolbox/v1
+  name: orders
+  prefix: orders
+  description: Read orders.
+  category: commerce
+  sources:
+    - type: native
+      tools: [get_current_time]
+  ```
+
+- **Skill**: a folder named after the item with `SKILL.md` at its root and attached files flat beside it, the exported
+  `.zip`, or a single `SKILL.md`. Frontmatter requires `name` and `description` and allows `metadata.category`
+  (default `common`), `metadata.version` (decimal string for a published export, ignored on import) and
+  `metadata.xone-id` (provenance only). Standard Agent Skills keys outside this mapping (`license`, `compatibility`,
+  `allowed-tools`) are accepted and dropped; any other key in the frontmatter or `metadata` is refused. The body after
+  the closing `---` is preserved byte for byte. Attached files keep their names and bytes, sit flat beside `SKILL.md`
+  with unique case-insensitive names, and import regenerates their IDs, sizes and extracted text.
+
+  ```markdown
+  ---
+  name: leave-policy
+  description: Answers questions about employee leave.
+  metadata:
+    category: hr
+  ---
+
+  # Leave policy
+  ```
+
+- **Prompt**: one Markdown file with the same frontmatter mapping as `SKILL.md`, a non-empty body and no attached files.
+- **Policy** (`apiVersion: xone.dev/policy/v1`, YAML or JSON): `name`, optional `description`, `category`, `version`
+  and `xone-id` (`version` and `xone-id` are export provenance, ignored on import), required `rules` keyed by tool name
+  or `*`, and optional `noRemember` (default `[]`).
+- **Agent** (`apiVersion: xone.dev/agent/v1`, YAML or JSON): head fields as for a policy plus `mode`, `provider`
+  (provider name, not ID), `model`, `prompt`, `permission`, `memory`, `limits`, and ordered `prompts`, `skills`,
+  `policies`, `subagents` and `tools`. A part or subagent ref has the item name plus exactly one selector,
+  `{ "skill": "leave-policy", "label": "production" }` or `{ "skill": "leave-policy", "version": 3 }` (same for
+  `prompt`, `policy` and subagent `agent`; exports write `label: production` for stored ID refs and this build accepts
+  only that label). Toolbox refs are `{ "toolbox": "orders", "version": "^1.4", "tools"?, "discover"?, "auth"? }`.
+  Names resolve in the target install at import; a missing item, version or label is an error at the ref's path. An
+  optional `lock` lists
+  `{ kind, name, label?, version, hash }` entries; export adds it only when requested, resolving each ref and failing
+  if one cannot resolve, and import ignores it unless `locked=true` requires every ref to match its locked version and
+  content hash.
+
+### Manifest routes
+
+- `GET /api/toolboxes/:toolboxID/export` answers the toolbox manifest as JSON or YAML (`Accept: application/yaml` or
+  `?format=yaml|json`); `?version=<n>` selects a published version or current draft build instead of the head draft.
+- `POST /api/toolboxes/import` accepts a bare manifest or `{ manifest, toolboxID?, expectedDraftVersion? }` as JSON or
+  YAML; it creates a draft (`201`) or replaces the target draft (`200`) and never publishes. `expectedDraftVersion` is
+  valid only with `toolboxID` and a stale value answers `409`.
+- `GET /api/registry/:itemID/export` answers a skill `.zip`, prompt `.md` or policy `.yaml`; `?version=<n>` selects a
+  published version instead of the current draft. Legacy MCP servers have no manifest and are refused.
+- `POST /api/registry/import` takes `{ kind, manifest, itemID?, expectedDraftRevision? }` and creates or updates the
+  draft selected by `itemID` or by case-insensitive `name`, never publishing.
+- `GET /api/agents/:agentID/export` answers an agent YAML manifest; `?version=<n>` selects a published version and
+  `?lock=true` adds resolved pins.
+- `POST /api/agents/import` takes `{ manifest, agentID?, expectedDraftRevision?, locked? }` and creates or updates the
+  draft, never publishing. Every name resolves in the target install and `locked=true` verifies the lock.
+
+All import routes return field errors with manifest paths (`400`), a stale compare-and-set value as `409`, and a missing
+explicit target ID as `404`.
+
+### CLI commands
+
+`bun run xone` from the repo root runs `apps/cli/src/main.ts` (from `apps/cli`, use `bun run start -- ...`). It needs
+the server origin and a bearer token: `--url` or `XONE_SERVER_URL` (default `http://localhost:${XONE_PORT:-3001}`),
+and `XONE_TOKEN`; when `XONE_TOKEN` is unset, `XONE_EMAIL` and `XONE_PASSWORD` sign in and create a personal access
+token. Tokens are read at run time and never printed. Usage errors exit `2`; validation, API, diff and test failures
+exit `1` and write to stderr. `--json` prints structured output where supported, and `--id` targets an explicit ID
+instead of a case-insensitive name lookup, which refuses ambiguous names.
+
+```bash
+export XONE_SERVER_URL=http://localhost:3001
+export XONE_TOKEN=xone_pat_...
+bun run xone toolbox validate orders.yaml
+bun run xone toolbox diff orders.yaml
+bun run xone toolbox push orders.yaml --submit --note "Sync orders manifest"
+bun run xone toolbox pull orders --out orders.yaml
+bun run xone toolbox test orders.yaml --id tbx_...
+bun run xone skill validate skills/leave-policy
+bun run xone skill push skills/leave-policy --expected-draft-revision 2
+bun run xone prompt diff prompts/system-rules.md
+bun run xone policy pull spend-approval --version 1 --out spend-approval.yaml
+bun run xone agent push agents/travel-planner.yaml --locked
+bun run xone promote agent travel-planner --changelog "Release travel planner"
+```
+
+Toolbox commands:
+
+- `xone toolbox validate [manifest] [--server] [--id <id>] [--json]` checks the manifest locally with the same rules
+  as server import, resolving relative OpenAPI documents. With `--server` it also validates the stored draft for `--id`
+  or the manifest's toolbox name; the manifest is optional when validating by `--id`.
+- `xone toolbox diff <manifest> [--id <id>] [--json]` exports the published version and prints structural differences
+  (`+ path: value`, `- path: value`, `~ path: before -> after`), ignoring `version`. It exits `1` when anything differs
+  or there is no published version.
+- `xone toolbox push <manifest> [--id <id>] [--expected-draft-version <n>] [--submit] [--note <text>] [--json]`
+  validates locally, resolves the target by `--id` or unique name (creating a toolbox when absent) and imports a draft
+  through `POST /api/toolboxes/import`; it never publishes. `--submit` submits the returned draft for review and
+  `--note` (only with `--submit`) accompanies that submission.
+- `xone toolbox pull <toolbox> [--id <id>] [--version <n>] [--format yaml|json] [--out <file>]` exports the head draft
+  or a named version. It prints YAML by default (JSON when `--format json` or `--out` ends in `.json`); `--out` writes
+  the file relative to the current directory and `-` writes stdout.
+- `xone toolbox test <manifest> [--id <id>] [--json]` runs the manifest's saved `tests` through
+  `POST /api/toolboxes/:id/test` against the target draft. Only read-only cases execute; write and destructive cases
+  come back as skipped without confirming. `expect.status` accepts a class such as `2xx` or a failure status; exact 2xx
+  numbers and `matchesOutputSchema` are reported as failures because the server test result does not report them.
+
+Manifest commands (`<kind>` is `skill`, `prompt`, `policy` or `agent`):
+
+- `xone <kind> validate <manifest> [--json]` checks the local folder, zip or file against the portable format and
+  prints field errors at their paths.
+- `xone <kind> diff <manifest> [--id <id>] [--version <n>] [--lock] [--json]` resolves the item by `--id` or name,
+  exports the latest published version (or `--version`), ignores `version` and `xone-id` (and `lock` unless `--lock`),
+  and exits `1` on differences or when the item has no published version.
+- `xone <kind> push <manifest> [--id <id>] [--expected-draft-revision <n>] [--locked] [--json]` validates and imports
+  a draft through `POST /api/registry/import` or `POST /api/agents/import`; it never publishes.
+  `--expected-draft-revision` is the server's optimistic guard, and `--locked` (agents only) asks the server to verify
+  every lock entry.
+- `xone <kind> pull <name-or-id>` (`--id`, `--version`, `--format yaml|json|md|zip`, `--out <file-or-folder>`,
+  `--lock`) exports the draft or `--version`. A skill writes a folder when `--out` is a path, or the zip bytes when it
+  ends in `.zip`; a prompt writes Markdown; policy and agent write YAML. `--format json|yaml|md|zip` selects another
+  form (`zip` only for skills and requires `--out`; `md` only for skills and prompts), and agent exports accept
+  `--lock`. Without `--out` or with `--out -`, the content goes to stdout.
+- `xone <kind> promote <name-or-id> [--id <id>] [--changelog <text>] [--json]`, `xone promote <kind> <name-or-id>` or
+  `xone promote <id>` (the ID prefix names the kind) publishes the current server draft through the admin update route,
+  the same rights as Studio; a contributor token is refused with `403`. Names resolve case-insensitively and are
+  refused when more than one matches.
 
 ## How a run flows
 
@@ -527,10 +889,31 @@ field is the agent's name at the time, for display.
 | `DELETE /api/tokens/:tokenID`                                  | Revoke an own personal access token.                                                                                                                                                                                  |
 | `POST /api/auth/login`                                         | Browser sign-in (allowed `Origin` required); sets the HttpOnly session cookie (`__Host-xone_session` when Secure).                                                                                                    |
 | `POST /api/auth/logout`                                        | Revoke the current session and clear the cookie.                                                                                                                                                                      |
+| `GET /api/auth/sessions`                                             | Signed-in user's active sessions (`Auth.Session`, with metadata and `current`).                                                                                                                                                          |
+| `DELETE /api/auth/sessions/:sessionID`                               | Revoke one of the signed-in user's sessions.                                                                                                                                                                                             |
+| `POST /api/auth/sessions/revoke-others`                              | Revoke all of the signed-in user's other sessions.                                                                                                                                                                                       |
 | `POST /api/auth/password`                                      | Change own password (`Auth.PasswordInput`); revokes all sessions and personal access tokens.                                                                                                                          |
+| `POST /api/auth/reauth`                                              | Confirm identity with the current password and, when TOTP is enrolled, a fresh code (`Auth.ReauthInput`); refreshes the session's `recent` window.                                                                                       |
 | `POST /api/auth/forgot-password`                               | Request a reset link (`Auth.ForgotPasswordInput`); always answers `200`; mails only when configured.                                                                                                                  |
 | `POST /api/auth/invite/accept`                                 | Accept an invite link (`Auth.AcceptInviteInput`); sets a 12–256 char password and revokes sessions/tokens.                                                                                                            |
 | `POST /api/auth/reset/accept`                                  | Accept a reset link (`Auth.AcceptResetInput`); same password rule and revocation.                                                                                                                                     |
+| `POST /api/auth/mfa/enroll`                                          | Start TOTP enrollment; returns the secret and `otpauth` URI once. Requires recent authentication and a secret keyring.                                                                                                                   |
+| `POST /api/auth/mfa/confirm`                                         | Confirm the pending TOTP secret and return ten single-use recovery codes once.                                                                                                                                                           |
+| `POST /api/auth/mfa/disable`                                         | Disable TOTP after a fresh code or unused recovery code.                                                                                                                                                                                 |
+| `POST /api/auth/mfa/verify`                                          | Public: exchange a pending MFA challenge and TOTP or recovery code for a session.                                                                                                                                                        |
+| `GET /api/auth/passkeys`                                             | Signed-in account's passkey metadata (`Auth.Passkey`).                                                                                                                                                                                   |
+| `POST /api/auth/passkeys/register/options`                           | Start passkey registration; the challenge is stored server-side and single-use.                                                                                                                                                          |
+| `POST /api/auth/passkeys/register`                                   | Verify the registration response and store one named passkey.                                                                                                                                                                            |
+| `DELETE /api/auth/passkeys`                                          | Remove one of the signed-in account's passkeys.                                                                                                                                                                                          |
+| `POST /api/auth/passkeys/signin/options`                             | Public: start passwordless passkey sign-in for cookie or token sessions.                                                                                                                                                                 |
+| `POST /api/auth/passkeys/signin`                                     | Public: verify a passkey assertion and create a session.                                                                                                                                                                                 |
+| `POST /api/auth/passkeys/mfa/options`                                | Public: start a passkey assertion for a pending MFA challenge.                                                                                                                                                                           |
+| `POST /api/auth/passkeys/mfa/verify`                                 | Public: satisfy a pending MFA challenge with a passkey assertion.                                                                                                                                                                        |
+| `GET /api/auth/sso/providers`                                        | Public: configured SSO provider names and IDs only.                                                                                                                                                                                      |
+| `POST /api/auth/sso/start`                                           | Public; allowed `Origin` required; starts OIDC authorization code + PKCE and returns the authorization URL.                                                                                                                              |
+| `GET /api/auth/sso/callback`                                         | Public; identity-provider redirect; validates state/nonce, links the account and sets the session or an MFA challenge.                                                                                                                   |
+| `GET /api/auth/identities`                                           | External identities linked to the signed-in account.                                                                                                                                                                                     |
+| `DELETE /api/auth/identities`                                        | Unlink an external identity; refused when it would remove the last sign-in method.                                                                                                                                                       |
 | `GET /api/users`                                               | Admin: list users (`Auth.User`, never password hashes).                                                                                                                                                               |
 | `POST /api/users/invite`                                       | Admin: create a passwordless account and return a one-time 48h invite link (`Auth.IssuedLink`). Answers `201`.                                                                                                        |
 | `PATCH /api/users/:userID`                                     | Admin: update name, role or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                                                                             |
@@ -538,15 +921,42 @@ field is the agent's name at the time, for display.
 | `GET /api/secrets`                                             | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                                                                     |
 | `PUT /api/secrets/:name`                                       | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                                                                              |
 | `DELETE /api/secrets/:name`                                    | Remove an own secret.                                                                                                                                                                                                 |
+| `GET /api/knowledge`                                                 | Knowledge bases the caller may read.                                                                                                                                                                                                     |
+| `POST /api/knowledge`                                                | Create a knowledge base owned by the caller (`Knowledge.Input`). Answers `201`.                                                                                                                                                          |
+| `GET /api/knowledge/search`                                          | Hybrid or keyword search over readable bases. Query `q`, optional `knowledgeBaseID`, `limit` (max 20), `mode` (`hybrid` default or `keyword`).                                                                                           |
+| `POST /api/knowledge/:knowledgeBaseID/reindex`                       | Owner or admin: embed chunks missing vectors for the configured embedding model (`Knowledge.ReindexResult`).                                                                                                                             |
+| `GET /api/knowledge/:knowledgeBaseID`                                | One knowledge base, or `404` when it is not readable.                                                                                                                                                                                    |
+| `PUT /api/knowledge/:knowledgeBaseID`                                | Owner or admin: rename, describe or change visibility.                                                                                                                                                                                   |
+| `DELETE /api/knowledge/:knowledgeBaseID`                             | Owner or admin: remove a base and its documents. Refused while an agent references it.                                                                                                                                                   |
+| `GET /api/knowledge/:knowledgeBaseID/documents`                      | Documents in a readable knowledge base.                                                                                                                                                                                                  |
+| `POST /api/knowledge/:knowledgeBaseID/documents`                     | Owner or admin: upload a document (raw body, `X-File-Name` header, max `Knowledge.MAX_DOCUMENT_BYTES`). Its text is extracted and chunked; answers `201`.                                                                                |
+| `POST /api/knowledge/:knowledgeBaseID/documents/from-artifact`       | Owner or admin: promote a ready run artifact the caller can read into the base (`{ artifactID, name? }`). Extracted, chunked and indexed like an upload; answers `201`.                                                                  |
+| `GET /api/knowledge/:knowledgeBaseID/documents/:documentID/download` | Download the original document bytes as an attachment.                                                                                                                                                                                   |
+| `GET /api/knowledge/:knowledgeBaseID/documents/:documentID/text`     | The extracted text stored for a document.                                                                                                                                                                                                |
+| `DELETE /api/knowledge/:knowledgeBaseID/documents/:documentID`       | Owner or admin: remove a document, its chunks and stored blobs.                                                                                                                                                                          |
 | `GET /api/agents`                                              | What clients may know about each runnable agent.                                                                                                                                                                      |
 | `GET /api/agent-specs`                                         | Every stored agent with its errors, those that cannot run included.                                                                                                                                                   |
 | `POST /api/agents`                                             | Create an agent and publish version 1. Body `AgentSpec.Input`. Answers `201`.                                                                                                                                         |
 | `GET /api/agents/:agentID`                                     | `{ spec, errors, effective? }`: saved definition, validation errors, and a runtime preview when available.                                                                                                            |
-| `PUT /api/agents/:agentID`                                     | Replace an agent; changed content publishes an immutable version (optional `changelog`).                                                                                                                              |
+| `PUT /api/agents/:agentID`                                     | Replace the agent draft; changed content publishes an immutable version (optional `changelog`).                                                                                                                       |
+| `GET /api/agents/:agentID/draft`                               | Editable draft: `revision`, `hash`, spec, validation errors and labels.                                                                                                                                               |
+| `PUT /api/agents/:agentID/draft`                               | Admin: save the draft without publishing, optionally compare-and-set on `expectedRevision`.                                                                                                                           |
+| `POST /api/agents/:agentID/versions`                           | Admin: publish the draft as the next immutable version (`changelog` and `expectedDraftRevision` optional); unchanged content is a no-op.                                                                              |
+| `PUT /api/agents/:agentID/labels/:label`                       | Admin: move or create a label pointer (`{ version, expectedVersion?, reason? }`); a stale `expectedVersion` answers `409` with the current target.                                                                    |
 | `GET /api/agents/:agentID/versions`                            | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                                    |
 | `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                                          |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
+| `GET /api/agents/:agentID/tests`                               | Saved agent test cases for one agent.                                                                                                                                                                                 |
+| `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`: name, task, assertions). Answers `201`.                                                                                                                       |
+| `GET /api/agents/:agentID/tests/:testID`                       | One saved agent test case.                                                                                                                                                                                            |
+| `PUT /api/agents/:agentID/tests/:testID`                       | Admin: replace a saved test case.                                                                                                                                                                                     |
+| `DELETE /api/agents/:agentID/tests/:testID`                    | Admin: remove a saved test case.                                                                                                                                                                                      |
+| `POST /api/agents/:agentID/tests/run`                          | Admin: run one case against a candidate draft or version (optional part overrides; default scripted model). Never publishes or moves labels. Answers `201`.                                                           |
+| `GET /api/agents/:agentID/tests/:testID/runs`                  | Past test runs for one case, newest first.                                                                                                                                                                            |
+| `GET /api/agents/:agentID/test-runs/:runID`                    | One agent test run by ID.                                                                                                                                                                                             |
 | `DELETE /api/agents/:agentID`                                  | Remove an agent. Refused while another delegates to it.                                                                                                                                                               |
+| `GET /api/agents/:agentID/export`                              | Export an agent manifest (`xone.dev/agent/v1`) as a YAML attachment; omitted `version` exports the draft, `?version=<n>` a published version, and `lock=true` includes resolved pins.                                 |
+| `POST /api/agents/import`                                      | Admin: import an agent manifest as a draft and never publish or move labels. Body `{ manifest, agentID?, expectedDraftRevision?, locked? }`; names resolve in the target install and `locked` verifies the lock.      |
 | `GET /api/providers`                                           | Model provider settings (`name`, `model`, optional `baseUrl`); API keys are never returned.                                                                                                                           |
 | `POST /api/providers`                                          | Admin: create a model provider with its write-only API key (`Provider.CreateInput`). Answers `201`.                                                                                                                   |
 | `GET /api/providers/:providerID`                               | One model provider's settings.                                                                                                                                                                                        |
@@ -592,27 +1002,38 @@ field is the agent's name at the time, for display.
 | `POST /api/toolboxes/:toolboxID/fork`                          | Copy a readable version into a new private toolbox owned and maintained by the caller. Answers `201`.                                                                                                                 |
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
+| `GET /api/audit/auth`                                                | Admin: JSON attachment of append-only auth audit records with filters `user`, `type`, `from`, `to`, `limit`.                                                                                                                             |
 | `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                                   |
-| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                              |
+| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, label?, version?, sessionID?, attachments? }`; `label` defaults to `production`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.          |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
 | `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                                  |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                               |
+| `POST /api/artifacts/:artifactID/links`                              | Create a signed, expiring download link for one artifact (`Artifact.LinkInput`; default one hour).                                                                                                                                       |
+| `GET /api/artifacts/:artifactID/download`                            | Public signed artifact download; requires a valid `?token=` from the links route.                                                                                                                                                        |
 | `GET /api/runs/:runID/events`                                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                                                |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
-| `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                                          |
+| `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
-| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                             |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                      |
-| `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                             |
-| `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.            |
-| `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                                      |
+| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
+| `POST /api/registry`                                           | Admin: create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1 and move `production` when `registry.autoPromote` is on; MCP servers are defined as toolbox `mcp` sources instead and stay unversioned. |
+| `GET /api/registry/:itemID`                                    | One item, including its `labels` for skills, prompts and policies.                                                                                                                                                    |
+| `PUT /api/registry/:itemID`                                    | Legacy combined save and publish, kept for one release; prefer the version and label routes. Replaces an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`) and moves `production` when `registry.autoPromote` is on. `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only. |
+| `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author, time and `deprecated`; empty for MCP servers.                                                                        |
 | `GET /api/registry/:itemID/versions/:version`                  | One immutable version with its spec snapshot and hash; `404` for MCP servers.                                                                                                                                         |
+| `POST /api/registry/:itemID/versions`                          | Admin: publish the saved draft as the next immutable version (`Registry.PublishInput`: changelog, `expectedDraftRevision` compare-and-set); unchanged content returns the existing version. Moves `latest`, and `production` when `registry.autoPromote` is on. `409` on a stale revision; `400` for MCP servers. |
+| `PUT /api/registry/:itemID/labels/:label`                      | Admin: move a label to a published version (`Registry.PromoteInput`: version, `expectedVersion` compare-and-set, reason); moving to an older version is a rollback. Recompiles label followers; `409` on a stale pointer; `latest` is reserved; `400` for MCP servers. |
+| `POST /api/registry/:itemID/versions/:version/deprecate`       | Admin: mark a published version deprecated (`Registry.DeprecateInput`: optional reason); it stays readable with a warning. Idempotent; `404` for an unknown version or item; `400` for MCP servers.                  |
+| `GET /api/registry/:itemID/releases`                           | Release audit for one item, oldest first: `published`, `promoted`, `rolled_back` and `deprecated` facts with actor, versions and optional label/reason; empty for MCP servers.                                       |
 | `GET /api/registry/:itemID/versions/:from/diff/:to`            | Field-level changes between two versions, plus skill files by name and hash; `404` for MCP servers.                                                                                                                   |
+| `POST /api/registry/:itemID/checks`                            | Admin: static checks for the current skill, prompt or policy (`Registry.Check[]`: level, path, message); empty for clean items.                                                                                       |
+| `PUT /api/registry/:itemID/labels/:label`                      | Admin: promote or roll back a movable label to a published version (`Registry.PromoteInput`); gated labels need passing follower tests or an override. `latest` is reserved.                                          |
+| `GET /api/registry/:itemID/labels/:label/gate`                  | Promotion gate for one label (`{ requireTests }`, default false).                                                                                                                                                     |
+| `PUT /api/registry/:itemID/labels/:label/gate`                 | Admin: set whether promote requires follower agent test cases to pass.                                                                                                                                                |
 | `DELETE /api/registry/:itemID`                                 | Remove an item. Refused while an agent uses it or it is the ceiling.                                                                                                                                                  |
-| `GET /api/registry/:itemID/usage`                              | Agents that use the item, and whether it is the ceiling.                                                                                                                                                              |
+| `GET /api/registry/:itemID/usage`                              | Agents that use the item with their ref form, resolved version and versions behind `production`; whether it is the ceiling.                                                                                           |
 | `POST /api/registry/:itemID/test`                              | Legacy MCP servers: connect and list the tools, changing nothing.                                                                                                                                                     |
 | `GET /api/registry/:itemID/reviews`                            | Legacy MCP servers: discovered definitions, approved baselines and review state.                                                                                                                                      |
 | `POST /api/registry/:itemID/reviews/:toolName/accept`          | Legacy MCP servers: accept a changed definition as the new selection baseline.                                                                                                                                        |
@@ -621,6 +1042,8 @@ field is the agent's name at the time, for display.
 | `GET /api/registry/:itemID/files/:fileID`                      | Download the original file.                                                                                                                                                                                           |
 | `GET /api/registry/:itemID/files/:fileID/text`                 | The extracted text the model reads.                                                                                                                                                                                   |
 | `DELETE /api/registry/:itemID/files/:fileID`                   | Remove a file from a skill and publish a new skill version.                                                                                                                                                           |
+| `GET /api/registry/:itemID/export`                             | Export a skill zip, prompt Markdown or policy YAML manifest; omitted `version` exports the draft, `?version=<n>` a published version; legacy MCP servers are refused.                                                 |
+| `POST /api/registry/import`                                    | Admin: import a skill, prompt or policy manifest as a draft and never publish. Body `{ kind, manifest, itemID?, expectedDraftRevision? }`; names resolve case-insensitively.                                          |
 | `GET /api/settings`                                            | Persisted platform behavior settings (`Settings.Info`).                                                                                                                                                               |
 | `PUT /api/settings`                                            | Replace platform settings. Applies to later compiles, runs and live tool behavior without restart.                                                                                                                    |
 | `GET /api/settings/ceiling`                                    | The policy that caps every agent's permissions (`{ policyID }`, null: the platform settings `permission`).                                                                                                            |
@@ -634,32 +1057,146 @@ field is the agent's name at the time, for display.
 
 ## Authentication, roles and secrets
 
-The server keeps local accounts (`admin` and `contributor`) in PostgreSQL and requires a session for every `/api/*` route
-except `GET /api/health` and `POST /api/auth/login`. Passwords are hashed with argon2id; session
-tokens are opaque, stored only as SHA-256 digests, and expire after seven days; expired sessions are deleted hourly.
-Browser sign-in at Studio or Chat `/login` sets the `HttpOnly`, `Path=/`, `SameSite=Lax` session cookie. It is `Secure`
-by default unless every `XONE_ALLOWED_HOSTS` entry is `localhost`, `127.0.0.1` or `[::1]`; while Secure it is named
-`__Host-xone_session` (no `Domain`) and the legacy `xone_session` name is still read for one release. Set
-`XONE_COOKIE_SECURE=0` to opt out, or `1`/`true` to force it. Non-browser
-clients create a personal access token at `POST /api/tokens` (the raw `xone_pat_…` token is returned once and stored only
-as a SHA-256 digest) and send `Authorization: Bearer xone_pat_…`. Tokens have a name, scopes (`read`, `write`, `admin`;
-`admin` only admins may grant), an optional expiry in days (default 90, max 365) and track `lastUsedAt`. Requests with a
-token enforce scopes per route: `GET`/`HEAD` need `read`, unsafe methods need `write`, and admin-policy routes need
-`admin`. Admins no longer choose user passwords: `POST /api/users/invite` creates an account without one and returns a
-copyable, single-use 48-hour invite link, while `POST /api/users/:userID/reset-link` issues the same for an existing
-account. Both links carry the raw token only in the link; identity storage keeps its SHA-256 digest and record ID, and
-accepting at `POST /api/auth/invite/accept` or `POST /api/auth/reset/accept` sets a 12–256 character password and revokes
-all sessions, personal access tokens and remaining link tokens. `POST /api/auth/forgot-password` always answers `200` and
-mails a reset link only for an existing active account when a mailer is configured (`XONE_MAILER=console|smtp`, with
-`XONE_SMTP_HOST`, `XONE_SMTP_PORT`, `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`, `XONE_SMTP_SECURE` and `XONE_MAIL_FROM`;
-the console adapter logs only that a mail was sent, never the link). Without a mailer the admin copies the link returned
-by the invite/reset-link route; `XONE_PUBLIC_URL` optionally sets the link origin. Disabling a user or changing their
-password revokes their sessions, personal access tokens and link tokens. The server enforces an allowed `Origin` on
-cookie-authenticated unsafe methods and on login, in addition to the `Host` check described under
-[Network access](#network-access). Login failures are throttled per normalized email in the server process.
+The server keeps local accounts (`admin` and `contributor`) in PostgreSQL and requires a session for every `/api/*`
+route except the public routes: `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/forgot-password`,
+`POST /api/auth/invite/accept`, `POST /api/auth/reset/accept`, the public MFA, passkey and SSO routes listed in the
+API table. Passwords are hashed with argon2id and must be 12–256 characters. Accounts are created by an admin invite,
+by SSO auto-provisioning (when enabled), or by the bootstrap admin; admins do not choose user passwords. Non-browser
+clients use personal access tokens rather than exchanging a password for a bearer session.
+
+### Sessions and cookies
+
+Browser sign-in at Studio or Chat `/login` creates an opaque 32-byte session token. Only its SHA-256 digest is stored;
+the raw token travels only in the session cookie. Sessions have an idle timeout (default 24 hours, slid forward on use
+and written at most every five minutes) and an absolute lifetime (default 7 days); expired sessions are rejected and
+deleted, and a sweep removes expired rows hourly. Each session records creation, last-seen and expiry times, IP address
+and a truncated user agent. `GET /api/auth/sessions` lists a user's active sessions, `DELETE
+/api/auth/sessions/:sessionID` revokes one and `POST /api/auth/sessions/revoke-others` revokes the rest; logout revokes
+the current session. A new browser sign-in rotates any session cookie the request already carried. Changing or resetting
+a password or disabling an account revokes all of that user's sessions, personal access tokens and link tokens in one
+transaction.
+
+The browser cookie is `HttpOnly`, `Path=/` and `SameSite=Lax`. It is `Secure` by default unless every
+`XONE_ALLOWED_HOSTS` entry is `localhost`, `127.0.0.1` or `[::1]`; set `XONE_COOKIE_SECURE=0`/`false` to opt out or
+`1`/`true` to force it. While `Secure` the cookie is named `__Host-xone_session` (no `Domain`), and the legacy
+`xone_session` name is still read for one release; without `Secure` it is `xone_session`. The server requires an
+allowed `Origin` on cookie-authenticated unsafe methods, on login, and on browser SSO, passkey and MFA verification
+starts; personal access token requests are exempt. It also enforces the `Host` check described under
+[Network access](#network-access).
+
+### Personal access tokens
+
+Non-browser clients create a personal access token at `POST /api/tokens` and send `Authorization: Bearer xone_pat_…`.
+The raw token is returned once and stored only as a SHA-256 digest. A token has a name, one or more scopes (`read`,
+`write`, `admin`), an optional expiry in days (default 90, maximum 365) and a `lastUsedAt` timestamp. Only an admin may
+grant the `admin` scope, and an admin-scoped token is required to grant it from an existing token. Scopes are enforced
+per route: `GET`/`HEAD` need `read`, unsafe methods need `write`, and `admin`-level routes need `admin`; a higher scope
+covers lower ones. `GET /api/tokens` lists metadata only, and `DELETE /api/tokens/:tokenID` revokes a token. A bearer
+token takes precedence over a cookie. Password changes, resets and user disable revoke personal access tokens.
+
+### Invites, reset links and mail
+
+`POST /api/users/invite` (admin) creates an account without a password and returns a copyable, single-use 48-hour
+invite link (`Auth.IssuedLink`); `POST /api/users/:userID/reset-link` issues the same kind of link for an existing
+account. The raw link token appears only in the link (`/accept-invite?token=…`, `/reset-password?token=…`); identity
+storage keeps its SHA-256 digest and record ID, and issuing a new link of the same kind invalidates the previous one.
+Accepting at `POST /api/auth/invite/accept` or `POST /api/auth/reset/accept` sets a 12–256 character password, consumes
+the link atomically and revokes all sessions, personal access tokens and remaining link tokens. `POST
+/api/auth/forgot-password` always answers `200`; it processes lookup and mail asynchronously and only mails an existing
+active account when a mailer is configured.
+
+Mail is configured only through the environment: `XONE_MAILER=console` logs only that a mail was sent (never
+addresses, subject, body or links), and `XONE_MAILER=smtp` uses `XONE_SMTP_HOST`, `XONE_SMTP_PORT` (default 465 with
+`XONE_SMTP_SECURE=1`, otherwise 587 with STARTTLS when offered), `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`,
+`XONE_SMTP_SECURE` and `XONE_MAIL_FROM`. With `XONE_MAILER` unset the server sends no mail and admin invite/reset-link
+routes still return the copyable link. `XONE_PUBLIC_URL` sets the link origin; otherwise the request origin is used.
+
+### Single sign-on (OIDC)
+
+OIDC providers are configured in platform settings under `sso.providers`; each provider has an `id`, `name`, `issuer`,
+`clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). The client secret
+is not stored in settings: `clientSecretRef` names an admin-owned encrypted secret resolved through the
+`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names only.
+`POST /api/auth/sso/start` requires an allowed `Origin`, derives the callback URI from it
+(`${origin}/api/auth/sso/callback`), discovers the issuer, and starts authorization code + PKCE (S256) with state and
+nonce. The pending transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
+`SameSite=Lax` `xone_sso` cookie scoped to `/api/auth/sso`. `GET /api/auth/sso/callback` is a top-level redirect from
+the identity provider, so it needs no `Origin`; it verifies the state, correlation cookie, code, issuer, audience and
+nonce, then links the account. External identities are unique on provider + subject. Linking to an existing email
+requires `email_verified: true` and an email domain allowed by the provider; unknown verified emails are provisioned
+only when `autoProvision` is on, with `defaultRole`. Disabled accounts are refused. Accounts with MFA enrolled receive
+a pending MFA challenge instead of a session. Linked identities are listed at `GET /api/auth/identities` and removed at
+`DELETE /api/auth/identities`, which is refused when it would remove the account's last sign-in method.
+
+### MFA and passkeys
+
+Accounts can enroll TOTP (`POST /api/auth/mfa/enroll`, then `/confirm`) or passkeys. TOTP is RFC 6238 SHA-1, six
+digits, 30-second steps with ±1 step tolerance and replay protection; the secret is sealed with the server keyring and
+the last accepted step is stored with the account. Enrollment returns the secret and `otpauth` URI once and requires
+the keyring; confirming a code returns ten single-use recovery codes once (stored only as SHA-256 hashes). Disabling
+MFA requires a fresh TOTP or unused recovery code. Passkeys are WebAuthn credentials with single-use server-side
+challenges that last five minutes; the RP name is `Xone`, user verification is required, and the RP ID and expected
+origins come from `XONE_ALLOWED_HOSTS` through app config (never from the request). Loopback hosts use `http`, other
+hosts must use `https`, and each allowed host alias gets its own RP ID. Public key material and counters stay on the
+server; metadata is listed and removed through `/api/auth/passkeys`. A passkey is both a passwordless sign-in method
+(cookie or token result) and a phishing-resistant second factor for an MFA challenge, and it satisfies MFA enrollment.
+
+When an account has TOTP or a passkey, `POST /api/auth/login` returns `Auth.MfaChallenge` (`mfaRequired`, `challenge`,
+`expiresAt`) instead of a session. `POST /api/auth/mfa/verify` exchanges the challenge (five-minute lifetime) and a TOTP
+or recovery code, or `/api/auth/passkeys/mfa/*` satisfies it with a passkey, for a session.
+
+MFA enforcement and step-up use route policy levels and platform settings. With `mfa.requireForAdmins` or
+`mfa.requireForEveryone`, accounts past `mfa.graceDays` (default 7 days after creation) that have neither TOTP nor a
+passkey receive `403 mfa_enrollment_required` on protected routes until they enroll; only `GET /api/auth/me`, logout
+and enrollment routes remain available. Routes marked `recent` require the session to have authenticated within the
+last 10 minutes; `admin-recent` also requires the admin role. Sensitive routes (password, MFA and passkey management,
+identity unlink, secret changes, user management and settings updates) are `recent` or `admin-recent` and answer `401
+reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
+TOTP or recovery code, refreshing the session's recent window; passkey and SSO accounts confirm by signing in again.
+
+### Rate limits
+
+Failed sign-in, forgot-password, invite-acceptance and reset-acceptance attempts are counted per normalized email and
+per client IP in a persisted rate-limit store (`Settings.Info.rateLimit`). Defaults are five failures per 10-minute
+window and a 10-minute block per email, and twenty failures per 10-minute window and a 10-minute block per IP. A
+successful attempt clears that email's counter; IP failures keep counting across accounts. Blocked requests answer
+`429 rate_limited` with a `Retry-After` header. `POST /api/auth/forgot-password` still answers `200` when throttled. MFA
+code attempts are throttled per account too, and blocked sign-ins are recorded in the auth audit.
+
+### Auth audit
+
+Auth and account-security facts are appended to an append-only audit store: sign-in, failed sign-in, sign-out, session
+revocation, rate limiting, password changes and reset requests, invite creation and acceptance, user role and disable
+changes, and token creation and revocation (`Audit.AuthType`). Each record has a sequence, time, type, actor and
+subject user IDs, IP address, user agent, outcome and reason; passwords, tokens and digests never enter it. MFA and
+passkey security events (`mfa.enrolled`, `mfa.verify_failed`, `mfa.recovery_code_used`, `passkey.registered`,
+`passkey.removed`, `passkey.used`) are recorded with the account. Admins export auth audit records as a JSON
+attachment at `GET /api/audit/auth`, newest first, filtered by `user` (actor or subject ID), `type`, `from`, `to` and
+`limit` (default 1000, maximum 10000), with `Cache-Control: no-store`; the response reports `truncated`. The
+toolbox-call audit export is separate (`GET /api/audit/toolbox-calls`).
+
+### Operator settings and environment
+
+Auth behavior lives in persisted platform settings managed through admin `GET/PUT /api/settings` (updates require
+recent admin authentication), never files:
+
+- `session`: `idleTimeoutSeconds` (default 86400) and `absoluteTimeoutSeconds` (default 604800).
+- `rateLimit`: `email` and `ip` each with `maxFailures`, `windowSeconds` and `blockSeconds` (defaults 5/600/600 and
+  20/600/600).
+- `sso.providers`: the OIDC provider list described above; secrets stay in admin-owned encrypted secrets, referenced by
+  name.
+- `mfa`: `requireForAdmins` (false), `requireForEveryone` (false) and `graceDays` (7).
+
+Bootstrap and deployment settings live in `.env`: `XONE_COOKIE_SECURE`, `XONE_ALLOWED_HOSTS` (also derives WebAuthn RP
+IDs and origins), `XONE_PUBLIC_URL`, `XONE_MAILER`, `XONE_MAIL_FROM`, `XONE_SMTP_HOST`, `XONE_SMTP_PORT`,
+`XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`, `XONE_SMTP_SECURE`, `XONE_SECRET_KEYS`, `XONE_SECRET_KEY_ACTIVE` and
+`XONE_BOOTSTRAP_ADMIN_*`. The secret keyring is also required to seal TOTP secrets, resolve SSO provider client secrets
+and store model provider API keys.
 
 Roles and ownership are enforced in `@xone/builder`: admins manage users, agents, registry items, settings, review
-approval/rejection and audit export. Toolboxes have maintainers and a visibility: `private` toolboxes are readable only
+approval/rejection and audit export. Registry writes, version publishes, label moves (including promotion and rollback)
+and deprecations are admin-only; any signed-in user may read items, versions, diffs, usage and the release audit.
+Toolboxes have maintainers and a visibility: `private` toolboxes are readable only
 by their maintainers and admins, while `org` toolboxes are readable and usable by every signed-in user. Creating a
 toolbox makes its creator the first maintainer; a toolbox that predates maintainers keeps its owner as first maintainer,
 and admins maintain every toolbox. Maintainers can update, test, import, submit, delete, set maintainers and visibility,
@@ -720,6 +1257,34 @@ export uses each call's pinned version, without rewriting object keys. Token val
 redaction set before they can reach output, errors, events, previews, review notes or exports; connection and OAuth
 responses never return them. Encryption protects database files and backups without the keyring, not a compromised
 server process. Environment references remain for MCP source header `${env:NAME}` values allowed by `registry.allowEnv`.
+
+## Supply chain security
+
+Auth-relevant dependencies are pinned to exact versions with no `^` or `~` ranges. This covers `oauth4webapi`,
+`@simplewebauthn/server`, and any mailer or TOTP dependency added later (for example `nodemailer`, `resend`,
+`otplib` or `speakeasy`). `bunfig.toml` sets `[install] exact = true` for new installs, and `bun run check:auth-deps`
+(run by `bun run check` and CI) fails if a workspace manifest or the root catalog carries a range for one of these
+packages. Dependencies are installed from the committed `bun.lock`; CI uses `bun install --frozen-lockfile`, and
+`bun run check` starts with the same frozen install, so a manifest change without a matching lockfile update fails
+before checks run and a fresh worktree can run the check without a separate install step.
+
+CI scans `bun.lock` with OSV-Scanner on every push, pull request and merge group, plus a weekly schedule. Run the same
+scan locally with `bun run security:scan` after installing `osv-scanner` v2 (for example
+`go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.0`, or download a release binary from
+[google/osv-scanner](https://github.com/google/osv-scanner/releases)).
+
+Patch process:
+
+1. Subscribe to GitHub security advisories for every auth-relevant dependency in use (`oauth4webapi`,
+   `@simplewebauthn/server`, and each mailer/TOTP package): watch the upstream repository's Security advisories
+   through GitHub notifications, and keep Dependabot alerts or OSV-Scanner results enabled for the repository.
+2. Triage any advisory or failing scan against the versions in `bun.lock`. For critical fixes, deploy within 24
+   hours; high-severity fixes are scheduled in the next regular release.
+3. Update the affected dependency to an exact patched version in the owning workspace `package.json` (or the root
+   catalog), refresh `bun.lock` with `bun install`, and run `bun run check`, `bun run test` and
+   `bun run security:scan`.
+4. Ship the fix through review and CI, then confirm the advisory is cleared in the scan output and record the
+   patched version in the change description.
 
 ## Connections and OAuth
 
@@ -866,7 +1431,7 @@ the server container.
 
 ```jsonc
 "permission": {
-  "*": "allow",                          // any tool without its own rule
+  "*": "ask",                            // any tool without its own rule
   "write_file": {                        // patterns match what the call touches (file names)
     "*": "ask",
     "report*.md": "allow",               // last matching pattern wins
@@ -875,24 +1440,33 @@ the server container.
 }
 ```
 
-The default platform settings allow every tool except `write_file`, which asks. A pattern map with no match asks.
+The platform default permission is empty: fail-closed by tool effect. A tool with effect `read` allows by default;
+tools with effect `idempotent` or `unsafe` ask by default, even when a toolbox operation declares a lower risk. Explicit
+platform rules override those defaults and remain the ceiling agents cannot loosen. A pattern map with no match asks.
 `permissionTimeoutSeconds` (default 600) sets how long an `ask` waits.
+
+Stored settings from before this default keep their custom rules. Startup migration rewrites only the old shipped
+default (`{"*":"allow","write_file":"ask"}`) to the fail-closed default, and Studio warns on the settings page when a
+stored wildcard allow rule is still present. The agent editor shows an effective risk summary of resolved tools and
+their default decisions.
 
 ## Scripts
 
-| Command              | What it does                                              |
-| -------------------- | --------------------------------------------------------- |
-| `bun run dev`        | Server (watch) and both sites, through turbo              |
-| `bun run dev:server` | Server only, on `XONE_PORT` (default 3001)                |
-| `bun run dev:chat`   | Chat only                                                 |
-| `bun run dev:studio` | Studio only                                               |
-| `bun run xone`       | Toolbox manifest CLI (arguments after `bun run xone`)     |
-| `bun run build`      | Build every workspace that has a build                    |
-| `bun run typecheck`  | Typecheck every workspace                                 |
-| `bun run lint`       | Lint every workspace                                      |
-| `bun run test`       | Tests in every workspace. Never `bun test` from the root. |
-| `bun run check`      | Typecheck and lint                                        |
-| `bun run format`     | Prettier on packages, server and root files               |
+| Command                   | What it does                                                               |
+| ------------------------- | -------------------------------------------------------------------------- |
+| `bun run dev`             | Server (watch) and both sites, through turbo                               |
+| `bun run dev:server`      | Server only, on `XONE_PORT` (default 3001)                                 |
+| `bun run dev:chat`        | Chat only                                                                  |
+| `bun run dev:studio`      | Studio only                                                                |
+| `bun run xone`       | Manifest CLI for toolboxes, skills, prompts, policies and agents (arguments after `bun run xone`) |
+| `bun run build`           | Build every workspace that has a build                                     |
+| `bun run typecheck`       | Typecheck every workspace                                                  |
+| `bun run lint`            | Lint every workspace                                                       |
+| `bun run test`            | Tests in every workspace. Never `bun test` from the root.                  |
+| `bun run check`           | Install from the frozen lockfile, then typecheck, lint and check auth pins |
+| `bun run check:auth-deps` | Fail if an auth dependency is not pinned exactly                           |
+| `bun run security:scan`   | Scan `bun.lock` with OSV-Scanner                                           |
+| `bun run format`          | Prettier on packages, server, cli and root files                           |
 
 ## Testing
 

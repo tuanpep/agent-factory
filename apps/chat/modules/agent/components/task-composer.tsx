@@ -16,6 +16,8 @@ import {
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
+import { Inputs } from "@xone/contracts/inputs";
+import { RunInputForm } from "@xone/ui/components/run-input-form";
 import { useRef, useState } from "react";
 
 import { AgentPicker } from "./agent-picker";
@@ -26,8 +28,11 @@ export function TaskComposer({
   agentChoice,
   draft,
   attachments,
+  runInput,
+  inputValues,
   onDraftChange,
   onAttachmentsChange,
+  onInputValuesChange,
   onSubmit,
   stop,
   disabled = false,
@@ -44,9 +49,16 @@ export function TaskComposer({
   };
   draft: string;
   attachments: File[];
+  runInput?: Agent.Summary["input"];
+  inputValues: Record<string, unknown>;
   onDraftChange: (draft: string) => void;
   onAttachmentsChange: (files: File[]) => void;
-  onSubmit: (task: string, attachments: File[]) => Promise<void>;
+  onInputValuesChange: (values: Record<string, unknown>) => void;
+  onSubmit: (
+    task: string,
+    attachments: File[],
+    inputs?: Record<string, unknown>,
+  ) => Promise<void>;
   stop?: RunStop;
   disabled?: boolean;
   isSending: boolean;
@@ -58,6 +70,9 @@ export function TaskComposer({
   const task = draft.trim();
   const cannotSend = !!stop || isSending || disabled;
   const canAttach = !isSending && !disabled;
+  const fields = Inputs.formFields(runInput?.schema);
+  const missingRequired = Inputs.missingRequired(fields, inputValues);
+  const hasForm = runInput?.schema !== undefined;
 
   function addFiles(files: FileList | File[] | null) {
     if (!canAttach || !files) return;
@@ -79,9 +94,16 @@ export function TaskComposer({
   }
 
   function submit() {
-    const text = task || attachments.map((file) => file.name).join(", ");
-    if (!text || cannotSend) return;
-    void onSubmit(text, attachments);
+    const fallback = task || attachments.map((file) => file.name).join(", ");
+    const text = hasForm ? task : fallback;
+    if (
+      (!text && attachments.length === 0 && !hasForm) ||
+      missingRequired.length > 0 ||
+      cannotSend
+    )
+      return;
+    const inputs = hasForm ? Inputs.collect(fields, inputValues) : undefined;
+    void onSubmit(text, attachments, inputs);
   }
 
   return (
@@ -103,6 +125,16 @@ export function TaskComposer({
           addFiles(event.dataTransfer.files);
         }}
       >
+        {hasForm && (
+          <Box px="sm" pt="sm">
+            <RunInputForm
+              fields={fields}
+              values={inputValues}
+              onChange={onInputValuesChange}
+              disabled={isSending || disabled}
+            />
+          </Box>
+        )}
         <Textarea
           classNames={{ input: classes["composer-input"] }}
           aria-label={t("task")}
@@ -158,6 +190,11 @@ export function TaskComposer({
                 type="file"
                 multiple
                 hidden
+                accept={
+                  runInput?.files?.accept.length
+                    ? runInput.files.accept.join(",")
+                    : undefined
+                }
                 onChange={(event) => {
                   addFiles(event.currentTarget.files);
                   event.currentTarget.value = "";
@@ -195,7 +232,11 @@ export function TaskComposer({
               size="lg"
               aria-label={isSending ? t("sending") : t("run")}
               loading={isSending}
-              disabled={(!task && attachments.length === 0) || cannotSend}
+              disabled={
+                missingRequired.length > 0 ||
+                (!task && attachments.length === 0 && !hasForm) ||
+                cannotSend
+              }
               onClick={submit}
             >
               <IconArrowUp size={18} aria-hidden />

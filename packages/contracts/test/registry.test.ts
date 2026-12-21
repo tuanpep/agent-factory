@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { Api } from "../src/api"
+import { Audit } from "../src/audit"
 import { Registry } from "../src/registry"
 
 describe("Registry.Input", () => {
@@ -112,6 +113,44 @@ describe("Registry.Item", () => {
     expect(Registry.Item.safeParse({ ...skill, id: "skl_00000000-0000-7000-8000-000000000001" }).success).toBe(true)
     expect(Registry.Item.safeParse({ ...skill, id: "pol_00000000-0000-7000-8000-000000000001" }).success).toBe(false)
   })
+
+  test("labels follow category names, reserve latest and sit on non-MCP item details", () => {
+    for (const valid of ["production", "staging", "team-finance", "canary2"]) {
+      expect(Registry.Label.safeParse(valid).success).toBe(true)
+    }
+    for (const invalid of ["latest", "Production", "team_finance", "", "-draft", "a".repeat(41)]) {
+      expect(Registry.Label.safeParse(invalid).success).toBe(false)
+    }
+    expect(Registry.Labels.parse({ latest: 3, production: 2 })).toEqual({ latest: 3, production: 2 })
+    expect(Registry.Labels.safeParse({ production: 0 }).success).toBe(false)
+    expect(Registry.Labels.safeParse({ Bad: 1 }).success).toBe(false)
+
+    const prompt = Registry.Item.parse({
+      id: "prm_00000000-0000-7000-8000-000000000001",
+      kind: "prompt",
+      name: "welcome",
+      spec: { body: "Hello" },
+      ...stamps,
+    })
+    expect(prompt.kind === "prompt" && prompt.labels).toEqual({})
+    const labelled = Registry.Item.parse({
+      id: "skl_00000000-0000-7000-8000-000000000001",
+      kind: "skill",
+      name: "travel-policy",
+      spec: { body: "x" },
+      labels: { latest: 4, production: 3 },
+      ...stamps,
+    })
+    expect(labelled.kind === "skill" && labelled.labels).toEqual({ latest: 4, production: 3 })
+    const mcp = Registry.Item.parse({
+      id: "mcp_00000000-0000-7000-8000-000000000001",
+      kind: "mcp",
+      name: "flights",
+      spec: { prefix: "flights", transport: { type: "http", url: "https://flights.example/mcp" } },
+      ...stamps,
+    })
+    expect(mcp).not.toHaveProperty("labels")
+  })
 })
 
 test("registry routes live under /api and fill the item ID", () => {
@@ -139,6 +178,8 @@ describe("Registry versions", () => {
     })
     expect(Registry.Version.safeParse({ ...summary, version: 0, spec: {} }).success).toBe(false)
     expect(Registry.Version.safeParse({ ...summary, spec: "not an object" }).success).toBe(false)
+    expect(Registry.Version.parse({ ...summary, deprecated: true, spec: {} }).deprecated).toBe(true)
+    expect(Registry.Version.parse({ ...summary, spec: {} })).not.toHaveProperty("deprecated")
   })
 
   test("a diff lists field changes and skill file changes by name and hash", () => {
@@ -179,5 +220,120 @@ describe("Registry versions", () => {
     expect(Api.path(Api.routes.registry.diff.path, { itemID: summary.itemID, from: "1", to: "2" })).toBe(
       `/api/registry/${summary.itemID}/versions/1/diff/2`,
     )
+  })
+})
+
+describe("Registry release inputs, usage and audit", () => {
+  const itemID = "prm_00000000-0000-7000-8000-000000000001"
+  const agentID = "agt_00000000-0000-7000-8000-000000000001"
+
+  test("promote, publish and deprecate inputs validate their fields", () => {
+    expect(Registry.PromoteInput.parse({ version: 3, expectedVersion: 2, reason: "  Stable  " })).toEqual({
+      version: 3,
+      expectedVersion: 2,
+      reason: "Stable",
+    })
+    expect(Registry.PromoteInput.parse({ version: 3 })).toEqual({ version: 3 })
+    expect(Registry.PromoteInput.safeParse({ version: 0 }).success).toBe(false)
+    expect(Registry.PromoteInput.safeParse({ version: 3, expectedVersion: -1 }).success).toBe(false)
+    expect(Registry.PublishInput.parse({ changelog: "  Fix typo  ", expectedDraftRevision: 4 })).toEqual({
+      changelog: "Fix typo",
+      expectedDraftRevision: 4,
+    })
+    expect(Registry.DeprecateInput.parse({ reason: "Replaced by v4" })).toEqual({ reason: "Replaced by v4" })
+    expect(Registry.DeprecateInput.parse({})).toEqual({})
+  })
+
+  test("usage entries carry the ref form, resolved version and how many versions behind", () => {
+    const usage = Registry.Usage.parse({
+      agents: [
+        { id: agentID, name: "booker", ref: { label: "production" }, resolvedVersion: 3, versionsBehind: 1 },
+        { id: agentID, name: "helper", ref: { version: 2 }, resolvedVersion: 2, versionsBehind: 2 },
+        { id: agentID, name: "pending", ref: { label: "staging" }, resolvedVersion: null, versionsBehind: 0 },
+      ],
+      ceiling: true,
+    })
+    expect(usage.agents[0]).toEqual({
+      id: agentID,
+      name: "booker",
+      ref: { label: "production" },
+      resolvedVersion: 3,
+      versionsBehind: 1,
+    })
+    expect(Registry.Usage.safeParse({ agents: [{ id: agentID, name: "a", ref: {} }], ceiling: false }).success).toBe(
+      false,
+    )
+    expect(
+      Registry.Usage.safeParse({
+        agents: [{ id: agentID, name: "a", ref: { label: "latest" }, resolvedVersion: 1, versionsBehind: 0 }],
+        ceiling: false,
+      }).success,
+    ).toBe(false)
+    expect(
+      Registry.Usage.safeParse({
+        agents: [{ id: agentID, name: "a", ref: { version: 1 }, resolvedVersion: 1, versionsBehind: -1 }],
+        ceiling: false,
+      }).success,
+    ).toBe(false)
+  })
+
+  test("release audit records parse their actions and fields", () => {
+    const release = Audit.RegistryRelease.parse({
+      time: "2026-12-20T00:00:00.000Z",
+      actor: "usr_00000000-0000-7000-8000-000000000001",
+      itemID,
+      action: "rolled_back",
+      label: "production",
+      from: 3,
+      to: 2,
+      reason: "Bad rollout",
+    })
+    expect(release).toMatchObject({ action: "rolled_back", label: "production", from: 3, to: 2 })
+    for (const action of ["published", "promoted", "rolled_back", "deprecated"]) {
+      expect(Audit.RegistryRelease.safeParse({ ...release, action }).success).toBe(true)
+    }
+    expect(Audit.RegistryRelease.safeParse({ ...release, action: "deleted" }).success).toBe(false)
+    expect(Audit.RegistryRelease.safeParse({ ...release, to: 0 }).success).toBe(false)
+    expect(Audit.RegistryRelease.safeParse({ ...release, label: "latest" }).success).toBe(false)
+    expect(Audit.RegistryRelease.parse({ time: "t", actor: "system", itemID, action: "published", to: 1 })).toEqual({
+      time: "t",
+      actor: "system",
+      itemID,
+      action: "published",
+      to: 1,
+    })
+  })
+
+  test("publish, promote, deprecate and release routes are wired", () => {
+    expect(Api.routes.registry.publish).toMatchObject({
+      method: "POST",
+      path: "/api/registry/:itemID/versions",
+    })
+    expect(Api.routes.registry.promote).toMatchObject({
+      method: "PUT",
+      path: "/api/registry/:itemID/labels/:label",
+    })
+    expect(Api.routes.registry.deprecate).toMatchObject({
+      method: "POST",
+      path: "/api/registry/:itemID/versions/:version/deprecate",
+    })
+    expect(Api.routes.registry.releases).toMatchObject({
+      method: "GET",
+      path: "/api/registry/:itemID/releases",
+    })
+    expect(Api.path(Api.routes.registry.promote.path, { itemID, label: "production" })).toBe(
+      `/api/registry/${itemID}/labels/production`,
+    )
+    expect(Api.path(Api.routes.registry.deprecate.path, { itemID, version: "2" })).toBe(
+      `/api/registry/${itemID}/versions/2/deprecate`,
+    )
+    expect(Api.routes.registry.publish.body.safeParse({ changelog: "Initial" }).success).toBe(true)
+    expect(Api.routes.registry.promote.body.safeParse({ version: 2 }).success).toBe(true)
+    expect(Api.routes.registry.deprecate.body.safeParse({ reason: "Old" }).success).toBe(true)
+    expect(
+      Api.routes.registry.releases.response.safeParse([
+        { time: "t", actor: "system", itemID, action: "published", to: 1 },
+      ]).success,
+    ).toBe(true)
   })
 })

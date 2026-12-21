@@ -131,13 +131,47 @@ describe("file tools", () => {
     expect(outcome.output).toEndWith("[Cut: showing 200 of 250 lines]")
   })
 
-  test("write_file refuses oversized content", async () => {
+  test("write_file refuses content over the 25 MiB cap", async () => {
     await using project = await tmpWorkspace()
     const outcome = await call(Files.tools(project), "write_file", {
       filename: "big.txt",
-      content: "x".repeat(100_001),
+      content: "x".repeat(25 * 1024 * 1024 + 1),
     })
     expect(outcome.output).toContain("Content is too large")
+  })
+
+  test("write_file forwards base64 encoding and mediaType, and rejects invalid base64", async () => {
+    await using project = await tmpWorkspace()
+    const writes: unknown[] = []
+    const artifacts = {
+      list: async () => [],
+      read: async () => undefined,
+      write: async (input: unknown) => {
+        writes.push(input)
+        return { id: "art_bin", filename: "pixel.png" }
+      },
+    }
+    const tools = Files.tools({ workspaceDir: project.workspaceDir, artifacts })
+    const outcome = await call(tools, "write_file", {
+      filename: "pixel.png",
+      content: "iVBORw0KGgo=",
+      encoding: "base64",
+      mediaType: "image/png",
+    })
+    expect(outcome).toMatchObject({ isError: false, output: '{"id":"art_bin","filename":"pixel.png"}' })
+    expect(writes).toEqual([
+      { filename: "pixel.png", content: "iVBORw0KGgo=", encoding: "base64", mediaType: "image/png" },
+    ])
+    const invalid = await call(tools, "write_file", {
+      filename: "bad.bin",
+      content: "not base64!",
+      encoding: "base64",
+    })
+    expect(invalid.isError).toBe(true)
+    expect(invalid.output).toContain("not valid base64")
+    expect(
+      (await call(tools, "write_file", { filename: "x.png", content: "aGk=", mediaType: "not a type" })).output,
+    ).toContain("media type")
   })
 
   test("tools declare readOnly and resources", async () => {

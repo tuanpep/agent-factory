@@ -39,6 +39,49 @@ describe("OpenAIModel", () => {
   })
 })
 
+describe("OpenAIModel embeddings", () => {
+  const requests: { url: string; body: { model: string; input: string[] } }[] = []
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const body = (await req.json()) as { model: string; input: string[] }
+      requests.push({ url: new URL(req.url).pathname, body })
+      if (body.model === "bad") return Response.json({ error: { message: "bad key" } }, { status: 401 })
+      // Return in reverse index order so the adapter has to restore the input order.
+      return Response.json({
+        object: "list",
+        model: body.model,
+        data: body.input
+          .map((input, index) => ({ object: "embedding", index, embedding: [input.length, index] }))
+          .toReversed(),
+        usage: { prompt_tokens: 2, total_tokens: 2 },
+      })
+    },
+  })
+  afterAll(() => server.stop(true))
+  const embedder = (model = "text-embedding-test") =>
+    OpenAIModel.createEmbedder({ apiKey: "sk-test", baseURL: `${server.url}v1`, model })
+
+  test("returns one vector per input in order and skips the request for no inputs", async () => {
+    const before = requests.length
+    expect(await embedder().embed([])).toEqual([])
+    expect(requests).toHaveLength(before)
+    expect(await embedder().embed(["a", "bb"])).toEqual([
+      [1, 0],
+      [2, 1],
+    ])
+    expect(requests.at(-1)).toMatchObject({ url: "/v1/embeddings", body: { model: "text-embedding-test" } })
+  })
+
+  test("maps provider errors to Model.Error", async () => {
+    const error = await embedder("bad")
+      .embed(["hello"])
+      .catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(Model.Error)
+    expect((error as Model.Error).reason).toBe("auth")
+  })
+})
+
 describe("OpenAIModel retry-after", () => {
   const server = Bun.serve({
     port: 0,

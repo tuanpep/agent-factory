@@ -1,11 +1,14 @@
 export * as RateLimit from "./rate-limit"
 
-/** The acceptance flows that share the rate-limit key layout. */
-export const ACTIONS = ["login", "reset", "invite", "forgot"] as const
+/** The flows that share the rate-limit key layout, including inbound webhook triggers. */
+export const ACTIONS = ["login", "reset", "invite", "forgot", "webhook"] as const
 export type Action = (typeof ACTIONS)[number]
-export type Dimension = "email" | "ip"
+export type Dimension = "email" | "ip" | "trigger"
 
-/** Keys are `<action>:<dimension>:<value>`: `login:email:<normalized>`, `login:ip:<addr>`, and the same for reset/invite/forgot. */
+/**
+ * Keys are `<action>:<dimension>:<value>`: `login:email:<normalized>`, `login:ip:<addr>`, `webhook:trigger:<id>`,
+ * and the same for reset/invite/forgot.
+ */
 export function key(action: Action, dimension: Dimension, value: string) {
   return `${action}:${dimension}:${value}`
 }
@@ -14,6 +17,12 @@ export interface Policy {
   maxFailures: number
   windowMs: number
   blockMs: number
+}
+
+/** Fixed-window request allowance: at most `maxRequests` hits per `windowMs`, then blocked until the window ends. */
+export interface WindowPolicy {
+  maxRequests: number
+  windowMs: number
 }
 
 export interface Status {
@@ -28,6 +37,11 @@ export interface Store {
   blocked(key: string, now?: number): Promise<Status>
   /** Records one failure under `policy` and reports whether the key is now blocked. */
   fail(key: string, policy: Policy, now?: number): Promise<Status>
+  /**
+   * Counts one request in the current fixed window and reports whether it is allowed. The first `maxRequests` hits
+   * in a window are allowed; later hits are blocked with a retry time until the window resets.
+   */
+  hit(key: string, policy: WindowPolicy, now?: number): Promise<Status>
   /** Clears a key after a successful attempt. */
   reset(key: string): Promise<void>
   /** Deletes entries whose failure window and block have both ended. */
@@ -59,6 +73,16 @@ export function memory(options: { maxEntries?: number } = {}): Store {
   const prune = (now: number) => {
     for (const [key, entry] of attempts) if (expired(entry, now)) attempts.delete(key)
   }
+  const remember = (key: string, entry: Entry) => {
+    // Re-insert so map order tracks recent touches and eviction drops the least recently used key.
+    attempts.delete(key)
+    attempts.set(key, entry)
+    while (attempts.size > maxEntries) {
+      const oldest = attempts.keys().next().value
+      if (oldest === undefined) break
+      attempts.delete(oldest)
+    }
+  }
   return {
     async blocked(key, now = Date.now()) {
       prune(now)
@@ -75,14 +99,22 @@ export function memory(options: { maxEntries?: number } = {}): Store {
         !current || expired(current, now) ? { failures: 0, resetAt: now + policy.windowMs, blockedUntil: 0 } : current
       entry.failures += 1
       if (entry.failures >= policy.maxFailures) entry.blockedUntil = now + policy.blockMs
-      // Re-insert so map order tracks recent failures and eviction drops the least recently touched key.
-      attempts.delete(key)
-      attempts.set(key, entry)
-      while (attempts.size > maxEntries) {
-        const oldest = attempts.keys().next().value
-        if (oldest === undefined) break
-        attempts.delete(oldest)
+      remember(key, entry)
+      return status(entry.blockedUntil, now)
+    },
+    async hit(key, policy, now = Date.now()) {
+      prune(now)
+      const current = attempts.get(key)
+      if (current && current.blockedUntil > now) {
+        remember(key, current)
+        return status(current.blockedUntil, now)
       }
+      const entry =
+        !current || current.resetAt <= now
+          ? { failures: 1, resetAt: now + policy.windowMs, blockedUntil: 0 }
+          : { ...current, failures: current.failures + 1 }
+      if (entry.failures > policy.maxRequests) entry.blockedUntil = entry.resetAt
+      remember(key, entry)
       return status(entry.blockedUntil, now)
     },
     async reset(key) {

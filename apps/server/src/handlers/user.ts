@@ -117,6 +117,8 @@ export function userHandlers(
       if ("response" in input) return input.response
       const account = await identity.user(c.req.param("userID"))
       if (!account) return missing()
+      if (account.service && input.data.role !== undefined && input.data.role !== account.role)
+        return Http.error("bad_request", "Service accounts cannot change role")
       const next: IdentityStore.Account = {
         ...account,
         name: input.data.name ?? account.name,
@@ -179,6 +181,7 @@ export function userHandlers(
     .post(Api.routes.user.resetLink.path, async (c) => {
       const account = await identity.user(c.req.param("userID"))
       if (!account) return missing()
+      if (account.service) return Http.error("bad_request", "Service accounts cannot sign in")
       const issued = await issueLink(identity, {
         userID: account.id,
         kind: "reset",
@@ -201,6 +204,63 @@ export function userHandlers(
         link: issued.link,
         expiresAt: issued.expiresAt,
       } satisfies Auth.IssuedLink)
+    })
+    .post(Api.routes.user.service.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.user.service.body)
+      if ("response" in input) return input.response
+      const now = new Date().toISOString()
+      const id = Id.create("user")
+      const account: IdentityStore.Account = {
+        id,
+        email: `${id}@service.invalid`,
+        name: input.data.name,
+        role: "contributor",
+        passwordHash: null,
+        disabled: false,
+        service: true,
+        createdAt: now,
+        updatedAt: now,
+      }
+      await identity.createUser(account)
+      return Http.json(Account.publicUser(account), 201)
+    })
+}
+
+/** Explicit run-as consent: only the user whose identity is used may grant or revoke it. */
+export function runAsHandlers(identity: IdentityStore.Store) {
+  return new Hono()
+    .get(Api.routes.runAs.list.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      return Http.json(await identity.listRunAsGrants(actor.id))
+    })
+    .post(Api.routes.runAs.grant.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.runAs.grant.body)
+      if ("response" in input) return input.response
+      const actor = Middleware.actorOf(c)
+      const granteeID = input.data.granteeID
+      if (granteeID === actor.id) return Http.error("bad_request", "You already run as yourself")
+      const grantee = await identity.user(granteeID)
+      if (!grantee || grantee.disabled)
+        return Http.invalid(
+          [{ path: ["granteeID"], message: "granteeID must name an enabled user" }],
+          "granteeID must name an enabled user",
+        )
+      if (grantee.service)
+        return Http.invalid(
+          [{ path: ["granteeID"], message: "Service accounts cannot sign in to use a grant" }],
+          "Service accounts cannot sign in to use a grant",
+        )
+      const grant = { userID: actor.id, granteeID, createdAt: new Date().toISOString() }
+      await identity.createRunAsGrant(grant)
+      const existing = (await identity.listRunAsGrants(actor.id)).find(
+        (entry) => entry.userID === actor.id && entry.granteeID === granteeID,
+      )
+      return Http.json(existing ?? grant, 201)
+    })
+    .delete(Api.routes.runAs.revoke.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const removed = await identity.deleteRunAsGrant(actor.id, c.req.param("granteeID"))
+      return removed ? Http.empty() : Http.error("not_found", "No grant to that user")
     })
 }
 

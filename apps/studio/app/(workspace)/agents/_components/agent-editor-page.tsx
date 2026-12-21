@@ -16,6 +16,7 @@ import { client } from "@/app/_lib/client";
 import { errorMessage, isNotFound } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
+import { fetchAgentDraft } from "../_lib/history";
 import { AgentEditor } from "./agent-editor";
 
 const loadAgentSpecs = () => client.agent.specs();
@@ -89,10 +90,19 @@ function ExistingAgent({
 }) {
   const t = useTranslations("Agents");
   const loadDetail = useCallback(() => client.agent.get(id), [id]);
+  const loadDraft = useCallback(() => fetchAgentDraft(id), [id]);
   const detail = useResource(`agent.detail:${id}`, loadDetail);
+  const draft = useResource(`agent:${id}:draft`, loadDraft);
+  const onReload = useCallback(() => {
+    detail.reload();
+    draft.reload();
+  }, [detail, draft]);
 
-  if (!detail.data) {
-    if (detail.error && isNotFound(detail.error)) {
+  if (!detail.data || !draft.data) {
+    const notFound =
+      (detail.error && isNotFound(detail.error)) ||
+      (draft.error && isNotFound(draft.error));
+    if (notFound) {
       return (
         <PageContainer variant="agent">
           <EmptyState
@@ -104,19 +114,24 @@ function ExistingAgent({
         </PageContainer>
       );
     }
+    const error = detail.error ?? draft.error;
     return (
       <LoadState
-        error={detail.error ? errorMessage(detail.error) : undefined}
-        onRetry={detail.reload}
+        error={error ? errorMessage(error) : undefined}
+        onRetry={() => {
+          detail.reload();
+          draft.reload();
+        }}
       />
     );
   }
   return (
     <AgentEditor
       detail={detail.data}
+      draftRecord={draft.data}
       {...options}
       readOnly={readOnly}
-      onReload={detail.reload}
+      onReload={onReload}
     />
   );
 }
