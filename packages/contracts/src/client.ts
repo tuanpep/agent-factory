@@ -553,23 +553,10 @@ export function create(options: Options = {}) {
         ),
       usage: async (itemID: string) =>
         read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
-      test: async (itemID: string) =>
-        read(await send(Api.routes.registry.test, { params: { itemID } }), Api.routes.registry.test.response),
       testGuardrail: async (itemID: string, input: z.input<typeof Api.routes.registry.testGuardrail.body>) =>
         read(
           await send(Api.routes.registry.testGuardrail, { params: { itemID }, body: input }),
           Api.routes.registry.testGuardrail.response,
-        ),
-      reviews: async (itemID: string) =>
-        read(await send(Api.routes.registry.reviews, { params: { itemID } }), Api.routes.registry.reviews.response),
-      acceptReview: async (
-        itemID: string,
-        toolName: string,
-        input: z.input<typeof Api.routes.registry.acceptReview.body> = {},
-      ) =>
-        read(
-          await send(Api.routes.registry.acceptReview, { params: { itemID, toolName }, body: input }),
-          Api.routes.registry.acceptReview.response,
         ),
       categories: async () => read(await send(Api.routes.registry.categories), Api.routes.registry.categories.response),
       /** Attaches a file to a skill. `name` keeps the extension, which decides how its text is read. */
@@ -753,7 +740,7 @@ async function exported(response: Response): Promise<ExportedFile> {
   return {
     content: new Uint8Array(await response.arrayBuffer()),
     contentType: response.headers.get("content-type") ?? "",
-    filename: encoded ? decodeFilename(encoded) ?? fallback : fallback,
+    filename: encoded ? (decodeFilename(encoded) ?? fallback) : fallback,
   }
 }
 

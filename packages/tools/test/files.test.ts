@@ -116,7 +116,6 @@ describe("file tools", () => {
       {
         agent: () => undefined,
         item: () => undefined,
-        mcp: () => ({ tools: [] }),
         toolbox: () => ({ name: "Files", tools, operations: { write_file: "write_file" } }),
         readFile: async () => "",
       },

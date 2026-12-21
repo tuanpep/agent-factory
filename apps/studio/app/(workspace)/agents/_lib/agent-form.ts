@@ -34,7 +34,7 @@ export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
       ? { mode: "per-user", allowShared: true }
       : "shared";
 
-/** An MCP server or published toolbox version the agent takes. No tools listed means all of them. */
+/** A legacy MCP server ref or a published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {
   source: "mcp" | "toolbox";
   ref: string;
@@ -685,7 +685,6 @@ export type AgentLabelSources = {
   skills?: readonly NamedItem[];
   subagents?: readonly NamedItem[];
   toolboxes?: readonly NamedItem[];
-  servers?: readonly NamedItem[];
 };
 
 const sourceName = (
@@ -703,7 +702,7 @@ export function agentPathLabels(
     items[`tools.${index}`] =
       tool.source === "toolbox"
         ? `${sourceName(sources.toolboxes, tool.ref)} v${tool.version ?? "?"}`
-        : sourceName(sources.servers, tool.ref);
+        : tool.ref;
   });
   draft.prompts.forEach((ref, index) => {
     items[`prompts.${index}`] = sourceName(sources.prompts, partID(ref));

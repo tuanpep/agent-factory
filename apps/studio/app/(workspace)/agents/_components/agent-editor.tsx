@@ -162,7 +162,6 @@ export function AgentEditor({
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const partIDsKey = items
-    .filter((item) => item.kind !== "mcp")
     .map((item) => item.id)
     .toSorted()
     .join(",");
@@ -383,7 +382,6 @@ export function AgentEditor({
     skills: ofKind("skill"),
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,
-    servers: ofKind("mcp"),
   });
   const filenameTemplatePath = "io.output.filenameTemplate";
   const filenameTemplateLabel = t("outputs.filenameTemplate");
@@ -455,7 +453,6 @@ export function AgentEditor({
         draft={draft}
         onChange={update}
         issues={issues}
-        servers={ofKind("mcp")}
         toolboxes={toolboxes}
         disabled={fieldDisabled}
       />

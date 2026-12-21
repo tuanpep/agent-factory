@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Button, Group, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Group, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -9,7 +9,6 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
-import { useAuth } from "@/app/_components/auth/auth-context";
 import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
@@ -23,9 +22,7 @@ import {
   catalogToolHref,
   catalogToolsKey,
   catalogToolsQuery,
-  filterCatalogTools,
   formatSourceDetail,
-  isCatalogSourceKind,
   parseCatalogSearch,
   sourceHref,
   sourceName,
@@ -40,7 +37,6 @@ const loadCategories = () => client.catalog.categories();
 /** Compiled tool catalog: server-filtered list. Detail lives on `/catalog/[tool]`. */
 export function CatalogPage() {
   const t = useTranslations("Catalog");
-  const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -71,7 +67,7 @@ export function CatalogPage() {
   );
 
   const clearFilters = useCallback(() => {
-    update({ q: "", category: "", source: "" });
+    update({ q: "", category: "" });
   }, [update]);
 
   const categoryCounts = categories.data;
@@ -96,10 +92,7 @@ export function CatalogPage() {
           count: totalCategoryCount(categoryCounts),
         });
 
-  const rows = useMemo(
-    () => filterCatalogTools(tools.data ?? [], search),
-    [tools.data, search],
-  );
+  const rows = tools.data ?? [];
   const error =
     tools.error === undefined ? undefined : errorMessage(tools.error);
   const loading = tools.data === undefined && tools.error === undefined;
@@ -165,13 +158,6 @@ export function CatalogPage() {
       render: (tool) => <Text size="sm">{tool.category}</Text>,
     },
     {
-      key: "review",
-      header: t("table.columns.review"),
-      render: (tool) => (
-        <StatusBadge kind="mcpReview" value={tool.review.state} />
-      ),
-    },
-    {
       key: "permission",
       header: t("table.columns.permission"),
       render: (tool) => (
@@ -204,16 +190,7 @@ export function CatalogPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <Stack gap="xs">
-          <PageHeader
-            title={t("title")}
-            actions={
-              user.role === "admin" && (
-                <Button component={Link} href="/registry/new?kind=mcp">
-                  {t("addMcp")}
-                </Button>
-              )
-            }
-          />
+          <PageHeader title={t("title")} />
           <Text c="dimmed">{t("intro")}</Text>
         </Stack>
         <ListToolbar
@@ -225,26 +202,6 @@ export function CatalogPage() {
           onClear={clearFilters}
           filters={
             <Group gap="sm" align="flex-end" wrap="wrap">
-              <Select
-                aria-label={t("filters.source")}
-                placeholder={t("filters.allSources")}
-                data={[
-                  {
-                    value: "toolbox",
-                    label: t("detail.sourceTypes.toolbox"),
-                  },
-                  { value: "mcp", label: t("detail.sourceTypes.mcp") },
-                ]}
-                value={search.source === "" ? null : search.source}
-                onChange={(value) =>
-                  update({
-                    source: value && isCatalogSourceKind(value) ? value : "",
-                  })
-                }
-                clearable
-                w={180}
-                comboboxProps={{ withinPortal: true }}
-              />
               <Select
                 aria-label={t("filters.category")}
                 placeholder={categoryPlaceholder}

@@ -10,7 +10,7 @@ import {
   Text,
 } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
@@ -28,8 +28,6 @@ import { useResource } from "@/app/_lib/use-request";
 import {
   catalogListHref,
   findCatalogTool,
-  formatDateTime,
-  formatHash,
   formatParameters,
   formatVersion,
   parseCatalogSearch,
@@ -70,7 +68,7 @@ function DetailField({
   );
 }
 
-function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
+function ToolDetail({ tool }: { tool: Catalog.Tool }) {
   const t = useTranslations("Catalog");
   const source = tool.source;
   const patterns = tool.permission.patterns;
@@ -134,21 +132,9 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
       <FormSection title={t("detail.sections.source")}>
         <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
           <DetailField label={t("detail.sourceType")}>
-            <Text size="sm">
-              {t(
-                source.type === "toolbox"
-                  ? "detail.sourceTypes.toolbox"
-                  : "detail.sourceTypes.mcp",
-              )}
-            </Text>
+            <Text size="sm">{t("detail.sourceTypes.toolbox")}</Text>
           </DetailField>
-          <DetailField
-            label={t(
-              source.type === "toolbox"
-                ? "detail.toolboxName"
-                : "detail.mcpServer",
-            )}
-          >
+          <DetailField label={t("detail.toolboxName")}>
             <Anchor
               component={Link}
               href={sourceHref(source)}
@@ -164,31 +150,12 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
               {formatVersion(tool.version)}
             </Text>
           </DetailField>
-          {source.type === "toolbox" && (
-            <DetailField label={t("detail.sourceID")}>
-              <Mono>{source.sourceID}</Mono>
-            </DetailField>
-          )}
-          {source.type === "toolbox" && (
-            <DetailField label={t("detail.toolboxID")}>
-              <Mono>{source.toolboxID}</Mono>
-            </DetailField>
-          )}
-          {source.type === "mcp" && (
-            <DetailField label={t("detail.prefix")}>
-              <Mono>{source.prefix}</Mono>
-            </DetailField>
-          )}
-          {source.type === "mcp" && (
-            <DetailField label={t("detail.remoteName")}>
-              <Mono>{source.remoteName}</Mono>
-            </DetailField>
-          )}
-          {source.type === "mcp" && (
-            <DetailField label={t("detail.mcpID")}>
-              <Mono>{source.mcpID}</Mono>
-            </DetailField>
-          )}
+          <DetailField label={t("detail.sourceID")}>
+            <Mono>{source.sourceID}</Mono>
+          </DetailField>
+          <DetailField label={t("detail.toolboxID")}>
+            <Mono>{source.toolboxID}</Mono>
+          </DetailField>
         </SimpleGrid>
       </FormSection>
 
@@ -215,25 +182,6 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
         </SimpleGrid>
         <DetailField label={t("detail.definitionHash")}>
           <Mono>{tool.pin.definitionHash}</Mono>
-        </DetailField>
-      </FormSection>
-
-      <FormSection title={t("detail.sections.review")}>
-        <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
-          <DetailField label={t("detail.reviewState")}>
-            <StatusBadge kind="mcpReview" value={tool.review.state} />
-          </DetailField>
-          <DetailField label={t("detail.reviewedAt")}>
-            <Text size="sm">
-              {formatDateTime(tool.review.reviewedAt, locale)}
-            </Text>
-          </DetailField>
-        </SimpleGrid>
-        <DetailField label={t("detail.baselineHash")}>
-          <Mono>{formatHash(tool.review.baselineHash)}</Mono>
-        </DetailField>
-        <DetailField label={t("detail.currentHash")}>
-          <Mono>{formatHash(tool.review.currentHash)}</Mono>
         </DetailField>
       </FormSection>
 
@@ -284,7 +232,6 @@ function ToolDetail({ tool, locale }: { tool: Catalog.Tool; locale: string }) {
 /** Read-only P2a compiled tool detail. */
 export function CatalogDetailPage({ name }: { name: string }) {
   const t = useTranslations("Catalog");
-  const locale = useLocale();
   const searchParams = useSearchParams();
   const search = useMemo(
     () => parseCatalogSearch(new URLSearchParams(searchParams.toString())),
@@ -340,7 +287,7 @@ export function CatalogDetailPage({ name }: { name: string }) {
       }
       width="full"
     >
-      <ToolDetail tool={tool} locale={locale} />
+      <ToolDetail tool={tool} />
     </EditorPage>
   );
 }

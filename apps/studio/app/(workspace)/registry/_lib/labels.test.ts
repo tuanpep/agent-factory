@@ -19,26 +19,9 @@ import {
 const STAMP = "2026-01-15T10:30:00.000Z";
 
 function item(
-  kind: "policy" | "skill" | "prompt" | "mcp",
+  kind: "policy" | "skill" | "prompt",
   labels?: Record<string, number>,
 ): Registry.Item {
-  if (kind === "mcp") {
-    return Registry.Item.parse({
-      id: "mcp_01900000-0000-7000-8000-000000000010",
-      kind: "mcp",
-      name: "github",
-      createdAt: STAMP,
-      updatedAt: STAMP,
-      spec: {
-        prefix: "gh",
-        transport: {
-          type: "http",
-          url: "https://mcp.example.test/rpc",
-          headers: {},
-        },
-      },
-    });
-  }
   if (kind === "skill") {
     return Registry.Item.parse({
       id: "skl_01900000-0000-7000-8000-000000000011",
@@ -86,13 +69,11 @@ it("orders labels with production first, custom labels next and latest last", ()
   ]);
 });
 
-it("treats MCP items as having no labels and only flags unpublished changes when autoPromote is off", () => {
-  expect(labelsOf(item("mcp"))).toEqual({});
+it("only flags unpublished changes when autoPromote is off", () => {
   expect(labelsOf(item("prompt", { latest: 2 }))).toEqual({ latest: 2 });
   expect(autoPromoteOff(settings(true))).toBe(false);
   expect(autoPromoteOff(settings(false))).toBe(true);
   expect(autoPromoteOff(undefined)).toBe(false);
-  expect(hasUnpublishedChanges(item("mcp"))).toBe(false);
   expect(hasUnpublishedChanges(item("prompt"))).toBe(true);
   expect(hasUnpublishedChanges(item("prompt", { latest: 2 }))).toBe(true);
   expect(

@@ -1022,9 +1022,9 @@
     "noPromptBlocks": "No prompt blocks yet. Add one from the registry.",
     "removePrompt": "Remove prompt block {name}",
     "prompt": "Agent prompt",
-    "toolsHint": "MCP servers and published toolboxes this agent can use.",
+    "toolsHint": "Published toolboxes this agent can use.",
     "addTool": "Add tool",
-    "toolsEmpty": "No tools yet — add an MCP server or published toolbox.",
+    "toolsEmpty": "No tools yet — add a published toolbox.",
     "mcpServers": "MCP servers",
     "toolboxes": "Toolboxes",
     "toolType": {
@@ -2136,7 +2136,7 @@
   },
   "Catalog": {
     "title": "Catalog",
-    "intro": "Browse toolbox operations and MCP tools available to agents.",
+    "intro": "Browse toolbox operations available to agents.",
     "addMcp": "Add MCP server",
     "filters": {
       "searchLabel": "Search tools",
@@ -2165,7 +2165,7 @@
     },
     "empty": {
       "title": "No compiled tools yet",
-      "description": "Published toolbox operations and approved MCP tools appear here.",
+      "description": "Published toolbox operations appear here.",
       "filteredTitle": "No tools match these filters",
       "filteredDescription": "Try a different search, category or source."
     },
@@ -2475,7 +2475,7 @@
       "updatedAt": "Updated"
     },
     "emptyTitle": "No registry items yet",
-    "emptyDescription": "Create a policy, skill, MCP server or prompt block to reuse across agents.",
+    "emptyDescription": "Create a policy, guardrail, skill or prompt block to reuse across agents.",
     "filteredEmptyTitle": "No matching items",
     "filteredEmptyDescription": "Try a different search or filter.",
     "readOnlyTitle": "Read-only",

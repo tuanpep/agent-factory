@@ -1,6 +1,5 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Catalog } from "@xone/contracts/catalog";
-import type { McpReview } from "@xone/contracts/mcp-review";
 import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
@@ -17,7 +16,6 @@ const OTHER_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000006";
 const REVIEW_ID = "tbr_01900000-0000-7000-8000-000000000007";
 const REVIEW_ID_2 = "tbr_01900000-0000-7000-8000-000000000009";
 const REVIEW_ID_3 = "tbr_01900000-0000-7000-8000-000000000010";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const STAMP = "2026-01-01T00:00:00.000Z";
 
 const admin = { id: ADMIN_ID, role: "admin" as const };
@@ -69,39 +67,19 @@ function registryItem(id: string, name: string): Registry.Summary {
   });
 }
 
-function tool(
-  name: string,
-  source: Catalog.Source,
-  state: McpReview.State = "approved",
-): Catalog.Tool {
+function tool(name: string, source: Catalog.Source): Catalog.Tool {
   return Catalog.Tool.parse({
     name,
     description: "",
     parameters: {},
     strict: false,
     source,
-    version: source.type === "toolbox" ? 1 : null,
+    version: 1,
     risk: "read",
     category: "common",
     pin: { sourceID: "src", toolName: name, definitionHash: "hash" },
-    review: {
-      state,
-      baselineHash: null,
-      currentHash: "hash",
-      reviewedAt: null,
-    },
     permission: { default: "allow", patterns: [] },
   });
-}
-
-function mcpSource(mcpID = MCP_ID): Catalog.Source {
-  return {
-    type: "mcp",
-    mcpID,
-    mcpName: "GitHub",
-    prefix: "gh",
-    remoteName: "search",
-  };
 }
 
 function toolboxSource(): Catalog.Source {
@@ -152,11 +130,11 @@ it("counts agents, toolboxes, registry items and catalog tools", () => {
       registryItem("pol_4", "four"),
     ],
     tools: [
-      tool("a", mcpSource()),
-      tool("b", mcpSource()),
-      tool("c", mcpSource()),
-      tool("d", mcpSource()),
-      tool("e", mcpSource()),
+      tool("a", toolboxSource()),
+      tool("b", toolboxSource()),
+      tool("c", toolboxSource()),
+      tool("d", toolboxSource()),
+      tool("e", toolboxSource()),
     ],
   });
   expect(summary.counts).toEqual({
@@ -270,37 +248,6 @@ it("gives contributors only their own pending toolboxes and ignores the queue", 
       toolboxID: TOOLBOX_ID,
       name: "Alice pending",
       version: 4,
-    },
-  ]);
-});
-
-it("lists non-approved MCP tools with their server and registry item", () => {
-  const summary = summarizeOverview({
-    user: alice,
-    agents: [],
-    toolboxes: [],
-    registry: [],
-    tools: [
-      tool("gh_approved", mcpSource(), "approved"),
-      tool("gh_changed", mcpSource(), "changed"),
-      tool("gh_pending", mcpSource(), "pending"),
-      tool("orders_list", toolboxSource(), "changed"),
-    ],
-  });
-  expect(summary.mcpReviews).toEqual([
-    {
-      name: "gh_changed",
-      server: "GitHub",
-      prefix: "gh",
-      mcpID: MCP_ID,
-      reviewState: "changed",
-    },
-    {
-      name: "gh_pending",
-      server: "GitHub",
-      prefix: "gh",
-      mcpID: MCP_ID,
-      reviewState: "pending",
     },
   ]);
 });

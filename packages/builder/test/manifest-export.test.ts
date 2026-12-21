@@ -391,31 +391,6 @@ describe("agent manifest export", () => {
 })
 
 describe("manifest export refusals", () => {
-  test("refuses MCP registry items instead of exporting them", async () => {
-    const item = Registry.Item.parse({
-      id: Id.create("mcp"),
-      kind: "mcp",
-      name: "orders-mcp",
-      category: "common",
-      description: "",
-      spec: { prefix: "orders", transport: { type: "http", url: "https://orders.example.com/mcp", headers: {} } },
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    })
-    const result = await ManifestExport.exportItem(
-      {
-        item: (id) => (id === item.id ? item : undefined),
-        versions: async () => [],
-        version: async () => undefined,
-        file: async () => undefined,
-      },
-      item.id,
-    )
-    expect(result).toEqual({
-      errors: [{ path: ["kind"], message: "MCP items are not exported; use toolboxes instead" }],
-    })
-  })
-
   test("fails a locked agent export listing unresolved references", async () => {
     const missingPrompt = Id.create("prompt")
     const missingSkill = Id.create("skill")
