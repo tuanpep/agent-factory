@@ -9,6 +9,7 @@ import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
 import { Provider } from "@xone/contracts/provider"
+import { Settings } from "@xone/contracts/settings"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -396,6 +397,66 @@ describe("managed model providers", () => {
       expect((await ctx.builder.engine.store.get(run.runID))?.usage.cost).toBe(14)
     } finally {
       await server.stop(true)
+    }
+  })
+
+  test("a fallback model answers when the selected provider keeps failing", async () => {
+    const apiKey = "sk-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const fallbackServer = openAIStub(apiKey, seen)
+    let primaryCalls = 0
+    const primaryServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        primaryCalls++
+        return Response.json({ error: { message: "slow down" } }, { status: 429 })
+      },
+    })
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      // No retries: the fallback must take over as soon as the primary provider refuses.
+      await ctx.builder.settings.update(
+        Settings.Info.parse({ ...ctx.builder.settings.get(), retry: { attempts: 0, baseMs: 1, maxMs: 1 } }),
+      )
+      const primary = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Primary",
+          models: ["primary-model"],
+          baseUrl: `${primaryServer.url}v1`,
+          apiKey,
+        }),
+      )
+      const fallback = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Fallback",
+          models: ["backup-model"],
+          baseUrl: `${fallbackServer.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: primary.id,
+        model: "primary-model",
+        fallbacks: [{ provider: fallback.id, model: "backup-model" }],
+      })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(primaryCalls).toBe(1)
+      expect(seen).toEqual([{ model: "backup-model", authorization: `Bearer ${apiKey}`, path: "/v1/chat/completions" }])
+      const events = await ctx.builder.engine.store.events(run.runID)
+      expect(events.find((event) => event.type === "model.switched")).toMatchObject({
+        from: "primary-model",
+        to: "backup-model",
+        reason: "rate_limit",
+      })
+      expect(events.flatMap((event) => (event.type === "step.finished" ? [event.model] : []))).toEqual(["backup-model"])
+    } finally {
+      primaryServer.stop(true)
+      await fallbackServer.stop(true)
     }
   })
 

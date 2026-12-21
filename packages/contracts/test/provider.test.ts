@@ -17,6 +17,26 @@ describe("Provider contracts", () => {
     expect(Id.Provider.safeParse(Id.create("agent")).success).toBe(false)
   })
 
+  test("keeps an optional context window with a model's price", () => {
+    const info = {
+      id: providerID,
+      name: "P",
+      models: ["m"],
+      createdAt: now,
+      updatedAt: now,
+    }
+    expect(
+      Provider.Info.parse({
+        ...info,
+        pricing: { m: { inputPerMTok: 1, outputPerMTok: 2, contextTokens: 128_000 } },
+      }).pricing?.m?.contextTokens,
+    ).toBe(128_000)
+    expect(
+      Provider.Info.safeParse({ ...info, pricing: { m: { inputPerMTok: 1, outputPerMTok: 2, contextTokens: 0 } } })
+        .success,
+    ).toBe(false)
+  })
+
   test("validates names, model lists, base URLs and API keys", () => {
     expect(
       Provider.CreateInput.parse({

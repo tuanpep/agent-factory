@@ -52,8 +52,13 @@ export interface Catalog {
   toolboxVersions?(id: string): ToolboxVersions | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
-  /** A Studio-managed model provider, for `provider`: its display name and models, or why it cannot be used. */
-  provider?(id: string): { name: string; models: string[] } | { error: string } | undefined
+  /** A Studio-managed model provider, for `provider`: its display name, models and per-model prices. */
+  provider?(
+    id: string,
+  ):
+    | { name: string; models: string[]; pricing?: Record<string, { contextTokens?: number }> }
+    | { error: string }
+    | undefined
 }
 
 export interface Defaults {
@@ -290,12 +295,56 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
   if (spec.provider === undefined && spec.model !== undefined)
     errors.push({ path: ["model"], message: "Select a model provider before selecting a model" })
+  if (spec.fallbacks.length && spec.provider === undefined)
+    errors.push({ path: ["fallbacks"], message: "Select a model provider before adding fallback models" })
+  const providerInfo = spec.provider !== undefined ? catalog.provider?.(spec.provider) : undefined
   if (spec.provider !== undefined && catalog.provider) {
-    const found = catalog.provider(spec.provider)
-    if (!found) errors.push({ path: ["provider"], message: `Unknown model provider '${spec.provider}'` })
-    else if ("error" in found) errors.push({ path: ["provider"], message: found.error })
-    else if (spec.model !== undefined && !found.models.includes(spec.model))
-      errors.push({ path: ["model"], message: `Model '${spec.model}' is not available in provider '${found.name}'` })
+    if (!providerInfo) errors.push({ path: ["provider"], message: `Unknown model provider '${spec.provider}'` })
+    else if ("error" in providerInfo) errors.push({ path: ["provider"], message: providerInfo.error })
+    else if (spec.model !== undefined && !providerInfo.models.includes(spec.model))
+      errors.push({
+        path: ["model"],
+        message: `Model '${spec.model}' is not available in provider '${providerInfo.name}'`,
+      })
+  }
+  const providerOf = catalog.provider
+  if (spec.fallbacks.length && providerOf) {
+    const primary = providerInfo && !("error" in providerInfo) ? providerInfo : undefined
+    const primaryModel = primary ? (spec.model ?? primary.models[0]) : undefined
+    const primaryContext = primary && primaryModel ? primary.pricing?.[primaryModel]?.contextTokens : undefined
+    spec.fallbacks.forEach((fallback, index) => {
+      const found = providerOf(fallback.provider)
+      if (!found) {
+        errors.push({
+          path: ["fallbacks", index, "provider"],
+          message: `Unknown model provider '${fallback.provider}'`,
+        })
+        return
+      }
+      if ("error" in found) {
+        errors.push({ path: ["fallbacks", index, "provider"], message: found.error })
+        return
+      }
+      if (!found.models.includes(fallback.model)) {
+        errors.push({
+          path: ["fallbacks", index, "model"],
+          message: `Model '${fallback.model}' is not available in provider '${found.name}'`,
+        })
+        return
+      }
+      const price = found.pricing?.[fallback.model]
+      if (!price)
+        warnings.push({
+          path: ["fallbacks", index, "model"],
+          message: `Fallback model '${fallback.model}' has no price configured; its cost counts as 0`,
+        })
+      const context = price?.contextTokens
+      if (context !== undefined && primaryContext !== undefined && context < primaryContext / 2)
+        warnings.push({
+          path: ["fallbacks", index, "model"],
+          message: `Fallback model '${fallback.model}' has a much smaller context (${context} tokens) than '${primaryModel}' (${primaryContext} tokens)`,
+        })
+    })
   }
 
   if (errors.length) return { errors }
@@ -357,6 +406,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       mode: spec.mode,
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.fallbacks.length ? { fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })) } : {}),
       subagents,
     }),
   }

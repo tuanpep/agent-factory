@@ -540,6 +540,7 @@ async function generate(options: Options, state: State, memory: Memory) {
         }
       : {}),
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
+    onSwitch: (switched) => options.publish({ type: "model.switched", step: state.steps, ...switched }),
   }
   const model = options.model
   // Buffer only the possible control reply. Ordinary text streams as soon as it differs.
@@ -578,6 +579,7 @@ async function generate(options: Options, state: State, memory: Memory) {
     text: content,
     finishReason: response.finishReason,
     usage,
+    model: response.model ?? model.id,
   })
   return { response, presentation: selected?.presentation }
 }

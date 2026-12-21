@@ -756,6 +756,13 @@
     "model": "Mô hình",
     "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
     "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+    "fallbacks": "Mô hình dự phòng",
+    "fallbacksHint": "Được thử lần lượt khi mô hình đã chọn hết lượt thử lại.",
+    "fallbacksEmpty": "Chưa có mô hình dự phòng.",
+    "addFallback": "Thêm dự phòng",
+    "fallbackProvider": "Nhà cung cấp dự phòng {index}",
+    "fallbackModel": "Mô hình dự phòng {index}",
+    "removeFallback": "Xóa dự phòng {index}",
     "effective": {
       "title": "Cấu hình hiệu lực",
       "savedOnly": "Được tổng hợp từ trợ lý đã lưu. Không bao gồm thay đổi chưa lưu.",

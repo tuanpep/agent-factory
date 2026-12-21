@@ -10,6 +10,18 @@ import { Engine } from "./engine"
 import type { Store } from "./store"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
+import { FallbackModel } from "./model/fallback"
+
+type Price = { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
+
+/** One model endpoint a run can call: what Studio stores for a provider, with its write-only key. */
+export interface ModelSettings {
+  model: string
+  apiKey: string
+  baseURL?: string
+  /** Optional price for this model, in US dollars per million tokens. */
+  price?: Price
+}
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
@@ -22,13 +34,9 @@ export interface Settings {
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
   /** The Studio-managed provider selected by the agent, with its endpoint and write-only key. */
-  provider?: {
-    model: string
-    apiKey: string
-    baseURL?: string
-    /** Optional price for this model, in US dollars per million tokens. */
-    price?: { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
-  }
+  provider?: ModelSettings
+  /** Backup models tried in order when the selected one cannot answer, each with its own key and price. */
+  fallbacks?: ModelSettings[]
   /** Optional per-user and per-agent cost quotas, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
 }
@@ -72,28 +80,28 @@ const unconfigured: Model.Info = {
 
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
+  const build = (settings: Settings, entry: ModelSettings) => {
+    const base = OpenAIModel.create({
+      apiKey: entry.apiKey,
+      baseURL: entry.baseURL,
+      model: entry.model,
+      maxTokens: settings.maxTokens,
+    })
+    const priced = entry.price ? withPrice(base, entry.price) : base
+    return RetryModel.wrap(priced, settings.retry)
+  }
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model
     const provider = settings.provider
     if (!provider) return unconfigured
-    const key = JSON.stringify([
-      provider.model,
-      provider.apiKey,
-      provider.baseURL,
-      provider.price,
-      settings.maxTokens,
-      settings.retry,
-    ])
+    const key = JSON.stringify([provider, settings.fallbacks, settings.maxTokens, settings.retry])
     const cached = models.get(key)
     if (cached) return cached
-    const base = OpenAIModel.create({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseURL,
-      model: provider.model,
-      maxTokens: settings.maxTokens,
-    })
-    const priced = provider.price ? withPrice(base, provider.price) : base
-    const built = RetryModel.wrap(priced, settings.retry)
+    const primary = build(settings, provider)
+    const built = FallbackModel.wrap(
+      primary,
+      (settings.fallbacks ?? []).map((entry) => build(settings, entry)),
+    )
     models.set(key, built)
     return built
   }
@@ -123,8 +131,6 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
   })
   return { config, engine }
 }
-
-type Price = { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */
 function withPrice(model: Model.Info, price: Price): Model.Info {
