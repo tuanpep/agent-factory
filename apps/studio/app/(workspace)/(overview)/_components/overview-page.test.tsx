@@ -236,6 +236,15 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   );
   expect(screen.queryByRole("link", { name: "bob-pending" })).toBeNull();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "View broken agents" }),
+  ).toHaveAttribute("href", "/agents?status=broken");
+  expect(
+    screen.getByRole("link", { name: "View unpublished drafts" }),
+  ).toHaveAttribute("href", "/toolboxes?published=unpublished");
+  expect(
+    screen.getByRole("link", { name: "View pending reviews" }),
+  ).toHaveAttribute("href", "/toolboxes?review=pending");
   expect(screen.getByRole("link", { name: "New toolbox" })).toHaveAttribute(
     "href",
     "/toolboxes/new",
@@ -257,6 +266,16 @@ it("calls the review queue for admins and shows the New agent action", async () 
   expect(screen.getByText("Alice")).toBeInTheDocument();
   expect(screen.getByText("Version 3")).toBeInTheDocument();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
+  expect(screen.getByRole("link", { name: "Review queue" })).toHaveAttribute(
+    "href",
+    "/reviews",
+  );
+  expect(
+    screen.getByRole("link", { name: "View broken agents" }),
+  ).toHaveAttribute("href", "/agents?status=broken");
+  expect(
+    screen.getByRole("link", { name: "View unpublished drafts" }),
+  ).toHaveAttribute("href", "/toolboxes?published=unpublished");
 });
 
 it("keeps other modules working when one resource fails and retries it", async () => {

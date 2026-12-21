@@ -17,6 +17,7 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { useFieldLabels } from "@/app/_components/field-issue-summary";
 import { JsonField } from "@/app/_components/json-field";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
@@ -55,6 +56,7 @@ export function OpenApiImportModal({
 }) {
   const t = useTranslations("Toolboxes.operations.import");
   const tComponents = useTranslations("Components");
+  const labels = useFieldLabels();
   const previewAction = useAction();
   const applyAction = useAction();
   const [step, setStep] = useState<"paste" | "preview" | "applied">("paste");
@@ -174,7 +176,7 @@ export function OpenApiImportModal({
         <Text size="sm">{failure.message}</Text>
         {Object.keys(failure.issues).length > 0 && (
           <List size="sm">
-            {issueRows(failure.issues).map((row) => (
+            {issueRows(failure.issues, labels).map((row) => (
               <List.Item key={row.path}>
                 {row.label}: {row.message}
               </List.Item>

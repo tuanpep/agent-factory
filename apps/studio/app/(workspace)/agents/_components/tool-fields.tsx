@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Anchor,
   Badge,
   Box,
   Button,
@@ -16,6 +17,7 @@ import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 
 import { CollectionCard } from "@/app/_components/collection-card";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
@@ -188,6 +190,15 @@ export function ToolFields({
                                 })}
                               </Button>
                             )}
+                          <Anchor
+                            component={Link}
+                            href={`/toolboxes/${tool.ref}?tab=versions`}
+                            size="xs"
+                          >
+                            {t("viewToolboxVersions", {
+                              name: toolbox?.name ?? tool.ref,
+                            })}
+                          </Anchor>
                         </Group>
                         <MultiSelect
                           {...onlyTools}

@@ -304,7 +304,7 @@ export function SchemaParamsEditor({
         allRows.map((row, index) => {
           const number = index + 1;
           return (
-            <Group key={index} gap="xs" align="flex-end" wrap="nowrap">
+            <Group key={index} gap="xs" align="flex-end" wrap="wrap">
               <TextInput
                 aria-label={t("schema.name", { count: number })}
                 value={row.name}
@@ -312,7 +312,7 @@ export function SchemaParamsEditor({
                   updateRow(index, { name: event.currentTarget.value })
                 }
                 disabled={disabled}
-                style={{ flex: 1 }}
+                style={{ flex: "1 1 140px", minWidth: 0 }}
               />
               <NativeSelect
                 aria-label={t("schema.type", { count: number })}
@@ -343,7 +343,7 @@ export function SchemaParamsEditor({
                   updateRow(index, { description: event.currentTarget.value })
                 }
                 disabled={disabled}
-                style={{ flex: 1 }}
+                style={{ flex: "1 1 140px", minWidth: 0 }}
               />
               <ActionIcon
                 variant="subtle"

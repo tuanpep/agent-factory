@@ -263,7 +263,7 @@ function BrokenAgentsCard({
     <ModuleCard
       title={t("agents.title")}
       count={resource.data === undefined ? undefined : items.length}
-      href="/agents"
+      href="/agents?status=broken"
       shortcut={t("agents.shortcut")}
     >
       <Loaded resource={resource}>
@@ -317,7 +317,7 @@ function DraftToolboxesCard({
     <ModuleCard
       title={t("drafts.title")}
       count={resource.data === undefined ? undefined : items.length}
-      href="/toolboxes"
+      href="/toolboxes?published=unpublished"
       shortcut={t("drafts.shortcut")}
     >
       <Loaded resource={resource}>
@@ -371,7 +371,7 @@ function PendingReviewsCard({
     <ModuleCard
       title={t("reviews.title")}
       count={resource.data === undefined ? undefined : items.length}
-      href={admin ? "/reviews" : "/toolboxes"}
+      href={admin ? "/reviews" : "/toolboxes?review=pending"}
       shortcut={t(
         admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",
       )}

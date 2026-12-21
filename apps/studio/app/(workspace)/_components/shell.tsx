@@ -24,6 +24,7 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
+  IconSearch,
   IconSelector,
   IconSettings,
   IconTool,
@@ -44,6 +45,7 @@ import {
 } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { CommandPalette } from "./palette/palette";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
 const NAV_WIDTH = 220;
@@ -258,6 +260,7 @@ function Account({
 
 export function Shell({ children }: { children: ReactNode }) {
   const t = useTranslations("Shell");
+  const tPalette = useTranslations("Palette");
   const { user, logout } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
   const theme = useMantineTheme();
@@ -269,10 +272,23 @@ export function Shell({ children }: { children: ReactNode }) {
     getInitialValueInEffect: true,
   });
   const [settingsOpened, settingsDialog] = useDisclosure(false);
+  const [paletteOpened, setPaletteOpened] = useState(false);
   const toggleLabel = collapsed
     ? t("expandNavigation")
     : t("collapseNavigation");
   const groups = navigationGroups(user.role);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
+        return;
+      if (event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setPaletteOpened((opened) => !opened);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   function signOut() {
     setLoggingOut(true);
@@ -306,6 +322,22 @@ export function Shell({ children }: { children: ReactNode }) {
                 <IconTool size={16} />
               </ThemeIcon>
             </>
+          }
+          trailing={
+            <Tooltip label={tPalette("openHint")}>
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="md"
+                onClick={() => setPaletteOpened((opened) => !opened)}
+                aria-label={tPalette("open")}
+                aria-keyshortcuts="Control+K Meta+K"
+                aria-haspopup="dialog"
+                aria-expanded={paletteOpened}
+              >
+                <IconSearch size={18} aria-hidden />
+              </ActionIcon>
+            </Tooltip>
           }
         />
       </AppShell.Header>
@@ -354,6 +386,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <Drawer
         opened={opened && !desktop}
         onClose={close}
+        title={t("navigation")}
         size={260}
         closeButtonProps={{ "aria-label": t("closeNavigation") }}
       >
@@ -378,6 +411,10 @@ export function Shell({ children }: { children: ReactNode }) {
         </Box>
       </Drawer>
       <SettingsDialog opened={settingsOpened} onClose={settingsDialog.close} />
+      <CommandPalette
+        opened={paletteOpened}
+        onClose={() => setPaletteOpened(false)}
+      />
     </AppShell>
   );
 }

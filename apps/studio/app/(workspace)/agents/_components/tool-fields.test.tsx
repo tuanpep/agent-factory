@@ -89,6 +89,9 @@ it("expands a toolbox card, updates its pin, toggles discover and removes it", (
 
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(
+    screen.getByRole("link", { name: "View Orders versions" }),
+  ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
   fireEvent.click(screen.getByRole("button", { name: "Use latest v2" }));
   expect(onChange).toHaveBeenLastCalledWith([
     expect.objectContaining({ version: 2, tools: ["get_order"] }),
@@ -107,6 +110,22 @@ it("expands a toolbox card, updates its pin, toggles discover and removes it", (
   expect(
     screen.getByText("No tools yet — add an MCP server or published toolbox."),
   ).toBeInTheDocument();
+});
+
+it("keeps the toolbox versions link available when fields are read-only", () => {
+  render(
+    <ToolFields
+      value={[{ source: "toolbox", ref: TOOLBOX_ID, version: 2, tools: [] }]}
+      onChange={vi.fn()}
+      servers={servers}
+      toolboxes={toolboxes}
+      disabled
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
+  const link = screen.getByRole("link", { name: "View Orders versions" });
+  expect(link).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
 });
 
 it("shows MCP cards with all-tools coverage and a free tool list", () => {

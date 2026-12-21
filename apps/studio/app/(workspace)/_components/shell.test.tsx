@@ -1,19 +1,42 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  createEvent,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { cssVariablesResolver, theme } from "@xone/ui/theme/theme";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { clearClientCache } from "@/app/_lib/use-request";
 import { Shell } from "./shell";
 
 const mocks = vi.hoisted(() => ({
   pathname: "/",
   logout: vi.fn(),
+  push: vi.fn(),
+  replace: vi.fn(),
+  specs: vi.fn(),
+  toolboxes: vi.fn(),
+  registry: vi.fn(),
+  catalog: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
+}));
+
+vi.mock("@/app/_lib/client", () => ({
+  client: {
+    agent: { specs: (...args: unknown[]) => mocks.specs(...args) },
+    toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
+    registry: { list: (...args: unknown[]) => mocks.registry(...args) },
+    catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
+  },
 }));
 
 const STAMP = "2026-01-01T00:00:00.000Z";
@@ -56,8 +79,15 @@ function shellTree(user: typeof contributor | typeof admin) {
 }
 
 beforeEach(() => {
+  clearClientCache();
   mocks.pathname = "/";
   mocks.logout.mockReset().mockResolvedValue(undefined);
+  mocks.push.mockReset();
+  mocks.replace.mockReset();
+  mocks.specs.mockReset().mockResolvedValue([]);
+  mocks.toolboxes.mockReset().mockResolvedValue([]);
+  mocks.registry.mockReset().mockResolvedValue([]);
+  mocks.catalog.mockReset().mockResolvedValue([]);
   localStorage.clear();
   document.title = "";
 });
@@ -181,6 +211,20 @@ it("shows account details, settings and logout in the account popover", async ()
   expect(mocks.logout).toHaveBeenCalledTimes(1);
 });
 
+it("opens the mobile navigation drawer with an accessible title", async () => {
+  render(shellTree(contributor));
+
+  fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+  const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+  expect(
+    within(drawer).getByRole("button", { name: "Close navigation" }),
+  ).toBeInTheDocument();
+  expect(within(drawer).getByRole("link", { name: "Agents" })).toHaveAttribute(
+    "href",
+    "/agents",
+  );
+});
+
 it("focuses main content and announces the page title after a route change", async () => {
   document.title = "Studio";
   const view = render(shellTree(contributor));
@@ -199,4 +243,56 @@ it("focuses main content and announces the page title after a route change", asy
     "aria-current",
     "page",
   );
+});
+
+it("opens the quick switch from the header trigger, loads on demand and restores focus", async () => {
+  render(shellTree(contributor));
+  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(mocks.toolboxes).not.toHaveBeenCalled();
+  expect(mocks.registry).not.toHaveBeenCalled();
+  expect(mocks.catalog).not.toHaveBeenCalled();
+  const trigger = screen.getByRole("button", {
+    name: "Search or jump to",
+  });
+  expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+  trigger.focus();
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
+  const input = within(dialog).getByRole("combobox");
+  await waitFor(() => expect(input).toHaveFocus());
+  await waitFor(() => expect(mocks.specs).toHaveBeenCalledTimes(1));
+  expect(mocks.toolboxes).toHaveBeenCalledTimes(1);
+  expect(mocks.registry).toHaveBeenCalledTimes(1);
+  expect(mocks.catalog).toHaveBeenCalledTimes(1);
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Quick switch" })).toBeNull(),
+  );
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it("opens and toggles the quick switch with Ctrl/Cmd+K and prevents default", async () => {
+  render(shellTree(contributor));
+  expect(mocks.specs).not.toHaveBeenCalled();
+
+  const openEvent = createEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent(window, openEvent);
+  expect(openEvent.defaultPrevented).toBe(true);
+  await screen.findByRole("dialog", { name: "Quick switch" });
+  await waitFor(() => expect(mocks.specs).toHaveBeenCalledTimes(1));
+
+  fireEvent.keyDown(window, { key: "K", ctrlKey: true });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Quick switch" })).toBeNull(),
+  );
+
+  const metaEvent = createEvent.keyDown(window, { key: "k", metaKey: true });
+  fireEvent(window, metaEvent);
+  expect(metaEvent.defaultPrevented).toBe(true);
+  await screen.findByRole("dialog", { name: "Quick switch" });
 });

@@ -27,7 +27,10 @@ import {
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { EditorPage } from "@/app/_components/editor-page";
-import { FieldIssueSummary } from "@/app/_components/field-issue-summary";
+import {
+  FieldIssueSummary,
+  useFieldLabels,
+} from "@/app/_components/field-issue-summary";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import { SectionTabs } from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
@@ -75,6 +78,7 @@ function ValidationAlert({
   labels: PathLabelOptions;
 }) {
   const t = useTranslations("Toolboxes.validation");
+  const localizedLabels = useFieldLabels(labels);
   if (validation.ok) {
     return (
       <Alert color="green" title={t("ok")} role="status">
@@ -95,7 +99,7 @@ function ValidationAlert({
       </Alert>
     );
   }
-  const rows = issueRows(toIssues(validation.errors), labels);
+  const rows = issueRows(toIssues(validation.errors), localizedLabels);
   return (
     <Alert color="red" title={t("failed")} role="alert">
       <List size="sm">

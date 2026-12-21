@@ -44,26 +44,26 @@ export function PairsEditor({
       {value.map((row, index) => {
         const number = index + 1;
         return (
-          <Group key={index} gap="xs" align="flex-start" wrap="nowrap">
+          <Group key={index} gap="xs" align="flex-start" wrap="wrap">
             <TextInput
               aria-label={t("pairs.key", { count: number })}
-              placeholder="key"
+              placeholder={t("pairs.keyPlaceholder")}
               value={row.key}
               onChange={(event) =>
                 update(index, { key: event.currentTarget.value })
               }
               disabled={disabled}
-              style={{ flex: 1 }}
+              style={{ flex: "1 1 140px", minWidth: 0 }}
             />
             <TextInput
               aria-label={t("pairs.value", { count: number })}
-              placeholder="value"
+              placeholder={t("pairs.valuePlaceholder")}
               value={row.value}
               onChange={(event) =>
                 update(index, { value: event.currentTarget.value })
               }
               disabled={disabled}
-              style={{ flex: 1 }}
+              style={{ flex: "1 1 140px", minWidth: 0 }}
             />
             <ActionIcon
               variant="subtle"

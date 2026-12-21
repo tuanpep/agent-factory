@@ -31,6 +31,7 @@ import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   focusFirstInvalid,
+  useFieldLabels,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
@@ -220,14 +221,16 @@ export function AgentEditor({
 
   const ofKind = (kind: Registry.Kind) =>
     items.filter((item) => item.kind === kind);
-  const labels = agentPathLabels(draft, {
-    prompts: ofKind("prompt"),
-    policies: ofKind("policy"),
-    skills: ofKind("skill"),
-    subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
-    toolboxes,
-    servers: ofKind("mcp"),
-  });
+  const labels = useFieldLabels(
+    agentPathLabels(draft, {
+      prompts: ofKind("prompt"),
+      policies: ofKind("policy"),
+      skills: ofKind("skill"),
+      subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
+      toolboxes,
+      servers: ofKind("mcp"),
+    }),
+  );
   const fieldDisabled = readOnly || pending;
   const saveState: SaveState = pending
     ? "saving"

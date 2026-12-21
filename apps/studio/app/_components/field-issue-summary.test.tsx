@@ -35,6 +35,20 @@ describe("FieldIssueSummary", () => {
     expect(onSelect).toHaveBeenCalledWith("name");
   });
 
+  it("renders localized field labels in the vi locale", () => {
+    render(
+      <FieldIssueSummary
+        issues={{ "tools.0.path": "Bắt buộc" }}
+        labels={{ items: { "tools.0": "Github" } }}
+      />,
+      { locale: "vi" },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Sửa các lỗi sau");
+    expect(
+      screen.getByRole("link", { name: "Công cụ → Github → Đường dẫn" }),
+    ).toBeInTheDocument();
+  });
+
   it("renders nothing without issues", () => {
     render(<FieldIssueSummary issues={{}} />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
