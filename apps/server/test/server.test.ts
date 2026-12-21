@@ -1268,6 +1268,39 @@ test("Chat preferences persist pinned agents through the API", async () => {
   expect(await ctx.client.settings.updatePreferences({})).toEqual({ pinnedAgentIDs: [ctx.assistantID] })
 })
 
+test("scores for an agent and its runs are served through the API", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  const created = await ctx.client.agent.create({
+    name: "scored-agent",
+    scoring: {
+      scorers: [{ id: "contains", check: { type: "answer_contains", text: "Done" }, sample: { rate: 1 } }],
+    },
+  })
+  const run = await ctx.client.run.create({ task: "go", agentID: created.id })
+  const deadline = Date.now() + 2000
+  let scores: Awaited<ReturnType<typeof ctx.client.run.scores>> = []
+  while (Date.now() < deadline) {
+    const info = await ctx.client.run.get(run.id)
+    if (info.status !== "running") {
+      scores = await ctx.client.run.scores(run.id)
+      if (scores.length) break
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  expect(scores).toHaveLength(1)
+  expect(scores[0]).toMatchObject({
+    runID: run.id,
+    agentID: created.id,
+    agentVersion: 1,
+    scorerID: "contains",
+    value: 1,
+    source: "scorer",
+  })
+  expect(await ctx.client.agent.scores(created.id)).toEqual(scores)
+  await expect(ctx.client.agent.scores(Id.create("agent"))).rejects.toMatchObject({ status: 404 })
+  await expect(ctx.client.run.scores("run_missing")).rejects.toMatchObject({ status: 404 })
+})
+
 test("a request with a Host the server does not know is refused", async () => {
   const ctx = await setup([])
   const call = (host: string) => fetch(`${ctx.url}/api/health`, { headers: { host } })

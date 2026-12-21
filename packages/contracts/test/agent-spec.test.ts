@@ -53,7 +53,51 @@ describe("AgentSpec.Info", () => {
       limits: {},
       mode: "primary",
       fallbacks: [],
+      scoring: { scorers: [] },
     })
+  })
+
+  test("parses scoring scorers and rejects duplicate ids and out-of-range sampling rates", () => {
+    const spec = AgentSpec.Info.parse({
+      ...minimal,
+      scoring: {
+        scorers: [
+          {
+            id: "has-word",
+            check: { type: "answer_contains", text: "refunded" },
+            sample: { rate: 1 },
+          },
+          {
+            id: "judge",
+            check: { type: "judge", rubric: "Is the answer helpful?", model: "fast-model" },
+            sample: { rate: 0.25, origins: ["api"] },
+          },
+          { id: "valid", check: { type: "output_valid" }, sample: { rate: 0.5 } },
+        ],
+      },
+    })
+    expect(spec.scoring.scorers.map((scorer) => scorer.check.type)).toEqual([
+      "answer_contains",
+      "judge",
+      "output_valid",
+    ])
+    expect(
+      AgentSpec.Info.safeParse({
+        ...minimal,
+        scoring: {
+          scorers: [
+            { id: "same", check: { type: "finished_ok" }, sample: { rate: 1 } },
+            { id: "same", check: { type: "output_valid" }, sample: { rate: 0.5 } },
+          ],
+        },
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentSpec.Info.safeParse({
+        ...minimal,
+        scoring: { scorers: [{ id: "bad", check: { type: "output_valid" }, sample: { rate: 1.5 } }] },
+      }).success,
+    ).toBe(false)
   })
 
   test("parses memory scope and readOnly, and rejects an unknown scope", () => {

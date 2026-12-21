@@ -35,6 +35,7 @@ import { permissionHandlers } from "./handlers/permission"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
+import { scoreHandlers } from "./handlers/score"
 import { searchHandlers } from "./handlers/search"
 import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
@@ -256,6 +257,7 @@ export function create(
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts))
       .route("/", runHandlers(app, artifacts))
+      .route("/", scoreHandlers(app))
       .route("/", mcpHandlers(app, artifacts, allowedHosts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))

@@ -28,6 +28,8 @@ export interface CreateInput {
   model: string
   /** Set when another run delegated this one. */
   parentRunID?: string
+  /** Where the run came from, for sampling and display. */
+  origin?: string
   /** Set when the run continues a session. */
   sessionID?: string
   /** The process running it (`Engine` owner ID), so its lease tells a live run from an orphaned one. */
@@ -343,6 +345,7 @@ export function initial(input: CreateInput): Run.Info {
     agent: input.agent,
     model: input.model,
     parentRunID: input.parentRunID ?? null,
+    ...(input.origin ? { origin: input.origin } : {}),
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),

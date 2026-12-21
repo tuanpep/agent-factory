@@ -10,6 +10,7 @@ import { Engine } from "@xone/agent/engine"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
+import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
@@ -29,6 +30,7 @@ import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
 import type { Run } from "@xone/contracts/run"
+import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
 import { TokenUsage } from "@xone/contracts/token-usage"
@@ -55,6 +57,8 @@ import { MemoryStore } from "./memory-store"
 import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { Revision } from "./revision"
+import { ScoreStore } from "./score-store"
+import { Scoring } from "./scoring"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
@@ -86,6 +90,8 @@ export interface Options {
   providers?: ProviderStore.Store
   /** Cron and webhook triggers plus agent-scoped API keys. Defaults to memory. */
   triggers?: TriggerStore.Store
+  /** Scores for finished runs. Defaults to memory. */
+  scores?: ScoreStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Encrypted per-user secret storage. Defaults to memory. */
@@ -423,6 +429,11 @@ export interface Info extends Host.Info {
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
+  /** Scores recorded for finished runs, oldest first. */
+  scores: {
+    listByAgent(agentID: string): Promise<Score.Info[]>
+    listByRun(runID: string): Promise<Score.Info[]>
+  }
   /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
   usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
   /** Lifecycle audit entries recorded by this builder, oldest first. */
@@ -566,6 +577,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
+  const scoreStore = options.scores ?? ScoreStore.memory()
+  const scoringQueue = Queue.create()
+  const scoringScheduled = new Set<string>()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -718,7 +732,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
-      return options.runs.finish(runID, owner, redactValue(outcome, values) as Store.Outcome)
+      const event = await options.runs.finish(runID, owner, redactValue(outcome, values) as Store.Outcome)
+      if (event) scheduleScoring(runID)
+      return event
     },
     checkpoint: async (runID, snapshot) => {
       const values = await runSecretValues(runID)
@@ -752,7 +768,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!namespace) return []
       return (await memoryStore.list(namespace, { limit })).map((entry) => entry.text)
     },
-    settings: (agent?: Agent.Info): Host.Settings => {
+    settings: (agent?: Host.Choice): Host.Settings => {
       const base = state.settings
       const fallbacks = (agent?.fallbacks ?? []).flatMap((fallback) => {
         const record = providerRecords.get(fallback.provider)
@@ -792,6 +808,81 @@ export async function create(config: Config.Resolved, options: Options): Promise
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
+  let judgeSpend = { day: new Date().toISOString().slice(0, 10), cost: 0 }
+
+  function judgeBudgetRemaining() {
+    const day = new Date().toISOString().slice(0, 10)
+    if (judgeSpend.day !== day) judgeSpend = { day, cost: 0 }
+    return state.settings.scoring.budget - judgeSpend.cost
+  }
+
+  function scheduleScoring(runID: string) {
+    if (scoringScheduled.has(runID)) return
+    scoringScheduled.add(runID)
+    void scoringQueue(runID, async () => {
+      try {
+        await scoreRun(runID)
+      } catch (cause) {
+        console.error(`Could not score run ${runID}:`, cause)
+      } finally {
+        scoringScheduled.delete(runID)
+      }
+    })
+  }
+
+  /** Scores a finished run on the background queue; failures never change the run. */
+  async function scoreRun(runID: string) {
+    const run = await options.runs.get(runID)
+    if (!run || run.status === "running") return
+    const pin = run.parts?.find((part) => part.kind === "agent" && part.id === run.agentID)
+    const version = pin?.version ?? agentVersions.get(run.agentID)
+    const record = version === undefined ? undefined : await options.agents.version(run.agentID, version)
+    const spec = record?.spec ?? specs.get(run.agentID)
+    const scorers = spec?.scoring?.scorers ?? []
+    if (!spec || !scorers.length) return
+    const agentVersion = version ?? 0
+    const events = await options.runs.events(runID)
+    const messages = await options.runs.messages(runID)
+    const existing = new Set(
+      (await scoreStore.listByRun(runID)).filter((score) => score.source === "scorer").map((score) => score.scorerID),
+    )
+    const secrets = await runSecretValues(runID)
+    for (const scorer of scorers) {
+      if (existing.has(scorer.id) || !Scoring.shouldSample(run, scorer)) continue
+      const check = scorer.check
+      let outcome: Scoring.Outcome
+      if (check.type === "judge") {
+        if (judgeBudgetRemaining() <= 0) continue
+        const model = host.modelFor(spec, check.model)
+        const prompt = Scoring.judgeMessages({ run, events, messages, rubric: check.rubric, secrets })
+        const response = await model.generate({ messages: prompt }).catch((cause: unknown) => {
+          console.error(`Judge scorer '${scorer.id}' failed for run ${runID}:`, cause)
+          return undefined
+        })
+        if (!response) continue
+        judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + (response.usage?.cost ?? 0) }
+        const verdict = Scoring.parseVerdict(response.message.content ?? "")
+        outcome = verdict ?? { value: 0, reason: "Judge returned an unreadable verdict" }
+      } else if (check.type === "output_valid") {
+        outcome = Scoring.outputValid(run)
+      } else {
+        outcome = Scoring.evaluateAssertion(check, run, events)
+      }
+      const score = Score.Info.parse({
+        id: Id.create("score"),
+        runID,
+        agentID: run.agentID,
+        agentVersion,
+        scorerID: scorer.id,
+        value: outcome.value,
+        reason: Scoring.redactReason(outcome.reason, secrets),
+        source: "scorer",
+        createdAt: new Date().toISOString(),
+      })
+      await scoreStore.create(score)
+    }
+  }
+
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
     const groupBy = Usage.Query.parse(query ?? {}).groupBy
     const source = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
@@ -824,6 +915,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   return {
     ...host,
+    scores: {
+      listByAgent: (agentID) => scoreStore.listByAgent(agentID),
+      listByRun: (runID) => scoreStore.listByRun(runID),
+    },
     usage: usageReport,
     memory: {
       listOwned: (userID) => memoryStore.listOwned(userID),
@@ -1154,6 +1249,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               task: trigger.taskTemplate,
               agentID: trigger.agentID,
               userID: trigger.runAs,
+              origin: "trigger",
             })
             started.push(info.id)
           } catch (cause) {
@@ -1180,6 +1276,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             task: rendered.text,
             agentID: trigger.agentID,
             userID: trigger.runAs,
+            origin: "trigger",
           })
           return { run }
         } catch (cause) {

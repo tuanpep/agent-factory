@@ -16,6 +16,7 @@ import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
@@ -44,6 +45,7 @@ const adapters = [
   PostgresRateLimitStore,
   PostgresMemoryStore,
   PostgresTriggerStore,
+  PostgresScoreStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -65,6 +67,7 @@ const [
   rateLimitAdapter,
   memoryAdapter,
   triggerAdapter,
+  scoreAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -77,6 +80,7 @@ const audit = auditAdapter.connect(sql)
 const rateLimit = rateLimitAdapter.connect(sql)
 const memoryStore = memoryAdapter.connect(sql)
 const triggers = triggerAdapter.connect(sql)
+const scores = scoreAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -109,6 +113,7 @@ const application = await Server.compose(config, {
   rateLimit,
   memoryStore,
   triggers,
+  scores,
   files,
   artifacts,
   env: process.env,

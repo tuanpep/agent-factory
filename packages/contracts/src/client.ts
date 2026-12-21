@@ -161,6 +161,8 @@ export function create(options: Options = {}) {
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
+      scores: async (agentID: string) =>
+        read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
     },
 
     trigger: {
@@ -477,6 +479,8 @@ export function create(options: Options = {}) {
       /** Answers a pending `ask_user` question, or queues a follow-up message for a running run. */
       input: async (runID: string, input: z.input<typeof Api.routes.run.input.body>) =>
         void (await send(Api.routes.run.input, { params: { runID }, body: input })),
+      scores: async (runID: string) =>
+        read(await send(Api.routes.run.scores, { params: { runID } }), Api.routes.run.scores.response),
 
       /**
        * Calls `onEvent` for every event after `after` (0 = from the start), then for live ones, until the run

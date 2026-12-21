@@ -21,6 +21,7 @@ import { Preferences } from "./preferences"
 import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Run } from "./run"
+import { Score } from "./score"
 import { Search } from "./search"
 import { Secret } from "./secret"
 import { Session } from "./session"
@@ -265,6 +266,8 @@ export const routes = {
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+    /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
+    scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
   },
   trigger: {
     list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
@@ -635,6 +638,8 @@ export const routes = {
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
     /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
+    /** Scores recorded for this run, oldest first. */
+    scores: { method: "GET", path: "/api/runs/:runID/scores", response: z.array(Score.Info) },
   },
   /**
    * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end

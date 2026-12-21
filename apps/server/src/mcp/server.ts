@@ -371,6 +371,7 @@ async function startRun(
       task: labelled(input.task),
       agentID: spec.id,
       userID: actor.id,
+      origin: "mcp",
       ...(sessionID === undefined ? {} : { sessionID }),
     })
     return run.id
