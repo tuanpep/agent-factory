@@ -165,10 +165,16 @@ export const IO = z.strictObject({
 export type IO = z.infer<typeof IO>
 
 /** An agent as pure data: what the server stores and `compile` turns into an engine agent. Unknown keys are dropped. */
+export const Name = z
+  .string()
+  .normalize()
+  .trim()
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]*$/u, "Use letters, digits, spaces, - and _")
+
 export const Info = z.object({
   id: Id.Agent,
   /** Unique, and renaming breaks nothing because everything refers to the ID. */
-  name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _"),
+  name: Name,
   description: z.string().default(""),
   category: Registry.Category,
   /** Prompt blocks from the registry, put before `prompt` in this order. */

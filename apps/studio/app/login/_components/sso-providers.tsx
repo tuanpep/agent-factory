@@ -10,8 +10,10 @@ import { client } from "@/app/_lib/client";
 /** Configured single sign-on buttons. Hidden when no provider is configured or the list fails to load. */
 export function SsoProviders({
   navigate = (url: string) => window.location.assign(url),
+  divider = true,
 }: {
   navigate?: (url: string) => void;
+  divider?: boolean;
 }) {
   const t = useTranslations("Auth.sso");
   const [providers, setProviders] = useState<Auth.SsoProvider[]>([]);
@@ -48,14 +50,15 @@ export function SsoProviders({
   if (providers.length === 0) return null;
 
   return (
-    <Stack gap="md">
-      <Divider label={t("divider")} labelPosition="center" />
+    <Stack gap="sm">
+      {divider && <Divider label={t("divider")} labelPosition="center" />}
       {failed && <Alert color="red">{t("failed")}</Alert>}
       {providers.map((provider) => (
         <Button
           key={provider.id}
           type="button"
           variant="default"
+          size="md"
           loading={pending === provider.id}
           disabled={pending !== undefined && pending !== provider.id}
           onClick={() => void start(provider.id)}

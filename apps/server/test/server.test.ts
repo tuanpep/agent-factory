@@ -23,6 +23,7 @@ import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
 import { ErrorBody } from "@xone/contracts/error"
 import { Id } from "@xone/contracts/id"
+import { Manifest } from "@xone/contracts/manifest"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Native } from "@xone/tools/native"
@@ -1901,6 +1902,19 @@ test("registry manifest routes export attachments, import drafts and enforce acc
     ).status,
   ).toBe(401)
   expect((await fetch(`${ctx.url}${exportPath(prompt.id)}`)).status).toBe(401)
+})
+
+test("Vietnamese agent names appear in Chat and survive manifest export and import", async () => {
+  const ctx = await setup([])
+  const agent = await ctx.client.agent.create({ name: "Bàn giao" })
+  expect(await ctx.client.agent.list()).toContainEqual(expect.objectContaining({ id: agent.id, name: "Bàn giao" }))
+
+  const exported = await ctx.client.agent.export(agent.id)
+  expect(exported.filename).toBe("Bàn giao.yaml")
+  const manifest = Manifest.AgentInfo.parse(Bun.YAML.parse(new TextDecoder().decode(exported.content)))
+  expect(manifest.name).toBe("Bàn giao")
+  const imported = await ctx.client.agent.import({ manifest: { ...manifest, name: "Hội nhập" } })
+  expect(imported.spec.name).toBe("Hội nhập")
 })
 
 test("agent manifest routes export YAML with a lock, import drafts and enforce access", async () => {

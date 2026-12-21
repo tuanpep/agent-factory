@@ -9,6 +9,9 @@
     "email": "Email",
     "password": "Password",
     "submit": "Sign in",
+    "emailDivider": "or with email",
+    "help": "Trouble signing in? Ask your workspace admin.",
+    "studioPrinciples": "Agents are data. Tools are reviewed. Runs leave a trace.",
     "invalid": "Invalid email or password.",
     "sso": {
       "divider": "or",
@@ -49,18 +52,18 @@
   },
   "Shell": {
     "nav": {
-      "overview": "Overview",
+      "overview": "Home",
       "agents": "Agents",
       "toolboxes": "Toolboxes",
       "registry": "Registry",
       "catalog": "Catalog",
-      "ceiling": "Ceiling",
+      "ceiling": "Limits",
       "providers": "Providers",
       "reviews": "Reviews",
-      "users": "Users",
-      "audit": "Audit",
+      "users": "People",
+      "audit": "Runs & audit",
       "usage": "Usage",
-      "settings": "Settings",
+      "settings": "Platform settings",
       "secrets": "Secrets",
       "sessions": "Sessions",
       "tokens": "Access tokens",
@@ -70,10 +73,14 @@
     "groups": {
       "overview": "Overview",
       "build": "Build",
-      "govern": "Govern",
+      "operate": "Operate",
+      "govern": "Admin",
       "account": "Account"
     },
     "accountMenu": "Account menu",
+    "accountSettings": "Account settings",
+    "jump": "Jump to a page…",
+    "noDestinations": "No matching pages.",
     "logout": "Log out",
     "roles": {
       "admin": "Admin",
@@ -99,7 +106,40 @@
     "copyFailed": "Couldn’t copy. Try again."
   },
   "Overview": {
-    "title": "Overview",
+    "title": "Home",
+    "triage": {
+      "title": "Needs attention",
+      "filters": "Filter attention items",
+      "all": "All",
+      "broken": "Broken",
+      "reviews": "Review",
+      "mcp": "MCP",
+      "drafts": "Draft",
+      "unpublished": "Not yet published",
+      "brokenCount": "{count} broken",
+      "runsToday": "Runs today",
+      "successRate": "Success rate",
+      "unsuccessful": "{count, plural, one {# unsuccessful run} other {# unsuccessful runs}}",
+      "clear": "Nothing needs attention here.",
+      "recent": "Recent runs",
+      "noRuns": "No runs yet.",
+      "spend": "Spend this month",
+      "usage": "View usage",
+      "activity": "View audit log",
+      "allRuns": "All runs",
+      "calls": "{count, plural, one {# tool call} other {# tool calls}}",
+      "status": {
+        "running": "Running",
+        "completed": "Finished",
+        "max_steps": "Step limit reached",
+        "looped": "Loop detected",
+        "blocked": "Blocked",
+        "budget_exceeded": "Budget exceeded",
+        "aborted": "Stopped",
+        "failed": "Failed",
+        "interrupted": "Interrupted"
+      }
+    },
     "actions": {
       "newAgent": "New agent",
       "newToolbox": "New toolbox"
@@ -236,6 +276,7 @@
   },
   "Users": {
     "title": "Users",
+    "intro": "Manage who can sign in and what they may change.",
     "searchLabel": "Search users",
     "searchPlaceholder": "Search by name or email",
     "editTitle": "Edit user",
@@ -430,6 +471,19 @@
   },
   "Audit": {
     "title": "Audit export",
+    "runs": {
+      "title": "Runs & audit",
+      "status": "Status",
+      "any": "Any status",
+      "empty": "No matching runs",
+      "list": "Runs",
+      "trace": "Event trace",
+      "noEvents": "No events recorded.",
+      "agent": "Open agent",
+      "steps": "Steps",
+      "tokens": "Tokens",
+      "cost": "Estimated cost"
+    },
     "hint": "Toolbox tool calls from the audit trail, without arguments or outputs.",
     "filters": {
       "title": "Filters",
@@ -508,6 +562,7 @@
       }
     },
     "tabs": {
+      "runs": "Runs",
       "toolbox": "Toolbox calls",
       "auth": "Auth events",
       "config": "Configuration"
@@ -682,6 +737,8 @@
   },
   "Agents": {
     "title": "Agents",
+    "intro": "Each agent is a prompt, a model and the tools it may use.",
+    "workspace": { "sections": "Editor sections", "live": "v{version} live" },
     "new": "New agent",
     "editTitle": "Edit agent",
     "backToList": "Back to agents",
@@ -2067,6 +2124,8 @@
   },
   "Catalog": {
     "title": "Catalog",
+    "intro": "Browse toolbox operations and MCP tools available to agents.",
+    "addMcp": "Add MCP server",
     "filters": {
       "searchLabel": "Search tools",
       "searchPlaceholder": "Search by name, description or source",
@@ -2151,6 +2210,7 @@
   },
   "Providers": {
     "title": "Providers",
+    "intro": "Manage model providers, connections and token prices.",
     "createTitle": "Add model provider",
     "editTitle": "Edit model provider",
     "notFound": {
@@ -2708,6 +2768,7 @@
   },
   "Settings": {
     "title": "Settings",
+    "intro": "Configure single sign-on and shared guardrails for Studio and Chat.",
     "sso": {
       "title": "OIDC providers",
       "empty": "No SSO providers configured.",
@@ -2835,6 +2896,7 @@
   },
   "Usage": {
     "title": "Usage",
+    "breakdown": "Breakdown",
     "hint": "Token and cost usage across runs. Contributors see only their own runs.",
     "groupBy": "Group by",
     "groups": {

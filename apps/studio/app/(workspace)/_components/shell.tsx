@@ -7,6 +7,7 @@ import {
   Badge,
   Box,
   Burger,
+  Button,
   Divider,
   Drawer,
   Group,
@@ -15,6 +16,7 @@ import {
   ScrollArea,
   Stack,
   Text,
+  TextInput,
   ThemeIcon,
   Tooltip,
   useMantineTheme,
@@ -26,7 +28,8 @@ import {
   IconLogout,
   IconSelector,
   IconSettings,
-  IconTool,
+  IconSearch,
+  IconTopologyStar3,
 } from "@tabler/icons-react";
 import { AppHeader } from "@xone/ui/components/app-header";
 import { SettingsDialog } from "@xone/ui/components/settings-dialog";
@@ -64,9 +67,11 @@ const VISUALLY_HIDDEN: CSSProperties = {
 };
 
 function isActive(pathname: string, href: string) {
-  return href === "/"
-    ? pathname === "/"
-    : pathname === href || pathname.startsWith(`${href}/`);
+  return href === "/audit/runs"
+    ? pathname === "/audit" || pathname.startsWith("/audit/")
+    : href === "/"
+      ? pathname === "/"
+      : pathname === href || pathname.startsWith(`${href}/`);
 }
 
 /** Moves focus to the content on client-side route changes and announces the new page title. */
@@ -115,25 +120,26 @@ function Navigation({
         const label = group.labelKey ? tGroup(group.labelKey) : undefined;
         return (
           <div key={group.key} role="group" aria-label={label}>
-            {label && !collapsed ? (
+            {label && !collapsed && group.key !== "overview" ? (
               <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="xs" pb={4}>
                 {label}
               </Text>
             ) : collapsed && index > 0 ? (
               <Divider my={6} />
             ) : null}
-            <Stack gap="sm">
+            <Stack gap={4}>
               {group.items.map(({ href, label: itemLabel, icon: ItemIcon }) => {
                 const active = isActive(pathname, href);
                 const link = (
                   <NavLink
                     key={href}
                     py={0}
+                    className="studio-touch"
                     component={Link}
                     href={href}
                     label={collapsed ? undefined : t(itemLabel)}
                     aria-label={collapsed ? t(itemLabel) : undefined}
-                    leftSection={<ItemIcon size={18} aria-hidden />}
+                    leftSection={<ItemIcon size={16} aria-hidden />}
                     active={active}
                     aria-current={active ? "page" : undefined}
                     onNavigate={onNavigate}
@@ -174,10 +180,15 @@ function Account({
   const trigger = (
     <NavLink
       py={0}
+      className="studio-touch"
       component="button"
       type="button"
       label={collapsed ? undefined : user.name}
-      description={collapsed ? undefined : user.email}
+      description={
+        collapsed
+          ? undefined
+          : `${t(`roles.${user.role}`)} · ${t("accountSettings")}`
+      }
       aria-label={t("accountMenu")}
       aria-haspopup="dialog"
       aria-expanded={opened}
@@ -231,6 +242,7 @@ function Account({
           <Divider />
           <NavLink
             py={0}
+            className="studio-touch"
             component="button"
             type="button"
             label={t("settings")}
@@ -245,6 +257,7 @@ function Account({
             component="button"
             type="button"
             label={t("logout")}
+            className="studio-touch"
             leftSection={<IconLogout size={16} aria-hidden />}
             disabled={loggingOut}
             onClick={() => {
@@ -253,6 +266,95 @@ function Account({
             }}
           />
         </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+function JumpTo({ groups }: { groups: NavigationGroup[] }) {
+  const t = useTranslations("Shell");
+  const nav = useTranslations("Shell.nav");
+  const [opened, setOpened] = useState(false);
+  const [query, setQuery] = useState("");
+  const target = useRef<HTMLButtonElement>(null);
+  function setOpen(next: boolean) {
+    setOpened(next);
+    if (!next) setQuery("");
+  }
+
+  useEffect(() => {
+    function shortcut(event: globalThis.KeyboardEvent) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "k" &&
+        target.current?.offsetWidth
+      ) {
+        event.preventDefault();
+        target.current.focus();
+        setOpened(true);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+
+  const searchable = (value: string) =>
+    value
+      .toLocaleLowerCase()
+      .normalize("NFD")
+      .replace(/\p{Mark}/gu, "")
+      .replace(/đ/g, "d");
+  const term = searchable(query.trim());
+  const items = groups
+    .flatMap((group) => group.items)
+    .filter(({ label }) => searchable(nav(label)).includes(term));
+
+  return (
+    <Popover
+      opened={opened}
+      onChange={setOpen}
+      trapFocus
+      returnFocus
+      position="bottom-start"
+      width="target"
+    >
+      <Popover.Target>
+        <Button
+          ref={target}
+          type="button"
+          variant="default"
+          className="studio-jump"
+          leftSection={<IconSearch size={16} aria-hidden />}
+          rightSection={<kbd>Ctrl K</kbd>}
+          onClick={() => setOpen(!opened)}
+        >
+          {t("jump")}
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown p="sm">
+        <TextInput
+          aria-label={t("jump")}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          data-autofocus
+        />
+        <ScrollArea.Autosize mah={320} mt="sm">
+          {items.length ? (
+            items.map(({ href, label }) => (
+              <NavLink
+                key={href}
+                component={Link}
+                href={href}
+                label={nav(label)}
+                onClick={() => setOpen(false)}
+              />
+            ))
+          ) : (
+            <Text c="dimmed" px="sm">
+              {t("noDestinations")}
+            </Text>
+          )}
+        </ScrollArea.Autosize>
       </Popover.Dropdown>
     </Popover>
   );
@@ -275,6 +377,11 @@ export function Shell({ children }: { children: ReactNode }) {
     ? t("expandNavigation")
     : t("collapseNavigation");
   const groups = navigationGroups(user.role);
+  const pathname = usePathname();
+  const active = groups
+    .flatMap((group) => group.items)
+    .find(({ href }) => isActive(pathname, href));
+  const tNav = useTranslations("Shell.nav");
 
   function signOut() {
     setLoggingOut(true);
@@ -283,7 +390,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <AppShell
-      header={{ height: 48 }}
+      header={{ height: { base: 56, sm: 48 } }}
       navbar={{
         width: collapsed ? RAIL_WIDTH : NAV_WIDTH,
         breakpoint: "sm",
@@ -291,12 +398,13 @@ export function Shell({ children }: { children: ReactNode }) {
       }}
       padding="lg"
     >
-      <AppShell.Header>
+      <AppShell.Header className="studio-header">
         <AppHeader
           leading={
             <>
               <Burger
                 hiddenFrom="sm"
+                className="studio-touch"
                 size="sm"
                 opened={opened && !desktop}
                 onClick={open}
@@ -304,15 +412,31 @@ export function Shell({ children }: { children: ReactNode }) {
                 aria-expanded={opened && !desktop}
                 aria-haspopup="dialog"
               />
-              <ThemeIcon size={28} radius="sm" variant="light" aria-hidden>
-                <IconTool size={16} />
+              <Text
+                hiddenFrom="sm"
+                fw={600}
+                className="studio-mobile-title"
+                truncate
+              >
+                {active ? tNav(active.label) : t("accountSettings")}
+              </Text>
+              <ThemeIcon
+                size={28}
+                radius="sm"
+                variant="light"
+                visibleFrom="sm"
+                aria-hidden
+              >
+                <IconTopologyStar3 size={18} />
               </ThemeIcon>
             </>
           }
+          context={<JumpTo groups={groups} />}
         />
       </AppShell.Header>
       <AppShell.Navbar
         p={collapsed ? 6 : "sm"}
+        className="studio-navbar"
         visibleFrom="sm"
         aria-label={t("navigation")}
       >
@@ -356,8 +480,12 @@ export function Shell({ children }: { children: ReactNode }) {
       <Drawer
         opened={opened && !desktop}
         onClose={close}
-        size={260}
-        closeButtonProps={{ "aria-label": t("closeNavigation") }}
+        size={280}
+        title={active ? tNav(active.label) : t("navigation")}
+        closeButtonProps={{
+          "aria-label": t("closeNavigation"),
+          className: "studio-touch",
+        }}
       >
         <nav aria-label={t("navigation")}>
           <Suspense fallback={null}>

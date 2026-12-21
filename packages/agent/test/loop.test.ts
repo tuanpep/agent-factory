@@ -503,6 +503,32 @@ describe("Loop", () => {
     expect((await ctx.engine.run({ task: "t" })).toolErrors).toBe(1)
   })
 
+  test("cancelling during the unsafe checkpoint prevents the write and answers the call once", async () => {
+    const controller = new AbortController()
+    const memory = Store.memory()
+    const store: Store.Store = {
+      ...memory,
+      async checkpoint(runID, checkpoint) {
+        if (checkpoint.started?.length) controller.abort()
+        await memory.checkpoint(runID, checkpoint)
+      },
+    }
+    let writes = 0
+    const writer = tool("write", async () => {
+      writes++
+      return "written"
+    }, { effect: "unsafe" })
+    const ctx = setup([{ calls: [call("write")] }], [writer], { store })
+    const run = await ctx.engine.run({ task: "t", signal: controller.signal })
+    expect(writes).toBe(0)
+    expect(run.status).toBe("aborted")
+    const calls = ctx.events.filter((event) => event.type === "tool.called")
+    expect(calls).toHaveLength(1)
+    expect(ctx.events.filter((event) => event.type === "tool.finished")).toMatchObject([
+      { callID: calls[0]!.callID, output: Loop.CANCELLED, isError: false },
+    ])
+  })
+
   test("cancelling mid-batch still answers every call", async () => {
     const ctx = setup(
       [{ calls: [call("hang"), call("after")] }],

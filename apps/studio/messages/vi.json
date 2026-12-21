@@ -9,6 +9,9 @@
     "email": "Email",
     "password": "Mật khẩu",
     "submit": "Đăng nhập",
+    "emailDivider": "hoặc dùng email",
+    "help": "Không đăng nhập được? Hãy liên hệ quản trị viên.",
+    "studioPrinciples": "Trợ lý được lưu dưới dạng dữ liệu. Công cụ được xét duyệt. Mỗi lượt chạy để lại dấu vết.",
     "invalid": "Email hoặc mật khẩu không đúng.",
     "sso": {
       "divider": "hoặc",
@@ -49,7 +52,7 @@
   },
   "Shell": {
     "nav": {
-      "overview": "Tổng quan",
+      "overview": "Trang chủ",
       "agents": "Trợ lý",
       "toolboxes": "Bộ công cụ",
       "registry": "Kho thành phần",
@@ -58,7 +61,7 @@
       "providers": "Nhà cung cấp",
       "reviews": "Duyệt",
       "users": "Người dùng",
-      "audit": "Kiểm toán",
+      "audit": "Lượt chạy và kiểm toán",
       "usage": "Sử dụng",
       "settings": "Cài đặt",
       "secrets": "Bí mật",
@@ -70,10 +73,14 @@
     "groups": {
       "overview": "Tổng quan",
       "build": "Xây dựng",
+      "operate": "Vận hành",
       "govern": "Quản trị",
       "account": "Tài khoản"
     },
     "accountMenu": "Menu tài khoản",
+    "accountSettings": "Cài đặt tài khoản",
+    "jump": "Tìm trang…",
+    "noDestinations": "Không có trang phù hợp.",
     "logout": "Đăng xuất",
     "roles": {
       "admin": "Quản trị",
@@ -99,7 +106,40 @@
     "copyFailed": "Không sao chép được. Hãy thử lại."
   },
   "Overview": {
-    "title": "Tổng quan",
+    "title": "Trang chủ",
+    "triage": {
+      "title": "Cần xử lý",
+      "filters": "Lọc mục cần xử lý",
+      "all": "Tất cả",
+      "broken": "Có lỗi",
+      "reviews": "Chờ duyệt",
+      "mcp": "MCP",
+      "drafts": "Bản nháp",
+      "unpublished": "Chưa phát hành",
+      "brokenCount": "{count} trợ lý có lỗi",
+      "runsToday": "Lượt chạy hôm nay",
+      "successRate": "Tỷ lệ thành công",
+      "unsuccessful": "{count} lượt chạy không thành công",
+      "clear": "Không có mục nào cần xử lý.",
+      "recent": "Lượt chạy gần đây",
+      "noRuns": "Chưa có lượt chạy nào.",
+      "spend": "Chi phí tháng này",
+      "usage": "Xem mức sử dụng",
+      "activity": "Xem nhật ký kiểm toán",
+      "allRuns": "Tất cả lượt chạy",
+      "calls": "{count} lần gọi công cụ",
+      "status": {
+        "running": "Đang chạy",
+        "completed": "Hoàn tất",
+        "max_steps": "Đã đạt giới hạn bước",
+        "looped": "Phát hiện vòng lặp",
+        "blocked": "Bị chặn",
+        "budget_exceeded": "Vượt ngân sách",
+        "aborted": "Đã dừng",
+        "failed": "Thất bại",
+        "interrupted": "Bị gián đoạn"
+      }
+    },
     "actions": {
       "newAgent": "Trợ lý mới",
       "newToolbox": "Bộ công cụ mới"
@@ -235,6 +275,7 @@
     }
   },
   "Users": {
+    "intro": "Quản lý người được đăng nhập và quyền thay đổi của họ.",
     "title": "Người dùng",
     "searchLabel": "Tìm người dùng",
     "searchPlaceholder": "Tìm theo tên hoặc email",
@@ -429,6 +470,19 @@
     }
   },
   "Audit": {
+    "runs": {
+      "title": "Lượt chạy và kiểm toán",
+      "status": "Trạng thái",
+      "any": "Mọi trạng thái",
+      "empty": "Không có lượt chạy phù hợp",
+      "list": "Lượt chạy",
+      "trace": "Dấu vết sự kiện",
+      "noEvents": "Chưa có sự kiện nào được ghi lại.",
+      "agent": "Mở trợ lý",
+      "steps": "Số bước",
+      "tokens": "Token",
+      "cost": "Chi phí ước tính"
+    },
     "title": "Xuất kiểm toán",
     "hint": "Các lần gọi công cụ hộp công cụ từ nhật ký kiểm toán, không gồm đối số hay đầu ra.",
     "filters": {
@@ -508,6 +562,7 @@
       }
     },
     "tabs": {
+      "runs": "Lượt chạy",
       "toolbox": "Lần gọi hộp công cụ",
       "auth": "Sự kiện xác thực",
       "config": "Cấu hình"
@@ -682,6 +737,11 @@
   },
   "Agents": {
     "title": "Trợ lý",
+    "intro": "Mỗi trợ lý có chỉ dẫn, mô hình và các công cụ được phép sử dụng.",
+    "workspace": {
+      "sections": "Các mục chỉnh sửa",
+      "live": "v{version} đang chạy trên production"
+    },
     "new": "Trợ lý mới",
     "editTitle": "Sửa trợ lý",
     "backToList": "Về danh sách trợ lý",
@@ -2066,6 +2126,8 @@
     }
   },
   "Catalog": {
+    "intro": "Xem các thao tác trong bộ công cụ và công cụ MCP mà trợ lý có thể dùng.",
+    "addMcp": "Thêm máy chủ MCP",
     "title": "Danh mục",
     "filters": {
       "searchLabel": "Tìm công cụ",
@@ -2150,6 +2212,7 @@
     }
   },
   "Providers": {
+    "intro": "Quản lý nhà cung cấp mô hình, kết nối và giá token.",
     "title": "Nhà cung cấp",
     "createTitle": "Thêm nhà cung cấp mô hình",
     "editTitle": "Sửa nhà cung cấp mô hình",
@@ -2707,6 +2770,7 @@
     }
   },
   "Settings": {
+    "intro": "Cấu hình đăng nhập một lần và các rào chắn dùng chung cho Studio và Chat.",
     "title": "Cài đặt",
     "sso": {
       "title": "Nhà cung cấp OIDC",
@@ -2834,6 +2898,7 @@
     "changeRevision": "Bản sửa {value}"
   },
   "Usage": {
+    "breakdown": "Chi tiết sử dụng",
     "title": "Sử dụng",
     "hint": "Mức dùng token và chi phí theo các lượt chạy. Cộng tác viên chỉ thấy lượt chạy của mình.",
     "groupBy": "Nhóm theo",

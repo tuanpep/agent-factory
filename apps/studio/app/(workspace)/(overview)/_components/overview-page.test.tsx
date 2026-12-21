@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   registry: vi.fn(),
   catalog: vi.fn(),
   queue: vi.fn(),
+  runs: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -28,6 +29,7 @@ vi.mock("@/app/_lib/client", () => ({
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
     review: { queue: (...args: unknown[]) => mocks.queue(...args) },
+    run: { list: () => mocks.runs() },
   },
 }));
 
@@ -174,6 +176,7 @@ function renderOverview(user: typeof contributor | typeof admin) {
 
 beforeEach(() => {
   clearClientCache();
+  mocks.runs.mockReset().mockResolvedValue([]);
   mocks.specs
     .mockReset()
     .mockResolvedValue([
@@ -217,7 +220,7 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   renderOverview(contributor);
 
   expect(
-    await screen.findByRole("heading", { name: "Overview" }),
+    await screen.findByRole("heading", { name: "Home" }),
   ).toBeInTheDocument();
   expect(
     await screen.findByRole("link", { name: "broken-agent" }),
@@ -257,6 +260,52 @@ it("calls the review queue for admins and shows the New agent action", async () 
   expect(screen.getByText("Alice")).toBeInTheDocument();
   expect(screen.getByText("Version 3")).toBeInTheDocument();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
+});
+
+it("filters the attention queue without removing launch actions or unrelated panels", async () => {
+  renderOverview(contributor);
+  await screen.findByRole("link", { name: "broken-agent" });
+  fireEvent.click(await screen.findByRole("button", { name: "Review 1" }));
+  expect(
+    screen.queryByRole("link", { name: "broken-agent" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "alice-pending" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { name: "Recent runs" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "New toolbox" })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "All 4" }));
+  expect(
+    screen.getByRole("link", { name: "broken-agent" }),
+  ).toBeInTheDocument();
+});
+
+it("computes today's metrics and estimated spend from top-level run records", async () => {
+  const createdAt = new Date().toISOString();
+  const run = {
+    createdAt,
+    agent: "ok-agent",
+    agentID: HEALTHY_AGENT_ID,
+    parentRunID: null,
+    status: "completed",
+    toolCalls: 2,
+    usage: { cost: 0.25 },
+  };
+  mocks.runs.mockResolvedValue([
+    { ...run, id: "parent" },
+    { ...run, id: "child", parentRunID: "parent" },
+    { ...run, id: "failed", status: "failed", usage: { cost: 0.5 } },
+  ]);
+  renderOverview(contributor);
+  expect(await screen.findByText("50%")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Runs today" })).toHaveTextContent(
+    "2",
+  );
+  expect(
+    screen.getByRole("region", { name: "Spend this month" }),
+  ).toHaveTextContent("$0.75");
 });
 
 it("keeps other modules working when one resource fails and retries it", async () => {

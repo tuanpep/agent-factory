@@ -734,11 +734,20 @@ export type Client = ReturnType<typeof create>
 
 async function exported(response: Response): Promise<ExportedFile> {
   const disposition = response.headers.get("content-disposition")
-  const filename = disposition ? /filename="?([^";]+)"?/.exec(disposition)?.[1]?.trim() : undefined
+  const fallback = disposition?.match(/filename="?([^";]+)"?/)?.[1]?.trim()
+  const encoded = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
   return {
     content: new Uint8Array(await response.arrayBuffer()),
     contentType: response.headers.get("content-type") ?? "",
-    filename,
+    filename: encoded ? decodeFilename(encoded) ?? fallback : fallback,
+  }
+}
+
+function decodeFilename(encoded: string) {
+  try {
+    return decodeURIComponent(encoded)
+  } catch {
+    return undefined
   }
 }
 

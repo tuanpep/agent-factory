@@ -134,7 +134,11 @@ function SsoSettingsForm({
     <form ref={formRef} onSubmit={submit} noValidate>
       <Stack gap="xl">
         {hasPermissiveWildcard(settings.permission) && (
-          <Alert color="yellow" title={t("permissionWarning.title")} role="status">
+          <Alert
+            color="yellow"
+            title={t("permissionWarning.title")}
+            role="status"
+          >
             <Text size="sm">{t("permissionWarning.hint")}</Text>
           </Alert>
         )}
@@ -377,6 +381,7 @@ export function SettingsPage() {
     <PageContainer variant="form">
       <Stack gap="lg">
         <PageHeader title={t("title")} />
+        <Text c="dimmed">{t("intro")}</Text>
         {resource.data === undefined ? (
           <LoadState
             error={

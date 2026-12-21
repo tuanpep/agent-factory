@@ -241,9 +241,15 @@ describe("AgentSpec.Info", () => {
     expect(AgentSpec.Info.safeParse({ ...minimal, subagents: ["helper"] }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ pack: "files" }] }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, tools: [{ pack: "files", http: "htl_1" }] }).success).toBe(false)
-    expect(AgentSpec.Info.safeParse({ ...minimal, name: "has space" }).success).toBe(false)
+    expect(AgentSpec.Info.safeParse({ ...minimal, name: "bad/name" }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, mode: "admin" }).success).toBe(false)
     expect(AgentSpec.Info.safeParse({ ...minimal, limits: { maxSteps: 0 } }).success).toBe(false)
+  })
+
+  test("accepts and normalizes Vietnamese names while rejecting unsafe filename characters", () => {
+    expect(AgentSpec.Input.parse({ name: `  ${"Hội nhập".normalize("NFD")}  ` }).name).toBe("Hội nhập")
+    for (const name of ["", " ", "bad\nname", 'bad"name', "bad\\name", "-agent"])
+      expect(AgentSpec.Input.safeParse({ name }).success).toBe(false)
   })
 
   test("stored specs still parse an MCP ref, but the input refuses it with a clear message", () => {

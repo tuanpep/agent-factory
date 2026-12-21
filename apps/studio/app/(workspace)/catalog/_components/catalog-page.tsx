@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Group, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Button, Group, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -9,6 +9,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
+import { useAuth } from "@/app/_components/auth/auth-context";
 import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
@@ -39,6 +40,7 @@ const loadCategories = () => client.catalog.categories();
 /** Compiled tool catalog: server-filtered list. Detail lives on `/catalog/[tool]`. */
 export function CatalogPage() {
   const t = useTranslations("Catalog");
+  const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -201,7 +203,19 @@ export function CatalogPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
+        <Stack gap="xs">
+          <PageHeader
+            title={t("title")}
+            actions={
+              user.role === "admin" && (
+                <Button component={Link} href="/registry/new?kind=mcp">
+                  {t("addMcp")}
+                </Button>
+              )
+            }
+          />
+          <Text c="dimmed">{t("intro")}</Text>
+        </Stack>
         <ListToolbar
           searchLabel={t("filters.searchLabel")}
           searchPlaceholder={t("filters.searchPlaceholder")}

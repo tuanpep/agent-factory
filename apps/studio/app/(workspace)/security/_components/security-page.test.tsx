@@ -2,11 +2,29 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 
 import { SecurityPage } from "./security-page";
 
 const STAMP = "2026-01-01T00:00:00.000Z";
+
+function renderSecurity() {
+  const user = {
+    id: "usr_01900000-0000-7000-8000-000000000001",
+    name: "Admin",
+    email: "admin@example.test",
+    role: "admin",
+    disabled: false,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  } as const;
+  return render(
+    <AuthProvider value={{ user, logout: vi.fn() }}>
+      <SecurityPage />
+    </AuthProvider>,
+  );
+}
 const registration = {
   id: "cred",
   rawId: "cred",
@@ -79,7 +97,7 @@ it("enrolls an authenticator with a QR code and downloads recovery codes", async
   mocks.mfaConfirm.mockResolvedValue({
     recoveryCodes: ["aaaa-bbbb", "cccc-dddd"],
   });
-  render(<SecurityPage />);
+  renderSecurity();
 
   expect(await screen.findByText("No passkeys yet.")).toBeInTheDocument();
   fireEvent.click(
@@ -122,7 +140,7 @@ it("lists passkeys, adds a named passkey and removes one", async () => {
   mocks.createPasskey.mockResolvedValue(registration);
   mocks.passkeyRegister.mockResolvedValue(phone);
   mocks.passkeyRemove.mockResolvedValue(undefined);
-  render(<SecurityPage />);
+  renderSecurity();
 
   expect(await screen.findByText("Laptop")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText(/^Passkey name/), {
@@ -144,7 +162,7 @@ it("lists passkeys, adds a named passkey and removes one", async () => {
 });
 
 it("requires a passkey name before registering", async () => {
-  render(<SecurityPage />);
+  renderSecurity();
   expect(await screen.findByText("No passkeys yet.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add passkey" }));
   expect(

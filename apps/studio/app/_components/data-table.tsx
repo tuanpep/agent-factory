@@ -74,7 +74,7 @@ export function DataTable<T>({
         aria-label={ariaLabel}
         aria-busy={loading || undefined}
         verticalSpacing="xs"
-        horizontalSpacing="sm"
+        horizontalSpacing="md"
         highlightOnHover
       >
         {caption && <Table.Caption>{caption}</Table.Caption>}
@@ -137,7 +137,7 @@ export function DataTable<T>({
       ) : rows.length === 0 && !loading ? (
         (empty ?? <EmptyState title={t("table.emptyTitle")} />)
       ) : (
-        <Paper withBorder radius="sm" p={0}>
+        <Paper withBorder radius="md" p={0} className="studio-table">
           {table}
         </Paper>
       )}

@@ -4,14 +4,15 @@ import {
   Alert,
   Anchor,
   Badge,
-  Breadcrumbs,
   Button,
   Group,
   List,
   Stack,
   Text,
   Textarea,
+  Title,
 } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import type { Agent } from "@xone/contracts/agent";
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
@@ -32,7 +33,6 @@ import {
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DeleteButton } from "@/app/_components/delete-button";
-import { EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   fieldAnchorId,
@@ -42,10 +42,11 @@ import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
 import {
   SectionPanels,
+  SectionTabList,
+  SectionTabsRoot,
   type SectionTabItem,
 } from "@/app/_components/section-tabs";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
@@ -83,6 +84,7 @@ import { TriggersPanel } from "./triggers-panel";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { MemorySettingsSection } from "./memory-section";
 import { AgentVersionsPanel } from "./versions-panel";
+import classes from "./agent-editor.module.css";
 
 export type AgentDetail = AgentSpec.Detail & {
   effective?: Agent.Effective;
@@ -120,6 +122,9 @@ export function AgentEditor({
   const id = detail?.spec.id ?? draftRecord?.agentID;
   const versioned = detail !== undefined;
   const tab = parseAgentEditorTab(searchParams.get("tab"), versioned);
+  const showTestAside =
+    useMediaQuery("(min-width: 75em)") &&
+    Boolean(id && versioned && tab === "editor");
   const initialSpec = draftRecord?.spec ?? detail?.spec;
   const [draft, setDraft] = useState<AgentDraft>(() =>
     initialSpec ? toDraft(initialSpec) : emptyDraft(),
@@ -412,6 +417,13 @@ export function AgentEditor({
         issues={issues}
         disabled={fieldDisabled}
       />
+      <ModelSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        providers={providers}
+        disabled={fieldDisabled}
+      />
       <ToolsSection
         draft={draft}
         onChange={update}
@@ -434,13 +446,6 @@ export function AgentEditor({
         draft={draft}
         onChange={update}
         issues={issues}
-        disabled={fieldDisabled}
-      />
-      <ModelSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        providers={providers}
         disabled={fieldDisabled}
       />
       {!versioned && (
@@ -544,49 +549,59 @@ export function AgentEditor({
       ]
     : undefined;
 
-  return (
-    <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
-      <EditorPage
-        width="agent"
-        tabs={
-          tabItems && {
-            items: tabItems,
-            value: tab,
-            onChange: changeTab,
-            ariaLabel: t("tabs.label"),
-          }
-        }
-        title={detail ? detail.spec.name : t("new")}
-        breadcrumbs={
-          <Breadcrumbs>
-            <Anchor
-              component={Link}
-              href="/agents"
-              size="sm"
-              onNavigate={guard.onNavigate}
-            >
-              {t("title")}
-            </Anchor>
-          </Breadcrumbs>
-        }
-        meta={
-          detail ? (
+  const tabConfig = tabItems && {
+    items: tabItems,
+    value: tab,
+    onChange: changeTab,
+    ariaLabel: t("tabs.label"),
+  };
+  const sectionLinks = [
+    { id: "basics", label: t("sections.basics") },
+    { id: "prompt", label: t("sections.prompt") },
+    { id: "inputs", label: t("inputs.title") },
+    { id: "model", label: t("sections.model") },
+    { id: "tools", label: t("sections.tools") },
+    { id: "references", label: t("sections.references") },
+    { id: "permissions", label: t("sections.permissions") },
+  ];
+  const content = (
+    <>
+      <Group className={classes.header} justify="space-between" gap="sm">
+        <Group gap="sm" miw={0}>
+          <Anchor
+            component={Link}
+            href="/agents"
+            size="sm"
+            onNavigate={guard.onNavigate}
+          >
+            {t("title")}
+          </Anchor>
+          <Text c="dimmed" aria-hidden>
+            /
+          </Text>
+          <Title order={1}>{detail ? detail.spec.name : t("new")}</Title>
+          {detail && (
             <Group gap="xs">
               <StatusBadge
                 kind="readiness"
                 value={serverErrors.length > 0 ? "broken" : "ready"}
               />
+              {release.labels?.production !== undefined && (
+                <Text c="dimmed" size="xs">
+                  {t("workspace.live", { version: release.labels.production })}
+                </Text>
+              )}
               {unpublishedChanges && (
                 <Badge variant="light" color="yellow">
                   {t("unpublishedChanges")}
                 </Badge>
               )}
             </Group>
-          ) : undefined
-        }
-        actions={
-          id && detail ? (
-            <Group gap="sm">
+          )}
+        </Group>
+        <Group gap="sm">
+          {id && detail && (
+            <>
               <Button
                 type="button"
                 variant="default"
@@ -604,11 +619,42 @@ export function AgentEditor({
                   onConfirm={remove}
                 />
               )}
-            </Group>
-          ) : undefined
-        }
+            </>
+          )}
+          {!readOnly && (tab === "editor" || tab === "memory") && (
+            <>
+              <SaveStatus
+                state={saveState}
+                error={conflict ? t("conflictTitle") : saveError}
+              />
+              <Button
+                type="submit"
+                variant="filled"
+                className="studio-touch"
+                loading={pending}
+                disabled={pending || Boolean(conflict)}
+              >
+                {tCommon("save")}
+              </Button>
+            </>
+          )}
+        </Group>
+      </Group>
+      <div
+        className={classes.workbench}
+        data-editor={tab === "editor"}
+        data-test={Boolean(id && versioned && tab === "editor")}
       >
-        <Stack gap="xl">
+        <nav className={classes.sections} aria-label={t("workspace.sections")}>
+          {tab === "editor" &&
+            sectionLinks.map(({ id, label }) => (
+              <Anchor key={id} href={`#${id}`} c="inherit" underline="never">
+                {label}
+              </Anchor>
+            ))}
+          {tabConfig && <SectionTabList tabs={tabConfig} />}
+        </nav>
+        <Stack gap="lg" miw={0} className={classes.fields}>
           {readOnly && (
             <Alert color="blue" title={t("readOnlyTitle")}>
               {t("readOnlyHint")}
@@ -648,24 +694,28 @@ export function AgentEditor({
             </Alert>
           )}
           <FieldIssueSummary issues={issues} labels={labels} />
-          {tabItems ? <SectionPanels items={tabItems} /> : editorFields}
+          {tabItems ? (
+            <SectionPanels items={tabItems} />
+          ) : (
+            <Stack gap="lg">{editorFields}</Stack>
+          )}
         </Stack>
-        {!readOnly && (tab === "editor" || tab === "memory") && (
-          <StickyActionBar>
-            <SaveStatus
-              state={saveState}
-              error={conflict ? t("conflictTitle") : saveError}
-            />
-            <Button
-              type="submit"
-              loading={pending}
-              disabled={pending || Boolean(conflict)}
-            >
-              {tCommon("save")}
-            </Button>
-          </StickyActionBar>
+        {id && showTestAside && (
+          <aside className={classes.test} aria-label={t("test.title")}>
+            <AgentTestPanel agentID={id} side />
+          </aside>
         )}
-      </EditorPage>
+      </div>
+    </>
+  );
+
+  return (
+    <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
+      {tabConfig ? (
+        <SectionTabsRoot tabs={tabConfig}>{content}</SectionTabsRoot>
+      ) : (
+        content
+      )}
       <ConfirmModal
         opened={reloadOpen}
         onClose={() => setReloadOpen(false)}

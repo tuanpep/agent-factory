@@ -65,10 +65,10 @@ beforeEach(() => {
 it("renders grouped role-aware navigation for contributors", () => {
   render(shellTree(contributor));
 
-  for (const group of ["Overview", "Build", "Govern", "Account"]) {
+  for (const group of ["Overview", "Build", "Operate", "Admin", "Account"]) {
     expect(screen.getByRole("group", { name: group })).toBeInTheDocument();
   }
-  expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute(
     "href",
     "/",
   );
@@ -91,11 +91,17 @@ it("renders grouped role-aware navigation for contributors", () => {
   expect(
     within(account).getByRole("link", { name: "Secrets" }),
   ).toHaveAttribute("href", "/secrets");
-  expect(screen.getByRole("link", { name: "Ceiling" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Limits" })).toHaveAttribute(
     "href",
     "/ceiling",
   );
-  for (const hidden of ["Providers", "Reviews", "Users", "Audit", "Settings"]) {
+  for (const hidden of [
+    "Providers",
+    "Reviews",
+    "People",
+    "Runs & audit",
+    "Platform settings",
+  ]) {
     expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
 });
@@ -103,20 +109,25 @@ it("renders grouped role-aware navigation for contributors", () => {
 it("shows admin-only govern links to admins", () => {
   render(shellTree(admin));
 
-  const govern = screen.getByRole("group", { name: "Govern" });
+  const govern = screen.getByRole("group", { name: "Admin" });
+  const operate = screen.getByRole("group", { name: "Operate" });
   for (const [name, href] of [
-    ["Ceiling", "/ceiling"],
+    ["Limits", "/ceiling"],
     ["Providers", "/providers"],
-    ["Reviews", "/reviews"],
-    ["Users", "/users"],
-    ["Audit", "/audit"],
-    ["Settings", "/settings"],
+    ["People", "/users"],
+    ["Platform settings", "/settings"],
   ] as const) {
     expect(within(govern).getByRole("link", { name })).toHaveAttribute(
       "href",
       href,
     );
   }
+  expect(
+    within(operate).getByRole("link", { name: "Runs & audit" }),
+  ).toHaveAttribute("href", "/audit/runs");
+  expect(
+    within(operate).getByRole("link", { name: "Reviews" }),
+  ).toHaveAttribute("href", "/reviews");
   expect(screen.getByRole("link", { name: "Secrets" })).toBeInTheDocument();
 });
 
@@ -128,7 +139,7 @@ it("marks the active route with aria-current", () => {
     "aria-current",
     "page",
   );
-  expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute(
     "aria-current",
   );
 });
