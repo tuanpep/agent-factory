@@ -1,6 +1,5 @@
 export * as ToolboxStore from "./toolbox-store"
 
-import type { McpReview } from "@xone/contracts/mcp-review"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
 
@@ -49,22 +48,6 @@ export interface SnapshotRecord {
   hash: string
 }
 
-/** Discovered MCP tool definition plus the approved baseline and review state. */
-export interface McpDefinitionRecord {
-  serverID: string
-  serverName: string
-  toolName: string
-  remoteName: string
-  baseline: Toolbox.Definition
-  current: Toolbox.Definition
-  baselineHash: string
-  currentHash: string
-  state: McpReview.State
-  changedAt: string | null
-  reviewedAt: string | null
-  note: string | null
-}
-
 export type ReviewRecord = ToolboxReview.Record
 
 /** One user who maintains a toolbox, in the order the toolbox lists them. */
@@ -108,15 +91,14 @@ export interface State {
   versions: VersionRecord[]
   snapshots: SnapshotRecord[]
   tests: Toolbox.TestRecord[]
-  mcpDefinitions: McpDefinitionRecord[]
   reviews: ReviewRecord[]
   maintainers: MaintainerRecord[]
   changeRequests: ChangeRequestRecord[]
 }
 
 /**
- * Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews, MCP baselines,
- * maintainers and change requests.
+ * Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews, maintainers and change
+ * requests.
  */
 export interface Store {
   load(): Promise<State>
@@ -142,9 +124,6 @@ export interface Store {
   saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
   saveReview(record: ReviewRecord): Promise<void>
-  saveMcpDefinition(record: McpDefinitionRecord): Promise<void>
-  removeMcpDefinition(serverID: string, toolName: string): Promise<void>
-  removeMcpDefinitions(serverID: string): Promise<void>
   close(): Promise<void>
 }
 
@@ -154,7 +133,6 @@ export function memory(): Store {
     versions: [],
     snapshots: [],
     tests: [],
-    mcpDefinitions: [],
     reviews: [],
     maintainers: [],
     changeRequests: [],
@@ -197,14 +175,6 @@ export function memory(): Store {
       existing.deletedAt !== expected.deletedAt
     )
       throw new ConflictError(`Toolbox ${id} changed while saving`)
-  }
-  const putMcp = (record: McpDefinitionRecord) => {
-    const index = state.mcpDefinitions.findIndex(
-      (entry) => entry.serverID === record.serverID && entry.toolName === record.toolName,
-    )
-    const stored = JSON.parse(JSON.stringify(record)) as McpDefinitionRecord
-    if (index >= 0) state.mcpDefinitions[index] = stored
-    else state.mcpDefinitions.push(stored)
   }
   return {
     load: async () => clone(state),
@@ -257,17 +227,6 @@ export function memory(): Store {
     },
     async saveReview(record) {
       putReview(record)
-    },
-    async saveMcpDefinition(record) {
-      putMcp(record)
-    },
-    async removeMcpDefinition(serverID, toolName) {
-      state.mcpDefinitions = state.mcpDefinitions.filter(
-        (entry) => !(entry.serverID === serverID && entry.toolName === toolName),
-      )
-    },
-    async removeMcpDefinitions(serverID) {
-      state.mcpDefinitions = state.mcpDefinitions.filter((entry) => entry.serverID !== serverID)
     },
     close: async () => {},
   }

@@ -287,7 +287,7 @@ export type SkillManifest = Skill
 export const PromptManifest = Prompt
 export type PromptManifest = Prompt
 
-/** Any registry manifest a route may carry. `mcp` has no manifest. */
+/** Any registry manifest a route may carry. */
 export const RegistryManifest = z.union([Policy, Skill, Prompt])
 export type RegistryManifest = z.infer<typeof RegistryManifest>
 

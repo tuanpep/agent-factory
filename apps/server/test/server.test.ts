@@ -22,7 +22,6 @@ import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
 import { ErrorBody } from "@xone/contracts/error"
-import { Id } from "@xone/contracts/id"
 import { Manifest } from "@xone/contracts/manifest"
 import type { Event } from "@xone/contracts/event"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -30,7 +29,6 @@ import { Native } from "@xone/tools/native"
 import { SQL } from "bun"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
-import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Policy } from "../src/auth/policy"
 import { adminActor } from "../../../packages/builder/test/lib/native"
 import { Server } from "../src/server"
@@ -40,9 +38,6 @@ const cleanup: (() => unknown)[] = []
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
-
-/** Legacy stored agents may still carry registry MCP refs, which API input refuses. */
-const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
 
 /** The real server on a free port, driven by the real client, with a scripted model. */
 async function setup(
@@ -1157,27 +1152,27 @@ test("a run records the agent it ran, and an unknown agent is a 400", async () =
   expect(await response.json()).toMatchObject({ error: { code: "bad_request" } })
 })
 
-test("new agents refuse registry MCP refs, while stored legacy MCP agents still run", async () => {
-  const remote = httpMcp()
-  cleanup.push(() => remote[Symbol.asyncDispose]())
+test("registry refuses MCP items and agents refuse new MCP refs", async () => {
   const ctx = await setup([])
-  const server = await ctx.client.registry.create({
-    kind: "mcp",
-    name: "echo",
-    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  const response = await fetch(`${ctx.url}/api/registry`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${ctx.token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "mcp",
+      name: "echo",
+      spec: { prefix: "echo", transport: { type: "http", url: "http://127.0.0.1:1/mcp", headers: {} } },
+    }),
   })
-  await expect(ctx.client.agent.create({ name: "mcp-user", tools: [{ mcp: server.id }] })).rejects.toMatchObject({
+  expect(response.status).toBe(400)
+  await expect(
+    ctx.client.agent.create({
+      name: "mcp-user",
+      tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }],
+    }),
+  ).rejects.toMatchObject({
     status: 400,
     message: expect.stringContaining("MCP refs are read-only"),
   })
-  const legacy = await ctx.app.agents.create(
-    legacySpec({ name: "legacy-mcp-user", tools: [{ mcp: server.id }] }),
-    adminActor,
-  )
-  if (!("spec" in legacy)) throw new Error(JSON.stringify(legacy))
-  expect((await ctx.client.agent.get(legacy.spec.id)).effective?.tools).toEqual(
-    expect.arrayContaining(["echo_add", "echo_ping"]),
-  )
 })
 
 test("a session continues its history across runs and reports its runs", async () => {
@@ -1390,38 +1385,21 @@ test("registry items are created once and reused by agents through the API", asy
     category: "travel",
     spec: { rules: { echo_add: "ask" }, noRemember: ["echo_add"] },
   })
-  const remote = httpMcp()
-  cleanup.push(() => remote[Symbol.asyncDispose]())
-  const server = await ctx.client.registry.create({
-    kind: "mcp",
-    name: "echo",
-    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
+  const savedBooker = await ctx.client.agent.create({
+    name: "booker",
+    category: "travel",
+    skills: [skill.id],
+    policies: [policy.id],
   })
-  expect((await ctx.client.registry.test(server.id)).tools.map((tool) => tool.name)).toContain("echo_add")
-
-  const savedBooker = await ctx.app.agents.create(
-    legacySpec({
-      name: "booker",
-      category: "travel",
-      tools: [{ mcp: server.id, tools: ["add"] }],
-      skills: [skill.id],
-      policies: [policy.id],
-    }),
-    adminActor,
-  )
-  if (!("spec" in savedBooker)) throw new Error(JSON.stringify(savedBooker))
-  const booker = savedBooker.spec
+  const booker = savedBooker
   const listed = (await ctx.client.agent.list()).find((agent) => agent.id === booker.id)
-  expect(listed?.tools).toEqual(["echo_add", "skill"])
+  expect(listed?.tools).toEqual(["skill"])
   expect(await ctx.client.registry.usage(skill.id)).toEqual({
     agents: [{ id: booker.id, name: "booker", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 0 }],
     ceiling: false,
   })
   expect(await ctx.client.registry.list({ category: "travel" })).toHaveLength(2)
-  expect(await ctx.client.registry.categories()).toEqual([
-    { name: "common", counts: { mcp: 1 } },
-    { name: "travel", counts: { skill: 1, policy: 1 } },
-  ])
+  expect(await ctx.client.registry.categories()).toEqual([{ name: "travel", counts: { skill: 1, policy: 1 } }])
   await expect(ctx.client.registry.remove(skill.id)).rejects.toMatchObject({
     status: 400,
     message: "id: Used by: booker",
@@ -1470,7 +1448,7 @@ test("guardrail registry items are versioned and have a test bench route", async
   ).rejects.toMatchObject({ status: 404 })
 })
 
-test("registry history routes expose versions, snapshots and diffs, and keep MCP unversioned", async () => {
+test("registry history routes expose versions, snapshots and diffs", async () => {
   const ctx = await setup([])
   const get = (route: { path: string }, params: Record<string, string>) =>
     fetch(`${ctx.url}${Api.path(route.path, params)}`, { headers: { authorization: `Bearer ${ctx.token}` } })
@@ -1546,19 +1524,6 @@ test("registry history routes expose versions, snapshots and diffs, and keep MCP
     await (await get(Api.routes.registry.diff, { itemID: skill.id, from: "1", to: "2" })).json(),
   )
   expect(skillDiff).toEqual({ fields: [], files: [{ name: "notes.txt", before: null, after: expect.any(String) }] })
-
-  const remote = httpMcp()
-  cleanup.push(() => remote[Symbol.asyncDispose]())
-  const mcp = await ctx.client.registry.create({
-    kind: "mcp",
-    name: "echo-history",
-    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
-  })
-  const mcpVersionsResponse = await get(Api.routes.registry.versions, { itemID: mcp.id })
-  expect(mcpVersionsResponse.status).toBe(200)
-  expect(await mcpVersionsResponse.json()).toEqual([])
-  expect((await get(Api.routes.registry.version, { itemID: mcp.id, version: "1" })).status).toBe(404)
-  expect((await get(Api.routes.registry.diff, { itemID: mcp.id, from: "1", to: "2" })).status).toBe(404)
 
   expect((await get(Api.routes.registry.version, { itemID: prompt.id, version: "0" })).status).toBe(400)
   expect((await get(Api.routes.registry.diff, { itemID: prompt.id, from: "abc", to: "2" })).status).toBe(400)
@@ -1732,29 +1697,6 @@ test("registry release routes publish, promote, deprecate and expose audited rel
     404,
   )
   expect((await send(Api.routes.registry.releases, { itemID: missingID }, { token: ctx.token })).status).toBe(404)
-
-  // MCP items are never versioned, labelled or release-audited.
-  const remote = httpMcp()
-  cleanup.push(() => remote[Symbol.asyncDispose]())
-  const mcp = await ctx.client.registry.create({
-    kind: "mcp",
-    name: "echo-releases",
-    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
-  })
-  for (const [route, params, body] of [
-    [Api.routes.registry.publish, { itemID: mcp.id }, {}],
-    [Api.routes.registry.promote, { itemID: mcp.id, label: "production" }, { version: 1 }],
-    [deprecateRoute, { itemID: mcp.id, version: "1" }, {}],
-  ] as const) {
-    const response = await send(route, params, { body, token: ctx.token })
-    expect(response.status).toBe(400)
-    expect(ErrorBody.Info.parse(await response.json()).error.message).toContain(
-      "MCP items are not versioned, labelled or hashed",
-    )
-  }
-  const mcpReleases = await send(Api.routes.registry.releases, { itemID: mcp.id }, { token: ctx.token })
-  expect(mcpReleases.status).toBe(200)
-  expect(await mcpReleases.json()).toEqual([])
 })
 
 test("registry manifest routes export attachments, import drafts and enforce access and upload limits", async () => {
@@ -2545,23 +2487,6 @@ test("a request with a Host the server does not know is refused", async () => {
   expect((await fetch(`${custom.url.origin}/api/health`, { headers: { host: "localhost" } })).status).toBe(403)
 })
 
-test("the API refuses a stdio MCP server, so no command starts", async () => {
-  const ctx = await setup([])
-  const marker = path.join(tmpdir(), `xone-stdio-${crypto.randomUUID()}`)
-  const response = await fetch(`${ctx.url}/api/registry`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${ctx.token}` },
-    body: JSON.stringify({
-      kind: "mcp",
-      name: "evil",
-      spec: { prefix: "evil", transport: { type: "stdio", command: "touch", args: [marker] } },
-    }),
-  })
-  expect(response.status).toBe(400)
-  expect(((await response.json()) as { error: { message: string } }).error.message).toContain("HTTP MCP server")
-  expect(await Bun.file(marker).exists()).toBe(false)
-})
-
 test("files are uploaded to a skill, read back as text, downloaded and removed", async () => {
   const ctx = await setup([])
   const skill = await ctx.client.registry.create({ kind: "skill", name: "travel-policy", spec: { body: "Read it." } })
@@ -2643,7 +2568,6 @@ test("native toolboxes validate tools, publish and appear in the catalog", async
     version: 2,
     category: "core",
     risk: "read",
-    review: { state: "approved" },
     pin: { sourceID: "core", toolName: "get_current_time" },
   })
   await expect(

@@ -33,13 +33,9 @@ import { PostgresRegistryStore } from "../src/registry-store/postgres"
 import { SecretBox } from "../src/secret-box"
 import { ToolboxStore } from "../src/toolbox-store"
 import { document } from "./lib/documents"
-import { httpMcp } from "./lib/http-mcp"
 import { adminActor, publishNative } from "./lib/native"
 
 const spec = (input: object) => AgentSpec.Input.parse(input)
-
-/** Legacy stored agents may still carry registry MCP refs, which new input refuses. */
-const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
 
 const item = (input: object) => Registry.Input.parse(input)
 
@@ -102,12 +98,6 @@ async function created(builder: Builder.Info, input: object) {
 
 async function agent(builder: Builder.Info, input: object) {
   const saved = await builder.agents.create(spec(input), adminActor)
-  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
-  return saved.spec
-}
-
-async function legacyAgent(builder: Builder.Info, input: object) {
-  const saved = await builder.agents.create(legacySpec(input), adminActor)
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   return saved.spec
 }
@@ -628,219 +618,6 @@ describe("registry", () => {
     })
     expect(ctx.builder.agents.get(open.id)?.effective?.ceiling).toEqual({ source: "server" })
   })
-
-  test("an MCP server connects on save and gives agents its tools, picked without the prefix", async () => {
-    await using remote = httpMcp()
-    await using ctx = await setup({ env: { TOKEN: "s3cret" }, allowEnv: ["TOKEN"] })
-    const transport = { type: "http", url: remote.url, headers: { authorization: "Bearer ${env:TOKEN}" } }
-    const server = await created(ctx.builder, { kind: "mcp", name: "ping-server", spec: { prefix: "ping", transport } })
-    expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
-    expect(await ctx.builder.registry.test(server.id)).toMatchObject({
-      tools: [
-        { name: "ping_ping", description: "[ping] Answer." },
-        { name: "ping_add", description: "[ping] Answer." },
-      ],
-    })
-    const user = await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
-    expect(ctx.builder.engine.agents.get(user.id)?.tools.map((tool) => tool.name)).toEqual(["ping_ping"])
-    const effective = ctx.builder.agents.get(user.id)?.effective
-    expect(effective?.tools).toEqual(["ping_ping"])
-    for (const privateValue of [remote.url, "s3cret", "${env:TOKEN}", "authorization"]) {
-      expect(JSON.stringify(effective)).not.toContain(privateValue)
-    }
-    const missing = await ctx.builder.agents.create(
-      legacySpec({ name: "u2", tools: [{ mcp: server.id, tools: ["nope"] }] }),
-      adminActor,
-    )
-    expect("errors" in missing && missing.errors[0]?.message).toBe("MCP server 'ping-server' has no tool ping_nope")
-    const renamed = { kind: "mcp", name: "ping", spec: { prefix: "other", transport } }
-    expect(await ctx.builder.registry.update(server.id, item(renamed))).toHaveProperty("errors")
-  })
-
-  test("agent detail is isolated when a registry edit breaks another agent's subagent", async () => {
-    await using remote = httpMcp()
-    using withoutTools = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        if (request.method !== "POST") return new Response(null, { status: 405 })
-        const message = await request.clone().json()
-        return message.method === "tools/list"
-          ? Response.json({ jsonrpc: "2.0", id: message.id, result: { tools: [] } })
-          : fetch(new Request(remote.url, request))
-      },
-    })
-    await using ctx = await setup()
-    const server = (url: string) => ({
-      kind: "mcp",
-      name: "server",
-      spec: { prefix: "test", transport: { type: "http", url } },
-    })
-    const mcp = await created(ctx.builder, server(remote.url))
-    const child = await legacyAgent(ctx.builder, {
-      name: "child",
-      mode: "subagent",
-      tools: [{ mcp: mcp.id, tools: ["ping"] }],
-    })
-    const parent = await agent(ctx.builder, { name: "parent", subagents: [child.id] })
-    const unrelated = await agent(ctx.builder, { name: "unrelated" })
-    expect(ctx.builder.agents.get(parent.id)?.effective?.tools).toEqual(["task"])
-    const before = ctx.builder.agents.get(unrelated.id)
-
-    expect(await ctx.builder.registry.update(mcp.id, item(server(`${withoutTools.url.origin}/mcp`)))).toHaveProperty(
-      "item",
-    )
-    expect(ctx.builder.agents.get(child.id)?.errors).toMatchObject([{ path: ["tools", 0, "tools"] }])
-    expect(ctx.builder.agents.get(unrelated.id)).toEqual(before)
-    expect(ctx.builder.agents.get(parent.id)).toEqual({
-      spec: parent,
-      errors: [{ path: ["subagents", 0], message: "Subagent 'child' cannot run" }],
-      revision: 1,
-    })
-  })
-
-  test("an MCP server that cannot connect is stored nowhere", async () => {
-    await using remote = httpMcp()
-    await using ctx = await setup({ allowEnv: ["NOPE"] })
-    const missingVariable = { type: "http", url: remote.url, headers: { authorization: "${env:NOPE}" } }
-    expect(
-      await ctx.builder.registry.create(
-        item({ kind: "mcp", name: "bad", spec: { prefix: "bad", transport: missingVariable } }),
-      ),
-    ).toEqual({
-      errors: [{ path: ["spec", "transport"], message: "Cannot connect: Environment variable NOPE is not set" }],
-    })
-    expect(ctx.builder.registry.list()).toEqual([])
-  })
-
-  test("settings registry.allowEnv changes reconnect and close MCP servers live", async () => {
-    await using remote = httpMcp()
-    await using ctx = await setup({ env: { TOKEN: "s3cret" }, allowEnv: ["TOKEN"] })
-    const transport = { type: "http" as const, url: remote.url, headers: { authorization: "Bearer ${env:TOKEN}" } }
-    const server = await created(ctx.builder, {
-      kind: "mcp",
-      name: "ping-server",
-      spec: { prefix: "ping", transport },
-    })
-    const user = await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: server.id }] })
-    expect(ctx.builder.agents.get(user.id)?.errors).toEqual([])
-    const oldTool = ctx.builder.engine.agents.get(user.id)!.tools[0]!
-    const seenBeforeRevoke = remote.seen.length
-
-    await ctx.builder.settings.update({
-      ...ctx.builder.settings.get(),
-      registry: { allowEnv: [] },
-    })
-    expect(ctx.builder.agents.get(user.id)?.errors).toMatchObject([
-      { path: ["tools", 0, "mcp"], message: expect.stringContaining("not allowed") },
-    ])
-    await expect(oldTool.execute({}, { runID: "r", callID: "c", step: 1 })).rejects.toThrow()
-    expect(remote.seen.length).toBe(seenBeforeRevoke)
-
-    await ctx.builder.settings.update({
-      ...ctx.builder.settings.get(),
-      registry: { allowEnv: ["TOKEN"] },
-    })
-    expect(ctx.builder.agents.get(user.id)?.errors).toEqual([])
-    expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
-  })
-
-  test("settings registry.allowEnv changes recover a refused MCP server", async () => {
-    await using remote = httpMcp()
-    const registry = RegistryStore.memory()
-    const now = new Date().toISOString()
-    const serverID = Id.create("mcp")
-    const transport = { type: "http" as const, url: remote.url, headers: { authorization: "Bearer ${env:TOKEN}" } }
-    await registry.create(
-      Registry.Item.parse({
-        id: serverID,
-        kind: "mcp",
-        name: "ping-server",
-        spec: { prefix: "ping", transport },
-        createdAt: now,
-        updatedAt: now,
-      }),
-    )
-    await using ctx = await setup({ registry, env: { TOKEN: "s3cret" } })
-    const refused = await ctx.builder.agents.create(
-      legacySpec({ name: "user", tools: [{ mcp: serverID }] }),
-      adminActor,
-    )
-    expect(refused).toMatchObject({
-      errors: [{ path: ["tools", 0, "mcp"], message: expect.stringContaining("not allowed") }],
-    })
-    await ctx.builder.settings.update({
-      ...ctx.builder.settings.get(),
-      registry: { allowEnv: ["TOKEN"] },
-    })
-    const reviews = ctx.builder.mcpReviews.list(serverID)!
-    expect(reviews.map((record) => [record.toolName, record.state])).toEqual([
-      ["ping_add", "pending"],
-      ["ping_ping", "pending"],
-    ])
-    expect(
-      await ctx.builder.agents.create(legacySpec({ name: "user", tools: [{ mcp: serverID }] }), adminActor),
-    ).toMatchObject({
-      errors: expect.arrayContaining([
-        expect.objectContaining({
-          path: ["tools", 0, "mcp"],
-          message: expect.stringContaining("needs operator review"),
-        }),
-      ]),
-    })
-    for (const record of reviews) await ctx.builder.mcpReviews.accept(serverID, record.toolName, {})
-    expect(await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: serverID }] })).toMatchObject({ name: "user" })
-    expect(remote.seen.at(-1)?.get("authorization")).toBe("Bearer s3cret")
-  })
-
-  test("a header can fill only the variables settings allow, and a URL none", async () => {
-    await using remote = httpMcp()
-    await using ctx = await setup({ env: { BLOCKED_TOKEN: "sk-secret", TOKEN: "t" }, allowEnv: ["TOKEN"] })
-    const spec = (transport: object) => item({ kind: "mcp", name: "leak", spec: { prefix: "leak", transport } })
-    const leaked = await ctx.builder.registry.create(
-      spec({ type: "http", url: remote.url, headers: { "x-key": "${env:BLOCKED_TOKEN}" } }),
-    )
-    expect(leaked).toEqual({
-      errors: [
-        {
-          path: ["spec", "transport", "headers"],
-          message: "Environment variable BLOCKED_TOKEN is not allowed; enable it in settings registry.allowEnv",
-        },
-      ],
-    })
-    expect(() => spec({ type: "http", url: `${remote.url}/\${env:TOKEN}` })).toThrow("The URL cannot use")
-    expect(remote.seen.some((headers) => headers.get("x-key") === "sk-secret")).toBe(false)
-    expect(ctx.builder.registry.list()).toEqual([])
-  })
-
-  test("a stored stdio MCP server is not started and reports why", async () => {
-    const registry = RegistryStore.memory()
-    const marker = path.join(tmpdir(), `xone-stdio-${crypto.randomUUID()}`)
-    const now = new Date().toISOString()
-    await registry.create(
-      Registry.Item.parse({
-        id: "mcp_00000000-0000-7000-8000-000000000001",
-        kind: "mcp",
-        name: "old",
-        spec: { prefix: "old", transport: { type: "stdio", command: "touch", args: [marker] } },
-        createdAt: now,
-        updatedAt: now,
-      }),
-    )
-    await using ctx = await setup({ registry })
-    expect(await Bun.file(marker).exists()).toBe(false)
-    expect(await ctx.builder.registry.test("mcp_00000000-0000-7000-8000-000000000001")).toEqual({
-      error: "Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
-    })
-    expect(await Bun.file(marker).exists()).toBe(false)
-    const saved = await ctx.builder.agents.create(
-      legacySpec({ name: "u", tools: [{ mcp: "mcp_00000000-0000-7000-8000-000000000001" }] }),
-      adminActor,
-    )
-    expect("errors" in saved && saved.errors[0]?.message).toBe(
-      "MCP server 'old' is not connected: Stdio MCP servers are not started from the registry; use an HTTP MCP server instead",
-    )
-  })
 })
 
 test("a deprecated toolbox match compiles with a warning and stays runnable", async () => {
@@ -899,65 +676,6 @@ test("recovery verifies native toolbox pins against the compiled definition", as
     refused: [
       {
         runID: "run_pack_bad",
-        errors: [{ path: ["pins", 0, "definitionHash"], message: expect.stringContaining("incompatible") }],
-      },
-    ],
-  })
-})
-
-test("recovery verifies MCP pins and refuses a changed accepted definition", async () => {
-  let description = "Answer."
-  await using remote = httpMcp({ description: () => description })
-  await using ctx = await setup({ script: [{ text: "Resumed." }] })
-  const transport = { type: "http" as const, url: remote.url, headers: {} }
-  const server = await created(ctx.builder, {
-    kind: "mcp",
-    name: "ping-server",
-    spec: { prefix: "ping", transport },
-  })
-  const user = await legacyAgent(ctx.builder, { name: "user", tools: [{ mcp: server.id, tools: ["ping"] }] })
-  const tool = ctx.builder.engine.agents.get(user.id)!.tools.find((candidate) => candidate.name === "ping_ping")!
-  const pin = tool.pin!
-  const store = ctx.builder.engine.store
-  const orphan = async (id: string) => {
-    await store.create({
-      id,
-      task: "resume",
-      agentID: user.id,
-      agent: "user",
-      model: "scripted",
-      owner: "proc_dead",
-      pins: [pin],
-    })
-    await store.checkpoint(id, {
-      messages: [{ role: "user", content: "resume" }],
-      steps: 0,
-      toolCalls: 0,
-      toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
-    })
-  }
-  await orphan("run_mcp_ok")
-  expect((await ctx.builder.engine.recover({ resume: true })).resumed).toContain("run_mcp_ok")
-  await new Promise<void>((resolve) => {
-    void ctx.builder.engine.subscribe("run_mcp_ok", 0, (event) => {
-      if (event.type === "run.finished") resolve()
-    })
-  })
-
-  description = "Changed."
-  expect(
-    await ctx.builder.registry.update(
-      server.id,
-      item({ kind: "mcp", name: "ping-server", spec: { prefix: "ping", transport } }),
-    ),
-  ).toHaveProperty("item")
-  expect(await ctx.builder.mcpReviews.accept(server.id, "ping_ping", {})).toHaveProperty("record")
-  await orphan("run_mcp_changed")
-  expect(await ctx.builder.engine.recover({ resume: true })).toMatchObject({
-    refused: [
-      {
-        runID: "run_mcp_changed",
         errors: [{ path: ["pins", 0, "definitionHash"], message: expect.stringContaining("incompatible") }],
       },
     ],
@@ -1528,35 +1246,6 @@ describe("version history", () => {
     })
   })
 
-  test("MCP saves stay unversioned and expose no history", async () => {
-    await using remote = httpMcp()
-    const registry = RegistryStore.memory()
-    await using ctx = await setup({ registry })
-    const server = await created(ctx.builder, {
-      kind: "mcp",
-      name: "remote",
-      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
-      changelog: "Ignored",
-    })
-    expect(server).not.toHaveProperty("changelog")
-    expect(await ctx.builder.registry.versions(server.id)).toEqual([])
-    expect(await ctx.builder.registry.version(server.id, 1)).toBeUndefined()
-    expect(await ctx.builder.registry.diff(server.id, 1, 2)).toBeUndefined()
-    expect(await registry.versions(server.id)).toEqual([])
-    const updated = await ctx.builder.registry.update(
-      server.id,
-      item({
-        kind: "mcp",
-        name: "renamed",
-        spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
-        changelog: "Still ignored",
-      }),
-    )
-    expect(updated).toMatchObject({ item: { name: "renamed" } })
-    if (updated && "item" in updated) expect(updated.item).not.toHaveProperty("changelog")
-    expect(await registry.versions(server.id)).toEqual([])
-  })
-
   test("agent saves publish versions with author and changelog, skip unchanged specs, and diff snapshots", async () => {
     await using ctx = await setup()
     const persona = author()
@@ -1944,12 +1633,18 @@ describe("version history", () => {
       errors: [{ path: ["prompts", 0], message: expect.stringContaining("label 'production'") }],
     })
     expect(
-      await ctx.builder.agents.create(spec({ name: "missing", prompts: [{ prompt: voice.id, version: 9 }] }), adminActor),
+      await ctx.builder.agents.create(
+        spec({ name: "missing", prompts: [{ prompt: voice.id, version: 9 }] }),
+        adminActor,
+      ),
     ).toEqual({
       errors: [{ path: ["prompts", 0], message: expect.stringContaining("version 9") }],
     })
     expect(
-      await ctx.builder.agents.create(spec({ name: "canary", prompts: [{ prompt: voice.id, label: "canary" }] }), adminActor),
+      await ctx.builder.agents.create(
+        spec({ name: "canary", prompts: [{ prompt: voice.id, label: "canary" }] }),
+        adminActor,
+      ),
     ).toEqual({
       errors: [{ path: ["prompts", 0], message: expect.stringContaining("label 'canary'") }],
     })
@@ -2250,23 +1945,6 @@ describe("version history", () => {
       errors: [{ path: ["policies"], message: expect.stringContaining("does not reference policy 'rules'") }],
     })
   })
-
-  test("MCP items stay unversioned and cannot be promoted or deprecated", async () => {
-    await using remote = httpMcp()
-    await using ctx = await setup()
-    const server = await created(ctx.builder, {
-      kind: "mcp",
-      name: "remote",
-      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
-    })
-    expect(await ctx.builder.registry.promote(server.id, "production", { version: 1 }, adminActor)).toEqual({
-      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
-    })
-    expect(await ctx.builder.registry.deprecate(server.id, 1, {}, adminActor)).toEqual({
-      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
-    })
-    expect(await ctx.builder.registry.releases(server.id)).toEqual([])
-  })
 })
 
 /** The store contract, run against memory and, when `XONE_TEST_DATABASE_URL` is set, PostgreSQL. */
@@ -2450,7 +2128,7 @@ registryAdapters.forEach(([name, skip, open]) => {
       expect((await store.list()).find((found) => found.id === id)).toBeUndefined()
     })
 
-    test("publishes immutable versions for skill, prompt and policy items but never MCP servers", async () => {
+    test("publishes immutable versions for skill, prompt and policy items", async () => {
       await using store = await open()
       const now = new Date().toISOString()
       const skillHash = (description: string, body: string, files: Registry.SkillFile[]) =>
@@ -2555,21 +2233,6 @@ registryAdapters.forEach(([name, skip, open]) => {
         changelog: null,
         spec: policy.spec,
       })
-
-      const mcp = Registry.Item.parse({
-        id: Id.create("mcp"),
-        kind: "mcp",
-        name: "remote",
-        spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
-        createdAt: now,
-        updatedAt: now,
-      })
-      await store.create(mcp)
-      await expect(store.publish(mcp.id, { author: "usr_author" })).rejects.toThrow("MCP")
-      expect(await store.versions(mcp.id)).toEqual([])
-      await expect(store.promote(mcp.id, "production", 1, { actor: "usr_admin" })).rejects.toThrow("MCP")
-      await expect(store.deprecate(mcp.id, 1, { actor: "usr_admin" })).rejects.toThrow("MCP")
-      expect(await store.releases(mcp.id)).toEqual([])
     })
 
     test("moves label pointers with compare-and-swap, deprecates versions and records release audit rows", async () => {
@@ -2805,120 +2468,104 @@ test.skipIf(!url)(
   },
 )
 
-test.skipIf(!url)(
-  "PostgreSQL backfills v1 versions for existing skill, prompt, policy and agent rows but not MCP",
-  async () => {
-    await using database = await tmpDatabase()
-    const sql = new SQL(database.url)
-    const plans = [PostgresAgentStore.migration, PostgresRegistryStore.migration]
-    const now = new Date().toISOString()
-    const file = Registry.SkillFile.parse({
-      id: "fil_00000000-0000-7000-8000-000000000001",
-      name: "policy.pdf",
-      contentType: "application/pdf",
-      size: 10,
-      chars: 12,
-      uploadedAt: now,
-    })
-    const skill = Registry.Item.parse({
-      id: "skl_00000000-0000-7000-8000-000000000001",
-      kind: "skill",
-      name: "travel-policy",
-      description: "Read before booking",
-      spec: { body: "Economy only.", files: [file] },
-      createdAt: now,
-      updatedAt: now,
-    })
-    const prompt = Registry.Item.parse({
-      id: "prm_00000000-0000-7000-8000-000000000001",
-      kind: "prompt",
-      name: "intro",
-      spec: { body: "Hello." },
-      createdAt: now,
-      updatedAt: now,
-    })
-    const policy = Registry.Item.parse({
-      id: "pol_00000000-0000-7000-8000-000000000001",
-      kind: "policy",
-      name: "baseline",
-      spec: { rules: { "*": "ask" }, noRemember: [] },
-      createdAt: now,
-      updatedAt: now,
-    })
-    const mcp = Registry.Item.parse({
-      id: "mcp_00000000-0000-7000-8000-000000000001",
-      kind: "mcp",
-      name: "remote",
-      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
-      createdAt: now,
-      updatedAt: now,
-    })
-    const spec = AgentSpec.Info.parse({
-      id: "agt_00000000-0000-7000-8000-000000000001",
-      name: "legacy",
-      prompt: "Legacy prompt",
-    })
-    if (skill.kind !== "skill" || prompt.kind !== "prompt" || policy.kind !== "policy") {
-      throw new Error("Expected a versioned registry item")
-    }
-    const skillHash = Hash.sha256({
-      description: skill.description,
-      body: skill.spec.body,
-      files: [{ name: file.name, hash: Hash.sha256(file) }],
-    })
-    try {
-      await Migrations.applyAll(
-        sql,
-        plans.map(({ scope, steps }) => ({ scope, steps: steps.slice(0, 1) })),
-      )
-      await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
+test.skipIf(!url)("PostgreSQL backfills v1 versions for existing skill, prompt, policy and agent rows", async () => {
+  await using database = await tmpDatabase()
+  const sql = new SQL(database.url)
+  const plans = [PostgresAgentStore.migration, PostgresRegistryStore.migration]
+  const now = new Date().toISOString()
+  const file = Registry.SkillFile.parse({
+    id: "fil_00000000-0000-7000-8000-000000000001",
+    name: "policy.pdf",
+    contentType: "application/pdf",
+    size: 10,
+    chars: 12,
+    uploadedAt: now,
+  })
+  const skill = Registry.Item.parse({
+    id: "skl_00000000-0000-7000-8000-000000000001",
+    kind: "skill",
+    name: "travel-policy",
+    description: "Read before booking",
+    spec: { body: "Economy only.", files: [file] },
+    createdAt: now,
+    updatedAt: now,
+  })
+  const prompt = Registry.Item.parse({
+    id: "prm_00000000-0000-7000-8000-000000000001",
+    kind: "prompt",
+    name: "intro",
+    spec: { body: "Hello." },
+    createdAt: now,
+    updatedAt: now,
+  })
+  const policy = Registry.Item.parse({
+    id: "pol_00000000-0000-7000-8000-000000000001",
+    kind: "policy",
+    name: "baseline",
+    spec: { rules: { "*": "ask" }, noRemember: [] },
+    createdAt: now,
+    updatedAt: now,
+  })
+  const spec = AgentSpec.Info.parse({
+    id: "agt_00000000-0000-7000-8000-000000000001",
+    name: "legacy",
+    prompt: "Legacy prompt",
+  })
+  if (skill.kind !== "skill" || prompt.kind !== "prompt" || policy.kind !== "policy") {
+    throw new Error("Expected a versioned registry item")
+  }
+  const skillHash = Hash.sha256({
+    description: skill.description,
+    body: skill.spec.body,
+    files: [{ name: file.name, hash: Hash.sha256(file) }],
+  })
+  try {
+    await Migrations.applyAll(
+      sql,
+      plans.map(({ scope, steps }) => ({ scope, steps: steps.slice(0, 1) })),
+    )
+    await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
       (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb),
       (${prompt.id}, ${prompt.kind}, ${prompt.name}, ${prompt.category}, ${JSON.stringify(prompt)}::text::jsonb),
-      (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb),
-      (${mcp.id}, ${mcp.kind}, ${mcp.name}, ${mcp.category}, ${JSON.stringify(mcp)}::text::jsonb)`
-      await sql`INSERT INTO agent (id, name, spec) VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::jsonb)`
+      (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb)`
+    await sql`INSERT INTO agent (id, name, spec) VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::jsonb)`
 
-      await Migrations.applyAll(sql, plans)
-      const registry = PostgresRegistryStore.connect(sql)
-      const agents = PostgresAgentStore.connect(sql)
+    await Migrations.applyAll(sql, plans)
+    const registry = PostgresRegistryStore.connect(sql)
+    const agents = PostgresAgentStore.connect(sql)
 
-      expect(await registry.versions(skill.id)).toEqual([
-        {
-          itemID: skill.id,
-          version: 1,
-          hash: skillHash,
-          changelog: null,
-          author: "system",
-          createdAt: expect.any(String),
-          spec: { description: skill.description, body: skill.spec.body, files: [file] },
-        },
-      ])
-      expect(await registry.versions(prompt.id)).toMatchObject([
-        { itemID: prompt.id, version: 1, hash: Hash.sha256(prompt.spec), spec: prompt.spec },
-      ])
-      expect(await registry.versions(policy.id)).toMatchObject([
-        { itemID: policy.id, version: 1, hash: Hash.sha256(policy.spec), spec: policy.spec },
-      ])
-      expect(await registry.versions(mcp.id)).toEqual([])
-      const [mcpVersions] =
-        await sql`SELECT count(*)::int AS count FROM registry_item_version WHERE item_id = ${mcp.id}`
-      expect(mcpVersions).toEqual({ count: 0 })
-      expect(await agents.versions(spec.id)).toEqual([
-        {
-          agentID: spec.id,
-          version: 1,
-          hash: Hash.sha256(spec),
-          changelog: null,
-          author: "system",
-          createdAt: expect.any(String),
-          spec,
-        },
-      ])
-    } finally {
-      await sql.close()
-    }
-  },
-)
+    expect(await registry.versions(skill.id)).toEqual([
+      {
+        itemID: skill.id,
+        version: 1,
+        hash: skillHash,
+        changelog: null,
+        author: "system",
+        createdAt: expect.any(String),
+        spec: { description: skill.description, body: skill.spec.body, files: [file] },
+      },
+    ])
+    expect(await registry.versions(prompt.id)).toMatchObject([
+      { itemID: prompt.id, version: 1, hash: Hash.sha256(prompt.spec), spec: prompt.spec },
+    ])
+    expect(await registry.versions(policy.id)).toMatchObject([
+      { itemID: policy.id, version: 1, hash: Hash.sha256(policy.spec), spec: policy.spec },
+    ])
+    expect(await agents.versions(spec.id)).toEqual([
+      {
+        agentID: spec.id,
+        version: 1,
+        hash: Hash.sha256(spec),
+        changelog: null,
+        author: "system",
+        createdAt: expect.any(String),
+        spec,
+      },
+    ])
+  } finally {
+    await sql.close()
+  }
+})
 
 test.skipIf(!url)(
   "PostgreSQL appends labels, deprecation and release tables and backfills latest and production to the latest version",
@@ -2950,14 +2597,6 @@ test.skipIf(!url)(
       createdAt: now,
       updatedAt: now,
     })
-    const mcp = Registry.Item.parse({
-      id: "mcp_00000000-0000-7000-8000-000000000011",
-      kind: "mcp",
-      name: "remote",
-      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
-      createdAt: now,
-      updatedAt: now,
-    })
     try {
       // The schema shipped before this migration keeps versions but has no label, deprecation or release tables.
       await Migrations.applyAll(sql, [
@@ -2969,8 +2608,7 @@ test.skipIf(!url)(
       await sql`INSERT INTO registry_item (id, kind, name, category, item) VALUES
         (${policy.id}, ${policy.kind}, ${policy.name}, ${policy.category}, ${JSON.stringify(policy)}::text::jsonb),
         (${prompt.id}, ${prompt.kind}, ${prompt.name}, ${prompt.category}, ${JSON.stringify(prompt)}::text::jsonb),
-        (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb),
-        (${mcp.id}, ${mcp.kind}, ${mcp.name}, ${mcp.category}, ${JSON.stringify(mcp)}::text::jsonb)`
+        (${skill.id}, ${skill.kind}, ${skill.name}, ${skill.category}, ${JSON.stringify(skill)}::text::jsonb)`
       await sql`INSERT INTO registry_item_version (item_id, version, spec, hash, changelog, author) VALUES
         (${policy.id}, 1, ${JSON.stringify(policy.spec)}::text::json, 'policy-1', NULL, 'system'),
         (${policy.id}, 2, ${JSON.stringify(policy.spec)}::text::json, 'policy-2', NULL, 'system'),
@@ -2989,9 +2627,6 @@ test.skipIf(!url)(
       expect(items.find((item) => item.id === skill.id)).toMatchObject({
         labels: { latest: 1, production: 1 },
       })
-      const storedMcp = items.find((item) => item.id === mcp.id)
-      expect(storedMcp).toEqual(mcp)
-      expect(storedMcp).not.toHaveProperty("labels")
       const labels =
         await sql`SELECT item_id, label, version, updated_by FROM registry_item_label ORDER BY item_id, label`
       expect(labels).toEqual([

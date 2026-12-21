@@ -82,9 +82,7 @@ describe("registry static checks", () => {
     await using ctx = await setup()
     const limit = Builder.DEFAULT_PROMPT_MAX_CHARS
     const over = "x".repeat(limit + 1)
-    const refused = await ctx.builder.registry.create(
-      item({ kind: "prompt", name: "long", spec: { body: over } }),
-    )
+    const refused = await ctx.builder.registry.create(item({ kind: "prompt", name: "long", spec: { body: over } }))
     expect(refused).toMatchObject({
       errors: [{ path: ["body"], message: expect.stringContaining(`${limit}`) }],
     })
@@ -124,11 +122,9 @@ describe("registry static checks", () => {
     expect(ctx.builder.registry.checks(tight.id)).toEqual([])
   })
 
-  test("mcp items are not static-checked and still save", async () => {
+  test("checks on a missing item returns undefined", async () => {
     await using ctx = await setup()
-    // MCP create needs a live connection; without one it fails on connect, not static checks.
-    // checks() on a missing id is undefined; on a non-versioned path returns empty when the item exists.
-    expect(ctx.builder.registry.checks("mcp_00000000-0000-7000-8000-000000000099")).toBeUndefined()
+    expect(ctx.builder.registry.checks("pol_00000000-0000-7000-8000-000000000099")).toBeUndefined()
   })
 
   test("agent checks report unresolved refs; publish is blocked until refs resolve", async () => {

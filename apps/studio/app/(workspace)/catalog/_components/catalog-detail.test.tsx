@@ -27,10 +27,7 @@ vi.mock("@/app/_lib/client", () => ({
 }));
 
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const HASH = "a".repeat(64);
-const CURRENT_HASH = "b".repeat(64);
-const STAMP = "2026-01-15T10:30:00.000Z";
 
 const toolboxTool: Catalog.Tool = Catalog.Tool.parse({
   name: "orders_list",
@@ -58,12 +55,6 @@ const toolboxTool: Catalog.Tool = Catalog.Tool.parse({
     toolName: "list",
     definitionHash: HASH,
   },
-  review: {
-    state: "approved",
-    baselineHash: HASH,
-    currentHash: CURRENT_HASH,
-    reviewedAt: STAMP,
-  },
   permission: {
     default: "ask",
     patterns: [
@@ -73,44 +64,15 @@ const toolboxTool: Catalog.Tool = Catalog.Tool.parse({
   },
 });
 
-const mcpTool: Catalog.Tool = Catalog.Tool.parse({
-  name: "gh_search",
-  description: "Search GitHub issues.",
-  parameters: { type: "object", properties: {} },
-  strict: false,
-  source: {
-    type: "mcp",
-    mcpID: MCP_ID,
-    mcpName: "GitHub",
-    prefix: "gh",
-    remoteName: "search",
-  },
-  version: null,
-  risk: "read",
-  category: "common",
-  pin: {
-    sourceID: MCP_ID,
-    toolName: "gh_search",
-    definitionHash: HASH,
-  },
-  review: {
-    state: "changed",
-    baselineHash: HASH,
-    currentHash: CURRENT_HASH,
-    reviewedAt: null,
-  },
-  permission: { default: "allow", patterns: [] },
-});
-
 beforeEach(() => {
   clearClientCache();
   navigation.search = "";
-  mocks.tools.mockReset().mockResolvedValue([toolboxTool, mcpTool]);
+  mocks.tools.mockReset().mockResolvedValue([toolboxTool]);
 });
 
 afterEach(() => clearClientCache());
 
-it("shows the toolbox tool detail, provenance, pins, review, patterns and parameters", async () => {
+it("shows the toolbox tool detail, provenance, pins, patterns and parameters", async () => {
   render(<CatalogDetailPage name="orders_list" />);
 
   expect(
@@ -128,8 +90,6 @@ it("shows the toolbox tool detail, provenance, pins, review, patterns and parame
   );
   expect(screen.getAllByText("v2").length).toBeGreaterThan(0);
   expect(screen.getAllByText(HASH).length).toBeGreaterThan(0);
-  expect(screen.getByText(CURRENT_HASH)).toBeInTheDocument();
-  expect(screen.getByText("Approved")).toBeInTheDocument();
   expect(screen.getAllByText("Ask").length).toBeGreaterThan(0);
   expect(
     screen.getByRole("region", { name: "Parameters schema" }),
@@ -143,23 +103,6 @@ it("shows the toolbox tool detail, provenance, pins, review, patterns and parame
   expect(
     screen.queryByRole("button", { name: /save|delete|edit/i }),
   ).toBeNull();
-});
-
-it("shows MCP source provenance and links to the registry item", async () => {
-  render(<CatalogDetailPage name="gh_search" />);
-
-  expect(await screen.findByRole("link", { name: "GitHub" })).toHaveAttribute(
-    "href",
-    `/registry/${MCP_ID}`,
-  );
-  expect(screen.getByText("Changed")).toBeInTheDocument();
-  expect(screen.getByText("gh")).toBeInTheDocument();
-  expect(screen.getByText("search")).toBeInTheDocument();
-  expect(screen.getByText("No")).toBeInTheDocument();
-  expect(screen.getAllByText("—").length).toBeGreaterThan(0);
-  expect(
-    screen.getByText("No permission patterns match this tool."),
-  ).toBeInTheDocument();
 });
 
 it("keeps list filters on the back link", async () => {

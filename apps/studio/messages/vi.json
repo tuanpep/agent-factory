@@ -2138,7 +2138,7 @@
     }
   },
   "Catalog": {
-    "intro": "Xem các thao tác trong bộ công cụ và công cụ MCP mà trợ lý có thể dùng.",
+    "intro": "Xem các thao tác trong bộ công cụ mà trợ lý có thể dùng.",
     "addMcp": "Thêm máy chủ MCP",
     "title": "Danh mục",
     "filters": {

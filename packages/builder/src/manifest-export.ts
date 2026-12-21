@@ -57,8 +57,6 @@ export async function exportItem(source: ItemSource, id: string, query: unknown 
   if (!parsedQuery.success) return { errors: issuesToFieldErrors(parsedQuery.error.issues) }
   const item = source.item(id)
   if (!item) return undefined
-  if (item.kind === "mcp")
-    return { errors: [{ path: ["kind"], message: "MCP items are not exported; use toolboxes instead" }] }
   if (item.kind === "guardrail")
     return { errors: [{ path: ["kind"], message: "Guardrail items are not exported as manifests" }] }
   const requested = parsedQuery.data.version
@@ -175,7 +173,11 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
       continue
     }
     const selector: { label: string } | { version: number } =
-      typeof ref === "string" ? { label: "production" } : "version" in ref ? { version: ref.version } : { label: ref.label }
+      typeof ref === "string"
+        ? { label: "production" }
+        : "version" in ref
+          ? { version: ref.version }
+          : { label: ref.label }
     subagents.push({ agent: sub.name, ...selector })
     if (!includeLock) continue
     if ("label" in selector) {
