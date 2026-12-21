@@ -1016,6 +1016,7 @@ describe("human input events", () => {
     )!;
     expect(askedTool.input).toEqual({
       state: "answered",
+      request: question,
       requestID: question.id,
       answer: null,
       timedOut: false,
