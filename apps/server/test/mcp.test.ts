@@ -27,7 +27,7 @@ afterEach(async () => {
 })
 
 /** The real server on a free port with a scripted model, its agents and one native toolbox. */
-async function setup(script: ScriptedModel.Reply[] = []) {
+async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Model.Info } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-server-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
@@ -41,7 +41,7 @@ async function setup(script: ScriptedModel.Reply[] = []) {
     files,
     artifacts,
     runs: Store.memory(),
-    model: ScriptedModel.create(script).model,
+    model: options.model ?? ScriptedModel.create(script).model,
   })
   const app = application.builder
   const server = Server.listen(application, { port: 0 })
@@ -123,6 +123,28 @@ async function connect(ctx: Ctx, token: string) {
 async function list(ctx: Ctx, token: string, session: string) {
   const response = await post(ctx, token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, session)
   return (await message(response)).result.tools as { name: string; description?: string; inputSchema: unknown }[]
+}
+
+/** Every JSON-RPC message of a response, whether the transport answered JSON or an SSE stream. */
+async function streamMessages(response: Response) {
+  const text = await response.text()
+  const type = response.headers.get("content-type") ?? ""
+  if (!type.includes("text/event-stream")) return [JSON.parse(text) as JsonRpcMessage]
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => JSON.parse(line.slice(6)) as JsonRpcMessage)
+}
+
+type JsonRpcMessage = {
+  id?: number
+  method?: string
+  params?: Record<string, unknown>
+  result?: {
+    content?: { type: string; text?: string; uri?: string; name?: string }[]
+    structuredContent?: McpEndpoint.RunResult
+    isError?: boolean
+  }
 }
 
 async function call(ctx: Ctx, token: string, session: string, name: string, args: object) {
@@ -361,4 +383,104 @@ test("the endpoint can be turned off in the platform settings", async () => {
   await ctx.admin.client.settings.update({ ...current, mcpServer: { enabled: false } })
   const response = await post(ctx, ctx.token, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
   expect(response.status).toBe(403)
+})
+
+test("a progressToken receives step.finished and tool.called as notifications/progress", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "write_file", arguments: { filename: "report.md", content: "# hi" } }] },
+    { text: "Wrote it." },
+  ])
+  const current = await ctx.admin.client.settings.get()
+  await ctx.admin.client.settings.update({ ...current, permission: { "*": "allow" } })
+  const session = await connect(ctx, ctx.token)
+  const response = await post(
+    ctx,
+    ctx.token,
+    {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "ask_runner",
+        arguments: { task: "write a report" },
+        _meta: { progressToken: "run-progress" },
+      },
+    },
+    session,
+  )
+  expect(response.headers.get("content-type")).toContain("text/event-stream")
+  const messages = await streamMessages(response)
+  const progress = messages.filter((message) => message.method === "notifications/progress")
+  expect(progress.map((message) => message.params)).toEqual([
+    { progressToken: "run-progress", progress: 1, message: "step.finished: step 1" },
+    { progressToken: "run-progress", progress: 2, message: "tool.called: write_file (step 1)" },
+    { progressToken: "run-progress", progress: 3, message: "step.finished: step 2" },
+  ])
+  expect(messages.at(-1)?.result).toMatchObject({
+    structuredContent: { status: "completed", answer: "Wrote it." },
+  })
+})
+
+test("no progress notifications are sent without a progressToken", async () => {
+  const ctx = await setup([{ text: "Hello." }])
+  const session = await connect(ctx, ctx.token)
+  const response = await post(
+    ctx,
+    ctx.token,
+    { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "ask_runner", arguments: { task: "hi" } } },
+    session,
+  )
+  const messages = await streamMessages(response)
+  expect(messages.filter((message) => message.method === "notifications/progress")).toEqual([])
+  expect(messages.at(-1)?.result?.structuredContent).toMatchObject({ status: "completed", answer: "Hello." })
+})
+
+test("notifications/cancelled cancels the run", async () => {
+  const waiting = Promise.withResolvers<void>()
+  const model: Model.Info = {
+    id: "scripted",
+    generate: (request) => {
+      waiting.resolve()
+      return new Promise((_, reject) => {
+        const abort = () => reject(new Model.Error("aborted", "The request was cancelled"))
+        if (request.signal?.aborted) abort()
+        else request.signal?.addEventListener("abort", abort, { once: true })
+      })
+    },
+  }
+  const ctx = await setup([], { model })
+  const session = await connect(ctx, ctx.token)
+  const started = Promise.withResolvers<string>()
+  const stopWatching = ctx.app.engine.subscribeAll((event) => {
+    if (event.type === "run.started") started.resolve(event.runID)
+  })
+  const caller = new AbortController()
+  const callRequest = fetch(`${ctx.url}/api/mcp`, {
+    method: "POST",
+    headers: headers(ctx.token, session),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 77,
+      method: "tools/call",
+      params: { name: "ask_runner", arguments: { task: "wait" } },
+    }),
+    signal: caller.signal,
+  }).catch(() => undefined)
+  const runID = await started.promise
+  await waiting.promise
+  const cancelled = await post(
+    ctx,
+    ctx.token,
+    { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 77, reason: "stop" } },
+    session,
+  )
+  expect(cancelled.status).toBe(202)
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && (await ctx.app.engine.store.get(runID))?.status === "running") {
+    await Bun.sleep(10)
+  }
+  expect((await ctx.app.engine.store.get(runID))?.status).toBe("aborted")
+  caller.abort()
+  await callRequest
+  stopWatching()
 })

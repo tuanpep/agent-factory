@@ -824,6 +824,16 @@
         "active": "Đang hoạt động"
       }
     },
+    "mcp": {
+      "title": "Dùng từ ứng dụng khách MCP",
+      "description": "Kết nối ứng dụng khách MCP với trợ lý này bằng khóa của trợ lý.",
+      "endpoint": "URL điểm cuối",
+      "copyEndpoint": "Sao chép URL",
+      "config": "Cấu hình ứng dụng khách",
+      "copyConfig": "Sao chép cấu hình",
+      "createKey": "Tạo khóa cho trợ lý",
+      "tool": "Công cụ như ứng dụng khách MCP thấy"
+    },
     "versionMode": "Dải phiên bản",
     "versionModes": {
       "exact": "Chính xác",

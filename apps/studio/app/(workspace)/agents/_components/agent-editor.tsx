@@ -61,6 +61,7 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { McpPanel } from "./mcp-panel";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentVersionsPanel } from "./versions-panel";
 
@@ -446,6 +447,7 @@ export function AgentEditor({
                 effective={detail?.effective}
                 saved={Boolean(detail)}
               />
+              {detail && id && <McpPanel agentID={id} spec={detail.spec} />}
             </Stack>
           }
         />

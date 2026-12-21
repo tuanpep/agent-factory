@@ -29,8 +29,7 @@ export const CallInput = z.object({
 })
 export type CallInput = z.infer<typeof CallInput>
 
-/**
- * The input schema of an `ask_<agent>` tool when the agent declares none of its own: one required `task`
+/** The input schema of an `ask_<agent>` tool when the agent declares none of its own: one required `task`
  * string.
  */
 export const TASK_INPUT_SCHEMA: {
@@ -45,6 +44,22 @@ export const TASK_INPUT_SCHEMA: {
     task: { type: "string", description: "What the agent should do." },
   },
   required: ["task"],
+}
+
+/** One served tool as MCP clients see it in `tools/list`. */
+export type Tool = {
+  name: string
+  description: string
+  inputSchema: typeof TASK_INPUT_SCHEMA
+}
+
+/** The MCP tool for one agent: its name, description and the shared `task` input schema. */
+export function tool(agent: { name: string; description: string }): Tool {
+  return {
+    name: toolName(agent.name),
+    description: agent.description,
+    inputSchema: TASK_INPUT_SCHEMA,
+  }
 }
 
 /**
