@@ -189,7 +189,8 @@ contracts  <-  agent  <-  tools  <-  builder  <-  apps/server
 contracts  <-  apps/chat, apps/studio  ->  ui
 ```
 
-- Each provider SDK is imported by exactly one adapter file (`model/openai.ts`, `tool/mcp.ts`).
+- Each provider SDK is imported by exactly one adapter file (`model/openai.ts`, `tool/mcp.ts` on the client,
+  `apps/server/src/mcp/server.ts` for the MCP server).
 - Packages do not read the environment at import time and do not start servers. Apps do.
 
 ## Building an agent
@@ -593,19 +594,20 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                                   |
-| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                               |
+| `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, sessionID?, attachments? }`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.                                                              |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
 | `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                                  |
 | `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                               |
 | `GET /api/runs/:runID/events`                                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                                                |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
+| `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`.                                                                    |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, title? }`. Answers `201`.                                                                                                                                                          |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
-| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
-| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                     |
+| `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                             |
+| `POST /api/registry`                                           | Create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1; MCP servers are defined as toolbox `mcp` sources instead.                                                                      |
 | `GET /api/registry/:itemID`                                    | One item.                                                                                                                                                                                                             |
 | `PUT /api/registry/:itemID`                                    | Replace an item; changed skill, prompt or policy content publishes an immutable version (optional `changelog`). `kind` and a legacy MCP server's `prefix` cannot change; legacy MCP servers are read-only.            |
 | `GET /api/registry/:itemID/versions`                           | Published versions of a skill, prompt or policy, oldest first: version, hash, changelog, author and time; empty for MCP servers.                                                                                      |
@@ -851,6 +853,22 @@ are redacted from discovered definitions, snapshots, catalog entries and errors.
 
 Legacy registry MCP servers (`kind: "mcp"`) and stored agents with `{ "mcp": ... }` refs remain readable and
 read-only; see [Migrate registry MCP servers to toolbox MCP sources](#migrate-registry-mcp-servers-to-toolbox-mcp-sources).
+
+## Serving agents over MCP
+
+`POST/GET/DELETE /api/mcp` is a streamable HTTP MCP endpoint, so an MCP client can use stored agents as tools. It
+requires a bearer token (a personal access token, a bearer session token or an agent API key), never a browser
+cookie; an `Origin` header, when sent, must be an allowed host like every other call.
+
+`tools/list` answers one `ask_<agent name>` tool per agent the caller may run: an agent key sees only its own agent,
+while a signed-in caller sees every primary agent with a description that compiles. Agents in `subagent` mode and
+agents without a description are left out. Each tool takes `{ "task": "..." }` and starts one run: the answer is the
+run's text plus one `resource_link` per output artifact, and `structuredContent` carries the run's ID, status,
+answer and presentation. A run that does not complete answers with `isError`, and a permission `ask`, question or
+connection request is refused at once because no person is present to answer it. The task is labelled as untrusted
+input. `?label=` selects an
+agent label and defaults to `production`; agent labels are not implemented here yet, so every label serves the same
+agents. `mcpServer.enabled` in the platform settings (default on) turns the endpoint off.
 
 ## Network access
 

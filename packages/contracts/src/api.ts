@@ -12,6 +12,7 @@ import { Catalog } from "./catalog"
 import { Connection } from "./connection"
 import { Event } from "./event"
 import { Health } from "./health"
+import { McpEndpoint } from "./mcp-endpoint"
 import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
@@ -634,6 +635,15 @@ export const routes = {
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
     /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
+  },
+  /**
+   * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end
+   * over DELETE. Bearer tokens only; the bodies are MCP messages, not the API's JSON shapes.
+   */
+  mcp: {
+    post: { method: "POST", path: "/api/mcp", query: McpEndpoint.Query },
+    stream: { method: "GET", path: "/api/mcp" },
+    remove: { method: "DELETE", path: "/api/mcp" },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },

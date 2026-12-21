@@ -89,6 +89,12 @@ export const Info = z.object({
       approvedInternalHosts: z.array(z.string().trim().min(1)).default([]),
     })
     .prefault({}),
+  /** Serving stored agents as MCP tools at `/api/mcp`. */
+  mcpServer: z
+    .object({
+      enabled: z.boolean().default(true),
+    })
+    .prefault({}),
   /** Runs whose process died, found by an expired lease. */
   recovery: z
     .object({

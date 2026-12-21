@@ -14,6 +14,7 @@ describe("Settings contracts", () => {
       permission: { "*": "allow", write_file: "ask" },
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
+      mcpServer: { enabled: true },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
     })
