@@ -824,6 +824,16 @@
         "active": "Active"
       }
     },
+    "mcp": {
+      "title": "Use from MCP clients",
+      "description": "Connect an MCP client to this agent with an agent key.",
+      "endpoint": "Endpoint URL",
+      "copyEndpoint": "Copy URL",
+      "config": "Client configuration",
+      "copyConfig": "Copy config",
+      "createKey": "Create an agent key",
+      "tool": "Tool as MCP clients see it"
+    },
     "versionMode": "Version range",
     "versionModes": {
       "exact": "Exact",

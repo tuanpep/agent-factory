@@ -3,7 +3,7 @@ export * as Mcp from "./server"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js"
+import type { CallToolResult, ProgressNotification, Tool } from "@modelcontextprotocol/sdk/types.js"
 import type { Engine } from "@xone/agent/engine"
 import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
@@ -11,6 +11,7 @@ import type { Builder } from "@xone/builder/builder"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import type { Auth } from "@xone/contracts/auth"
+import type { Event } from "@xone/contracts/event"
 import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import { Hono } from "hono"
 import type { Context } from "hono"
@@ -93,8 +94,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     let session: Session
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
-      // Tool calls answer once, with a JSON-RPC response, instead of an SSE stream per call.
-      enableJsonResponse: true,
+      // Responses stream over SSE, so a tool call can send progress notifications before its result.
       onsessioninitialized(id) {
         sessions.set(id, session)
       },
@@ -182,7 +182,15 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
         return toolError(
           input.error.issues.map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; "),
         )
-      return ask(app, artifacts, spec, input.data, caller.actor, origin, extra.signal)
+      const token = extra._meta?.progressToken
+      const progress =
+        token === undefined
+          ? undefined
+          : {
+              token,
+              send: (notification: ProgressNotification) => extra.sendNotification(notification),
+            }
+      return ask(app, artifacts, spec, input.data, caller.actor, origin, extra.signal, progress)
     })
     return server
   }
@@ -203,22 +211,45 @@ function runnable(app: Builder.Info, caller: Caller): AgentSpec.Info[] {
 }
 
 function tool(spec: AgentSpec.Info): Tool {
-  return {
-    name: McpEndpoint.toolName(spec.name),
-    description: spec.description,
-    inputSchema: McpEndpoint.TASK_INPUT_SCHEMA,
-  }
+  return McpEndpoint.tool(spec)
+}
+
+/** A caller's progress token and how to send its notifications. */
+type Progress = {
+  token: string | number
+  send: (notification: ProgressNotification) => Promise<void>
+}
+
+/** The progress message for the events an MCP call forwards, or undefined for every other event. */
+function progressMessage(event: Event.Info): string | undefined {
+  if (event.type === "tool.called") return `tool.called: ${event.tool} (step ${event.step})`
+  if (event.type === "step.finished") return `step.finished: step ${event.step}`
+  return undefined
 }
 
 /**
- * Starts one run and waits for it, answering what a person would have asked with a refusal. Delegated subagent
- * runs raise their own asks under their own run IDs, so a `subagent.started` event starts watching that child too.
+ * Starts one run and waits for it, answering what a person would have asked with a refusal and forwarding
+ * `step.finished` and `tool.called` to a caller that asked for progress. Delegated subagent runs raise their own
+ * asks under their own run IDs, so a `subagent.started` event starts watching that child too.
  */
-async function settle(engine: Engine.Engine, runID: string, signal: AbortSignal): Promise<void> {
+async function settle(engine: Engine.Engine, runID: string, signal: AbortSignal, progress?: Progress): Promise<void> {
   const ended = Promise.withResolvers<void>()
   const unsubscribes: (() => void)[] = []
   const watched = new Set<string>()
   let settled = false
+  let count = 0
+  let sending: Promise<void> = Promise.resolve()
+  const forward = (event: Event.Info) => {
+    if (!progress) return
+    const message = progressMessage(event)
+    if (message === undefined) return
+    count += 1
+    const notification: ProgressNotification = {
+      method: "notifications/progress",
+      params: { progressToken: progress.token, progress: count, message },
+    }
+    sending = sending.then(() => progress.send(notification)).catch(() => undefined)
+  }
   const watch = (id: string) => {
     if (watched.has(id)) return
     watched.add(id)
@@ -229,6 +260,7 @@ async function settle(engine: Engine.Engine, runID: string, signal: AbortSignal)
         else if (event.type === "connection.required") engine.connection.reply(event.request.id, "cancelled")
         else if (event.type === "subagent.started") watch(event.childRunID)
         else if (event.type === "run.finished" && id === runID) ended.resolve()
+        if (id === runID && event.type !== "text.delta") forward(event)
       })
       .then((unsubscribe) => {
         if (settled) unsubscribe()
@@ -248,6 +280,7 @@ async function settle(engine: Engine.Engine, runID: string, signal: AbortSignal)
     settled = true
     signal.removeEventListener("abort", stop)
     unsubscribes.forEach((unsubscribe) => unsubscribe())
+    await sending
   }
 }
 
@@ -260,12 +293,13 @@ async function ask(
   actor: Auth.Actor,
   origin: string,
   signal: AbortSignal,
+  progress?: Progress,
 ): Promise<CallToolResult> {
   const started = await app.engine
     .start({ task: labelled(input.task), agentID: spec.id, userID: actor.id })
     .catch((cause: unknown) => (cause instanceof Error ? cause : new Error("The run could not start.")))
   if (started instanceof Error) return toolError(started.message)
-  await settle(app.engine, started.id, signal)
+  await settle(app.engine, started.id, signal, progress)
   const info = await app.engine.store.get(started.id)
   const status = info?.status === "running" ? (signal.aborted ? "aborted" : "interrupted") : (info?.status ?? "failed")
   const answer = info?.answer ?? ""

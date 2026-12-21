@@ -22,6 +22,14 @@ describe("McpEndpoint contracts", () => {
     expect(McpEndpoint.CallInput.safeParse({ task: "x".repeat(100_001) }).success).toBe(false)
   })
 
+  test("builds the MCP tool a client sees from an agent's name and description", () => {
+    expect(McpEndpoint.tool({ name: "researcher", description: "Finds sources." })).toEqual({
+      name: "ask_researcher",
+      description: "Finds sources.",
+      inputSchema: McpEndpoint.TASK_INPUT_SCHEMA,
+    })
+  })
+
   test("parses a run result and exposes the endpoint routes", () => {
     expect(
       McpEndpoint.RunResult.parse({

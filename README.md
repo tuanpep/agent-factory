@@ -868,7 +868,11 @@ answer and presentation. A run that does not complete answers with `isError`, an
 connection request is refused at once because no person is present to answer it. The task is labelled as untrusted
 input. `?label=` selects an
 agent label and defaults to `production`; agent labels are not implemented here yet, so every label serves the same
-agents. `mcpServer.enabled` in the platform settings (default on) turns the endpoint off.
+agents. With a progress token, the endpoint forwards `step.finished` and `tool.called` run events as
+`notifications/progress`; `notifications/cancelled` cancels the run. The Studio agent page includes a "Use from MCP
+clients" panel with the endpoint URL, pasteable client configuration, a link to create an agent key, and the
+`tools/list` definition the server shares from `@xone/contracts`. `mcpServer.enabled` in the platform settings
+(default on) turns the endpoint off.
 
 ## Network access
 
