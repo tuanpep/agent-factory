@@ -181,7 +181,9 @@ it("shows account details, settings and logout in the account popover", async ()
   expect(popover).toBeVisible();
   expect(within(popover).getByText("Contributor")).toBeInTheDocument();
   expect(within(popover).getByText("alice@example.test")).toBeInTheDocument();
-  fireEvent.click(within(popover).getByRole("button", { name: "Settings" }));
+  const settings = within(popover).getByRole("button", { name: "Settings" });
+  await waitFor(() => expect(settings).toHaveFocus());
+  fireEvent.click(settings);
   const dialog = await screen.findByRole("dialog", { name: "Settings" });
   expect(dialog).toBeInTheDocument();
   fireEvent.click(

@@ -42,6 +42,7 @@ const draft: AgentDraft = {
   maxCost: "",
   inputFields: [],
   inputFiles: { accept: "", min: "", max: "", description: "" },
+  filenameTemplate: "",
 };
 
 it("renders scope, recall budget and topics with examples", () => {

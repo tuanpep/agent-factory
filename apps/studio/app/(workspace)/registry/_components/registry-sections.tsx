@@ -24,6 +24,7 @@ import Link from "next/link";
 
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
+import { PromptEditor } from "@/app/_components/prompt-editor";
 import { RulesEditor } from "@/app/_components/rules-editor";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import type {
@@ -171,15 +172,12 @@ export function PromptFields({
 
   return (
     <FormSection id="prompt" title={t("sections.prompt")}>
-      <Textarea
+      <PromptEditor
         id={fieldAnchorId("spec.body")}
         label={t("prompt.body")}
         value={draft.body}
-        onChange={(event) =>
-          onChange({ ...draft, body: event.currentTarget.value })
-        }
+        onChange={(body) => onChange({ ...draft, body })}
         error={issueAt(issues, "spec.body")}
-        minRows={8}
         disabled={disabled}
       />
     </FormSection>

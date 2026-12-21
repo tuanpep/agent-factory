@@ -65,6 +65,7 @@ export function DataTable<T>({
 
   const table = (
     <Table.ScrollContainer
+      type="native"
       minWidth={minWidth}
       role="region"
       aria-label={t("table.scrollRegion", { name })}

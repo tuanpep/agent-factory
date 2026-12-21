@@ -39,6 +39,18 @@ export interface Options {
 }
 
 const selector = z.string().min(1).nullish()
+const plainFilename = z
+  .string()
+  .min(1)
+  .refine(
+    (name) => name !== "." && name !== ".." && !/[\\/\p{Cc}\p{Cf}\p{Cs}]/u.test(name),
+    "Use a plain filename without separators or control characters.",
+  )
+  .refine(
+    (name) => Buffer.byteLength(name) <= MAX_FILENAME_BYTES,
+    `Keep the filename to ${MAX_FILENAME_BYTES} UTF-8 bytes or fewer.`,
+  )
+  .describe(`Display filename without a folder (up to ${MAX_FILENAME_BYTES} UTF-8 bytes), e.g. report.md.`)
 
 /**
  * `list_files`, `read_file` and `write_file`, bound to the session's workspace in the artifact store and an optional
@@ -99,18 +111,7 @@ export function tools(options: Options) {
         "base64, so later runs in the session can read it and a person can download it. " +
         "A person may have to approve the write; if it is rejected, do not retry the same write.",
       input: z.object({
-        filename: z
-          .string()
-          .min(1)
-          .refine(
-            (name) => name !== "." && name !== ".." && !/[\\/\p{Cc}\p{Cf}\p{Cs}]/u.test(name),
-            "Use a plain filename without separators or control characters.",
-          )
-          .refine(
-            (name) => Buffer.byteLength(name) <= MAX_FILENAME_BYTES,
-            `Keep the filename to ${MAX_FILENAME_BYTES} UTF-8 bytes or fewer.`,
-          )
-          .describe(`Display filename without a folder (up to ${MAX_FILENAME_BYTES} UTF-8 bytes), e.g. report.md.`),
+        filename: plainFilename,
         content: z.string().describe("The full file content: UTF-8 text, or base64 when encoding is 'base64'."),
         mediaType: z
           .string()
@@ -125,6 +126,20 @@ export function tools(options: Options) {
           .nullish()
           .describe("How `content` is encoded: 'utf8' text (default) or 'base64' binary."),
       }),
+      prepareInput(input, { filenameTemplate, runID, index }) {
+        const dot = input.filename.lastIndexOf(".")
+        const split = dot > 0 && dot < input.filename.length - 1 ? dot : input.filename.length
+        const tokens: Record<string, string> = { name: input.filename.slice(0, split), runId: runID, index }
+        const filename =
+          filenameTemplate.replace(/\{(name|runId|index)\}/g, (_, key: string) => tokens[key]!) +
+          input.filename.slice(split)
+        const parsed = plainFilename.safeParse(filename)
+        if (!parsed.success)
+          throw new Tool.Error(
+            `Generated filename is invalid. ${parsed.error.issues.map((issue) => issue.message).join(" ")}`,
+          )
+        return { input: { ...input, filename }, outputFile: { name: input.filename, filename } }
+      },
       resources: (input) => [input.filename],
       async execute(input, context) {
         const encoding = input.encoding ?? "utf8"

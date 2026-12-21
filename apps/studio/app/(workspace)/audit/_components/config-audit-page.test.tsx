@@ -294,7 +294,7 @@ describe("ConfigAuditPage", () => {
 
   it("switches between the other audit tabs", () => {
     renderPage(admin);
-    fireEvent.click(screen.getByRole("tab", { name: "Runs", exact: true }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Runs$/ }));
     expect(navigation.push).toHaveBeenCalledWith("/audit/runs");
     fireEvent.click(screen.getByRole("tab", { name: "Auth events" }));
     expect(navigation.push).toHaveBeenCalledWith("/audit/auth");

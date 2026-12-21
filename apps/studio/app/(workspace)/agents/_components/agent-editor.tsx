@@ -10,6 +10,7 @@ import {
   Stack,
   Text,
   Textarea,
+  TextInput,
   Title,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -50,7 +51,7 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
-import { fieldLabel, type Issues } from "@/app/_lib/issues";
+import { fieldLabel, issueAt, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
@@ -384,6 +385,13 @@ export function AgentEditor({
     toolboxes,
     servers: ofKind("mcp"),
   });
+  const filenameTemplatePath = "io.output.filenameTemplate";
+  const filenameTemplateLabel = t("outputs.filenameTemplate");
+  const filenameTemplateExample = "report-{runId}-{index}";
+  labels.items = {
+    ...labels.items,
+    [filenameTemplatePath]: filenameTemplateLabel,
+  };
   const fieldDisabled = readOnly || pending;
   const saveState: SaveState = pending
     ? "saving"
@@ -417,6 +425,25 @@ export function AgentEditor({
         issues={issues}
         disabled={fieldDisabled}
       />
+      <FormSection id="outputs" title={t("outputs.title")}>
+        <TextInput
+          id={fieldAnchorId(filenameTemplatePath)}
+          label={filenameTemplateLabel}
+          description={t("outputs.filenameTemplateHelp", {
+            nameToken: "{name}",
+            runToken: "{runId}",
+            indexToken: "{index}",
+            example: filenameTemplateExample,
+          })}
+          placeholder={filenameTemplateExample}
+          value={draft.filenameTemplate}
+          onChange={(event) =>
+            update({ filenameTemplate: event.currentTarget.value })
+          }
+          error={issueAt(issues, filenameTemplatePath)}
+          disabled={fieldDisabled}
+        />
+      </FormSection>
       <ModelSection
         draft={draft}
         onChange={update}
@@ -559,6 +586,7 @@ export function AgentEditor({
     { id: "basics", label: t("sections.basics") },
     { id: "prompt", label: t("sections.prompt") },
     { id: "inputs", label: t("inputs.title") },
+    { id: "outputs", label: t("outputs.title") },
     { id: "model", label: t("sections.model") },
     { id: "tools", label: t("sections.tools") },
     { id: "references", label: t("sections.references") },

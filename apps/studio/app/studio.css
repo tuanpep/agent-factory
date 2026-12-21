@@ -41,7 +41,6 @@ body {
 
 .studio-navbar .mantine-NavLink-root[data-active] {
   border-radius: 4px;
-  box-shadow: inset 3px 0 var(--antd-nav-indicator);
 }
 
 .studio-header .studio-jump {

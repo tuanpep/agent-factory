@@ -1232,7 +1232,7 @@ function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
     definitions: () => [...base.definitions(), ...extra.definitions()],
     add: (tools) => base.add(tools),
     lookup: (name) => (mine(name) ? extra : base).lookup(name),
-    prepare: (name, raw) => (mine(name) ? extra : base).prepare(name, raw),
+    prepare: (name, raw, context) => (mine(name) ? extra : base).prepare(name, raw, context),
     execute: (prepared, context) => (mine(prepared.tool.name) ? extra : base).execute(prepared, context),
   }
 }

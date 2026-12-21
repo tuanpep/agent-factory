@@ -3,6 +3,12 @@
     "name": "Xone Studio",
     "description": "Build agents and the parts they share."
   },
+  "PromptEditor": {
+    "expand": "Open full-screen Markdown editor",
+    "preview": "Preview",
+    "write": "Edit Markdown",
+    "close": "Return to form"
+  },
   "Auth": {
     "title": "Sign in",
     "subtitle": "Build agents and the parts they share.",
@@ -184,6 +190,7 @@
     }
   },
   "Components": {
+    "confirmFailed": "Could not complete the action. Try again.",
     "close": "Close",
     "sections": "Sections",
     "status": {
@@ -1265,6 +1272,11 @@
       "filesDescription": "File instructions",
       "preview": "Form preview",
       "previewEmpty": "Add a field to preview the caller form."
+    },
+    "outputs": {
+      "title": "Run outputs",
+      "filenameTemplate": "Generated filename template",
+      "filenameTemplateHelp": "Applies to every file saved with the built-in write_file tool, not to uploads. Include {runToken} (run ID) and {indexToken} (call position). Use {nameToken} to keep the original name without its extension. For example: {example}. The extension is added automatically. Leave blank to keep the original filenames."
     }
   },
   "Toolboxes": {
@@ -2976,14 +2988,20 @@
     "new": "New connection",
     "backToList": "Back to connections",
     "create": {
-      "title": "New connection"
+      "title": "New connection",
+      "tokenSaveFailed": "Could not save the token. Review any sign-in prompt, then try again.",
+      "secretName": "Will be stored in Secrets as",
+      "tokenSaved": "The secret remains in Secrets even if you cancel. Save the connection again to retry. If no connection uses this secret, you can remove it manually in Secrets.",
+      "duplicate": "A connection already exists for this toolbox, auth scheme, and scope. Edit it to use a different secret, or refresh its token in Secrets.",
+      "editExisting": "Edit existing connection"
     },
     "edit": {
       "title": "Edit connection",
       "saved": "Saved connection.",
       "notFoundTitle": "Connection not found",
       "notFoundDescription": "This connection may have been deleted or is not available to view.",
-      "secretHint": "Leave blank to keep the existing secret. Enter a new stored secret name to replace it.",
+      "secretHint": "To refresh a token, replace its value in Secrets. If you don’t know the current secret name, add a new secret and select its name here. Leave blank to keep the current reference.",
+      "openSecrets": "Open Secrets",
       "clientIDHint": "Leave blank to keep the current client ID.",
       "clientSecretHint": "Leave blank to keep the stored client secret. The value is never shown again.",
       "personalOAuthHint": "Personal OAuth connections use the admin-managed shared client registration. Authorize it again from the connections list.",
@@ -3007,6 +3025,12 @@
       "secretHint": "Reference a secret from Secrets by name. Values are write-only and never shown here.",
       "secretPlaceholder": "ORDERS_TOKEN",
       "addSecret": "Add a secret",
+      "credentialSource": "Credential source",
+      "pasteToken": "Paste a token",
+      "useExistingSecret": "Use existing secret",
+      "token": "Token",
+      "rawTokenHint": "Paste the raw token without the Bearer prefix.",
+      "authorizationHint": "Paste the full Authorization header value. For a Bearer token, include the Bearer prefix.",
       "clientID": "OAuth client ID",
       "clientIDHint": "The org-level OAuth client registration ID. It never lives in the toolbox version.",
       "clientSecret": "OAuth client secret",

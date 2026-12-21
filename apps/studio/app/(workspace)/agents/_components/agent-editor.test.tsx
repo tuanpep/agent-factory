@@ -347,6 +347,37 @@ it("saves an admin edit to the draft, updates the baseline and reports Saved", a
   expect(nameField()).toHaveValue("renamed-agent");
 });
 
+it("saves and clears the generated filename template without changing declared outputs", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  const files = [{ name: "report.csv", required: true }];
+  renderEditor({
+    detail: detail({ spec: { ...spec(), io: { output: { files } } } }),
+  });
+  const input = screen.getByRole("textbox", {
+    name: "Generated filename template",
+  });
+  const saveButton = screen.getByRole("button", { name: "Save" });
+
+  fireEvent.change(input, { target: { value: "report-{index}" } });
+  fireEvent.click(saveButton);
+  expect(input).toHaveFocus();
+  expect(save.requests).toHaveLength(0);
+
+  const filenameTemplate = "report-{runId}-{index}";
+  fireEvent.change(input, { target: { value: filenameTemplate } });
+  fireEvent.click(saveButton);
+  await screen.findByText("Saved");
+  expect(input).toHaveValue(filenameTemplate);
+  expect(save.requests[0]?.body.io).toEqual({
+    output: { files, filenameTemplate },
+  });
+
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(saveButton);
+  await screen.findByText("Saved");
+  expect(save.requests[1]?.body.io).toEqual({ output: { files } });
+});
+
 it("shows version tabs for saved agents and keeps the changelog out of draft saves", async () => {
   const save = stubSaveDraft((body) => draftFromBody(body, 2));
   renderEditor({ detail: detail(), onReload: vi.fn() });

@@ -93,9 +93,9 @@ it("filters the list from the URL search query", async () => {
   render(<UsersPage />);
 
   expect(
-    await screen.findByRole("link", { name: "Alice", exact: true }),
+    await screen.findByRole("link", { name: /^Alice$/ }),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Admin", exact: true })).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Admin$/ })).toBeNull();
 });
 
 it("writes a new search to the URL", async () => {
@@ -128,7 +128,7 @@ it("issues a one-time reset link from the row action and copies it", async () =>
     expiresAt: STAMP,
   });
   render(<UsersPage />);
-  await screen.findByRole("link", { name: "Alice", exact: true });
+  await screen.findByRole("link", { name: /^Alice$/ });
 
   fireEvent.click(
     screen.getByRole("button", { name: "Reset password for Alice" }),

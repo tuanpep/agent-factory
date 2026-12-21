@@ -47,14 +47,22 @@ import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import { connectionApi } from "../_lib/connection-api";
 import {
   emptyCreateForm,
+  newConnectionSecretName,
+  tokenFormat,
   validateConnectionCreate,
   validateConnectionUpdate,
+  validateTokenSecret,
   type ConnectionCreateForm,
   type ConnectionUpdateForm,
 } from "../_lib/connection-form";
 
 const loadToolboxes = () => client.toolbox.list();
 const loadSecrets = () => client.secret.list();
+
+type TokenDraft =
+  | { kind: "paste"; value: string; name?: string }
+  | { kind: "existing" }
+  | { kind: "saved"; name: string };
 
 function ConnectionBreadcrumbs({ current }: { current: string }) {
   const t = useTranslations("Connections");
@@ -74,6 +82,85 @@ function schemeLabel(scheme: Toolbox.AuthScheme) {
     : `${scheme.id} (${scheme.type})`;
 }
 
+function TokenFields({
+  format,
+  token,
+  pending,
+  issue,
+  failed,
+  onSourceChange,
+  onPaste,
+}: {
+  format: NonNullable<ReturnType<typeof tokenFormat>>;
+  token: TokenDraft;
+  pending: boolean;
+  issue?: string;
+  failed: boolean;
+  onSourceChange: (source: "paste" | "existing") => void;
+  onPaste: (value: string) => void;
+}) {
+  const t = useTranslations("Connections");
+  return (
+    <Stack gap="xs">
+      <Select
+        label={t("fields.credentialSource")}
+        data={[
+          { value: "paste", label: t("fields.pasteToken") },
+          { value: "existing", label: t("fields.useExistingSecret") },
+        ]}
+        value={token.kind === "saved" ? "paste" : token.kind}
+        onChange={(source) => {
+          if (source === "paste" || source === "existing")
+            onSourceChange(source);
+        }}
+        allowDeselect={false}
+        disabled={pending}
+      />
+      {token.kind === "paste" && (
+        <TextInput
+          id={fieldAnchorId("token")}
+          type="password"
+          label={t("fields.token")}
+          description={t(
+            format === "raw"
+              ? "fields.rawTokenHint"
+              : "fields.authorizationHint",
+          )}
+          value={token.value}
+          onChange={(event) => onPaste(event.currentTarget.value)}
+          disabled={pending}
+          required
+          autoComplete="new-password"
+          error={issue}
+        />
+      )}
+      {token.kind === "paste" && token.name && (
+        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+          {t("create.secretName")} <strong>{token.name}</strong>
+        </Text>
+      )}
+      {token.kind === "saved" && failed && (
+        <Alert color="blue" role="status">
+          <Text size="sm">{t("create.tokenSaved")}</Text>
+          <Anchor
+            component={Link}
+            href={{ pathname: "/secrets/new", query: { name: token.name } }}
+            size="sm"
+            style={{ overflowWrap: "anywhere" }}
+          >
+            {token.name}
+          </Anchor>
+          <Text size="sm">
+            <Anchor component={Link} href="/secrets">
+              {t("edit.openSecrets")}
+            </Anchor>
+          </Text>
+        </Alert>
+      )}
+    </Stack>
+  );
+}
+
 /** Create a personal connection, or a shared one when an administrator chooses that scope. */
 export function ConnectionCreatePage() {
   const t = useTranslations("Connections");
@@ -87,8 +174,10 @@ export function ConnectionCreatePage() {
   );
   const secrets = useResource<Secret.Metadata[]>("secret.list", loadSecrets);
   const [form, setForm] = useState<ConnectionCreateForm>(emptyCreateForm);
+  const [token, setToken] = useState<TokenDraft>({ kind: "paste", value: "" });
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
+  const [duplicateID, setDuplicateID] = useState<string>();
   const formRef = useRef<HTMLFormElement>(null);
   const { pending, runDetailed } = useAction();
 
@@ -108,6 +197,7 @@ export function ConnectionCreatePage() {
   const selectedScheme = schemes.find(
     (scheme) => scheme.id === effectiveAuthSchemeID,
   );
+  const format = tokenFormat(selectedScheme);
   const secretNames = useMemo(
     () => (secrets.data ?? []).map((secret) => secret.name).sort(),
     [secrets.data],
@@ -117,6 +207,15 @@ export function ConnectionCreatePage() {
     setForm((last) => ({ ...last, ...patch }));
   }
 
+  function resetCredential(source: "paste" | "existing" = "paste") {
+    setToken(
+      source === "paste" ? { kind: "paste", value: "" } : { kind: "existing" },
+    );
+    setIssues({});
+    setError(undefined);
+    setDuplicateID(undefined);
+  }
+
   function reject(next: Issues) {
     setIssues(next);
     if (formRef.current) focusFirstInvalid(next, formRef.current);
@@ -124,9 +223,23 @@ export function ConnectionCreatePage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending) return;
     setError(undefined);
+    setDuplicateID(undefined);
+    const draft = format && token.kind === "paste" ? token : undefined;
+    const secret = draft ? validateTokenSecret(draft.value) : undefined;
+    if (secret && "issues" in secret) {
+      reject(secret.issues);
+      return;
+    }
+    const name = draft?.name;
     const found = validateConnectionCreate(
-      { ...form, authSchemeID: effectiveAuthSchemeID },
+      {
+        ...form,
+        authSchemeID: effectiveAuthSchemeID,
+        secret:
+          name ?? (format && token.kind === "saved" ? token.name : form.secret),
+      },
       { scheme: selectedScheme, isAdmin: admin },
     );
     if ("issues" in found) {
@@ -134,7 +247,31 @@ export function ConnectionCreatePage() {
       return;
     }
     setIssues({});
-    const result = await runDetailed(() => connectionApi.create(found.input));
+    const result = await runDetailed(async () => {
+      if (format && token.kind !== "existing") {
+        const connections = await connectionApi.list();
+        const existing = connections.find(
+          (connection) =>
+            connection.toolboxID === found.input.toolboxID &&
+            connection.authSchemeID === found.input.authSchemeID &&
+            connection.scope === found.input.scope &&
+            (connection.scope === "personal"
+              ? connection.ownerID === user?.id
+              : admin && connection.ownerID === null),
+        );
+        if (existing) return { duplicateID: existing.id };
+      }
+      if (draft && secret && name) {
+        await client.secret.put(name, secret.input).catch(() => {
+          // Do not surface a response or error that could contain the pasted value.
+          setToken({ ...draft, name: newConnectionSecretName() });
+          throw new Error(t("create.tokenSaveFailed"));
+        });
+        setToken({ kind: "saved", name });
+        invalidate("secret.list");
+      }
+      return connectionApi.create(found.input);
+    });
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setIssues(mapped.issues);
@@ -142,6 +279,11 @@ export function ConnectionCreatePage() {
       if (formRef.current && Object.keys(mapped.issues).length > 0) {
         focusFirstInvalid(mapped.issues, formRef.current);
       }
+      return;
+    }
+    if ("duplicateID" in result.value) {
+      if (token.kind === "paste") setToken({ kind: "paste", value: "" });
+      setDuplicateID(result.value.duplicateID);
       return;
     }
     invalidate("connection.list");
@@ -176,6 +318,18 @@ export function ConnectionCreatePage() {
                 {error.message}
               </Alert>
             )}
+            {duplicateID && (
+              <Alert color="blue" role="status">
+                <Text size="sm">{t("create.duplicate")}</Text>
+                <Anchor
+                  component={Link}
+                  href={`/connections/${duplicateID}`}
+                  size="sm"
+                >
+                  {t("create.editExisting")}
+                </Anchor>
+              </Alert>
+            )}
             <Select
               id={fieldAnchorId("toolboxID")}
               label={t("fields.toolbox")}
@@ -183,11 +337,12 @@ export function ConnectionCreatePage() {
               data={toolboxOptions}
               value={form.toolboxID || null}
               onChange={(toolboxID) => {
-                setForm((last) => ({
+                resetCredential();
+                setForm({
                   ...emptyCreateForm(),
-                  scope: last.scope,
+                  scope: form.scope,
                   toolboxID: toolboxID ?? "",
-                }));
+                });
               }}
               searchable
               disabled={pending || loadingToolboxes}
@@ -213,9 +368,16 @@ export function ConnectionCreatePage() {
               placeholder={t("fields.authSchemePlaceholder")}
               data={schemeOptions}
               value={effectiveAuthSchemeID || null}
-              onChange={(authSchemeID) =>
-                update({ authSchemeID: authSchemeID ?? "" })
-              }
+              onChange={(authSchemeID) => {
+                resetCredential();
+                setForm({
+                  ...emptyCreateForm(),
+                  toolboxID: form.toolboxID,
+                  scope: form.scope,
+                  authSchemeID: authSchemeID ?? "",
+                });
+              }}
+              allowDeselect={false}
               disabled={pending || schemeOptions.length === 0}
               required
               error={issues.authSchemeID}
@@ -234,37 +396,65 @@ export function ConnectionCreatePage() {
               }
               value={form.scope}
               onChange={(scope) => {
-                if (scope === "personal" || scope === "shared")
-                  update({ scope });
+                if (scope !== "personal" && scope !== "shared") return;
+                resetCredential(
+                  token.kind === "existing" ? "existing" : "paste",
+                );
+                update({ scope, clientID: "", clientSecret: "" });
               }}
               allowDeselect={false}
               disabled={pending || !admin}
               error={issues.scope}
             />
-            {selectedScheme && selectedScheme.type !== "oauth2" && (
-              <Stack gap="xs">
-                <Autocomplete
-                  id={fieldAnchorId("secret")}
-                  label={t("fields.secret")}
-                  description={t("fields.secretHint")}
-                  placeholder={t("fields.secretPlaceholder")}
-                  data={secretNames}
-                  value={form.secret}
-                  onChange={(secret) => update({ secret })}
-                  disabled={pending}
-                  required
-                  error={issues.secret}
-                />
-                <Anchor
-                  component={Link}
-                  href="/secrets/new"
-                  size="xs"
-                  w="fit-content"
-                >
-                  {t("fields.addSecret")}
-                </Anchor>
-              </Stack>
+            {format && (
+              <TokenFields
+                format={format}
+                token={token}
+                pending={pending}
+                issue={issues.token}
+                failed={Boolean(error || duplicateID)}
+                onSourceChange={(source) => {
+                  resetCredential(source);
+                  update({ secret: "" });
+                }}
+                onPaste={(value) =>
+                  setToken({
+                    kind: "paste",
+                    value,
+                    name:
+                      token.kind === "paste"
+                        ? (token.name ?? newConnectionSecretName())
+                        : undefined,
+                  })
+                }
+              />
             )}
+            {selectedScheme &&
+              selectedScheme.type !== "oauth2" &&
+              (!format || token.kind === "existing") && (
+                <Stack gap="xs">
+                  <Autocomplete
+                    id={fieldAnchorId("secret")}
+                    label={t("fields.secret")}
+                    description={t("fields.secretHint")}
+                    placeholder={t("fields.secretPlaceholder")}
+                    data={secretNames}
+                    value={form.secret}
+                    onChange={(secret) => update({ secret })}
+                    disabled={pending}
+                    required
+                    error={issues.secret}
+                  />
+                  <Anchor
+                    component={Link}
+                    href="/secrets/new"
+                    size="xs"
+                    w="fit-content"
+                  >
+                    {t("fields.addSecret")}
+                  </Anchor>
+                </Stack>
+              )}
             {selectedScheme?.type === "oauth2" && form.scope === "shared" && (
               <Stack gap="sm">
                 <TextInput
@@ -445,6 +635,14 @@ function ConnectionEditForm({
                   w="fit-content"
                 >
                   {t("fields.addSecret")}
+                </Anchor>
+                <Anchor
+                  component={Link}
+                  href="/secrets"
+                  size="xs"
+                  w="fit-content"
+                >
+                  {t("edit.openSecrets")}
                 </Anchor>
               </Stack>
             )}

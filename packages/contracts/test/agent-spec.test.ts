@@ -40,6 +40,23 @@ describe("Id", () => {
 describe("AgentSpec.Info", () => {
   const minimal = { id: "agt_00000000-0000-7000-8000-000000000001", name: "researcher" }
 
+  test("rejects filename templates whose shortest expansion exceeds 255 UTF-8 bytes", () => {
+    const parse = (filenameTemplate: string) =>
+      AgentSpec.Info.safeParse({ ...minimal, io: { output: { filenameTemplate } } })
+    const tokens = "{runId}{index}{name}{name}"
+    expect(parse(`${"a".repeat(210)}${tokens}`).success).toBe(true)
+    expect(parse(`${"é".repeat(105)}${tokens}`).success).toBe(true)
+    for (const literal of ["a".repeat(211), `${"é".repeat(105)}a`]) {
+      const result = parse(`${literal}${tokens}`)
+      expect(result.error?.issues).toContainEqual(
+        expect.objectContaining({
+          path: ["io", "output", "filenameTemplate"],
+          message: expect.stringContaining("255 UTF-8 bytes"),
+        }),
+      )
+    }
+  })
+
   test("applies defaults", () => {
     expect(AgentSpec.Info.parse(minimal)).toEqual({
       ...minimal,

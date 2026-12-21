@@ -3,6 +3,12 @@
     "name": "Xone Studio",
     "description": "Xây trợ lý và các phần chúng dùng chung."
   },
+  "PromptEditor": {
+    "expand": "Mở trình soạn thảo Markdown toàn màn hình",
+    "preview": "Xem trước",
+    "write": "Sửa Markdown",
+    "close": "Quay lại biểu mẫu"
+  },
   "Auth": {
     "title": "Đăng nhập",
     "subtitle": "Xây trợ lý và các phần chúng dùng chung.",
@@ -184,6 +190,7 @@
     }
   },
   "Components": {
+    "confirmFailed": "Không thể hoàn tất thao tác. Hãy thử lại.",
     "close": "Đóng",
     "sections": "Các mục",
     "status": {
@@ -1268,6 +1275,11 @@
       "filesDescription": "Hướng dẫn tệp",
       "preview": "Xem trước biểu mẫu",
       "previewEmpty": "Thêm một trường để xem trước biểu mẫu cho người gọi."
+    },
+    "outputs": {
+      "title": "Đầu ra của lượt chạy",
+      "filenameTemplate": "Mẫu tên tệp được tạo",
+      "filenameTemplateHelp": "Áp dụng cho mọi tệp do công cụ tích hợp write_file lưu, không áp dụng cho tệp tải lên. Cần có {runToken} (ID lượt chạy) và {indexToken} (vị trí của lần gọi công cụ). Dùng {nameToken} để giữ phần tên gốc. Ví dụ: {example}. Phần mở rộng gốc được tự động thêm vào. Để trống để giữ nguyên tên tệp."
     }
   },
   "Toolboxes": {
@@ -2979,14 +2991,20 @@
     "new": "Kết nối mới",
     "backToList": "Quay lại kết nối",
     "create": {
-      "title": "Kết nối mới"
+      "title": "Kết nối mới",
+      "tokenSaveFailed": "Không lưu được token. Nếu hệ thống yêu cầu xác nhận đăng nhập, hãy xác nhận rồi thử lại.",
+      "secretName": "Tên sẽ lưu trong mục Bí mật:",
+      "tokenSaved": "Bí mật vẫn được lưu ngay cả khi bạn hủy. Chọn Lưu kết nối để thử lại. Nếu không có kết nối nào dùng bí mật này, bạn có thể xóa trong mục Bí mật.",
+      "duplicate": "Đã có kết nối cho bộ công cụ, lược đồ xác thực và phạm vi này. Sửa kết nối để dùng bí mật khác hoặc cập nhật token trong mục Bí mật.",
+      "editExisting": "Sửa kết nối hiện có"
     },
     "edit": {
       "title": "Sửa kết nối",
       "saved": "Đã lưu kết nối.",
       "notFoundTitle": "Không tìm thấy kết nối",
       "notFoundDescription": "Kết nối này có thể đã bị xóa hoặc bạn không có quyền xem.",
-      "secretHint": "Để trống để giữ bí mật hiện có. Nhập tên bí mật mới đã lưu để thay thế.",
+      "secretHint": "Để cập nhật token, hãy thay giá trị trong mục Bí mật. Nếu không biết tên bí mật hiện tại, hãy thêm bí mật mới rồi chọn tên đó tại đây. Để trống để tiếp tục dùng bí mật hiện tại.",
+      "openSecrets": "Mở mục Bí mật",
       "clientIDHint": "Để trống để giữ client ID hiện tại.",
       "clientSecretHint": "Để trống để giữ client secret đã lưu. Giá trị không bao giờ hiển thị lại.",
       "personalOAuthHint": "Kết nối OAuth cá nhân dùng đăng ký client dùng chung do quản trị viên quản lý. Ủy quyền lại từ danh sách kết nối.",
@@ -3010,6 +3028,12 @@
       "secretHint": "Tham chiếu một bí mật trong Bí mật theo tên. Giá trị chỉ ghi một chiều và không bao giờ hiển thị ở đây.",
       "secretPlaceholder": "ORDERS_TOKEN",
       "addSecret": "Thêm bí mật",
+      "credentialSource": "Nguồn thông tin xác thực",
+      "pasteToken": "Dán token",
+      "useExistingSecret": "Dùng bí mật đã lưu",
+      "token": "Token",
+      "rawTokenHint": "Chỉ dán token, không kèm tiền tố Bearer.",
+      "authorizationHint": "Dán đầy đủ giá trị của header Authorization. Nếu dùng Bearer token, hãy giữ tiền tố Bearer.",
       "clientID": "OAuth client ID",
       "clientIDHint": "ID đăng ký client OAuth cấp tổ chức. Nó không bao giờ nằm trong phiên bản bộ công cụ.",
       "clientSecret": "OAuth client secret",

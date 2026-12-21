@@ -164,12 +164,14 @@ function Navigation({
 /** The sidebar footer account trigger: avatar and user info, opening a popover. */
 function Account({
   collapsed = false,
+  withinPortal = true,
   user,
   loggingOut,
   onSettings,
   onLogout,
 }: {
   collapsed?: boolean;
+  withinPortal?: boolean;
   user: Auth.User;
   loggingOut: boolean;
   onSettings: () => void;
@@ -215,7 +217,9 @@ function Account({
       position="top-start"
       width={250}
       shadow="md"
-      withinPortal
+      withinPortal={withinPortal}
+      trapFocus
+      returnFocus
     >
       <Popover.Target>{trigger}</Popover.Target>
       <Popover.Dropdown p="xs">
@@ -246,6 +250,7 @@ function Account({
             component="button"
             type="button"
             label={t("settings")}
+            data-autofocus
             leftSection={<IconSettings size={16} aria-hidden />}
             onClick={() => {
               setOpened(false);
@@ -494,6 +499,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </nav>
         <Box mt="lg">
           <Account
+            withinPortal={false}
             user={user}
             loggingOut={loggingOut}
             onSettings={() => {

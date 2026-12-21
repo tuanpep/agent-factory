@@ -37,6 +37,10 @@ it.each([
   messageKeys(messages).forEach((key) =>
     format(key, {
       name: "x",
+      nameToken: "{name}",
+      runToken: "{runId}",
+      indexToken: "{index}",
+      example: "report-{runId}-{index}",
       count: 1,
       kb: 1,
       value: 1,

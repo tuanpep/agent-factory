@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   toolboxes: vi.fn(),
   toolbox: vi.fn(),
   secrets: vi.fn(),
+  putSecret: vi.fn(),
   push: vi.fn(),
 }));
 
@@ -37,6 +38,7 @@ vi.mock("@/app/_lib/client", () => ({
     },
     secret: {
       list: (...args: unknown[]) => mocks.secrets(...args),
+      put: (...args: unknown[]) => mocks.putSecret(...args),
     },
   },
 }));
@@ -116,6 +118,20 @@ const spec = Toolbox.Spec.parse({
       hosts: ["api.orders.example.com"],
       scheme: "https",
     },
+    {
+      id: "rating_auth",
+      type: "apiKey",
+      in: "header",
+      name: "authorization",
+      hosts: ["api.orders.example.com"],
+      scheme: "https",
+    },
+    {
+      id: "native_bearer",
+      type: "bearer",
+      hosts: ["api.orders.example.com"],
+      scheme: "https",
+    },
   ],
 });
 
@@ -184,7 +200,7 @@ async function pick(name: string, option: string) {
 
 beforeEach(() => {
   clearClientCache();
-  mocks.list.mockReset();
+  mocks.list.mockReset().mockResolvedValue([]);
   mocks.get.mockReset();
   mocks.create.mockReset().mockResolvedValue(connection());
   mocks.update.mockReset().mockResolvedValue(connection());
@@ -195,6 +211,7 @@ beforeEach(() => {
   mocks.secrets
     .mockReset()
     .mockResolvedValue([{ name: "ORDERS_KEY", updatedAt: STAMP }]);
+  mocks.putSecret.mockReset().mockResolvedValue(undefined);
   mocks.push.mockReset();
 });
 
@@ -220,6 +237,209 @@ it("creates a personal apiKey connection from the chosen toolbox scheme", async 
     }),
   );
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/connections"));
+  expect(mocks.putSecret).not.toHaveBeenCalled();
+});
+
+it.each([
+  {
+    scheme: "native_bearer (bearer)",
+    schemeID: "native_bearer",
+    hint: "Paste the raw token without the Bearer prefix.",
+    value: "example-test-token",
+  },
+  {
+    scheme: "rating_auth (apiKey)",
+    schemeID: "rating_auth",
+    hint: "Paste the full Authorization header value. For a Bearer token, include the Bearer prefix.",
+    value: "Bearer example-test-token",
+  },
+])(
+  "saves a masked credential for $scheme before creating the connection",
+  async ({ scheme, schemeID, hint, value }) => {
+    const other = connection({
+      authSchemeID: schemeID,
+      ownerID: "another-user",
+    });
+    mocks.list.mockResolvedValue([
+      other,
+      { ...other, scope: "shared", ownerID: null },
+    ]);
+    renderWithUser(<ConnectionCreatePage />, contributor);
+    await pick("Toolbox", "Orders");
+    await pick("Auth scheme", scheme);
+    const token = await screen.findByLabelText(/^Token/);
+    expect(token).toHaveAttribute("type", "password");
+    expect(token).toHaveAccessibleDescription(hint);
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+    expect(await screen.findByText("Fix these issues")).toBeInTheDocument();
+    expect(mocks.putSecret).not.toHaveBeenCalled();
+    fireEvent.change(token, { target: { value } });
+    const name = screen.getByText(/^CONNECTION_[A-F0-9_]+$/).textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/connections"),
+    );
+    expect(mocks.putSecret).toHaveBeenCalledExactlyOnceWith(name, {
+      value,
+      revision: 2_147_483_647,
+    });
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
+      toolboxID: TOOLBOX_ID,
+      authSchemeID: schemeID,
+      scope: "personal",
+      secret: name,
+    });
+    expect(mocks.putSecret).toHaveBeenCalledBefore(mocks.create);
+    expect(screen.queryByDisplayValue(value)).not.toBeInTheDocument();
+  },
+);
+
+it("offers the existing-secret path for a bearer scheme without writing a value", async () => {
+  renderWithUser(<ConnectionCreatePage />, contributor);
+  await pick("Toolbox", "Orders");
+  await pick("Auth scheme", "native_bearer (bearer)");
+  await pick("Credential source", "Use existing secret");
+  fireEvent.change(await screen.findByPlaceholderText("ORDERS_TOKEN"), {
+    target: { value: "ORDERS_KEY" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/connections"));
+  expect(mocks.putSecret).not.toHaveBeenCalled();
+  expect(mocks.create).toHaveBeenCalledExactlyOnceWith({
+    toolboxID: TOOLBOX_ID,
+    authSchemeID: "native_bearer",
+    scope: "personal",
+    secret: "ORDERS_KEY",
+  });
+});
+
+it.each(["orders_key (apiKey)", "native_bearer (bearer)"])(
+  "preserves the existing secret on scope changes for %s",
+  async (scheme) => {
+    renderWithUser(<ConnectionCreatePage />, admin);
+    await pick("Toolbox", "Orders");
+    if (scheme.startsWith("native")) {
+      await pick("Auth scheme", scheme);
+      await pick("Credential source", "Use existing secret");
+    }
+    fireEvent.change(await screen.findByPlaceholderText("ORDERS_TOKEN"), {
+      target: { value: "ORDERS_KEY" },
+    });
+    await pick("Scope", "Shared");
+    expect(screen.getByPlaceholderText("ORDERS_TOKEN")).toHaveValue(
+      "ORDERS_KEY",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+    await waitFor(() =>
+      expect(mocks.create).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: "shared", secret: "ORDERS_KEY" }),
+      ),
+    );
+    expect(mocks.putSecret).not.toHaveBeenCalled();
+  },
+);
+
+it("links to the owner's matching personal connection without writing a duplicate secret", async () => {
+  const owned = connection({ authSchemeID: "rating_auth" });
+  mocks.list.mockResolvedValue([
+    { ...owned, id: "another-owner", ownerID: "another-user" },
+    { ...owned, id: "shared-connection", scope: "shared", ownerID: null },
+    owned,
+  ]);
+  renderWithUser(<ConnectionCreatePage />, admin);
+  await pick("Toolbox", "Orders");
+  await pick("Auth scheme", "rating_auth (apiKey)");
+  fireEvent.change(await screen.findByLabelText(/^Token/), {
+    target: { value: "Bearer example-test-token" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  expect(
+    await screen.findByRole("link", { name: "Edit existing connection" }),
+  ).toHaveAttribute("href", `/connections/${owned.id}`);
+  expect(mocks.putSecret).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("does not expose a secret write error or try to connect when the write fails", async () => {
+  const value = "example-test-token";
+  mocks.putSecret.mockRejectedValueOnce(new Error(value));
+  renderWithUser(<ConnectionCreatePage />, contributor);
+  await pick("Toolbox", "Orders");
+  await pick("Auth scheme", "native_bearer (bearer)");
+  fireEvent.change(await screen.findByLabelText(/^Token/), {
+    target: { value },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  expect(
+    await screen.findByText(/Could not save the token/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(value)).not.toBeInTheDocument();
+  expect(mocks.create).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/connections"));
+  const [[first], [second]] = mocks.putSecret.mock.calls;
+  expect(first).not.toBe(second);
+  expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ secret: second }),
+  );
+});
+
+it("retries connection creation with only the saved secret name after a partial failure", async () => {
+  const value = "example-test-token";
+  mocks.create.mockRejectedValueOnce(new Error("Connection request failed"));
+  renderWithUser(<ConnectionCreatePage />, contributor);
+  await pick("Toolbox", "Orders");
+  await pick("Auth scheme", "native_bearer (bearer)");
+  fireEvent.change(await screen.findByLabelText(/^Token/), {
+    target: { value },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  expect(
+    await screen.findByText("Connection request failed"),
+  ).toBeInTheDocument();
+  const [[name]] = mocks.putSecret.mock.calls;
+  expect(screen.getByRole("link", { name })).toHaveAttribute(
+    "href",
+    `/secrets/new?name=${name}`,
+  );
+  expect(screen.getByRole("link", { name: "Open Secrets" })).toHaveAttribute(
+    "href",
+    "/secrets",
+  );
+  expect(screen.getByText(/even if you cancel/)).toBeInTheDocument();
+  expect(screen.queryByDisplayValue(value)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/connections"));
+  expect(mocks.putSecret).toHaveBeenCalledTimes(1);
+  expect(mocks.create).toHaveBeenCalledTimes(2);
+  expect(mocks.create.mock.calls[1]).toEqual(mocks.create.mock.calls[0]);
+});
+
+it("clears pasted and saved credentials when changing scheme or scope", async () => {
+  mocks.create.mockRejectedValueOnce(new Error("Connection request failed"));
+  renderWithUser(<ConnectionCreatePage />, admin);
+  await pick("Toolbox", "Orders");
+  await pick("Auth scheme", "native_bearer (bearer)");
+  fireEvent.change(await screen.findByLabelText(/^Token/), {
+    target: { value: "example-test-token" },
+  });
+  await pick("Auth scheme", "rating_auth (apiKey)");
+  const token = await screen.findByLabelText(/^Token/);
+  expect(token).toHaveValue("");
+  fireEvent.change(token, { target: { value: "Bearer example-test-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  expect(
+    await screen.findByText("Connection request failed"),
+  ).toBeInTheDocument();
+
+  await pick("Scope", "Shared");
+  expect(await screen.findByLabelText(/^Token/)).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+  expect(await screen.findByText("Fix these issues")).toBeInTheDocument();
+  expect(mocks.putSecret).toHaveBeenCalledTimes(1);
+  expect(mocks.create).toHaveBeenCalledTimes(1);
 });
 
 it("requires a secret and admin scope before creating", async () => {
@@ -266,7 +486,7 @@ it("creates a shared OAuth client registration as an administrator", async () =>
 });
 
 it("edits a connection without prefilling secret values", async () => {
-  mocks.get.mockResolvedValue(connection());
+  mocks.get.mockResolvedValue(connection({ authSchemeID: "rating_auth" }));
   mocks.update.mockResolvedValue(connection({ disabled: true }));
   renderWithUser(<ConnectionEditPage id={CONNECTION_ID} />, admin);
 
@@ -278,6 +498,11 @@ it("edits a connection without prefilling secret values", async () => {
   ) as HTMLInputElement;
   expect(secret.value).toBe("");
   expect(screen.queryByDisplayValue("ORDERS_KEY")).toBeNull();
+  expect(screen.getByRole("link", { name: "Open Secrets" })).toHaveAttribute(
+    "href",
+    "/secrets",
+  );
+  expect(mocks.toolbox).not.toHaveBeenCalled();
 
   fireEvent.change(secret, { target: { value: "NEW_KEY" } });
   fireEvent.click(screen.getByRole("switch", { name: /Disabled/ }));
