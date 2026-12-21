@@ -17,6 +17,7 @@ import { ArtifactStore } from "@xone/builder/artifact-store"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { PostgresConnectionStore } from "@xone/builder/connection-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
+import { Hash } from "@xone/builder/hash"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
@@ -29,7 +30,6 @@ import { AgentTest } from "@xone/contracts/agent-test"
 import type { Auth } from "@xone/contracts/auth"
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
-import { Registry } from "@xone/contracts/registry"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { SQL } from "bun"
 
@@ -340,47 +340,28 @@ test.skipIf(!url)(
         { scope: PostgresRegistryStore.migration.scope, steps: PostgresRegistryStore.migration.steps.slice(0, 4) },
         { scope: PostgresToolboxStore.migration.scope, steps: PostgresToolboxStore.migration.steps.slice(0, 3) },
       ])
-      await PostgresRegistryStore.connect(legacy).create(
-        Registry.Item.parse({
-          id: serverID,
-          kind: "mcp",
-          name: "echo",
-          category: "tools",
-          description: "Echo.",
-          spec: { prefix: "echo", transport: { type: "http", url: remote.url } },
-          createdAt: now,
-          updatedAt: now,
-        }),
-      )
-      const legacyToolboxes = PostgresToolboxStore.connect(legacy)
-      await legacyToolboxes.saveMcpDefinition({
-        serverID,
-        serverName: "echo",
-        toolName: "echo_ping",
-        remoteName: "ping",
-        baseline: definition,
-        current: definition,
-        baselineHash: Tool.hash(definition),
-        currentHash: Tool.hash(definition),
-        state: "approved",
-        changedAt: null,
-        reviewedAt: null,
-        note: null,
-      })
-      await legacyToolboxes.saveMcpDefinition({
-        serverID,
-        serverName: "echo",
-        toolName: "echo_add",
-        remoteName: "add",
-        baseline: add,
-        current: add,
-        baselineHash: Tool.hash(add),
-        currentHash: Tool.hash(add),
-        state: "approved",
-        changedAt: null,
-        reviewedAt: null,
-        note: null,
-      })
+      const item = {
+        id: serverID,
+        kind: "mcp",
+        name: "echo",
+        category: "tools",
+        description: "Echo.",
+        spec: { prefix: "echo", transport: { type: "http", url: remote.url } },
+        createdAt: now,
+        updatedAt: now,
+      }
+      await legacy`INSERT INTO registry_item (id, kind, name, category, item, created_at, updated_at)
+        VALUES (${serverID}, 'mcp', 'echo', 'tools', ${JSON.stringify(item)}::text::json,
+          ${now}::timestamptz, ${now}::timestamptz)`
+      for (const [toolName, remoteName, entry] of [
+        ["echo_ping", "ping", definition],
+        ["echo_add", "add", add],
+      ] as const) {
+        await legacy`INSERT INTO mcp_tool_review
+          (server_id, tool_name, server_name, remote_name, baseline, current, baseline_hash, current_hash, state)
+          VALUES (${serverID}, ${toolName}, 'echo', ${remoteName}, ${JSON.stringify(entry)}::text::json,
+            ${JSON.stringify(entry)}::text::json, ${Tool.hash(entry)}, ${Tool.hash(entry)}, 'approved')`
+      }
       await PostgresAgentStore.connect(legacy).create(
         AgentSpec.Info.parse({
           id: agentID,
@@ -435,6 +416,11 @@ test.skipIf(!url)(
       const agent = await client.agent.get(agentID)
       expect(agent.spec.tools).toEqual([{ toolbox: toolboxID, version: 1, tools: ["ping", "add"] }])
       expect(agent.errors).toEqual([])
+      const versions = await client.agent.versions(agentID)
+      expect(versions).toHaveLength(1)
+      const agentVersion = await client.agent.version(agentID, 1)
+      expect(agentVersion.spec.tools).toEqual([{ toolbox: toolboxID, version: 1, tools: ["ping", "add"] }])
+      expect(agentVersion.hash).toBe(Hash.sha256(agentVersion.spec))
       const toolbox = await client.toolbox.get(toolboxID)
       expect(toolbox).toMatchObject({
         id: toolboxID,

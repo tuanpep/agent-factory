@@ -66,7 +66,7 @@ it("maps schema validation issues to labelled paths without calling the server",
     target: {
       value: JSON.stringify({
         apiVersion: "wrong",
-        name: "Bad Name",
+        name: "bad/name",
         category: "Bad Category",
       }),
     },

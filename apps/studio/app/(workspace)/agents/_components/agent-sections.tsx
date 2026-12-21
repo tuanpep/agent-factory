@@ -226,14 +226,12 @@ export function ToolsSection({
   draft,
   onChange,
   issues,
-  servers,
   toolboxes,
   disabled,
 }: {
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  servers: Registry.Summary[];
   toolboxes: Toolbox.Summary[];
   disabled?: boolean;
 }) {
@@ -243,7 +241,6 @@ export function ToolsSection({
       <ToolFields
         value={draft.tools}
         onChange={(tools) => onChange({ tools })}
-        servers={servers}
         toolboxes={toolboxes}
         issues={issues}
         disabled={disabled}
