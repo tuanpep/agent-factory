@@ -1,14 +1,26 @@
 # Knowledge, inputs and outputs for agents
 
 Scope: what an agent *knows* (curated knowledge), what a run *takes in* (inputs, files) and what it *gives back*
-(answers, structured outputs, files). Memory is covered by `platform-gap-review.md` proposal 1 and only touched where
+(answers, structured outputs, files). [Agent memory](agent-memory.md) is only touched here where
 it meets knowledge. Compared with Dify, OpenAI (vector stores, file search, code interpreter containers), Claude
 Managed Agents, Copilot Studio, Azure AI Search agentic retrieval, Bedrock Knowledge Bases, Vertex AI RAG Engine,
 LangGraph Store and Letta. Dated 2026-12-20.
 
-## Where we are
+## Current implementation at `560ec13`
 
-| Concern             | Here today                                                                                                                   | Limit                                                                                                   |
+- **Knowledge:** the [API](../../apps/server/src/handlers/knowledge.ts) supports owned/shared bases, uploads, extracted
+  text, search, reindex and artifact promotion. The [index](../../packages/builder/src/knowledge-index.ts) can combine
+  keyword and vector ranking when embeddings are available; knowledge tools return citations. See [Knowledge bases](../../README.md#knowledge-bases)
+  for behavior. This does not imply a Studio management page; that surface is conditional in [consolidation](studio-consolidation.md).
+- **Inputs and outputs:** the [agent contract](../../packages/contracts/src/agent-spec.ts) declares optional input and
+  output schemas and file rules. [Run](../../packages/contracts/src/run.ts) includes typed inputs and structured output;
+  free-text runs still work without an I/O contract. Webhook mappings and scheduled values are in the [trigger contract](../../packages/contracts/src/trigger.ts).
+- **Artifacts:** the [workspace](../../README.md#workspace-and-generated-files) supports versioned text and binary files,
+  conditional writes and signed downloads. Do not infer that every proposed format, retention policy or UI is shipped.
+
+## Original baseline before the I/O and knowledge work
+
+| Concern             | Then                                                                                                                         | Original limit                                                                                          |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Curated knowledge   | Skill files (`Registry.SkillFile`): PDF/Office text extracted on upload, read by the `skill` tool one page at a time           | No search: the model must page through whole files. One skill = one agent concern; no sharing of a corpus across skills; no citations |
 | Admin documents     | `settings.workspace` folder mounted read-only                                                                                | One folder for every agent and user; no access control, no index                                       |
@@ -51,7 +63,7 @@ searchable, access-controlled knowledge resource** and a **declared input/output
    outputs directory all give callers something to rely on other than prose.
 7. **Capture output files by convention**, not by hoping the model cites them (the OpenAI annotations complaints).
 
-## Proposal
+## Original design and follow-ups
 
 ### A. Knowledge bases (P1)
 

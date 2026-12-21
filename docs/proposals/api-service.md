@@ -1,10 +1,12 @@
 # Decision: the API service framework, for a cloud agent platform
 
-Status: proposal. Researched on 2026-12-14. It followed `agent-builder.md` and `agent-builder-storage.md` (Postgres
-only); those superseded design records were removed, so read the current [README](../../README.md) for present storage
-behavior.
+Status: historical proposal, researched 2026-12-14. It followed two removed designs for the agent builder and its
+PostgreSQL storage; their names below refer to those historical records. At `560ec13`, the [server](../../apps/server/src/server.ts)
+uses Hono, the [hand-written contracts](../../packages/contracts/src/api.ts) and Xone auth. oRPC, Better Auth,
+pg-boss and PostgreSQL `LISTEN`/`NOTIFY` event fan-out are proposals here, not the implementation. See the
+[README](../../README.md) for the current auth, dispatch and storage model.
 
-## Pick
+## Original recommendation
 
 | Concern               | Pick                                                                          | Replaces                                                                             |
 | --------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |

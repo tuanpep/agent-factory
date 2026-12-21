@@ -1,12 +1,16 @@
 # Design: a centralized toolbox for reusable agent tools
 
-Status: phases 1-4 implemented in the working tree; phase 5 evaluated with a no-provider decision record
+Status: historical design; phases 1–4 were implemented, and phase 5 evaluated with a no-provider decision record
 ([phase5-custom-code-decision.md](phase5-custom-code-decision.md)). Researched on 2026-12-16, checked against `50a51f8`;
 this document records the design and earlier rationale. Later additions include MCP definition review, persisted
 platform settings and live MCP configuration reconciliation. Code-defined packs named in the original design were
 later replaced by the `native` toolbox source (core tools from `packages/tools`); MCP servers remain separate registry
 refs selected on an agent (see [README](../../README.md)). Phase 4's authentication roles, ownership/review workflow,
 encrypted per-user credentials and audit export are recorded in [phase4-auth-security.md](phase4-auth-security.md).
+
+At `560ec13`, the [toolbox schema](../../packages/contracts/src/toolbox.ts) and [route contracts](../../packages/contracts/src/api.ts)
+supersede the configuration and endpoint sketches below. The schema includes API, OpenAPI, native and MCP sources;
+legacy registry MCP refs are not the model for new agent writes.
 
 This proposal replaces the earlier "define agent tools in Studio" design. It keeps the useful part of that proposal, a
 data-defined HTTP executor, but places it inside a versioned toolbox catalog that can also contain native core tools

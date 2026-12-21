@@ -7,9 +7,21 @@ shipped in `agent_playground-k4s.1`. Compared with Letta, Mem0, Zep/Graphiti, La
 AgentCore Memory, Vertex AI Memory Bank, Claude Managed Agents memory stores (and the Claude memory tool), and
 OpenAI's Agents SDK/ChatGPT memory. Research as of December 2026.
 
-## Where we are
+## Current implementation at `560ec13`
 
-| Piece   | Today                                                                                                  | Gap                                                                                                                                      |
+The [memory contract](../../packages/contracts/src/memory.ts) and [store](../../packages/builder/src/memory-store.ts)
+have kinds, source run provenance, lifecycle, expiry, revisions and update. Recall uses lexical relevance (including
+PostgreSQL full-text search) and bounded selection, not just latest-first injection; semantic embeddings are not
+established by this implementation. [Extraction](../../packages/builder/src/memory-extraction.ts) can consolidate
+finished-run observations and open instruction drafts. [Memory routes](../../apps/server/src/handlers/memory.ts) expose
+personal edit/export and controls; Studio has an [agent memory panel](../../apps/studio/app/%28workspace%29/agents/_components/agent-memory-panel.tsx).
+Shared memory is supported and model proposals can require review; tainted writes and known secrets are handled in the
+[guard pipeline](../../packages/agent/src/loop.ts), not just in a prompt. Memory-specific evals exist in the repository;
+no eval or live run was executed for this review.
+
+## Original baseline before memory v2
+
+| Piece   | Then                                                                                                   | Original gap                                                                                                                             |
 | ------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Model   | `Memory.Info { id, namespace, text ≤ 500, createdAt, updatedAt }` (`packages/contracts/src/memory.ts`) | No kind, no source run, no status, no validity or expiry. `updatedAt` is never changed by anything                                       |
 | Scopes  | `user`, `user_agent` (default), `none`; `agent:<id>` is in the namespace type but nothing writes to it | No shared, curated memory per agent; no way for a builder to seed memory                                                                 |
@@ -82,7 +94,7 @@ removed with everything derived from it.
   `pgvector` when an embedding model is set, sharing the `Embedder` port and search code with knowledge bases.
   Validity timestamps give most of Graphiti's temporal value without a graph.
 
-## Proposals
+## Original proposals and remaining design questions
 
 ### M1. Richer entries, revisions and update (P0)
 

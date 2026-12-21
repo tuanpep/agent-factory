@@ -1,14 +1,18 @@
 # Mastra gaps: serving agents over MCP, native providers with fallbacks, live scoring
 
-Scope: what is still missing after comparing the platform with Mastra's agent docs (December 2026), once the work
-already shipped on `origin/dev` (`111c95b`) and the open epics are counted. Most of Mastra's agent features already
-have a counterpart here or a proposal of their own. This one covers only the three gaps nothing else covers. Dated
-2026-12-20.
+Status: research and proposals, not a delivery decision. Original comparison: 2026-12-20, `origin/dev` at `111c95b`.
+The [platform gap review](platform-gap-review.md) retains the broader comparison and cross-cutting requirements;
+this document owns the deeper designs for published agents served over MCP, native providers/fallbacks and prompt
+caching, and live scoring. Pre-release evaluation remains separate from scoring production traffic.
 
-> The local `dev` checkout is 7 commits behind `origin/dev`. This proposal is written against `origin/dev`, which
-> already has `io` contracts, guardrails, knowledge bases, agent versions and labels.
+Source update at `560ec13`: the [agent contract](../../packages/contracts/src/agent-spec.ts) includes I/O;
+[memory v2](agent-memory.md), [guardrails](guardrails.md), [hybrid knowledge search](knowledge-and-artifacts.md) and
+[agent test cases](../../README.md#agent-test-cases) have implementations. The [route inventory](../../packages/contracts/src/api.ts),
+[model adapter](../../packages/agent/src/model/openai.ts) and [telemetry](../../apps/server/src/telemetry.ts) do not establish
+an MCP agent-serving endpoint, a native-provider fallback chain or live scorers. A–C remain proposals; no runtime checks
+or tracking decisions were made in this pass.
 
-## Where we stand against Mastra
+## Original comparison against Mastra (`111c95b`)
 
 | Mastra feature                                                           | Here                                                                                               | Status            |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ----------------- |

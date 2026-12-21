@@ -3,6 +3,17 @@
 Scope: everything except toolboxes and the registry. Compared with LangGraph Agent Server (LangSmith), Dify, OpenAI
 Agents SDK / AgentKit, Claude Managed Agents, Copilot Studio, n8n, Letta and Mastra. Dated 2026-12-19.
 
+Status: historical comparative review. The original gaps, rankings and designs below are preserved, not a current
+backlog. Source reconciliation at `560ec13`:
+
+| Original areas | Current home and remaining question |
+| --- | --- |
+| 1, 4 — memory, workspaces, attachments | [Memory v2](agent-memory.md), [workspace behavior](../../README.md#workspace-and-generated-files) and [knowledge/I/O](knowledge-and-artifacts.md) cover scoped memory, session workspace, attachments and declared I/O. Keep the original isolation and provider-content requirements as context. |
+| 2, 3 — releases, evaluation | [Versions and history](../../README.md#versions-and-history) covers drafts, pins, cases and registry gates; agent rollback is a label move, not the new-version sketch below. Dataset/experiment comparison and pre-release judging remain distinct from [live scoring](mastra-gaps.md#c-live-scoring-on-real-runs-p2). |
+| 5, 6 — triggers and human input | [Run and trigger contracts](../../packages/contracts/src/api.ts) and [hardening findings](studio-hardening.md#revalidation-at-560ec13) cover cron/webhook/key runs, input requests, edited approvals and follow-ups. [MCP serving](mastra-gaps.md#a-serve-published-agents-over-mcp-p1) owns the later agent-channel proposal. |
+| 7, 8 — recovery and spend | [Loop](../../packages/agent/src/loop.ts) has stable idempotency keys and reconfirms interrupted unsafe calls; upstream exactly-once is not guaranteed. [Settings](../../packages/contracts/src/settings.ts) has cost quotas; [provider/fallback research](mastra-gaps.md#b-native-providers-fallback-models-and-prompt-caching-p1) owns cache-aware provider follow-ups. |
+| 9–11 — delegation, telemetry, context | [Engine](../../packages/agent/src/engine.ts), [telemetry](../../apps/server/src/telemetry.ts) and [compaction](../../packages/agent/src/compaction.ts) cover handoff/parallel reads, GenAI spans and clearing tool results before summarizing. Child recovery and stable-prefix caching should be assessed separately; do not infer them from these features. |
+
 ## What is already strong
 
 Keep these; most comparable platforms do worse.
@@ -17,9 +28,9 @@ Keep these; most comparable platforms do worse.
   guard entirely.
 - **Agents as data, provider-neutral `Model` port.**
 
-## Gaps, ranked
+## Original gaps, ranked
 
-| #   | Area                         | Here today                                                                  | How others handle it                                                                                                                                                          | Severity |
+| #   | Area                         | Baseline then                                                               | How others handle it                                                                                                                                                          | Severity |
 | --- | ---------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | 1   | Memory and workspace scoping | `notes.md` and `workspace/` are one folder shared by every user and agent   | LangGraph Store is namespaced (`(user_id, "memories")`); Managed Agents attaches memory stores per session; Letta keeps memory blocks per agent; ChatGPT memory is per user | P0       |
 | 2   | Agent versioning             | `PUT /api/agents/:id` replaces in place; resume reads the current spec      | LangGraph assistants have versions; Dify has draft → publish → rollback; AgentKit and Copilot Studio publish versions                                                        | P0       |
@@ -33,7 +44,7 @@ Keep these; most comparable platforms do worse.
 | 10  | Observability export         | Own events only                                                             | OpenTelemetry GenAI semantic conventions (Langfuse, LangSmith, Arize, Datadog all ingest them); OpenAI traces dashboard                                                       | P2       |
 | 11  | Context management           | Summary replaces old steps, chars/4 estimate                                | Anthropic context editing clears old tool results first, then compacts; OpenAI conversation compaction; prompt caching keeps a stable prefix                                  | P3       |
 
-## Proposals
+## Original proposals and follow-ups
 
 ### 1. Scoped memory and per-session workspaces (P0)
 

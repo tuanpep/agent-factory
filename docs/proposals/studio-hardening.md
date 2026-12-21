@@ -7,7 +7,30 @@ own reviews (`toolbox-v2-auth-security.md`, `phase4-auth-security.md`, `registry
 tool misuse, ASI03 identity and privilege abuse, ASI04 supply chain) and the OWASP AI Agent Security Cheat Sheet
 ("least agency", fail closed, approvals bound to the exact action).
 
-## What is already solid
+## Revalidation at `560ec13`
+
+Source inspection on 2026-12-21; no runtime checks were run. Priorities and proposals below preserve the original
+review. Use this table, not the original ranking, to decide what still needs work.
+
+| # | Status | Current evidence and follow-up |
+| --- | --- | --- |
+| 1 | Addressed on legacy update; conditional on draft writes | [Agent contract](../../packages/contracts/src/agent-spec.ts#L261) requires the client revision on `PUT`, while draft compare-and-set is optional. [Builder](../../packages/builder/src/builder.ts#L3546) forwards the supplied draft revision. Preserve stale-write tests and check other writers separately. |
+| 2 | Addressed on HTTP create/update | [Agent handlers](../../apps/server/src/handlers/agent.ts) pass the actor; [Builder](../../packages/builder/src/builder.ts#L3522) writes it to published versions. Internal writes may still use `system`. |
+| 3 | Addressed in rendering; residual model risk | [Trigger rendering](../../packages/contracts/src/trigger.ts#L208) separates webhook data; [Builder](../../packages/builder/src/builder.ts#L2185) starts tainted runs; [Studio](../../apps/studio/app/%28workspace%29/agents/_components/triggers-panel.tsx#L350) previews the block. Data separation does not make the model injection-proof. |
+| 4 | Addressed by default; explicit policy can differ | [Settings](../../packages/contracts/src/settings.ts#L82) and [gate](../../packages/agent/src/permission.ts#L108) use effect-aware fallback; Studio shows an [effective risk summary](../../apps/studio/app/%28workspace%29/agents/_components/agent-editor.tsx#L866). Review explicit allow rules rather than assuming every installed policy is fail-closed. |
+| 5 | Addressed with remaining policy choices | [Server](../../apps/server/src/server.ts#L186) checks self, grants and enabled service accounts; [Builder](../../packages/builder/src/builder.ts#L2206) supports explicit key run-as and expiry. Keys still default to the creator; [run reads](../../apps/server/src/handlers/run.ts#L17) are scoped to the key's own runs. |
+| 6 | Addressed for named config actions; verify coverage by action | [Builder](../../packages/builder/src/builder.ts#L2228) records key events and has config audit writes for agents, triggers, providers and settings. [Policy](../../apps/server/src/auth/policy.ts#L185) exposes a separate admin config audit export. Do not infer every draft or label action is audited. |
+| 7 | Partly addressed | [Agent routes](../../apps/server/src/handlers/agent.ts) separate draft, publish and test cases; [registry promotion](../../packages/builder/src/builder.ts#L3257) can gate on follower tests. [Agent label promotion](../../packages/builder/src/builder.ts#L3598) checks dependent compatibility, not the same test gate. Legacy save and auto-promotion remain. |
+| 8 | Addressed for origin and policy | [Run contract](../../packages/contracts/src/run.ts#L65) records origin; [settings](../../packages/contracts/src/settings.ts#L133) default unattended asks to reject. The proposed notifications and reporting should be evaluated separately. |
+| 9 | Partly addressed | [Policy](../../apps/server/src/auth/policy.ts#L101) requires admin-recent for agent edits, trigger create/update/rotate, key create, provider writes, toolbox publish/rollback/draft approval and registry create/update. Trigger remove, key revoke and registry publish/promote are admin; toolbox change requests have separate rules. |
+| 10 | Partly addressed | [Server](../../apps/server/src/server.ts#L61) caps bodies; [Builder](../../packages/builder/src/builder.ts#L2133) checks per-trigger limits and optional timestamped signature verification. No request replay ledger is shown in that path; concurrency checking is not proof of an atomic multi-process cap. |
+| 11 | Addressed for listed bounds | [Agent bounds](../../packages/contracts/src/agent-spec.ts#L346) limit text and ref counts; [settings](../../packages/contracts/src/settings.ts#L45) cap steps and tokens. The current bounds, not the original proposed numbers, govern. |
+| 12 | Partly addressed | [Policy](../../apps/server/src/auth/policy.ts#L101) restricts full spec, history, diff, triggers and key listing to admins; draft read has its own authenticated policy. A per-agent membership policy is not established by those route roles. |
+| 13 | Addressed at save boundary | [Agent handlers](../../apps/server/src/handlers/agent.ts) and [trigger/key handlers](../../apps/server/src/handlers/trigger.ts) return typed invalid fields. Field placement still depends on Studio mapping. |
+| 14 | Partly addressed | [Trigger input](../../packages/contracts/src/trigger.ts#L461) refuses new pins; old stored pins can remain and [dispatch](../../packages/builder/src/builder.ts#L2118) does not apply them. Trigger label/version selection remains a proposal. |
+| 15 | Partly addressed | [Studio config](../../apps/studio/next.config.ts) sets HSTS and an API `frame-ancestors` CSP. Page-level script and connect CSP are not configured there. |
+
+## Original strengths at `bfd14e7`
 
 - Every agent write compiles first; a spec that cannot run is stored nowhere. Dependents are recompiled before a save
   that would break them (`saveAgent`, `packages/builder/src/builder.ts:1807`).
@@ -19,7 +42,7 @@ tool misuse, ASI03 identity and privilege abuse, ASI04 supply chain) and the OWA
 - Studio sends `frame-ancestors 'none'`, `nosniff`, `X-Frame-Options: DENY`; the `/api` proxy refuses foreign `Host`
   and cross-site writes.
 
-## Findings, ranked
+## Original findings, ranked
 
 | #   | Finding                                                                                                                                                                                                 | Where                                                                       | Risk (OWASP)        | Severity |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------- | -------- |
@@ -39,7 +62,7 @@ tool misuse, ASI03 identity and privilege abuse, ASI04 supply chain) and the OWA
 | 14  | A trigger's `version` pin is stored but ignored: cron and webhook starts never pass it (run start has no version yet).                                                                                  | `builder.ts:1132,1158`                                                      | change safety       | P2       |
 | 15  | Studio CSP is only `frame-ancestors`; no `script-src`/`connect-src`, no HSTS in production.                                                                                                             | `apps/studio/next.config.ts`                                                | XSS blast radius    | P3       |
 
-## Proposals
+## Original proposals
 
 ### 1. Optimistic concurrency from the client (P0, finding 1)
 
@@ -135,7 +158,7 @@ tool misuse, ASI03 identity and privilege abuse, ASI04 supply chain) and the OWA
 - Nonce-based `script-src 'self' 'nonce-…' 'strict-dynamic'`, `connect-src 'self'`, `object-src 'none'`,
   `base-uri 'none'`, and `Strict-Transport-Security` when served over HTTPS. Same for Chat.
 
-## Suggested order
+## Original suggested order
 
 1. Proposals 1, 2 (small, fix silent data loss and missing authorship).
 2. Proposals 4 and 3, then 8 (close the unattended prompt-injection path).

@@ -1,9 +1,12 @@
 # Proposal: Toolbox v2, easier to define, manage, version and contribute
 
-Status: draft for discussion, 2026-12-19. Builds on `studio-tools.md` (the current toolbox design) and keeps its
-security decisions and the "no custom code" decision in `phase5-custom-code-decision.md`.
+Status: historical proposal (2026-12-19). At `560ec13`, [toolbox contracts](../../packages/contracts/src/toolbox.ts)
+and the [current version model](../../README.md#toolboxes-and-versions) supersede the original baseline and sketches.
+MCP sources, semantic versions/selectors, import/export, connections and change requests have source implementations;
+their existence does not imply every option below shipped. Rollback is a new patch release, not a registry label move.
+See [auth security](toolbox-v2-auth-security.md) and [no custom code](phase5-custom-code-decision.md) for those decisions.
 
-## Summary
+## Original summary
 
 Today's toolbox is a solid, secure core: immutable versions, definition hashes, pins, review and an egress-restricted
 HTTP runtime. It is hard to use at scale for four reasons:
@@ -22,7 +25,7 @@ definition diff, agents pinned to ranges with a resolved lock, credentials moved
 connections, and change requests that anyone can open.** Each piece follows an existing standard (MCP, OpenAPI with
 Overlay, semver and lock files, Arazzo for later workflows) so we adopt conventions instead of inventing them.
 
-## 1. Where we are
+## 1. Original baseline
 
 | Area | Today | Where |
 | --- | --- | --- |

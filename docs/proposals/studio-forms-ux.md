@@ -1,10 +1,8 @@
 # Design: Studio form UX (easy to use, less error-prone)
 
-Status: proposed (2026-12-17). Field/interaction reference for the Studio console rebuild in
-[studio-console.md](studio-console.md) (2026-12-18, after commit `5ad2308`); companion to
-`docs/proposals/studio-ui-redesign.md` (superseded for the rebuild). The implementation mapping below refers to the
-closed earlier phases; use the `studio-console.md` issue map for current work. No server, contract, permission or
-review-rule changes.
+Status: proposed (2026-12-17). Field and interaction reference within the approved [Studio design language](studio-design-language.md).
+The [console rebuild](studio-console.md) provides historical context. This design does not change server contracts,
+permissions or review rules.
 
 ## Problem
 
@@ -13,7 +11,7 @@ are mostly bare MultiSelects, complex values are raw JSON textareas, there is no
 validation appears only after pressing Save, and the primary action sits at the bottom of a long page. With full-width
 pages the problem gets worse if inputs simply stretch to the window.
 
-Current evidence:
+Original evidence (before the rebuild):
 
 - `agents/agent-editor.tsx` (339 lines): Basics, prompt, tools, references, rules and limits in one column; save at
   the bottom; no dirty state; effective configuration is printed above the form (saved state only); order-sensitive
@@ -94,7 +92,7 @@ Sticky action bar (bottom, always visible): Save status · Discard (optional) ·
 | `OrderedList` | Explicit up/down reorder for rules, prompt blocks, policies and other order-sensitive lists. |
 | `CollectionEditor` / `CollectionCard` | Header + add button + empty state + collapsible item cards with summary, labelled remove and optional reorder. |
 | `useDirtyGuard(snapshot)` | Compares current normalized draft against the saved snapshot; sets dirty state; blocks `beforeunload` and asks before in-app navigation when dirty. |
-| `StatusBadge` | Existing readiness/review/risk/permission semantics in one place (from the UI redesign). |
+| `StatusBadge` | Show readiness, review state, risk and permissions consistently. |
 | `ConfirmModal` | Accessible confirmation for delete, rollback, accept-definition and publish-impact actions. |
 
 ### Behaviour
@@ -239,14 +237,3 @@ when the item is used or is the ceiling.
   alternative or explicit "Advanced JSON" label; unsaved changes never lost silently; first validation error is
   focused and summarized; repeated collections have empty states and labelled controls; no secret value rendered;
   `bun run check` and tests pass; responsive checks at 320/768/1280.
-
-## Implementation mapping
-
-- **Phase 2 (`agent-playground-10k.3`):** build and test the shared primitives listed above (plus `EditorPage`,
-  `SaveStatus`, `SectionNav`, `PairsEditor`, `SchemaParamsEditor`, `CollectionEditor`, `OrderedList`).
-- **Phase 3 (`agent-playground-10k.4`):** apply compact form grids and table patterns to Users, Secrets and Ceiling
-  lists/forms.
-- **Phase 4 (`agent-playground-10k.5`):** rebuild Agent, Toolbox and Registry item editors to this design; split
-  `toolbox-editor.tsx` into section components (General, Source/credentials, Operations, Test, Versions/Review) and
-  keep behaviour parity.
-- **Phase 6 (`agent-playground-10k.7`):** accessibility/responsive/i18n checklist includes these form flows.
