@@ -35,6 +35,7 @@ function detail(): AgentDetail {
       category: "common",
     }),
     errors: [],
+    revision: 1,
   };
 }
 

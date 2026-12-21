@@ -1,7 +1,9 @@
 # xone CLI
 
-Keep toolbox manifests in git and validate, diff, push, pull or test them from a terminal or CI. The database stays
-the store; a manifest is portable input/output for `ToolboxManifest.Info` (`xone.dev/toolbox/v1`).
+Keep toolbox, skill, prompt, policy and agent manifests in git and validate, diff, push, pull or promote them from a
+terminal or CI. The database stays the store; a manifest is portable input/output for `ToolboxManifest.Info`
+(`xone.dev/toolbox/v1`), Agent Skills folders (`SKILL.md`), prompt Markdown, and policy/agent YAML (`apiVersion:
+xone.dev/policy/v1` / `xone.dev/agent/v1`).
 
 ```bash
 # Against a local server with `bun run dev` or `bun run dev:server`
@@ -16,6 +18,14 @@ bun run xone toolbox diff orders.yaml
 bun run xone toolbox push orders.yaml --submit --note "Sync orders manifest"
 bun run xone toolbox pull orders --out orders.yaml
 bun run xone toolbox test orders.yaml --id tbx_...
+
+# Registry items and agents: keep the folder/file in git, push drafts, promote explicitly
+bun run xone skill validate skills/leave-policy
+bun run xone skill push skills/leave-policy --expected-draft-revision 2
+bun run xone prompt diff prompts/system-rules.md
+bun run xone policy pull spend-approval --version 1 --out spend-approval.yaml
+bun run xone agent push agents/travel-planner.yaml --locked
+bun run xone promote agent travel-planner --changelog "Release travel planner"
 ```
 
 `bun run xone` from the repo root runs `apps/cli/src/main.ts`; from `apps/cli` use `bun run start -- ...` or put the
@@ -56,6 +66,32 @@ server's `409 conflict`.
   and are reported as `SKIP` without confirming. `expect.status` checks status classes such as `2xx` (and the status of
   a non-2xx failure). The current server test result does not report an exact 2xx code or output schema, so exact 2xx
   numbers and `matchesOutputSchema` are reported as failures rather than assumed.
+
+## Registry and agent manifests
+
+`xone skill|prompt|policy|agent <command>` reads the portable formats from proposal 4.8:
+
+- **skill**: a folder named after the item with `SKILL.md` and its attached files flat beside it, or the exported
+  `.zip` (or a `SKILL.md` alone). Frontmatter has `name`, `description` and optional `metadata.{category,version,xone-id}`;
+  the body is everything after the closing `---`.
+- **prompt**: one Markdown file with the same frontmatter mapping and a non-empty body.
+- **policy**: YAML/JSON with `apiVersion: xone.dev/policy/v1`, head fields, `rules` and `noRemember`.
+- **agent**: YAML/JSON with `apiVersion: xone.dev/agent/v1`, head fields, refs by `name` plus `label` or `version`, and
+  optional `lock`.
+
+Every object is strict: unknown keys are refused. `validate <manifest>` checks locally and writes field errors at
+their paths (`--json` prints `{ local: { ok, errors } }`). `diff <manifest>` resolves the item by `--id` or manifest
+name, exports the latest published version (or `--version <n>`), ignores `version`/`xone-id` (and `lock` unless
+`--lock`), and exits 1 on differences. `push <manifest>` validates and imports a draft through the real `Client`; it
+never publishes. `--expected-draft-revision <n>` is the server's optimistic guard, and `agent push --locked` asks
+the server to verify every lock entry. `pull <name-or-id>` exports the draft or `--version`; a skill writes a folder
+when `--out` is a path (or the zip bytes when it ends in `.zip`), prompt writes Markdown, policy/agent write YAML, and
+`--format json|yaml|md|zip` selects another form. Agent exports accept `--lock`.
+
+`xone <kind> promote <name-or-id>` (or `xone promote <kind> <name-or-id>`, or `xone promote <id>` when the ID prefix
+names the kind) publishes the current server draft through the admin update route with an optional
+`--changelog <text>`. It needs the same admin rights as Studio, so a contributor token is refused with 403. Names
+resolve case-insensitively and are refused when more than one matches; `--id` targets an ID directly.
 
 ## Notes
 

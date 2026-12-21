@@ -151,7 +151,7 @@ it("opens promote dialog with checks, requireTests toggle and override after gat
       detail={skill()}
       usage={{
         agents: [
-          { id: "agt_01900000-0000-7000-8000-000000000004", name: "follower" },
+          { id: "agt_01900000-0000-7000-8000-000000000004", name: "follower", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 0 },
         ],
         ceiling: false,
       }}

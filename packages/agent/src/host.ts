@@ -7,6 +7,7 @@ import { Model } from "./model"
 import type { Agent } from "./agent"
 import type { Config } from "./config"
 import { Engine } from "./engine"
+import type { Guard } from "./guard"
 import type { Store } from "./store"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
@@ -17,6 +18,8 @@ export interface Settings {
   retry: { attempts: number; baseMs: number; maxMs: number }
   permission: Permission.Ruleset
   permissionTimeoutSeconds: number
+  /** Unattended ask policy; omitted defaults to reject with feedback. */
+  unattended?: SettingsContract.Info["unattended"]
   compaction: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars: number
   repeatLimit: number
@@ -42,8 +45,14 @@ export interface Options {
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
   memory?: Engine.MemorySource
+  /** Content guards applied by the engine at each stage. */
+  guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
+  /** Files currently in a run's session workspace, for declared output file checks. */
+  workspaceFiles?: (runID: string) => Promise<readonly { filename: string; mediaType?: string }[]>
   /** Redacts live-only events before they reach listeners. */
   redactEphemeral?: (
     runID: string,
@@ -104,6 +113,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         model: currentModel(settings),
         ruleset: settings.permission,
         permissionTimeoutMs: settings.permissionTimeoutSeconds * 1000,
+        unattendedOnAsk: settings.unattended?.onAsk ?? "reject",
         compaction: settings.compaction,
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,
@@ -117,7 +127,10 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     agents,
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.guards ? { guards: options.guards } : {}),
+    ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    ...(options.workspaceFiles ? { workspaceFiles: options.workspaceFiles } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })

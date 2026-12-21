@@ -40,7 +40,7 @@ const categories: Registry.CategoryCount[] = [
 ];
 
 it("exposes all contract kinds", () => {
-  expect(KINDS).toEqual(["policy", "skill", "mcp", "prompt"]);
+  expect(KINDS).toEqual(["policy", "guardrail", "skill", "mcp", "prompt"]);
 });
 
 it("parses known params, strips unknown and invalid values and applies safe defaults", () => {
@@ -127,12 +127,14 @@ it("counts filters, kinds per category and category totals", () => {
 
   expect(kindCounts(categories)).toEqual({
     policy: 2,
+    guardrail: 0,
     skill: 3,
     mcp: 1,
     prompt: 1,
   });
   expect(kindCounts(categories, "travel")).toEqual({
     policy: 0,
+    guardrail: 0,
     skill: 3,
     mcp: 1,
     prompt: 0,

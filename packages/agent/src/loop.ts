@@ -3,6 +3,8 @@ export * as Loop from "./loop"
 import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
+import { TOOL_NAMES } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import { TokenUsage } from "@xone/contracts/token-usage"
@@ -10,8 +12,11 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
 import type { Connection } from "./connection"
+import { Guard } from "./guard"
+import { Guardrail } from "./guardrail"
 import { Model } from "./model"
-import type { Permission } from "./permission"
+import { Output } from "./output"
+import { Permission } from "./permission"
 import { Prompts } from "./prompts"
 import type { Store } from "./store"
 import { Tool } from "./tool"
@@ -26,6 +31,8 @@ export interface Options {
   userID?: string
   /** Effective long-term memory settings for the running agent. */
   memory?: { scope: "user" | "user_agent" | "none"; readOnly?: boolean }
+  /** Knowledge base IDs the running agent's knowledge tools may search, when it has any. */
+  knowledgeBases?: readonly string[]
   task: string
   /** Artifact IDs attached to the task, included in the first user message as content parts. */
   attachmentIDs?: readonly string[]
@@ -75,12 +82,22 @@ export interface Options {
   publish: (input: Event.Input) => unknown
   /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
   takeQueued?: () => string[]
+  /** Declared output contract: structured result schema and/or expected workspace files. */
+  output?: Agent.Info["output"]
+  /** Files currently in the run's session workspace, for declared output file checks. */
+  workspaceFiles?: () => Promise<readonly { filename: string; mediaType?: string }[]>
   /** Overrides a prepared tool's effect when the effect depends on the parsed input (such as `task`). */
   effectOf?: (prepared: Tool.Prepared) => Tool.Effect
   /** Continues an unanswered call from stored state on resume; undefined uses the default `INTERRUPTED` handling. */
   resumeCall?: (call: Model.ToolCall, step: number) => Promise<Tool.Outcome | undefined>
   /** The outcome of a tool call that handed the run off, ending the run after this reply's calls. */
   handoff?: (callID: string) => Handoff | undefined
+  /** Content guards for each stage. Evaluated in list order; see `Guard.evaluate` for the documented order. */
+  guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: () => readonly string[]
+  /** Start already tainted, for input from an untrusted source such as a webhook body. */
+  tainted?: boolean
   signal?: AbortSignal
 }
 
@@ -103,7 +120,25 @@ export interface Checkpoint {
   visual?: Visual
   /** Unsafe calls whose side effect may already have happened without a recorded result. */
   started?: StartedCall[]
+  /** True once the run has taken in untrusted content; carried so resumed runs stay tainted. */
+  tainted?: boolean
+  /** The validated structured result submitted with `submit_result`. */
+  result?: { value: unknown }
+  /** Invalid structured-result submissions so far; the run fails after the second. */
+  invalidSubmissions?: number
+  lastSubmissionError?: string
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
+  /** The model was already told it must call `submit_result` before finishing. */
+  submissionNudged?: boolean
+  /** The model was already told a required declared output file is missing. */
+  outputFilesNudged?: boolean
 }
+
+type Submission = { valid: true; value: unknown } | { valid: false; error: string }
+type DeclaredFile = NonNullable<NonNullable<Agent.Info["output"]>["files"]>[number]
+type Completion =
+  { kind: "done"; presentation?: Presentation.Info; output?: unknown; warnings?: string[] } | { kind: "continue" }
 
 /** A run may show a single result, never select an arbitrary winner among multiple results. */
 type Visual = ({ kind: "single"; tool: string } & Tool.Visual) | { kind: "withheld" }
@@ -126,6 +161,7 @@ export const AskUserInput = z.object({
 const askUserDefinition = Tool.definition(
   Tool.define({
     name: ASK_USER,
+    trust: "trusted",
     description:
       "Ask the person a question and wait for their answer. Use it when you need a decision or information you cannot get another way. Give choices when the answer is one of a few options.",
     input: AskUserInput,
@@ -137,54 +173,157 @@ const askUserDefinition = Tool.definition(
 )
 
 /**
+ * Runs the guards for one stage and returns the resulting content. The loop publishes each non-allow verdict as
+ * `guardrail.tripped` through `announce`.
+ */
+async function evaluateGuards(
+  options: Options,
+  guards: readonly Guard.Guard[],
+  stage: Guard.Stage,
+  content: string,
+  meta: { callID?: string; tool?: string } = {},
+): Promise<Guard.Outcome> {
+  if (!guards.length) return { action: "allow", content, findings: [] }
+  return Guard.evaluate(guards, {
+    stage,
+    content,
+    runID: options.runID,
+    ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
+    ...(options.userID === undefined ? {} : { userID: options.userID }),
+    ...(meta.callID === undefined ? {} : { callID: meta.callID }),
+    ...(meta.tool === undefined ? {} : { tool: meta.tool }),
+  })
+}
+
+async function check(
+  options: Options,
+  stage: Guard.Stage,
+  content: string,
+  meta: { callID?: string; tool?: string } = {},
+): Promise<Guard.Outcome> {
+  const guards =
+    stage === "memory.write"
+      ? [...(options.guards ?? []), ...Guardrail.memoryDefaults(options.knownSecrets)]
+      : (options.guards ?? [])
+  return evaluateGuards(options, guards, stage, content, meta)
+}
+
+async function announceFindings(options: Options, findings: readonly Guard.Finding[], callID?: string) {
+  for (const finding of findings) {
+    await options.publish({
+      type: "guardrail.tripped",
+      stage: finding.stage,
+      guardrailID: finding.guardrailID,
+      version: finding.version,
+      action: finding.action,
+      reason: finding.reason,
+      ...(callID === undefined ? {} : { callID }),
+    })
+  }
+}
+
+async function announce(options: Options, outcome: Guard.Outcome, callID?: string) {
+  await announceFindings(options, outcome.findings, callID)
+}
+
+function stopped(action: Guard.Outcome["action"]): boolean {
+  return action === "block" || action === "trip"
+}
+
+function blockedMessage(outcome: Guard.Outcome): string {
+  return `Blocked by guardrail: ${outcome.findings.at(-1)?.reason ?? "Blocked by a guardrail."}`
+}
+
+/**
  * The agent loop. Each step is one model call; every tool call it asks for is answered, matched by ID,
  * before the next step. Ends when the model stops calling tools, the step limit is hit, the run is
- * cancelled, the model repeats itself, a budget runs out or a model call fails. The caller records the outcome
- * and announces `run.finished`.
+ * cancelled, the model repeats itself, a budget runs out, a guardrail stops it or a model call fails. The caller
+ * records the outcome and announces `run.finished`.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
   const resumed = options.resume ? await resume(options, options.resume) : undefined
+  const input = resumed ? undefined : await check(options, "input", options.task)
+  const task = input?.content ?? options.task
   const state: State = resumed
     ? resumed.state
     : {
         messages: [
-          { role: "system", content: options.systemPrompt ?? Prompts.DEFAULT_SYSTEM },
+          { role: "system", content: systemPrompt(options.systemPrompt ?? Prompts.DEFAULT_SYSTEM) },
           ...history(options.history ?? []),
-          { role: "user", content: await taskContent(options) },
+          { role: "user", content: await taskContent(options, task) },
         ],
         usage: TokenUsage.empty(),
         steps: 0,
         toolCalls: 0,
         toolErrors: 0,
+        tainted: options.tainted === true || (options.history ?? []).some(Prompts.hasUntrustedData),
       }
   const memory: Memory = { repeats: 0 }
+  const end = (
+    status: Run.Status,
+    answer: string,
+    extra?: { presentation?: Presentation.Info; output?: unknown; warnings?: string[] },
+  ): Store.Outcome => {
+    const {
+      visual,
+      tainted: _tainted,
+      result,
+      invalidSubmissions,
+      lastSubmissionError,
+      submissionNudged,
+      outputFilesNudged,
+      ...record
+    } = state
+    void result
+    void invalidSubmissions
+    void lastSubmissionError
+    void submissionNudged
+    void outputFilesNudged
+    return {
+      status,
+      answer,
+      ...record,
+      ...(extra?.presentation && { presentation: extra.presentation }),
+      ...(extra && "output" in extra ? { output: extra.output } : {}),
+      ...(extra?.warnings?.length ? { warnings: extra.warnings } : {}),
+    }
+  }
   if (!options.resume) {
-    await options.publish({ type: "run.started", task: options.task, agent: options.agent, model: options.model.id })
+    await options.publish({ type: "run.started", task, agent: options.agent, model: options.model.id })
+    if (input) await announce(options, input)
+    if (input && stopped(input.action)) return end("blocked", blockedMessage(input))
   }
-  const end = (status: Run.Status, answer: string, presentation?: Presentation.Info): Store.Outcome => {
-    const { visual, ...record } = state
-    return { status, answer, ...record, ...(presentation && { presentation }) }
-  }
+  if (resumed?.blocked !== undefined) return end("blocked", resumed.blocked)
   if (resumed?.handoff !== undefined) return end(resumed.handoff.status, resumed.handoff.answer)
+  if (resumed?.state.result !== undefined) {
+    const finished = await checkCompletion(options, state, undefined)
+    if (finished.kind === "done") return end("completed", lastText(state.messages), finished)
+  }
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
     // Also covers the start of the run (step 0): no model call starts once a quota is already over.
     const quota = await overQuota(options, state)
     if (quota) return end("budget_exceeded", quota.message)
-    await appendQueued(options, state)
+    const queued = await appendQueued(options, state)
+    if (queued.blocked !== undefined) return end("blocked", queued.blocked)
     state.steps++
     const outcome = await step(options, state, memory)
     if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
     if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
     if (outcome.kind === "done") {
       // A message that arrived while the model was finishing still gets a next step.
-      if (await appendQueued(options, state)) continue
-      return end("completed", lastText(state.messages), outcome.presentation)
+      const followUp = await appendQueued(options, state)
+      if (followUp.blocked !== undefined) return end("blocked", followUp.blocked)
+      if (followUp.appended) continue
+      const finished = await checkCompletion(options, state, outcome.presentation)
+      if (finished.kind === "continue") continue
+      return end("completed", lastText(state.messages), finished)
     }
     if (outcome.kind === "handoff") return end(outcome.status, outcome.answer)
     if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
     if (outcome.kind === "continue") continue
+    if (outcome.kind === "blocked") return end("blocked", outcome.answer)
     if (outcome.kind === "looped") {
       return end(
         "looped",
@@ -201,19 +340,87 @@ export async function execute(options: Options): Promise<Store.Outcome> {
   )
 }
 
-/** Appends follow-up messages queued since the last step and checkpoints them before the next model call. */
-async function appendQueued(options: Options, state: State): Promise<boolean> {
+/**
+ * The end-of-run checks: declared output files and the structured result. A missing required file is reported to the
+ * model once before the run is allowed to complete with a warning.
+ */
+async function checkCompletion(
+  options: Options,
+  state: State,
+  presentation: Presentation.Info | undefined,
+): Promise<Completion> {
+  const declared = options.output?.files ?? []
+  const required = declared.filter((file) => file.required)
+  if (!required.length)
+    return {
+      kind: "done",
+      ...(presentation ? { presentation } : {}),
+      ...(state.result === undefined ? {} : { output: state.result.value }),
+    }
+  const files = (await options.workspaceFiles?.().catch(() => [])) ?? []
+  const missing = required.filter((file) => !satisfied(file, files))
+  if (!missing.length)
+    return {
+      kind: "done",
+      ...(presentation ? { presentation } : {}),
+      ...(state.result === undefined ? {} : { output: state.result.value }),
+    }
+  if (!state.outputFilesNudged) {
+    state.outputFilesNudged = true
+    state.messages.push({
+      role: "user",
+      content:
+        `This run is still missing required output file(s): ${missing.map(describeRequired).join("; ")}. ` +
+        "Write them with write_file, then finish.",
+    })
+    return { kind: "continue" }
+  }
+  return {
+    kind: "done",
+    ...(presentation ? { presentation } : {}),
+    ...(state.result === undefined ? {} : { output: state.result.value }),
+    warnings: missing.map((file) => `Required output file '${file.name}' is missing.`),
+  }
+}
+
+function satisfied(file: DeclaredFile, files: readonly { filename: string; mediaType?: string }[]) {
+  const found = files.find((candidate) => candidate.filename === file.name)
+  if (!found) return false
+  if (!file.mediaType) return true
+  return mediaTypeBase(found.mediaType ?? "") === mediaTypeBase(file.mediaType)
+}
+
+function mediaTypeBase(value: string) {
+  return value.split(";", 1)[0]!.trim().toLowerCase()
+}
+
+function describeRequired(file: DeclaredFile) {
+  return file.mediaType ? `'${file.name}' (${file.mediaType})` : `'${file.name}'`
+}
+
+/**
+ * Appends follow-up messages queued since the last step, each through the `input` stage, and checkpoints
+ * them before the next model call.
+ */
+async function appendQueued(options: Options, state: State): Promise<{ appended: boolean; blocked?: string }> {
   const queued = options.takeQueued?.() ?? []
-  if (!queued.length) return false
-  for (const content of queued) state.messages.push({ role: "user", content })
-  await options.checkpoint?.(snapshot(state))
-  return true
+  if (!queued.length) return { appended: false }
+  let appended = false
+  for (const content of queued) {
+    const input = await check(options, "input", content)
+    await announce(options, input)
+    if (stopped(input.action)) return { appended, blocked: blockedMessage(input) }
+    state.messages.push({ role: "user", content: input.content })
+    appended = true
+  }
+  if (appended) await options.checkpoint?.(snapshot(state))
+  return { appended }
 }
 
 /** The task as plain text, or text followed by image and file parts when the run carries attachments. */
-async function taskContent(options: Options): Promise<Model.UserMessage["content"]> {
-  if (!options.attachmentIDs?.length) return options.task
-  const parts: Model.Part[] = [{ type: "text", text: options.task }]
+async function taskContent(options: Options, task: string): Promise<Model.UserMessage["content"]> {
+  if (!options.attachmentIDs?.length) return task
+  const parts: Model.Part[] = [{ type: "text", text: task }]
   for (const artifactID of options.attachmentIDs) {
     const info = await options.attachments?.info(options.runID, artifactID)
     if (!info) throw new Error(`Attachment '${artifactID}' was not found in this session workspace.`)
@@ -257,20 +464,32 @@ function unanswered(messages: Model.Message[]): Model.ToolCall[] {
  * with a started marker (its side effect may already have happened, so it asks permission again before running), a
  * child run the engine can continue from its checkpoint, or a call whose output ended in a handoff.
  */
-async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state: State; handoff?: Handoff }> {
+async function resume(
+  options: Options,
+  checkpoint: Checkpoint,
+): Promise<{ state: State; handoff?: Handoff; blocked?: string }> {
   const calls = unanswered(checkpoint.messages)
   await options.publish({
     type: "run.resumed",
     fromStep: checkpoint.steps,
     interruptedCalls: calls.map((call) => call.id),
   })
-  const state = structuredClone(checkpoint)
+  const cloned = structuredClone(checkpoint)
+  const state: State = {
+    ...cloned,
+    tainted: cloned.tainted === true || cloned.messages.some(Prompts.hasUntrustedData),
+  }
   let handoff: Handoff | undefined
+  let blocked: string | undefined
   const mark = (callID: string) => {
     const ended = options.handoff?.(callID)
     if (ended !== undefined) handoff = ended
   }
   for (const call of calls) {
+    if (blocked !== undefined) {
+      await finish(options, state, resumedStopped(options, call, blocked))
+      continue
+    }
     if (call.name === ASK_USER) {
       await finish(options, state, askUserRunning(options, checkpoint.steps, call))
       continue
@@ -281,9 +500,13 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state
       mark(call.id)
       continue
     }
-    if (isStarted(state, checkpoint.steps, call.id) && (await retryUnsafe(options, state, checkpoint.steps, call))) {
-      mark(call.id)
-      continue
+    if (isStarted(state, checkpoint.steps, call.id)) {
+      const retried = await retryUnsafe(options, state, checkpoint.steps, call)
+      if (retried.retried) {
+        mark(call.id)
+        if (retried.blocked !== undefined) blocked = retried.blocked
+        continue
+      }
     }
     await options.publish({
       type: "tool.finished",
@@ -293,6 +516,7 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state
       output: INTERRUPTED,
       isError: true,
       durationMs: 0,
+      trust: trustOf(options, call.name),
     })
     state.toolCalls++
     state.toolErrors++
@@ -300,67 +524,157 @@ async function resume(options: Options, checkpoint: Checkpoint): Promise<{ state
     state.messages.push({ role: "tool", callID: call.id, content: INTERRUPTED })
     clearStarted(state, checkpoint.steps, call.id)
   }
-  return handoff === undefined ? { state } : { state, handoff }
+  return {
+    state,
+    ...(handoff === undefined ? {} : { handoff }),
+    ...(blocked === undefined ? {} : { blocked }),
+  }
 }
 
 /**
  * Retries an unsafe call that may have run before the crash. It always asks a person, even when the policy or a
- * saved approval would allow the tool, because repeating an effect is the decision being made. Returns false when
- * the tool can no longer be prepared, so the caller falls back to `INTERRUPTED`.
+ * saved approval would allow the tool, because repeating an effect is the decision being made. The stored
+ * arguments go through `tool.input` and a memory save also through `memory.write`, as on a fresh call. Returns
+ * `retried: false` when the tool can no longer be prepared, so the caller falls back to `INTERRUPTED`.
  */
-async function retryUnsafe(options: Options, state: State, step: number, call: Model.ToolCall): Promise<boolean> {
-  const prepared = options.tools.prepare(call.name, call.arguments)
-  if ("error" in prepared) return false
+async function retryUnsafe(
+  options: Options,
+  state: State,
+  step: number,
+  call: Model.ToolCall,
+): Promise<{ retried: boolean; blocked?: string }> {
+  const initial = options.tools.prepare(call.name, call.arguments)
+  if ("error" in initial) return { retried: false }
+  const refused = (outcome: Tool.Outcome, audit: Audit): Running => ({
+    call,
+    started: performance.now(),
+    outcome: Promise.resolve(outcome),
+    parallel: false,
+    audit,
+  })
+  const input = await check(options, "tool.input", call.arguments, { callID: call.id, tool: call.name })
+  await announce(options, input, call.id)
+  if (stopped(input.action)) {
+    const trip = input.action === "trip" ? blockedMessage(input) : undefined
+    await finish(options, state, refused(Tool.failure(blockedMessage(input)), lookedUpAudit(options, call, false)))
+    return trip === undefined ? { retried: true } : { retried: true, blocked: trip }
+  }
+  const guarded = input.content
+  const parsed = guarded === call.arguments ? initial : options.tools.prepare(call.name, guarded)
+  if ("error" in parsed) {
+    await finish(
+      options,
+      state,
+      refused(
+        Tool.failure(`Invalid arguments after guardrail redaction: ${parsed.error}`),
+        lookedUpAudit(options, call, false),
+      ),
+    )
+    return { retried: true }
+  }
   // A reconfirming gate asks even when the policy allows, keeps any deny in the governing ruleset, and ignores
   // saved, remembered and `always` approvals.
-  const gate = options.permission.reconfirm(prepared.tool.name)
+  const gate = options.permission.reconfirm(parsed.tool.name)
   const decision = await gate.ask(
     {
       runID: options.runID,
       callID: call.id,
-      tool: prepared.tool.name,
-      resources: prepared.resources,
-      arguments: call.arguments,
+      tool: parsed.tool.name,
+      resources: parsed.resources,
+      arguments: guarded,
+      tainted: state.tainted,
+      effect: options.effectOf?.(parsed) ?? Tool.effectOf(parsed.tool),
     },
     options.signal,
   )
   const approval: Approval = decision.allowed ? "allowed" : decision.reason === "denied" ? "denied" : "rejected"
-  const edited = decision.allowed ? withEdit(options, prepared, decision) : prepared
-  const invalid = "error" in edited
-  const audit: Audit = {
-    pin: invalid ? prepared.tool.pin : edited.tool.pin,
-    resources: invalid ? prepared.resources : edited.resources,
-    approval,
+  const audit: Audit = { pin: parsed.tool.pin, resources: parsed.resources, approval }
+  if (!decision.allowed && decision.reason === "denied") {
+    await finish(
+      options,
+      state,
+      refused(
+        Tool.failure(
+          `The permission policy does not allow ${parsed.tool.name} on ${parsed.resources.join(", ") || "this input"}.`,
+        ),
+        audit,
+      ),
+    )
+    return { retried: true }
+  }
+  if (!decision.allowed) {
+    await finish(
+      options,
+      state,
+      refused(
+        {
+          output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+          isError: false,
+        },
+        audit,
+      ),
+    )
+    return { retried: true }
+  }
+  const edited = withEdit(options, parsed, decision)
+  if ("error" in edited) {
+    await finish(
+      options,
+      state,
+      refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" }),
+    )
+    return { retried: true }
+  }
+  let tool = edited
+  if (tool.tool.name === TOOL_NAMES.save) {
+    const memoryInput = tool.input as { text?: unknown }
+    if (typeof memoryInput.text === "string") {
+      const write = await check(options, "memory.write", memoryInput.text, { callID: call.id, tool: tool.tool.name })
+      await announce(options, write, call.id)
+      if (stopped(write.action)) {
+        const trip = write.action === "trip" ? blockedMessage(write) : undefined
+        await finish(
+          options,
+          state,
+          refused(Tool.failure(blockedMessage(write)), { ...audit, resources: tool.resources, approval: "allowed" }),
+        )
+        return trip === undefined ? { retried: true } : { retried: true, blocked: trip }
+      }
+      if (write.action === "redact") {
+        const rewritten = options.tools.prepare(tool.tool.name, JSON.stringify({ ...memoryInput, text: write.content }))
+        if ("error" in rewritten) {
+          await finish(
+            options,
+            state,
+            refused(Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`), {
+              ...audit,
+              resources: tool.resources,
+              approval: "allowed",
+            }),
+          )
+          return { retried: true }
+        }
+        tool = rewritten
+      }
+    }
   }
   const running: Running = {
     call,
     started: performance.now(),
     parallel: false,
-    effect: invalid ? Tool.effectOf(prepared.tool) : (options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)),
-    audit,
-    outcome: decision.allowed
-      ? invalid
-        ? Promise.resolve(Tool.failure(`Edited arguments are invalid: ${edited.error}`))
-        : options.tools.execute(edited, {
-            runID: options.runID,
-            callID: call.id,
-            idempotencyKey: `${options.runID}:${call.id}`,
-            step,
-            signal: options.signal,
-          })
-      : Promise.resolve(
-          decision.reason === "denied"
-            ? Tool.failure(
-                `The permission policy does not allow ${prepared.tool.name} on ${prepared.resources.join(", ") || "this input"}.`,
-              )
-            : {
-                output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
-                isError: false,
-              },
-        ),
+    guardOutput: true,
+    effect: options.effectOf?.(tool) ?? Tool.effectOf(tool.tool),
+    audit: { pin: tool.tool.pin, resources: tool.resources, approval: "allowed" },
+    outcome: options.tools.execute(tool, {
+      runID: options.runID,
+      callID: call.id,
+      idempotencyKey: `${options.runID}:${call.id}`,
+      step,
+      signal: options.signal,
+    }),
   }
-  await finish(options, state, running)
-  return true
+  const blocked = await finish(options, state, running)
+  return blocked === undefined ? { retried: true } : { retried: true, blocked }
 }
 
 /** Re-parses a call when the person edited its arguments before allowing it. */
@@ -388,7 +702,7 @@ function snapshot(state: State): Checkpoint {
   return structuredClone(state)
 }
 
-type State = Checkpoint
+type State = Checkpoint & { tainted: boolean }
 /** What the loop remembers between steps that is not part of the recorded outcome. */
 type Memory = {
   measured?: { tokens: number; messageCount: number }
@@ -399,6 +713,7 @@ type StepOutcome =
   | { kind: "done"; presentation?: Presentation.Info }
   | ({ kind: "handoff" } & Handoff)
   | { kind: "budget"; message: string }
+  | { kind: "blocked"; answer: string }
   | { kind: "continue" }
   | { kind: "looped" }
   | { kind: "failed"; message: string }
@@ -411,16 +726,42 @@ async function step(options: Options, state: State, memory: Memory): Promise<Ste
 }
 
 async function advance(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
-  const { response, presentation } = await generate(options, state, memory)
+  const { response, presentation, blocked } = await generate(options, state, memory)
+  if (blocked !== undefined) return { kind: "blocked", answer: blocked }
   const calls = Model.toolCalls(response.message)
   // The budget only stops more work: a final answer always completes the run.
-  if (calls.length === 0) return { kind: "done", presentation }
+  if (calls.length === 0) {
+    if (options.output?.schema && state.result === undefined) {
+      if (!state.submissionNudged) {
+        state.submissionNudged = true
+        state.messages.push({
+          role: "user",
+          content:
+            `This run requires a structured result. Call the '${Output.SUBMIT_RESULT}' tool with a JSON object ` +
+            "matching the declared output schema before finishing.",
+        })
+        return { kind: "continue" }
+      }
+      return {
+        kind: "failed",
+        message: `The model finished without calling '${Output.SUBMIT_RESULT}' with a valid result.`,
+      }
+    }
+    return { kind: "done", presentation }
+  }
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
   const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
   if (exceeded) return exceeded
-  const handoff = await answerCalls(options, state, calls)
-  if (handoff !== undefined) return { kind: "handoff", ...handoff }
+  const answered = await answerCalls(options, state, calls)
+  if (answered.blocked !== undefined) return { kind: "blocked", answer: answered.blocked }
+  if (answered.handoff !== undefined) return { kind: "handoff", ...answered.handoff }
+  if (state.result !== undefined) return { kind: "done", presentation }
+  if (options.output?.schema && (state.invalidSubmissions ?? 0) >= 2)
+    return {
+      kind: "failed",
+      message: `The model did not submit a valid structured result: ${state.lastSubmissionError ?? "validation failed"}`,
+    }
   return guard(options, state, memory, calls)
 }
 
@@ -502,7 +843,11 @@ function windowStart(window: "day" | "month", now: Date): string {
  * Compacts if due, then makes the one model call of the step and records its reply. With `publishEphemeral` and a
  * model that has `stream`, the call streams and each text delta is published live (never stored).
  */
-async function generate(options: Options, state: State, memory: Memory) {
+async function generate(
+  options: Options,
+  state: State,
+  memory: Memory,
+): Promise<{ response: Model.Response; presentation?: Presentation.Info; blocked?: string }> {
   if (options.compaction) {
     const compacted = await Compaction.compact(state.messages, options.model, {
       ...options.compaction,
@@ -520,6 +865,8 @@ async function generate(options: Options, state: State, memory: Memory) {
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
   const definitions = options.tools.definitions()
   if (!options.tools.lookup(ASK_USER)) definitions.push(askUserDefinition)
+  if (options.output?.schema && !options.tools.lookup(Output.SUBMIT_RESULT))
+    definitions.push(Output.definition(options.output.schema))
   const request: Model.Request = {
     messages: visual
       ? [
@@ -542,16 +889,93 @@ async function generate(options: Options, state: State, memory: Memory) {
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
   }
   const model = options.model
-  // Buffer only the possible control reply. Ordinary text streams as soon as it differs.
+  const outputGuards = (options.guards ?? []).filter((guard) => guard.stages.includes("output"))
+  // Only the leading deterministic guards can process deltas as they arrive: a classifier or full-answer guard
+  // must see the whole answer before any later guard changes it, preserving the documented list order.
+  const firstFull = outputGuards.findIndex((guard) => guard.stream === undefined)
+  const streamedGuards =
+    firstFull === -1
+      ? outputGuards.filter(
+          (guard): guard is Guard.Guard & { stream: () => Guard.Stream } => guard.stream !== undefined,
+        )
+      : outputGuards
+          .slice(0, firstFull)
+          .filter((guard): guard is Guard.Guard & { stream: () => Guard.Stream } => guard.stream !== undefined)
+  const remainingOutputGuards = outputGuards.slice(streamedGuards.length)
+  const streamActive = Boolean(options.publishEphemeral) && model.stream !== undefined && streamedGuards.length > 0
+  const buffering =
+    Boolean(options.publishEphemeral) && (streamActive ? remainingOutputGuards.length > 0 : outputGuards.length > 0)
+  // Buffer only the possible control reply. Ordinary text streams as soon as it differs. Deterministic output
+  // guards redact deltas as they arrive; classifier and other full-answer guards hold the stream back until they
+  // see the whole final answer.
   let prefix: string | undefined = ""
   const publishDelta = (delta: string) => options.publishEphemeral?.({ type: "text.delta", step: state.steps, delta })
+  const buffered: string[] = []
+  const openStreams = streamActive ? streamedGuards.map((guard) => ({ guard, stream: guard.stream() })) : []
+  const parts: string[] = []
+  const streamFindings: Guard.Finding[] = []
+  const streamReported = new Set<string>()
+  let streamTerminal: { action: "block" | "trip" } | undefined
+  const recordChunk = (guard: Guard.Guard, chunk: Guard.Chunk): string => {
+    if (chunk.verdict && chunk.verdict.action !== "allow") {
+      if (chunk.verdict.action === "redact" && streamReported.has(guard.id)) return chunk.content
+      const finding = Guard.finding(guard, "output", chunk.verdict)
+      if (finding) streamFindings.push(finding)
+      if (chunk.verdict.action === "redact") streamReported.add(guard.id)
+      else if (!streamTerminal) streamTerminal = { action: chunk.verdict.action }
+    }
+    return chunk.content
+  }
+  const output = (text: string) => {
+    if (!text) return
+    parts.push(text)
+    if (buffering) buffered.push(text)
+    else publishDelta(text)
+  }
+  const processDelta = (delta: string): string => {
+    if (!streamActive || streamTerminal) return streamTerminal ? "" : delta
+    let content = delta
+    for (const { guard, stream } of openStreams) {
+      if (!content) break
+      content = recordChunk(guard, stream.push(content))
+      if (streamTerminal) return ""
+    }
+    return content
+  }
+  const emit = (delta: string) => {
+    if (!streamActive) {
+      if (buffering) buffered.push(delta)
+      else publishDelta(delta)
+      return
+    }
+    const processed = processDelta(delta)
+    if (processed) output(processed)
+  }
+  const flushStreams = () => {
+    if (!streamActive) return
+    for (let index = 0; index < openStreams.length; index += 1) {
+      if (streamTerminal) break
+      const current = openStreams[index]!
+      let content = recordChunk(current.guard, current.stream.end())
+      if (streamTerminal) break
+      for (let next = index + 1; next < openStreams.length && content; next += 1) {
+        const downstream = openStreams[next]!
+        content = recordChunk(downstream.guard, downstream.stream.push(content))
+        if (streamTerminal) {
+          content = ""
+          break
+        }
+      }
+      if (content) output(content)
+    }
+  }
   const response =
     options.publishEphemeral && model.stream
       ? await model.stream(request, (delta) => {
-          if (prefix === undefined) return publishDelta(delta)
+          if (prefix === undefined) return emit(delta)
           prefix += delta
           if (Presentation.USE.startsWith(prefix)) return
-          publishDelta(prefix)
+          emit(prefix)
           prefix = undefined
         })
       : await model.generate(request)
@@ -569,13 +993,95 @@ async function generate(options: Options, state: State, memory: Memory) {
       ? (selected?.fallback ?? "No single visual answer is available. Please try again.")
       : null
     : message.content
-  if (prefix && !control) publishDelta(prefix)
+  if (prefix && !control) emit(prefix)
+  const streamed = streamActive && !control
+  if (streamed) flushStreams()
+  const streamedText = parts.join("")
+  if (streamed && streamTerminal) {
+    await announceFindings(options, streamFindings)
+    state.messages.push({ ...message, content: null })
+    await options.publish({
+      type: "step.finished",
+      step: state.steps,
+      text: null,
+      finishReason: response.finishReason,
+      usage,
+    })
+    return {
+      response,
+      presentation: undefined,
+      blocked: blockedMessage({
+        action: streamTerminal.action,
+        content: streamedText,
+        findings: streamFindings,
+      }),
+    }
+  }
+  if (final && content !== null) {
+    let outputOutcome: Guard.Outcome
+    if (streamed) {
+      if (remainingOutputGuards.length > 0) {
+        const fullOutcome = await evaluateGuards(options, remainingOutputGuards, "output", streamedText)
+        const action =
+          fullOutcome.action === "block" || fullOutcome.action === "trip"
+            ? fullOutcome.action
+            : streamFindings.length > 0 || fullOutcome.action === "redact"
+              ? "redact"
+              : "allow"
+        outputOutcome = { action, content: fullOutcome.content, findings: [...streamFindings, ...fullOutcome.findings] }
+      } else {
+        outputOutcome = {
+          action: streamFindings.length > 0 ? "redact" : "allow",
+          content: streamedText,
+          findings: streamFindings,
+        }
+      }
+    } else {
+      outputOutcome = await check(options, "output", content)
+    }
+    await announce(options, outputOutcome)
+    if (stopped(outputOutcome.action)) {
+      state.messages.push({ ...message, content: null })
+      await options.publish({
+        type: "step.finished",
+        step: state.steps,
+        text: null,
+        finishReason: response.finishReason,
+        usage,
+      })
+      return { response, presentation: undefined, blocked: blockedMessage(outputOutcome) }
+    }
+    if (buffering && !control) {
+      if (!streamed) {
+        if (outputOutcome.action === "allow" && outputOutcome.content === content) {
+          for (const delta of buffered) publishDelta(delta)
+        } else publishDelta(outputOutcome.content)
+      } else if (outputOutcome.action === "redact" && outputOutcome.content !== streamedText) {
+        publishDelta(outputOutcome.content)
+      } else {
+        for (const delta of buffered) publishDelta(delta)
+      }
+    }
+    // Keep toolCalls intact, but never store the control reply as conversational text.
+    state.messages.push({ ...message, content: outputOutcome.content })
+    await options.publish({
+      type: "step.finished",
+      step: state.steps,
+      text: outputOutcome.content,
+      finishReason: response.finishReason,
+      usage,
+    })
+    return { response, presentation: outputOutcome.action === "allow" ? selected?.presentation : undefined }
+  }
+  if (streamed) await announceFindings(options, streamFindings)
+  if (buffering && !control) for (const delta of buffered) publishDelta(delta)
+  const remaining = streamed && content !== null ? streamedText : content
   // Keep toolCalls intact, but never store the control reply as conversational text.
-  state.messages.push({ ...message, content })
+  state.messages.push({ ...message, content: remaining })
   await options.publish({
     type: "step.finished",
     step: state.steps,
-    text: content,
+    text: remaining,
     finishReason: response.finishReason,
     usage,
   })
@@ -586,43 +1092,58 @@ async function generate(options: Options, state: State, memory: Memory) {
  * Permission is asked one call at a time, in the order the model asked. Consecutive approved read-only calls
  * run together; anything else waits for them first. Results always enter the history in call order.
  */
-async function answerCalls(options: Options, state: State, calls: Model.ToolCall[]): Promise<Handoff | undefined> {
+async function answerCalls(
+  options: Options,
+  state: State,
+  calls: Model.ToolCall[],
+): Promise<{ handoff?: Handoff; blocked?: string }> {
   const batch: Running[] = []
   let handoff: Handoff | undefined
+  let blocked: string | undefined
   const record = (running: Running) => {
     const ended = options.handoff?.(running.call.id)
     if (ended !== undefined) handoff = ended
   }
   const flush = async () => {
     for (const running of batch.splice(0)) {
-      await finish(options, state, running)
+      const trip = await finish(options, state, running)
+      if (trip !== undefined && blocked === undefined) blocked = trip
       record(running)
     }
   }
 
   for (const call of calls) {
+    if (blocked !== undefined) {
+      await finish(options, state, await stoppedRunning(options, state.steps, call, blocked))
+      continue
+    }
     if (options.signal?.aborted) {
       await flush()
       await finish(options, state, await cancelled(options, state.steps, call))
       continue
     }
-    const approved = await begin(options, state.steps, call)
-    if (approved.parallel) {
+    const approved = await begin(options, state, call)
+    if (approved.blocked !== undefined && blocked === undefined) blocked = approved.blocked
+    if (approved.parallel && approved.blocked === undefined) {
       batch.push(start(approved))
       continue
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
-    if (approved.effect === "unsafe") {
+    if (approved.effect === "unsafe" && approved.blocked === undefined) {
       state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
       await options.checkpoint?.(snapshot(state))
     }
     const running = start(approved)
-    await finish(options, state, running)
+    const trip = await finish(options, state, running)
+    if (trip !== undefined && blocked === undefined) blocked = trip
     record(running)
   }
   await flush()
-  return handoff
+  return {
+    ...(handoff === undefined ? {} : { handoff }),
+    ...(blocked === undefined ? {} : { blocked }),
+  }
 }
 
 type Approval = "allowed" | "denied" | "rejected" | "none"
@@ -635,7 +1156,13 @@ type Running = {
   parallel: boolean
   /** Set only for a call that may execute; undefined for one refused before running. */
   effect?: Tool.Effect
+  /** True when `outcome` came from executing the tool, so `tool.output` guards apply. */
+  guardOutput?: boolean
+  /** Set when a trip ended the run; the call is still answered so history stays matched. */
+  blocked?: string
   audit: Audit
+  /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
+  submission?: Submission
 }
 
 /** A call that passed parsing and permission (or was refused), not yet started. */
@@ -646,8 +1173,13 @@ function start(approved: Approved): Running {
   return { ...rest, started: performance.now(), outcome: run() }
 }
 
-/** Publishes `tool.called`, parses, asks permission, and starts the tool unless it was refused. */
-async function begin(options: Options, step: number, call: Model.ToolCall): Promise<Approved> {
+/**
+ * Publishes `tool.called`, parses, runs `tool.input` guards, asks permission, runs `memory.write` guards for a
+ * memory save, and starts the tool unless it was refused or stopped. Order: parse, `tool.input`, permission,
+ * `memory.write`, execute, `tool.output` (applied when the outcome is recorded).
+ */
+async function begin(options: Options, state: State, call: Model.ToolCall): Promise<Approved> {
+  const step = state.steps
   await options.publish({
     type: "tool.called",
     step,
@@ -655,37 +1187,74 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     tool: call.name,
     arguments: call.arguments,
   })
-  const refused = (outcome: Tool.Outcome, audit: Audit = { resources: [], approval: "none" }): Approved => ({
+  const refused = (
+    outcome: Tool.Outcome,
+    audit: Audit = { resources: [], approval: "none" },
+    blocked?: string,
+  ): Approved => ({
     call,
     run: () => Promise.resolve(outcome),
     parallel: false,
     audit,
+    ...(blocked === undefined ? {} : { blocked }),
   })
+  const guardInput = async (raw: string): Promise<string | Approved> => {
+    const input = await check(options, "tool.input", raw, { callID: call.id, tool: call.name })
+    await announce(options, input, call.id)
+    if (stopped(input.action)) {
+      const trip = input.action === "trip" ? blockedMessage(input) : undefined
+      return refused(Tool.failure(blockedMessage(input)), lookedUpAudit(options, call, false), trip)
+    }
+    return input.content
+  }
   if (call.name === ASK_USER) {
+    const guarded = await guardInput(call.arguments)
+    if (typeof guarded !== "string") return guarded
+    const effective = guarded === call.arguments ? call : { ...call, arguments: guarded }
     return {
-      call,
-      run: () => askUserOutcome(options, call),
+      call: effective,
+      run: () => askUserOutcome(options, effective),
       parallel: false,
       audit: { resources: [], approval: "none" },
     }
   }
+  if (call.name === Output.SUBMIT_RESULT && options.output?.schema) {
+    const { outcome, submission } = submitOutcome(options.output.schema, call.arguments)
+    return {
+      call,
+      run: () => Promise.resolve(outcome),
+      parallel: false,
+      audit: { resources: [], approval: "none" },
+      submission,
+    }
+  }
   const prepared = options.tools.prepare(call.name, call.arguments)
   if ("error" in prepared) return refused(Tool.failure(prepared.error), lookedUpAudit(options, call, false))
-  const audit = { pin: prepared.tool.pin, resources: prepared.resources, approval: "none" as Approval }
+  const guarded = await guardInput(call.arguments)
+  if (typeof guarded !== "string") return guarded
+  const parsed = guarded === call.arguments ? prepared : options.tools.prepare(call.name, guarded)
+  if ("error" in parsed)
+    return refused(
+      Tool.failure(`Invalid arguments after guardrail redaction: ${parsed.error}`),
+      lookedUpAudit(options, call, false),
+    )
+  const audit = { pin: parsed.tool.pin, resources: parsed.resources, approval: "none" as Approval }
   const decision = await options.permission.ask(
     {
       runID: options.runID,
       callID: call.id,
-      tool: prepared.tool.name,
-      resources: prepared.resources,
-      arguments: call.arguments,
+      tool: parsed.tool.name,
+      resources: parsed.resources,
+      arguments: guarded,
+      tainted: state.tainted,
+      effect: options.effectOf?.(parsed) ?? Tool.effectOf(parsed.tool),
     },
     options.signal,
   )
   if (!decision.allowed && decision.reason === "denied") {
     return refused(
       Tool.failure(
-        `The permission policy does not allow ${prepared.tool.name} on ${prepared.resources.join(", ") || "this input"}.`,
+        `The permission policy does not allow ${parsed.tool.name} on ${parsed.resources.join(", ") || "this input"}.`,
       ),
       { ...audit, approval: "denied" },
     )
@@ -699,9 +1268,34 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       { ...audit, approval: "rejected" },
     )
   }
-  const edited = withEdit(options, prepared, decision)
+  let edited = withEdit(options, parsed, decision)
   if ("error" in edited)
     return refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" })
+  if (edited.tool.name === TOOL_NAMES.save) {
+    const input = edited.input as { text?: unknown }
+    if (typeof input.text === "string") {
+      const write = await check(options, "memory.write", input.text, { callID: call.id, tool: edited.tool.name })
+      await announce(options, write, call.id)
+      if (stopped(write.action)) {
+        const trip = write.action === "trip" ? blockedMessage(write) : undefined
+        return refused(
+          Tool.failure(blockedMessage(write)),
+          { ...audit, resources: edited.resources, approval: "allowed" },
+          trip,
+        )
+      }
+      if (write.action === "redact") {
+        const rewritten = options.tools.prepare(edited.tool.name, JSON.stringify({ ...input, text: write.content }))
+        if ("error" in rewritten)
+          return refused(Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`), {
+            ...audit,
+            resources: edited.resources,
+            approval: "allowed",
+          })
+        edited = rewritten
+      }
+    }
+  }
   const run = () =>
     options.tools.execute(edited, {
       runID: options.runID,
@@ -711,6 +1305,7 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
       ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
       ...(options.userID === undefined ? {} : { userID: options.userID }),
       ...(options.memory === undefined ? {} : { memory: options.memory }),
+      ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
       publish: (event) => options.publish(event),
       signal: options.signal,
       ...(options.connection
@@ -720,8 +1315,8 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
                 {
                   runID: options.runID,
                   callID: call.id,
-                  tool: prepared.tool.name,
-                  arguments: call.arguments,
+                  tool: edited.tool.name,
+                  arguments: guarded,
                   ...need,
                 },
                 signal ?? options.signal,
@@ -735,8 +1330,44 @@ async function begin(options: Options, step: number, call: Model.ToolCall): Prom
     run,
     parallel: effect === "read",
     effect,
+    guardOutput: true,
     audit: { ...audit, resources: edited.resources, approval: "allowed" },
   }
+}
+
+const checkers = new WeakMap<object, ReturnType<typeof Output.compile>>()
+
+function checkerFor(schema: Record<string, unknown>) {
+  const cached = checkers.get(schema)
+  if (cached) return cached
+  const compiled = Output.compile(schema)
+  checkers.set(schema, compiled)
+  return compiled
+}
+
+/** A built-in `submit_result` call: validates its arguments against the declared output schema. */
+function submitOutcome(
+  schema: Record<string, unknown>,
+  raw: string,
+): { outcome: Tool.Outcome; submission: Submission } {
+  const checker = checkerFor(schema)
+  if ("error" in checker) {
+    const error = `Output schema is invalid: ${checker.error}`
+    return { outcome: Tool.failure(error), submission: { valid: false, error } }
+  }
+  const value = parse(raw)
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    const error = "Result must be a JSON object."
+    return { outcome: Tool.failure(Output.invalid(error)), submission: { valid: false, error } }
+  }
+  const parsed = checker.parse(value)
+  if (parsed.ok)
+    return {
+      outcome: { output: "Result submitted.", isError: false },
+      submission: { valid: true, value: parsed.value },
+    }
+  const error = Output.invalid(parsed.error)
+  return { outcome: Tool.failure(error), submission: { valid: false, error } }
 }
 
 /** A built-in `ask_user` call: waits for the person's answer through the gate, with the gate's timeout. */
@@ -760,9 +1391,11 @@ function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Ou
       output:
         result.answer !== null
           ? result.answer
-          : result.timedOut
-            ? "No answer: the user did not respond in time."
-            : "No answer: the question was cancelled.",
+          : result.unattended
+            ? Permission.UNATTENDED_ANSWER
+            : result.timedOut
+              ? "No answer: the user did not respond in time."
+              : "No answer: the question was cancelled.",
       isError: false,
     }))
 }
@@ -789,6 +1422,17 @@ function resumedRunning(options: Options, call: Model.ToolCall, outcome: Tool.Ou
   }
 }
 
+/** Answers a call left unanswered on resume after a guardrail trip ended the run, keeping calls matched by ID. */
+function resumedStopped(options: Options, call: Model.ToolCall, blocked: string): Running {
+  return {
+    call,
+    started: performance.now(),
+    outcome: Promise.resolve(Tool.failure(blocked)),
+    parallel: false,
+    audit: lookedUpAudit(options, call, true),
+  }
+}
+
 async function cancelled(options: Options, step: number, call: Model.ToolCall): Promise<Running> {
   await options.publish({
     type: "tool.called",
@@ -806,6 +1450,24 @@ async function cancelled(options: Options, step: number, call: Model.ToolCall): 
   }
 }
 
+/** Answers a call left in a reply after a guardrail trip ended the run, keeping calls matched by ID. */
+async function stoppedRunning(options: Options, step: number, call: Model.ToolCall, blocked: string): Promise<Running> {
+  await options.publish({
+    type: "tool.called",
+    step,
+    callID: call.id,
+    tool: call.name,
+    arguments: call.arguments,
+  })
+  return {
+    call,
+    started: performance.now(),
+    outcome: Promise.resolve(Tool.failure(blocked)),
+    parallel: false,
+    audit: lookedUpAudit(options, call, true),
+  }
+}
+
 function lookedUpAudit(options: Options, call: Model.ToolCall, includeResources: boolean): Audit {
   const tool = options.tools.lookup(call.name)
   if (!tool) return { resources: [], approval: "none" }
@@ -815,11 +1477,34 @@ function lookedUpAudit(options: Options, call: Model.ToolCall, includeResources:
   return { ...(tool.pin ? { pin: tool.pin } : {}), resources, approval: "none" }
 }
 
-async function finish(options: Options, state: State, running: Running) {
+/** Records one call's result. Returns the blocked answer when a `tool.output` trip ended the run. */
+async function finish(options: Options, state: State, running: Running): Promise<string | undefined> {
   const settled = await running.outcome
-  const outcome = options.toolOutputMaxChars
+  let outcome = options.toolOutputMaxChars
     ? { ...settled, output: Tool.truncate(settled.output, options.toolOutputMaxChars) }
     : settled
+  const citations = outcome.citations
+  if (citations?.length) state.citations = mergeCitations(state.citations, citations)
+  let blocked: string | undefined
+  if (running.guardOutput && options.guards?.length) {
+    const output = await check(options, "tool.output", outcome.output, {
+      callID: running.call.id,
+      tool: running.call.name,
+    })
+    await announce(options, output, running.call.id)
+    if (output.action === "redact") {
+      // Drop a visual result with the text: the card may carry what the guard redacted.
+      outcome = { output: output.content, isError: outcome.isError }
+    } else if (stopped(output.action)) {
+      outcome = { output: blockedMessage(output), isError: true }
+      if (output.action === "trip") blocked = blockedMessage(output)
+    }
+  }
+  const trust = trustOf(options, running.call.name)
+  // A refused call never took in tool output, so it neither taints the run nor needs spotlighting.
+  const tookIn = running.effect !== undefined && trust === "untrusted"
+  if (tookIn) state.tainted = true
+  const content = tookIn ? Prompts.untrustedData(running.call.name, running.call.id, outcome.output) : outcome.output
   await options.publish({
     type: "tool.finished",
     step: state.steps,
@@ -828,17 +1513,27 @@ async function finish(options: Options, state: State, running: Running) {
     output: outcome.output,
     isError: outcome.isError,
     durationMs: Math.round(performance.now() - running.started),
+    trust,
     ...(running.audit.pin ? { pin: running.audit.pin } : {}),
     resources: running.audit.resources,
     approval: running.audit.approval,
+    ...(citations?.length ? { citations } : {}),
   })
   state.toolCalls++
   if (outcome.isError) state.toolErrors++
+  if (running.submission) {
+    if (running.submission.valid) state.result = { value: running.submission.value }
+    else {
+      state.invalidSubmissions = (state.invalidSubmissions ?? 0) + 1
+      state.lastSubmissionError = running.submission.error
+    }
+  }
   selectVisual(state, running.call.name, outcome.visual)
-  state.messages.push({ role: "tool", callID: running.call.id, content: outcome.output })
+  state.messages.push({ role: "tool", callID: running.call.id, content })
   clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
+  return blocked
 }
 
 function selectVisual(state: State, tool: string, visual?: Tool.Visual) {
@@ -895,7 +1590,39 @@ function canonical(value: unknown): string {
   return `{${entries.join(",")}}`
 }
 
+/** The trust label of a call's tool: built-in ask_user is trusted; an unknown tool name defaults to untrusted. */
+function trustOf(options: Options, name: string): Tool.Trust {
+  if (name === ASK_USER) return "trusted"
+  return options.tools.lookup(name)?.trust ?? "untrusted"
+}
+
+/** Adds the fixed untrusted-data line once to the run's system prompt. */
+function systemPrompt(prompt: string): string {
+  if (prompt.includes(Prompts.UNTRUSTED_DATA)) return prompt
+  const trimmed = prompt.trimEnd()
+  return trimmed ? `${trimmed}\n${Prompts.UNTRUSTED_DATA}` : Prompts.UNTRUSTED_DATA
+}
+
 function lastText(messages: Model.Message[]) {
-  const last = messages.at(-1)
-  return last?.role === "assistant" ? (last.content ?? "") : ""
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message?.role === "assistant") return message.content ?? ""
+  }
+  return ""
+}
+
+/** Adds citations not already recorded for the same document passage, keeping first-seen order. */
+function mergeCitations(
+  existing: readonly Knowledge.Citation[] | undefined,
+  incoming: readonly Knowledge.Citation[],
+): Knowledge.Citation[] {
+  const merged = [...(existing ?? [])]
+  const seen = new Set(merged.map((citation) => `${citation.documentID}:${citation.chunkIndex}`))
+  for (const citation of incoming) {
+    const key = `${citation.documentID}:${citation.chunkIndex}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(citation)
+  }
+  return merged
 }

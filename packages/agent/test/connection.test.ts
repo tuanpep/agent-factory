@@ -203,6 +203,22 @@ describe("Engine connection pause", () => {
     })
   })
 
+  test("an unattended run rejects a connection ask immediately", async () => {
+    const ctx = engineSetup([call, { text: "Handled." }], [ordersTool()], { permissionTimeoutMs: 50 })
+    const result = await ctx.engine.run({
+      task: "look up order",
+      userID: "usr_alice",
+      origin: { kind: "webhook", triggerID: "trg_1" },
+    })
+
+    expect(result).toMatchObject({ status: "completed", toolErrors: 1 })
+    expect(ctx.events.find((event) => event.type === "connection.resolved")).toMatchObject({ outcome: "rejected" })
+    expect(ctx.events.find((event) => event.type === "tool.finished")).toMatchObject({
+      isError: true,
+      output: expect.stringContaining("was rejected"),
+    })
+  })
+
   test("a rejected connection turns the call into an error the model reads", async () => {
     const ctx = engineSetup([call, { text: "Handled." }], [ordersTool()])
     ctx.engine.subscribeAll((event) => {

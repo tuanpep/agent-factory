@@ -6,16 +6,19 @@ import {
   Badge,
   Breadcrumbs,
   Button,
+  Group,
   Stack,
   Text,
   Textarea,
 } from "@mantine/core";
+import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
-import { IconTrash } from "@tabler/icons-react";
+import { IconDownload, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -39,8 +42,13 @@ import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { invalidate, useAction } from "@/app/_lib/use-request";
-import { parseRegistryEditorTab } from "../_lib/history";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import {
+  parseRegistryEditorTab,
+  promoteRegistryLabel,
+  publishRegistryItem,
+} from "../_lib/history";
+import { autoPromoteOff, hasUnpublishedChanges } from "../_lib/labels";
 import {
   emptyDraft,
   isLegacyStdio,
@@ -50,10 +58,15 @@ import {
   type CommonFields,
   type RegistryDraft,
 } from "../_lib/item-form";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest, manifestFileName } from "../_lib/manifest";
+import { GuardrailTestBench } from "./guardrail-test-bench";
+import { RegistryLabelsPanel } from "./labels-panel";
 import { McpMigrationNotice } from "./mcp-migration-notice";
 import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
+  GuardrailSection,
   PolicySection,
   PromptFields,
   SkillFields,
@@ -86,6 +99,12 @@ export function RegistryEditor({
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
   const router = useRouter();
+  const providers = useResource("provider.list", () => {
+    const provider = client.provider;
+    if (!provider || typeof provider.list !== "function")
+      return Promise.resolve([] as Provider.Info[]);
+    return provider.list();
+  });
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
@@ -94,7 +113,12 @@ export function RegistryEditor({
   const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
   const locked = readOnly || mcpReadOnly;
   const versioned = detail !== undefined && detail.kind !== "mcp";
-  const tab = parseRegistryEditorTab(searchParams.get("tab"), versioned);
+  const guardrail = kind === "guardrail" || detail?.kind === "guardrail";
+  const tab = parseRegistryEditorTab(
+    searchParams.get("tab"),
+    versioned,
+    guardrail,
+  );
   const [draft, setDraft] = useState<RegistryDraft>(() =>
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
@@ -102,6 +126,9 @@ export function RegistryEditor({
     detail ? toDraft(detail) : emptyDraft(kind ?? "policy"),
   );
   const [changelog, setChangelog] = useState("");
+  const [revision, setRevision] = useState<number | undefined>(
+    detail?.revision,
+  );
   const [files, setFiles] = useState<Registry.SkillFile[]>(() =>
     detail?.kind === "skill" ? detail.spec.files : [],
   );
@@ -115,9 +142,20 @@ export function RegistryEditor({
   const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
+  const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
+  const releaseAction = useAction();
+  const loadSettings = useCallback(
+    () => (versioned ? client.settings.get() : Promise.resolve(undefined)),
+    [versioned],
+  );
+  const settings = useResource(
+    versioned ? "settings.info" : "registry.settings.none",
+    loadSettings,
+  );
+  const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
     { draft: baseline, changelog: "" },
@@ -148,6 +186,57 @@ export function RegistryEditor({
     setSaveError(undefined);
   }
 
+  async function release(mode: "publish" | "production") {
+    if (
+      !id ||
+      locked ||
+      legacy ||
+      guard.dirty ||
+      conflict ||
+      pending ||
+      releaseAction.pending
+    ) {
+      return;
+    }
+    setSaveError(undefined);
+    const note = changelog.trim();
+    const result = await releaseAction.runDetailed(async () => {
+      const published = await publishRegistryItem(
+        id,
+        note ? { changelog: note } : {},
+      );
+      if (mode === "production" && autoPromoteOff(settings.data)) {
+        const labels =
+          detail && "labels" in detail ? (detail.labels ?? {}) : {};
+        const expected = labels[Registry.DEFAULT_LABEL];
+        return promoteRegistryLabel(id, Registry.DEFAULT_LABEL, {
+          version: published.version,
+          ...(expected === undefined ? {} : { expectedVersion: expected }),
+        });
+      }
+      return published;
+    });
+    if ("failure" in result) {
+      const foundConflict = conflictOf(result.failure);
+      if (foundConflict) {
+        const parsed = Registry.Item.safeParse(foundConflict.current);
+        setConflict({
+          message: errorMessage(result.failure),
+          ...(parsed.success ? { current: parsed.data } : {}),
+        });
+        return;
+      }
+      setSaveError(mapError(result.failure).message);
+      return;
+    }
+    setChangelog("");
+    setSaved(true);
+    setConflict(undefined);
+    setSaveError(undefined);
+    invalidate(`registry:${id}`);
+    onReload?.();
+  }
+
   function changeTab(next: string) {
     const params = new URLSearchParams(searchString);
     const query = writeParam(params, "tab", next === "editor" ? null : next);
@@ -162,6 +251,11 @@ export function RegistryEditor({
     header: {
       emptyKey: t("mcp.headerIssues.emptyKey"),
       duplicate: t("mcp.headerIssues.duplicate"),
+    },
+    guardrail: {
+      schema: t("guardrail.schemaInvalid"),
+      template: t("guardrail.templateInvalid"),
+      blockValues: t("guardrail.blockValuesInvalid"),
     },
   };
 
@@ -180,7 +274,10 @@ export function RegistryEditor({
     setSaveError(undefined);
     const result = await runDetailed(() =>
       id
-        ? client.registry.update(id, found.input)
+        ? client.registry.update(id, {
+            ...found.input,
+            revision: revision ?? detail?.revision ?? 1,
+          })
         : client.registry.create(found.input),
     );
     if ("failure" in result) {
@@ -205,6 +302,7 @@ export function RegistryEditor({
     const next = toDraft(savedItem);
     setDraft(next);
     setBaseline(next);
+    setRevision(savedItem.revision);
     setChangelog("");
     if (savedItem.kind === "skill") setFiles(savedItem.spec.files);
     setSaved(true);
@@ -225,6 +323,31 @@ export function RegistryEditor({
       event.preventDefault();
       if (!conflict) void submit();
     }
+  }
+
+  async function exportManifest() {
+    if (
+      !id ||
+      !detail ||
+      (detail.kind !== "skill" &&
+        detail.kind !== "prompt" &&
+        detail.kind !== "policy") ||
+      exportAction.pending
+    )
+      return;
+    setExportError(undefined);
+    const result = await exportAction.runDetailed(() =>
+      manifestApi.export(
+        id,
+        undefined,
+        manifestFileName(detail.name, detail.kind),
+      ),
+    );
+    if ("failure" in result) {
+      setExportError(errorMessage(result.failure));
+      return;
+    }
+    downloadManifest(result.value.blob, result.value.filename);
   }
 
   async function remove(): Promise<boolean> {
@@ -256,6 +379,7 @@ export function RegistryEditor({
       const next = toDraft(current);
       setDraft(next);
       setBaseline(next);
+      setRevision(current.revision);
       if (current.kind === "skill") setFiles(current.spec.files);
     }
     setConflict(undefined);
@@ -268,7 +392,7 @@ export function RegistryEditor({
   }
 
   const canDelete = Boolean(
-    usage && usage.agents.length === 0 && !usage.ceiling,
+    usage && usage.agents.length === 0 && !usage.ceiling && !usage.platform,
   );
   const deleteDisabledReason = !usage
     ? usageError
@@ -276,9 +400,11 @@ export function RegistryEditor({
       : t("usage.loading")
     : usage.ceiling
       ? t("usage.ceilingHint")
-      : usage.agents.length > 0
-        ? t("usage.agentsHint", { count: usage.agents.length })
-        : undefined;
+      : usage.platform
+        ? t("usage.platformHint")
+        : usage.agents.length > 0
+          ? t("usage.agentsHint", { count: usage.agents.length })
+          : undefined;
 
   const fieldDisabled = locked || pending || legacy;
   const saveState: SaveState = pending
@@ -334,6 +460,15 @@ export function RegistryEditor({
           disabled={fieldDisabled}
         />
       )}
+      {draft.kind === "guardrail" && (
+        <GuardrailSection
+          draft={draft}
+          onChange={updateDraft}
+          issues={issues}
+          disabled={fieldDisabled}
+          providers={providers.data ?? []}
+        />
+      )}
       {draft.kind === "mcp" && (
         <McpSection
           itemID={id}
@@ -385,26 +520,54 @@ export function RegistryEditor({
           </Breadcrumbs>
         }
         meta={
-          <Badge variant="light" color="gray" size="sm">
-            {t(`kindSingular.${draft.kind}`)}
-          </Badge>
+          <Group gap="xs" wrap="wrap">
+            <Badge variant="light" color="gray" size="sm">
+              {t(`kindSingular.${draft.kind}`)}
+            </Badge>
+            {versioned &&
+              detail &&
+              autoPromoteOff(settings.data) &&
+              hasUnpublishedChanges(detail) && (
+                <Badge variant="light" color="yellow" size="sm">
+                  {t("release.unpublishedChanges")}
+                </Badge>
+              )}
+          </Group>
         }
         actions={
-          id && detail && !locked ? (
-            <Button
-              type="button"
-              variant="subtle"
-              color="red"
-              leftSection={<IconTrash size={16} aria-hidden />}
-              onClick={() => {
-                setDeleteError(undefined);
-                setDeleteOpen(true);
-              }}
-              disabled={!canDelete || pending || deleteAction.pending}
-              title={deleteDisabledReason}
-            >
-              {tCommon("delete")}
-            </Button>
+          id &&
+          detail &&
+          (detail.kind === "skill" ||
+            detail.kind === "prompt" ||
+            detail.kind === "policy") ? (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconDownload size={16} aria-hidden />}
+                loading={exportAction.pending}
+                disabled={pending || deleteAction.pending}
+                onClick={() => void exportManifest()}
+              >
+                {t("manifest.export")}
+              </Button>
+              {!locked && (
+                <Button
+                  type="button"
+                  variant="subtle"
+                  color="red"
+                  leftSection={<IconTrash size={16} aria-hidden />}
+                  onClick={() => {
+                    setDeleteError(undefined);
+                    setDeleteOpen(true);
+                  }}
+                  disabled={!canDelete || pending || deleteAction.pending}
+                  title={deleteDisabledReason}
+                >
+                  {tCommon("delete")}
+                </Button>
+              )}
+            </Group>
           ) : undefined
         }
       >
@@ -420,6 +583,15 @@ export function RegistryEditor({
               {legacy && (
                 <Alert color="yellow" title={t("mcp.legacyTitle")}>
                   {t("mcp.legacyHint")}
+                </Alert>
+              )}
+              {exportError && (
+                <Alert
+                  color="red"
+                  title={t("manifest.exportFailed")}
+                  role="alert"
+                >
+                  <Text size="sm">{exportError}</Text>
                 </Alert>
               )}
               {conflict && (
@@ -459,10 +631,41 @@ export function RegistryEditor({
                         <RegistryVersionsPanel
                           itemID={id}
                           usageAgents={usage?.agents ?? []}
-                          readOnly={locked}
+                          name={detail?.name}
+                          kind={detail?.kind}
+                          readOnly={readOnly ?? locked}
+                          onChanged={onReload}
                         />
                       ) : null,
                     },
+                    {
+                      value: "labels",
+                      label: t("tabs.labels"),
+                      content:
+                        id && detail ? (
+                          <RegistryLabelsPanel
+                            item={detail}
+                            usage={usage}
+                            readOnly={readOnly}
+                            onChanged={onReload}
+                          />
+                        ) : null,
+                    },
+                    ...(guardrail
+                      ? [
+                          {
+                            value: "test",
+                            label: t("tabs.test"),
+                            content: id ? (
+                              <GuardrailTestBench itemID={id} />
+                            ) : (
+                              <Text size="sm" c="dimmed">
+                                {t("guardrail.test.saveFirst")}
+                              </Text>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]}
                 />
               ) : (
@@ -485,13 +688,49 @@ export function RegistryEditor({
               state={saveState}
               error={conflict ? t("conflictTitle") : saveError}
             />
-            <Button
-              type="submit"
-              loading={pending}
-              disabled={pending || Boolean(conflict)}
-            >
-              {tCommon("save")}
-            </Button>
+            <Group gap="sm" wrap="wrap">
+              <Button
+                type="submit"
+                loading={pending}
+                disabled={pending || releaseAction.pending || Boolean(conflict)}
+              >
+                {tCommon("save")}
+              </Button>
+              {id && versioned && (
+                <>
+                  <Button
+                    type="button"
+                    variant="default"
+                    loading={releaseAction.pending}
+                    disabled={
+                      pending ||
+                      releaseAction.pending ||
+                      Boolean(conflict) ||
+                      guard.dirty
+                    }
+                    title={guard.dirty ? t("release.saveFirst") : undefined}
+                    onClick={() => void release("publish")}
+                  >
+                    {t("release.publish")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    loading={releaseAction.pending}
+                    disabled={
+                      pending ||
+                      releaseAction.pending ||
+                      Boolean(conflict) ||
+                      guard.dirty
+                    }
+                    title={guard.dirty ? t("release.saveFirst") : undefined}
+                    onClick={() => void release("production")}
+                  >
+                    {t("release.publishToProduction")}
+                  </Button>
+                </>
+              )}
+            </Group>
           </StickyActionBar>
         )}
       </EditorPage>

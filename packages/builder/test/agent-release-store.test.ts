@@ -1,0 +1,136 @@
+import { SQL } from "bun"
+import { describe, expect, test } from "bun:test"
+
+import { Migrations } from "@xone/agent/store/migrations"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
+
+import { tmpDatabase, url } from "../../agent/test/lib/postgres"
+import { AgentStore } from "../src/agent-store"
+import { PostgresAgentStore } from "../src/agent-store/postgres"
+import { Hash } from "../src/hash"
+
+if (!url) console.log("Skipping the PostgreSQL agent release store tests: XONE_TEST_DATABASE_URL is not set")
+
+const adapters: [string, boolean, () => Promise<AgentStore.Store & AsyncDisposable>][] = [
+  [
+    "memory",
+    false,
+    async () => {
+      const store = AgentStore.memory()
+      return { ...store, [Symbol.asyncDispose]: () => store.close() }
+    },
+  ],
+  [
+    "postgres",
+    !url,
+    async () => {
+      const database = await tmpDatabase()
+      const store = await PostgresAgentStore.open(database.url)
+      return {
+        ...store,
+        [Symbol.asyncDispose]: async () => {
+          await store.close()
+          await database[Symbol.asyncDispose]()
+        },
+      }
+    },
+  ],
+]
+
+adapters.forEach(([name, skip, open]) => {
+  describe.skipIf(skip)(`agent release store: ${name}`, () => {
+    test("saves the draft separately from versions and moves latest on publish", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const first = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      const created = await store.create(first)
+      expect(created.revision).toBe(1)
+      expect(await store.versions(id)).toEqual([])
+      expect(await store.draft(id)).toMatchObject({
+        agentID: id,
+        revision: 1,
+        hash: Hash.sha256(first),
+        spec: first,
+        labels: {},
+      })
+
+      const saved = await store.saveDraft(id, { ...first, prompt: "second" }, created.revision)
+      expect(saved).toMatchObject({ value: { id, prompt: "second" }, revision: 2 })
+      expect(await store.versions(id)).toEqual([])
+      expect((await store.draft(id))?.spec.prompt).toBe("second")
+
+      const published = await store.publish(id, { author: "usr_author", expectedRevision: 2 })
+      expect(published).toMatchObject({ agentID: id, version: 1, author: "usr_author" })
+      expect(published.spec.prompt).toBe("second")
+      expect((await store.draft(id))?.spec.prompt).toBe("second")
+      expect(await store.labels(id)).toEqual({ latest: 1 })
+      await expect(store.saveDraft(id, { ...first, prompt: "stale" }, 1)).rejects.toMatchObject({
+        name: "ConfigConflict",
+      })
+      expect((await store.draft(id))?.spec.prompt).toBe("second")
+    })
+
+    test("promotes labels with compare-and-swap and resolves them", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const spec = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      const created = await store.create(spec)
+      expect(await store.label(id, "production")).toBeUndefined()
+      await expect(store.promote(id, "production", 1)).rejects.toThrow("no published version 1")
+      await store.publish(id, { author: "usr_author" })
+      const second = await store.update({ ...spec, prompt: "second" }, created.revision)
+      await store.publish(id, { author: "usr_author", expectedRevision: second.revision })
+      expect(await store.labels(id)).toEqual({ latest: 2 })
+
+      expect(await store.promote(id, "production", 2, { expectedVersion: null })).toEqual({
+        label: "production",
+        version: 2,
+      })
+      expect(await store.label(id, "production")).toBe(2)
+      await expect(store.promote(id, "production", 1, { expectedVersion: null })).rejects.toMatchObject({
+        name: "ConfigConflict",
+      })
+      await expect(store.promote(id, "production", 1, { expectedVersion: 1 })).rejects.toMatchObject({
+        name: "ConfigConflict",
+      })
+      expect(await store.promote(id, "production", 1, { expectedVersion: 2 })).toEqual({
+        label: "production",
+        version: 1,
+      })
+      expect(await store.labels(id)).toEqual({ latest: 2, production: 1 })
+      expect((await store.draft(id))?.labels).toEqual({ latest: 2, production: 1 })
+      await store.remove(id)
+      expect(await store.labels(id)).toEqual({})
+    })
+  })
+})
+
+test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest version", async () => {
+  await using database = await tmpDatabase()
+  const sql = new SQL(database.url)
+  const spec = AgentSpec.Info.parse({
+    id: "agt_00000000-0000-7000-8000-000000000001",
+    name: "legacy",
+    prompt: "draft",
+  })
+  const latest = { ...spec, prompt: "version three" }
+  try {
+    await Migrations.applyAll(sql, [
+      { scope: PostgresAgentStore.migration.scope, steps: PostgresAgentStore.migration.steps.slice(0, -1) },
+    ])
+    await sql`INSERT INTO agent (id, name, spec, revision)
+      VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json, 7)`
+    await sql`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author) VALUES
+      (${spec.id}, 1, ${JSON.stringify(spec)}::text::json, ${Hash.sha256(spec)}, NULL, 'system'),
+      (${spec.id}, 3, ${JSON.stringify(latest)}::text::json, ${Hash.sha256(latest)}, NULL, 'system')`
+
+    await Migrations.applyAll(sql, [PostgresAgentStore.migration])
+    const store = PostgresAgentStore.connect(sql)
+    expect(await store.labels(spec.id)).toEqual({ production: 3 })
+    expect(await store.draft(spec.id)).toMatchObject({ agentID: spec.id, revision: 7, spec, labels: { production: 3 } })
+    expect((await store.versions(spec.id)).map((version) => version.version)).toEqual([1, 3])
+  } finally {
+    await sql.close()
+  }
+})

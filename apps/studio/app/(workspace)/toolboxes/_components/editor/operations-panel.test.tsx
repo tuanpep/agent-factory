@@ -458,6 +458,7 @@ it("runs the OpenAPI preview and add-selected flow", async () => {
                   fixed: { query: {} },
                   response: {},
                   risk: "read" as const,
+                  trust: "untrusted" as const,
                   category: "orders",
                 },
               ],
