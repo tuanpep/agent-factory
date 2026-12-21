@@ -12,6 +12,21 @@ export const Assertion = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("tool_not_called"), tool: z.string().min(1) }),
   z.strictObject({ type: z.literal("permission_asked"), tool: z.string().min(1).optional() }),
   z.strictObject({ type: z.literal("finished_ok") }),
+  z.strictObject({
+    type: z.literal("judge"),
+    /** What the judge model checks in the finished run. */
+    rubric: z
+      .string()
+      .trim()
+      .min(1, "Write the rubric the judge applies")
+      .max(8000, "Use a rubric of at most 8000 characters"),
+    /** Studio-managed model provider that runs the judge. */
+    provider: Id.Provider,
+    /** Model from the provider; unset uses the provider's first model. */
+    model: z.string().trim().min(1).max(200, "Use a model name of at most 200 characters").optional(),
+    /** Minimum score from 0 to 1 the judge must return for the assertion to pass. */
+    threshold: z.number().min(0).max(1).default(0.7),
+  }),
 ])
 export type Assertion = z.infer<typeof Assertion>
 
@@ -24,7 +39,7 @@ export const CaseInput = z.object({
   task,
   assertions: z.array(Assertion).min(1),
 })
-export type CaseInput = z.infer<typeof CaseInput>
+export type CaseInput = z.input<typeof CaseInput>
 
 /** A saved agent test case: a task plus assertions over the run outcome. */
 export const Case = CaseInput.extend({
@@ -69,6 +84,8 @@ export type RunStatus = z.infer<typeof RunStatus>
 export const AssertionResult = z.object({
   index: z.number().int().nonnegative(),
   passed: z.boolean(),
+  /** Judge score from 0 to 1, when the assertion used a judge model. */
+  score: z.number().min(0).max(1).optional(),
   message: z.string().optional(),
 })
 export type AssertionResult = z.infer<typeof AssertionResult>
