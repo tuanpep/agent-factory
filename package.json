@@ -10,6 +10,8 @@
     "dev:server": "bun run --cwd apps/server dev",
     "dev:chat": "bun run --cwd apps/chat dev",
     "dev:studio": "bun run --cwd apps/studio dev",
+    "demo:model": "bun run demo/mock-model.ts",
+    "demo:seed": "bun run demo/seed.ts",
     "xone": "bun run apps/cli/src/main.ts",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
