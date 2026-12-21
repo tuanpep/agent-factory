@@ -9,6 +9,7 @@ import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
 import { Provider } from "@xone/contracts/provider"
+import { Settings } from "@xone/contracts/settings"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -114,7 +115,11 @@ function openAIStub(apiKey: string, seen: { model?: string; authorization: strin
   })
 }
 
-function anthropicStub(apiKey: string, seen: { model?: string; authorization: string | null; path: string }[]) {
+function anthropicStub(
+  apiKey: string,
+  seen: { model?: string; authorization: string | null; path: string }[],
+  failingModel?: string,
+) {
   return Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -126,6 +131,11 @@ function anthropicStub(apiKey: string, seen: { model?: string; authorization: st
         authorization: request.headers.get("authorization"),
         path: url.pathname,
       })
+      if (body.model === failingModel)
+        return Response.json(
+          { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+          { status: 429 },
+        )
       const usage = { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 }
       if (body.stream) {
         const events = [
@@ -472,6 +482,66 @@ describe("managed model providers", () => {
     }
   })
 
+  test("a fallback model answers when the selected provider keeps failing", async () => {
+    const apiKey = "sk-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const fallbackServer = openAIStub(apiKey, seen)
+    let primaryCalls = 0
+    const primaryServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        primaryCalls++
+        return Response.json({ error: { message: "slow down" } }, { status: 429 })
+      },
+    })
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      // No retries: the fallback must take over as soon as the primary provider refuses.
+      await ctx.builder.settings.update(
+        Settings.Info.parse({ ...ctx.builder.settings.get(), retry: { attempts: 0, baseMs: 1, maxMs: 1 } }),
+      )
+      const primary = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Primary",
+          models: ["primary-model"],
+          baseUrl: `${primaryServer.url}v1`,
+          apiKey,
+        }),
+      )
+      const fallback = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Fallback",
+          models: ["backup-model"],
+          baseUrl: `${fallbackServer.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: primary.id,
+        model: "primary-model",
+        fallbacks: [{ provider: fallback.id, model: "backup-model" }],
+      })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(primaryCalls).toBe(1)
+      expect(seen).toEqual([{ model: "backup-model", authorization: `Bearer ${apiKey}`, path: "/v1/chat/completions" }])
+      const events = await ctx.builder.engine.store.events(run.runID)
+      expect(events.find((event) => event.type === "model.switched")).toMatchObject({
+        from: "primary-model",
+        to: "backup-model",
+        reason: "rate_limit",
+      })
+      expect(events.flatMap((event) => (event.type === "step.finished" ? [event.model] : []))).toEqual(["backup-model"])
+    } finally {
+      primaryServer.stop(true)
+      await fallbackServer.stop(true)
+    }
+  })
+
   test("an agent selects a provider and its model and key reach the OpenAI-compatible endpoint", async () => {
     const apiKey = "sk-provider-secret"
     const seen: { model?: string; authorization: string | null; path: string }[] = []
@@ -543,6 +613,51 @@ describe("managed model providers", () => {
       expect(seen).toEqual([{ model: "claude-sonnet-5", authorization: `Bearer ${apiKey}`, path: "/v1/messages" }])
       const events = await ctx.builder.engine.store.events(run.runID)
       expect(JSON.stringify(events)).not.toContain(apiKey)
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("an Anthropic fallback provider also uses the native adapter", async () => {
+    const apiKey = "sk-ant-fallback-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = anthropicStub(apiKey, seen, "claude-primary")
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      await ctx.builder.settings.update(
+        Settings.Info.parse({ ...ctx.builder.settings.get(), retry: { attempts: 0, baseMs: 1, maxMs: 1 } }),
+      )
+      const primary = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude primary",
+          kind: "anthropic",
+          models: ["claude-primary"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const fallback = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude fallback",
+          kind: "anthropic",
+          models: ["claude-fallback"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: primary.id,
+        fallbacks: [{ provider: fallback.id, model: "claude-fallback" }],
+      })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(seen).toEqual([
+        { model: "claude-primary", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
+        { model: "claude-fallback", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
+      ])
     } finally {
       await server.stop(true)
     }

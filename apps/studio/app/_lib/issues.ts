@@ -46,6 +46,7 @@ const FIELD_LABELS: Record<string, string> = {
   expectedDraftVersion: "Draft version",
   expectedPublishedVersion: "Published version",
   from: "From",
+  fallbacks: "Fallback models",
   header: "Header",
   headers: "Headers",
   host: "Host",

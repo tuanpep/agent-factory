@@ -44,15 +44,19 @@ export type ToolDraft = {
   tools: string[];
 };
 
+export type FallbackDraft = Partial<AgentSpec.FallbackModel>;
+
 export type AgentDraft = Omit<
   AgentSpec.Input,
-  "tools" | "permission" | "limits"
+  "tools" | "permission" | "limits" | "fallbacks"
 > & {
   tools: ToolDraft[];
   rules: RuleRow[];
   maxSteps: number | string;
   maxTokens: number | string;
   maxCost: number | string;
+  /** Incomplete rows stay editable; `toInput` lets the schema report what is missing. */
+  fallbacks: FallbackDraft[];
 };
 
 export type RuleMessages = Record<RuleError, string>;
@@ -69,6 +73,7 @@ export const emptyDraft = (): AgentDraft => ({
   mode: "primary",
   provider: undefined,
   model: undefined,
+  fallbacks: [],
   prompts: [],
   prompt: "",
   tools: [],
@@ -112,6 +117,7 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
   const { id: _, tools, permission, limits, ...rest } = spec;
   return {
     ...rest,
+    fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })),
     tools: tools.map(toToolDraft),
     rules: toRows(permission),
     maxSteps: limits.maxSteps ?? "",
@@ -140,6 +146,7 @@ export function toInput(
     category,
     provider,
     model,
+    fallbacks,
     ...rest
   } = draft;
   const ruleset = toRuleset(rules);
@@ -158,6 +165,10 @@ export function toInput(
     ...rest,
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {}),
+    fallbacks: fallbacks.map((fallback) => ({
+      provider: fallback.provider,
+      model: fallback.model,
+    })),
     ...(changelog.trim() ? { changelog: changelog.trim() } : {}),
     category: category || Registry.DEFAULT_CATEGORY,
     tools: tools.map((tool) => {
