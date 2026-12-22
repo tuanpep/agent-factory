@@ -45,6 +45,8 @@ export interface Info {
   provider?: string
   /** The model this agent uses from its provider; unset uses the provider's first model. */
   model?: string
+  /** Backup provider models, tried in order when the selected one cannot answer. */
+  fallbacks?: { provider: string; model: string }[]
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]

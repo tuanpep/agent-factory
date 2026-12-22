@@ -34,7 +34,7 @@ export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
       ? { mode: "per-user", allowShared: true }
       : "shared";
 
-/** An MCP server or published toolbox version the agent takes. No tools listed means all of them. */
+/** A legacy MCP server ref or a published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {
   source: "mcp" | "toolbox";
   ref: string;
@@ -46,6 +46,8 @@ export type ToolDraft = {
   auth?: Record<string, AuthModeDraft>;
   tools: string[];
 };
+
+export type FallbackDraft = Partial<AgentSpec.FallbackModel>;
 
 export type InputFieldDraft = {
   name: string;
@@ -68,13 +70,15 @@ export type InputFilesDraft = {
 
 export type AgentDraft = Omit<
   AgentSpec.Input,
-  "tools" | "permission" | "limits" | "io"
+  "tools" | "permission" | "limits" | "fallbacks" | "io"
 > & {
   tools: ToolDraft[];
   rules: RuleRow[];
   maxSteps: number | string;
   maxTokens: number | string;
   maxCost: number | string;
+  /** Incomplete rows stay editable; `toInput` lets the schema report what is missing. */
+  fallbacks: FallbackDraft[];
   inputFields: InputFieldDraft[];
   inputFiles: InputFilesDraft;
   /** Stored input schema; edited rows patch it so unsupported fields and constraints survive. */
@@ -105,6 +109,8 @@ export const emptyDraft = (): AgentDraft => ({
   mode: "primary",
   provider: undefined,
   model: undefined,
+  fallbacks: [],
+  scoring: { scorers: [] },
   prompts: [],
   prompt: "",
   tools: [],
@@ -205,6 +211,7 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
   const { filenameTemplate, ...ioOutput } = io?.output ?? {};
   return {
     ...rest,
+    fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })),
     filenameTemplate: filenameTemplate ?? "",
     ...(io?.output &&
     (filenameTemplate === undefined || Object.keys(ioOutput).length)
@@ -499,6 +506,7 @@ export function toInput(
     category,
     provider,
     model,
+    fallbacks,
     inputFields,
     inputFiles,
     inputSchemaBase,
@@ -584,6 +592,10 @@ export function toInput(
     ...rest,
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {}),
+    fallbacks: fallbacks.map((fallback) => ({
+      provider: fallback.provider,
+      model: fallback.model,
+    })),
     ...(changelog.trim() ? { changelog: changelog.trim() } : {}),
     ...(io === undefined ? {} : { io }),
     category: category || Registry.DEFAULT_CATEGORY,
@@ -685,7 +697,6 @@ export type AgentLabelSources = {
   skills?: readonly NamedItem[];
   subagents?: readonly NamedItem[];
   toolboxes?: readonly NamedItem[];
-  servers?: readonly NamedItem[];
 };
 
 const sourceName = (
@@ -703,7 +714,7 @@ export function agentPathLabels(
     items[`tools.${index}`] =
       tool.source === "toolbox"
         ? `${sourceName(sources.toolboxes, tool.ref)} v${tool.version ?? "?"}`
-        : sourceName(sources.servers, tool.ref);
+        : tool.ref;
   });
   draft.prompts.forEach((ref, index) => {
     items[`prompts.${index}`] = sourceName(sources.prompts, partID(ref));

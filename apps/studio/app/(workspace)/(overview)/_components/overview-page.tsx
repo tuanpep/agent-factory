@@ -187,20 +187,6 @@ export function OverviewPage() {
       })),
     },
     {
-      key: "mcp",
-      label: t("triage.mcp"),
-      color: "orange",
-      resource: tools,
-      rows: summary.mcpReviews.map((review) => ({
-        id: review.name,
-        name: review.name,
-        href: `/registry/${review.mcpID}`,
-        detail: t("mcp.server", {
-          name: `${review.server} (${review.prefix})`,
-        }),
-      })),
-    },
-    {
       key: "drafts",
       label: t("triage.drafts"),
       color: "gray",

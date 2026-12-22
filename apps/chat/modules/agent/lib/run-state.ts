@@ -82,6 +82,13 @@ export type TraceItem =
       message: string;
     }
   | {
+      kind: "switched";
+      step: number;
+      from: string;
+      to: string;
+      reason: string;
+    }
+  | {
       kind: "loop";
       step: number;
       repeats: number;
@@ -600,6 +607,21 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             delayMs: event.delayMs,
             reason: event.reason,
             message: event.message,
+          },
+        ],
+      };
+    case "model.switched":
+      return {
+        ...next,
+        typing: null,
+        trace: [
+          ...next.trace,
+          {
+            kind: "switched",
+            step: event.step,
+            from: event.from,
+            to: event.to,
+            reason: event.reason,
           },
         ],
       };

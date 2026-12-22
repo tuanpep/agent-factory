@@ -38,6 +38,7 @@ import { permissionHandlers } from "./handlers/permission"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
+import { scoreHandlers } from "./handlers/score"
 import { searchHandlers } from "./handlers/search"
 import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
@@ -48,6 +49,7 @@ import { triggerHandlers } from "./handlers/trigger"
 import { usageHandlers } from "./handlers/usage"
 import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
+import { mcpHandlers } from "./mcp/server"
 import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
@@ -297,6 +299,8 @@ export function create(
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))
+      .route("/", scoreHandlers(app))
+      .route("/", mcpHandlers(app, artifacts, allowedHosts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))

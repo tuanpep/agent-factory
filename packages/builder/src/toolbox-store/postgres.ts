@@ -2,7 +2,6 @@ export * as PostgresToolboxStore from "./postgres"
 
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
-import { McpReview } from "@xone/contracts/mcp-review"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { SQL } from "bun"
@@ -13,7 +12,6 @@ import type {
   Expected,
   HeadRecord,
   MaintainerRecord,
-  McpDefinitionRecord,
   ReviewRecord,
   SnapshotRecord,
   State,
@@ -26,9 +24,8 @@ import type { Store } from "../toolbox-store"
  * Versioned toolbox storage in its own `toolbox` scope, following the current per-scope store pattern (like the
  * agent and registry stores): `toolbox` head, immutable `toolbox_version`, per-version `tool_definition_snapshot`
  * and append-only `toolbox_test`. The unified `config`/`config_version` store proposal remains a future
- * cross-cutting migration. `mcp_tool_review` persists discovered MCP definitions and their approved baseline,
- * `toolbox_maintainer` the toolbox's maintainers with visibility on the head, and `toolbox_change_request`
- * private drafts proposed against published versions.
+ * cross-cutting migration. `toolbox_maintainer` holds the toolbox's maintainers with visibility on the head, and
+ * `toolbox_change_request` private drafts proposed against published versions.
  */
 const STEPS = [
   `CREATE TABLE toolbox (
@@ -266,6 +263,16 @@ const STEPS = [
     END LOOP;
   END
   $migration$;`,
+  // Registry MCP servers and their review are gone: remove any legacy items left after the migration above and drop the
+  // review baseline table.
+  `DO $cleanup$
+  BEGIN
+    IF to_regclass('registry_item') IS NOT NULL THEN
+      DELETE FROM registry_item WHERE kind = 'mcp';
+    END IF;
+  END
+  $cleanup$;
+  DROP TABLE IF EXISTS mcp_tool_review;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -327,21 +334,6 @@ interface TestRow {
   result: string
   passed: boolean
   created_at: Date | string
-}
-
-interface McpDefinitionRow {
-  server_id: string
-  tool_name: string
-  server_name: string
-  remote_name: string
-  baseline: string
-  current: string
-  baseline_hash: string
-  current_hash: string
-  state: string
-  changed_at: Date | string | null
-  reviewed_at: Date | string | null
-  note: string | null
 }
 
 interface ReviewRow {
@@ -491,23 +483,6 @@ function readTest(row: TestRow): Toolbox.TestRecord {
   })
 }
 
-function readMcpDefinition(row: McpDefinitionRow): McpDefinitionRecord {
-  return {
-    serverID: row.server_id,
-    serverName: row.server_name,
-    toolName: row.tool_name,
-    remoteName: row.remote_name,
-    baseline: Toolbox.Definition.parse(JSON.parse(row.baseline)),
-    current: Toolbox.Definition.parse(JSON.parse(row.current)),
-    baselineHash: row.baseline_hash,
-    currentHash: row.current_hash,
-    state: McpReview.State.parse(row.state),
-    changedAt: row.changed_at === null ? null : iso(row.changed_at),
-    reviewedAt: row.reviewed_at === null ? null : iso(row.reviewed_at),
-    note: row.note,
-  }
-}
-
 function json(value: unknown) {
   return JSON.stringify(value)
 }
@@ -600,36 +575,29 @@ export function connect(sql: SQL): Store {
   return {
     async load(): Promise<State> {
       // JSON columns are selected as text, as the other Postgres adapters do: the driver may return them already parsed.
-      const [heads, versions, snapshots, tests, mcpDefinitions, reviews, maintainers, changeRequests] =
-        await Promise.all([
-          sql<HeadRow[]>`SELECT * FROM toolbox ORDER BY created_at, id`,
-          sql<
-            VersionRow[]
-          >`SELECT id, version, semver, spec::text AS spec, hash, status, note, reverted_from, deprecated_at, yanked_at,
+      const [heads, versions, snapshots, tests, reviews, maintainers, changeRequests] = await Promise.all([
+        sql<HeadRow[]>`SELECT * FROM toolbox ORDER BY created_at, id`,
+        sql<
+          VersionRow[]
+        >`SELECT id, version, semver, spec::text AS spec, hash, status, note, reverted_from, deprecated_at, yanked_at,
               owner_id, env_fallback, created_at, published_at
             FROM toolbox_version ORDER BY id, version`,
-          sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
+        sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
             FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
-          sql<
-            TestRow[]
-          >`SELECT id, toolbox_id, version, operation, input::text AS input, result::text AS result, passed,
+        sql<TestRow[]>`SELECT id, toolbox_id, version, operation, input::text AS input, result::text AS result, passed,
             created_at FROM toolbox_test ORDER BY created_at, id`,
-          sql<McpDefinitionRow[]>`SELECT server_id, tool_name, server_name, remote_name, baseline::text AS baseline,
-            current::text AS current, baseline_hash, current_hash, state, changed_at, reviewed_at, note
-            FROM mcp_tool_review ORDER BY server_id, tool_name`,
-          sql<ReviewRow[]>`SELECT * FROM toolbox_review ORDER BY toolbox_id, created_at, id`,
-          sql<MaintainerRow[]>`SELECT toolbox_id, user_id FROM toolbox_maintainer
+        sql<ReviewRow[]>`SELECT * FROM toolbox_review ORDER BY toolbox_id, created_at, id`,
+        sql<MaintainerRow[]>`SELECT toolbox_id, user_id FROM toolbox_maintainer
             ORDER BY toolbox_id, ordinal, user_id`,
-          sql<ChangeRequestRow[]>`SELECT id, toolbox_id, base_version, revision, state, title, description,
+        sql<ChangeRequestRow[]>`SELECT id, toolbox_id, base_version, revision, state, title, description,
               spec::text AS spec, hash, author_id, author_name, conflicts::text AS conflicts, created_at, updated_at
             FROM toolbox_change_request ORDER BY toolbox_id, created_at, id`,
-        ])
+      ])
       return {
         heads: heads.map(readHead),
         versions: versions.map(readVersion),
         snapshots: snapshots.map(readSnapshot),
         tests: tests.map(readTest),
-        mcpDefinitions: mcpDefinitions.map(readMcpDefinition),
         reviews: reviews.map(readReview),
         maintainers: maintainers.map(readMaintainer),
         changeRequests: changeRequests.map(readChangeRequest),
@@ -688,26 +656,6 @@ export function connect(sql: SQL): Store {
           ${json(test.result)}::text::json, ${test.passed}, ${test.createdAt}::timestamptz)`
     },
     saveReview: (record) => writeReview(sql, record),
-    saveMcpDefinition: async (record) => {
-      await sql`INSERT INTO mcp_tool_review
-        (server_id, tool_name, server_name, remote_name, baseline, current, baseline_hash, current_hash, state,
-          changed_at, reviewed_at, note, updated_at)
-        VALUES (${record.serverID}, ${record.toolName}, ${record.serverName}, ${record.remoteName},
-          ${json(record.baseline)}::text::json, ${json(record.current)}::text::json, ${record.baselineHash},
-          ${record.currentHash}, ${record.state}, ${record.changedAt}::timestamptz, ${record.reviewedAt}::timestamptz,
-          ${record.note}, clock_timestamp())
-        ON CONFLICT (server_id, tool_name) DO UPDATE SET
-          server_name = EXCLUDED.server_name, remote_name = EXCLUDED.remote_name, baseline = EXCLUDED.baseline,
-          current = EXCLUDED.current, baseline_hash = EXCLUDED.baseline_hash,
-          current_hash = EXCLUDED.current_hash, state = EXCLUDED.state, changed_at = EXCLUDED.changed_at,
-          reviewed_at = EXCLUDED.reviewed_at, note = EXCLUDED.note, updated_at = clock_timestamp()`
-    },
-    removeMcpDefinition: async (serverID, toolName) => {
-      await sql`DELETE FROM mcp_tool_review WHERE server_id = ${serverID} AND tool_name = ${toolName}`
-    },
-    removeMcpDefinitions: async (serverID) => {
-      await sql`DELETE FROM mcp_tool_review WHERE server_id = ${serverID}`
-    },
     close: async () => {},
   }
 }

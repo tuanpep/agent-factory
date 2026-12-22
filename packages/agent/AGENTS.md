@@ -7,8 +7,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 ## Rules
 
 - Imports `@xone/contracts` only. Never import `@xone/builder` or anything from `apps/`.
-- Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `tool/mcp.ts`
-  (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types; adapters convert at the edge.
+- Each SDK is imported by one adapter only: `model/openai.ts` (`openai`), `model/anthropic.ts`
+  (`@anthropic-ai/sdk`), `tool/mcp.ts` (`@modelcontextprotocol/sdk`). `model.ts` owns provider-neutral message types;
+  adapters convert at the edge.
 - A subagent's rules are never looser than its parent's (`PermissionPolicy.strictest`). Depth is capped (`maxDepth`).
 - MCP tool descriptions and outputs come from third parties. Never copy them into prompts or rules.
 - Do not read `process.env` here. The caller passes keys, URLs and paths in.

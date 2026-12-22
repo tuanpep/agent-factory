@@ -17,6 +17,26 @@ describe("Provider contracts", () => {
     expect(Id.Provider.safeParse(Id.create("agent")).success).toBe(false)
   })
 
+  test("keeps an optional context window with a model's price", () => {
+    const info = {
+      id: providerID,
+      name: "P",
+      models: ["m"],
+      createdAt: now,
+      updatedAt: now,
+    }
+    expect(
+      Provider.Info.parse({
+        ...info,
+        pricing: { m: { inputPerMTok: 1, outputPerMTok: 2, contextTokens: 128_000 } },
+      }).pricing?.m?.contextTokens,
+    ).toBe(128_000)
+    expect(
+      Provider.Info.safeParse({ ...info, pricing: { m: { inputPerMTok: 1, outputPerMTok: 2, contextTokens: 0 } } })
+        .success,
+    ).toBe(false)
+  })
+
   test("validates names, model lists, base URLs and API keys", () => {
     expect(
       Provider.CreateInput.parse({
@@ -92,6 +112,7 @@ describe("Provider contracts", () => {
     expect(info).toEqual({
       id: providerID,
       name: "OpenAI",
+      kind: "openai-compatible",
       models: ["gpt-4.1-mini", "gpt-4.1"],
       baseUrl: "https://api.openai.com/v1",
       createdAt: now,
@@ -107,6 +128,26 @@ describe("Provider contracts", () => {
         updatedAt: now,
       }),
     ).not.toHaveProperty("baseUrl")
+  })
+
+  test("kind defaults to openai-compatible, accepts anthropic, and prices may cover cache writes", () => {
+    expect(Provider.Info.parse({ id: providerID, name: "p", models: ["m"], createdAt: now, updatedAt: now }).kind).toBe(
+      "openai-compatible",
+    )
+    expect(Provider.CreateInput.parse({ name: "p", models: ["m"], apiKey: "sk-valid-secret" }).kind).toBeUndefined()
+    expect(
+      Provider.CreateInput.parse({ name: "p", models: ["m"], kind: "anthropic", apiKey: "sk-valid-secret" }).kind,
+    ).toBe("anthropic")
+    expect(Provider.Input.safeParse({ name: "p", models: ["m"], kind: "gemini" }).success).toBe(false)
+    expect(
+      Provider.Price.parse({
+        inputPerMTok: 3,
+        outputPerMTok: 15,
+        cachedPerMTok: 0.3,
+        cacheWritePerMTok: 3.75,
+      }),
+    ).toEqual({ inputPerMTok: 3, outputPerMTok: 15, cachedPerMTok: 0.3, cacheWritePerMTok: 3.75 })
+    expect(Provider.Price.safeParse({ inputPerMTok: 3, outputPerMTok: 15, cacheWritePerMTok: -1 }).success).toBe(false)
   })
 
   test("agent specs round-trip their selected provider and model", () => {
@@ -148,14 +189,14 @@ describe("Provider contracts", () => {
     expect(Api.routes.provider.remove).toMatchObject({ method: "DELETE", path: "/api/providers/:providerID" })
 
     const requests: { method: string; url: string; body: string | null }[] = []
-    const info = {
+    const info = Provider.Detail.parse({
       id: providerID,
       name: "OpenAI",
       models: ["gpt-4.1-mini", "gpt-4.1"],
       createdAt: now,
       updatedAt: now,
       revision: 1,
-    }
+    })
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
       requests.push({

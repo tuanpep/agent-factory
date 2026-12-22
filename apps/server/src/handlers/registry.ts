@@ -125,27 +125,11 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
       const usage = registry.usage(c.req.param("itemID"))
       return usage ? Http.json(usage) : missing()
     })
-    .post(Api.routes.registry.test.path, async (c) => {
-      const result = await registry.test(c.req.param("itemID"))
-      if (!result) return Http.error("not_found", "No MCP server with that ID")
-      return "error" in result ? Http.error("upstream", result.error) : Http.json(result)
-    })
     .post(Api.routes.registry.testGuardrail.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.registry.testGuardrail.body)
       if ("response" in input) return input.response
       const result = await registry.testGuardrail(c.req.param("itemID"), input.data)
       return result ? Http.json(result) : Http.error("not_found", "No guardrail with that ID")
-    })
-    .get(Api.routes.registry.reviews.path, (c) => {
-      const records = app.mcpReviews.list(c.req.param("itemID"))
-      return records ? Http.json(records) : Http.error("not_found", "No MCP server with that ID")
-    })
-    .post(Api.routes.registry.acceptReview.path, async (c) => {
-      const input = await Http.body(c.req.raw, Api.routes.registry.acceptReview.body)
-      if ("response" in input) return input.response
-      const result = await app.mcpReviews.accept(c.req.param("itemID"), c.req.param("toolName"), input.data)
-      if (!result) return Http.error("not_found", "No MCP server with that ID")
-      return "errors" in result ? Http.invalid(result.errors) : Http.json(result.record)
     })
     .get(Api.routes.registry.categories.path, () => Http.json(registry.categories()))
     .post(Api.routes.registry.upload.path, async (c) => {

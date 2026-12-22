@@ -181,7 +181,6 @@ test("publishing an MCP toolbox snapshots discovered definitions and agents comp
     version: 2,
     risk: "read",
     pin: { toolboxID: created.id, toolboxVersion: 2, sourceID: "mcp", toolName: "echo_ping" },
-    review: { state: "approved", baselineHash: ping.hash, currentHash: ping.hash },
   })
 
   const run = await ctx.builder.engine.run({ task: "ping", agentID: saved.spec.id })

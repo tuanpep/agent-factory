@@ -50,7 +50,7 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.draft(id)).toMatchObject({
         agentID: id,
         revision: 1,
-        hash: Hash.sha256(first),
+        hash: Hash.agent(first),
         spec: first,
         labels: {},
       })
@@ -151,8 +151,9 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
     await Migrations.applyAll(sql, [
       {
         scope: PostgresAgentStore.migration.scope,
-        // Labels, instruction drafts, maintainers and label routing ship after the version table, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -4),
+        // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
+        // version table, so stop before them.
+        steps: PostgresAgentStore.migration.steps.slice(0, -5),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

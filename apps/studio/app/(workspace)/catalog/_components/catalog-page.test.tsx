@@ -51,9 +51,7 @@ vi.mock("@/app/_lib/client", () => ({
 }));
 
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const HASH = "a".repeat(64);
-const CURRENT_HASH = "b".repeat(64);
 const STAMP = "2026-01-15T10:30:00.000Z";
 
 const toolboxTool: Catalog.Tool = Catalog.Tool.parse({
@@ -82,12 +80,6 @@ const toolboxTool: Catalog.Tool = Catalog.Tool.parse({
     toolName: "list",
     definitionHash: HASH,
   },
-  review: {
-    state: "approved",
-    baselineHash: HASH,
-    currentHash: CURRENT_HASH,
-    reviewedAt: STAMP,
-  },
   permission: {
     default: "ask",
     patterns: [
@@ -95,35 +87,6 @@ const toolboxTool: Catalog.Tool = Catalog.Tool.parse({
       { tool: "*", pattern: "orders/*", action: "deny" },
     ],
   },
-});
-
-const mcpTool: Catalog.Tool = Catalog.Tool.parse({
-  name: "gh_search",
-  description: "Search GitHub issues.",
-  parameters: { type: "object", properties: {} },
-  strict: false,
-  source: {
-    type: "mcp",
-    mcpID: MCP_ID,
-    mcpName: "GitHub",
-    prefix: "gh",
-    remoteName: "search",
-  },
-  version: null,
-  risk: "read",
-  category: "common",
-  pin: {
-    sourceID: MCP_ID,
-    toolName: "gh_search",
-    definitionHash: HASH,
-  },
-  review: {
-    state: "changed",
-    baselineHash: HASH,
-    currentHash: CURRENT_HASH,
-    reviewedAt: null,
-  },
-  permission: { default: "allow", patterns: [] },
 });
 
 function deferred<T>() {
@@ -144,7 +107,7 @@ beforeEach(() => {
     { name: "common", count: 3 },
     { name: "sales", count: 2 },
   ]);
-  mocks.tools.mockReset().mockResolvedValue([toolboxTool, mcpTool]);
+  mocks.tools.mockReset().mockResolvedValue([toolboxTool]);
 });
 
 afterEach(() => {
@@ -216,9 +179,7 @@ describe("CatalogPage", () => {
       await screen.findByText("No compiled tools yet"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Published toolbox operations and approved MCP tools appear here.",
-      ),
+      screen.getByText("Published toolbox operations appear here."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Compiled tools" })).toBeNull();
   });
@@ -299,31 +260,6 @@ describe("CatalogPage", () => {
         name: "View details for orders_list",
       }),
     ).toHaveAttribute("href", "/catalog/orders_list?q=orders");
-  });
-
-  it("filters tools by source kind and keeps the source in filter links", async () => {
-    navigation.search = "source=mcp";
-    renderCatalog();
-
-    const mcpLink = await screen.findByRole("link", {
-      name: "View details for gh_search",
-    });
-    expect(mcpLink).toHaveAttribute("href", "/catalog/gh_search?source=mcp");
-    expect(
-      screen.queryByRole("link", { name: "View details for orders_list" }),
-    ).toBeNull();
-    expect(mocks.tools).toHaveBeenCalledWith({});
-    expect(screen.getByText("1 active")).toBeInTheDocument();
-
-    const source = screen.getByRole("combobox", { name: "Source" });
-    fireEvent.click(source);
-    fireEvent.click(await screen.findByText("Toolbox"));
-    await waitFor(() =>
-      expect(navigation.replace).toHaveBeenCalledWith(
-        "/catalog?source=toolbox",
-        { scroll: false },
-      ),
-    );
   });
 
   it("renders Vietnamese copy in the vi locale", async () => {

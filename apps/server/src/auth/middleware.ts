@@ -90,6 +90,9 @@ const ENROLLMENT_ROUTES = new Set([
   "auth.passkeyRegister",
 ])
 
+/** The MCP endpoint is for MCP clients: a browser cookie session would make it reachable from any page. */
+const MCP_ROUTES = new Set(["mcp.post", "mcp.stream", "mcp.remove"])
+
 function hasMfa(account: IdentityStore.Account) {
   return Boolean(account.mfa?.secret) || (account.passkeys?.length ?? 0) > 0
 }
@@ -148,8 +151,18 @@ function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
-/** Routes an agent API key may call: start a run of its agent or read runs it started. */
-const AGENT_KEY_ROUTES = new Set(["run.create", "run.list", "run.get", "run.artifacts", "run.download", "run.events"])
+/** Routes an agent API key may call: start or read runs of its agent, and use the MCP endpoint that serves it. */
+const AGENT_KEY_ROUTES = new Set([
+  "run.create",
+  "run.list",
+  "run.get",
+  "run.artifacts",
+  "run.download",
+  "run.events",
+  "mcp.post",
+  "mcp.stream",
+  "mcp.remove",
+])
 
 /** True when `Origin` is present and its host passes the same allowed-host rules as `Host`. */
 export function originAllowed(req: Request, allowedHosts: readonly string[]) {
@@ -160,8 +173,9 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
 
 /**
  * Enforces the centralized route policy and resolves the authenticated actor. Bearer tokens take precedence over
- * cookies. An agent-scoped API key is accepted only as a bearer token and only to start runs or read runs it started.
- * Unsafe cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * cookies. An agent-scoped API key is accepted only as a bearer token and only to start or read runs of its agent
+ * or use the MCP endpoint, which itself accepts bearer tokens only (never a cookie session). Unsafe
+ * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
  * most once per five minutes.
@@ -190,7 +204,9 @@ export function authenticate(options: {
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
     if (resolved.method === "agentKey" && !AGENT_KEY_ROUTES.has(route.key))
-      return Http.error("forbidden", "Agent API keys may only start and read their own runs")
+      return Http.error("forbidden", "Agent API keys may only start and read their own runs and use the MCP endpoint")
+    if (resolved.method === "cookie" && MCP_ROUTES.has(route.key))
+      return Http.error("forbidden", "The MCP endpoint accepts bearer tokens only")
     const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
     if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
     if (resolved.method === "pat") {

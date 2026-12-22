@@ -63,7 +63,6 @@ export interface DeprecateOptions {
 
 /** The snapshotted spec for a version: a skill keeps its description next to its body and files. */
 export function versionSnapshot(item: Registry.Item): Record<string, unknown> {
-  if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
   if (item.kind === "skill")
     return structuredClone({ description: item.description, body: item.spec.body, files: item.spec.files })
   return structuredClone(item.spec)
@@ -99,9 +98,8 @@ export class ConflictError extends Error {
   override name = "RegistryChangeConflict"
 }
 
-/** A registry item's content hash; MCP items are never hashed. */
+/** A registry item's content hash. */
 export function versionHash(item: Registry.Item): string {
-  if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
   if (item.kind === "skill")
     return Hash.sha256({
       description: item.description,
@@ -122,18 +120,18 @@ export interface Store {
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
   update(item: Registry.Item, expectedRevision: number): Promise<Revision.Entry<Registry.Item>>
   remove(id: string): Promise<void>
-  /** Oldest first. Empty for MCP servers, which are never versioned. */
+  /** Oldest first. */
   versions(itemID: string): Promise<VersionRecord[]>
   version(itemID: string, version: number): Promise<VersionRecord | undefined>
-  /** Appends an immutable snapshot, moves `latest` to it, and records the release. MCP servers are refused. */
+  /** Appends an immutable snapshot, moves `latest` to it, and records the release. */
   publish(itemID: string, options: PublishOptions): Promise<VersionRecord>
   /**
    * Moves a custom label pointer to a published version and records the promotion or rollback. Throws
    * `Revision.ConflictError` with the latest item when `expectedVersion` does not match the pointer. `latest` is
-   * reserved for publishing; MCP servers are refused.
+   * reserved for publishing.
    */
   promote(itemID: string, label: string, version: number, options?: PromoteOptions): Promise<Registry.Item>
-  /** Marks a published version deprecated and records a release audit row. MCP servers are refused. */
+  /** Marks a published version deprecated and records a release audit row. */
   deprecate(itemID: string, version: number, options?: DeprecateOptions): Promise<VersionRecord>
   /** Release audit rows for one item, oldest first. */
   releases(itemID: string): Promise<Audit.RegistryRelease[]>
@@ -174,8 +172,7 @@ export function memory(): Store {
   const clone = <T>(value: T): T => structuredClone(value)
   const labelVersions = (itemID: string): Registry.Labels =>
     Object.fromEntries([...(pointers.get(itemID)?.values() ?? [])].map((row) => [row.label, row.version]))
-  const withLabels = (item: Registry.Item): Registry.Item =>
-    item.kind === "mcp" ? clone(item) : { ...clone(item), labels: labelVersions(item.id) }
+  const withLabels = (item: Registry.Item): Registry.Item => ({ ...clone(item), labels: labelVersions(item.id) })
   const cloneItem = (entry: Revision.Entry<Registry.Item>) => ({
     value: withLabels(entry.value),
     revision: entry.revision,
@@ -245,7 +242,6 @@ export function memory(): Store {
         throw new Revision.ConflictError(`Registry item ${itemID} changed while saving`, cloneItem(current))
       }
       const item = current.value
-      if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
       const list = history.get(itemID) ?? []
       const previous = pointers.get(itemID)?.get("latest")?.version
       const record: VersionRecord = {
@@ -273,7 +269,6 @@ export function memory(): Store {
     async promote(itemID, label, version, options = {}) {
       const current = records.get(itemID)
       if (!current) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
-      if (current.value.kind === "mcp") throw new Error("MCP items are not versioned, labelled or hashed")
       const name = Registry.Label.parse(label)
       if (!(history.get(itemID) ?? []).some((record) => record.version === version)) {
         throw new Error(`Registry item ${itemID} has no version ${version}`)
@@ -321,7 +316,6 @@ export function memory(): Store {
     async deprecate(itemID, version, options = {}) {
       const current = records.get(itemID)
       if (!current) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
-      if (current.value.kind === "mcp") throw new Error("MCP items are not versioned, labelled or hashed")
       const list = history.get(itemID) ?? []
       const index = list.findIndex((record) => record.version === version)
       if (index < 0) throw new Error(`Registry item ${itemID} has no version ${version}`)

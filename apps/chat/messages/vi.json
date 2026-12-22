@@ -282,6 +282,7 @@
       "budget_exceeded": "Dừng: vượt ngân sách"
     },
     "retried": "Gọi mô hình thất bại ({reason}); đang thử lại (lần {attempt})",
+    "switched": "Đã chuyển mô hình từ {from} sang {to} ({reason})",
     "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",
     "loopStopped": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; lượt chạy đã dừng",
     "guardrailTripped": "Chốt chặn {guardrail} {action} tại {stage}: {reason}",
@@ -387,6 +388,9 @@
     },
     "subagentRunning": "Đã giao cho {agent}",
     "subagentFinished": "{agent} xong: {status} · {tokens} token",
-    "security": "Bảo mật"
+    "security": "Bảo mật",
+    "thumbsUp": "Câu trả lời tốt",
+    "thumbsDown": "Câu trả lời chưa tốt",
+    "feedbackFailed": "Không lưu được góp ý. Hãy thử lại."
   }
 }

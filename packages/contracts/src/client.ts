@@ -354,6 +354,8 @@ export function create(options: Options = {}) {
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
+      scores: async (agentID: string) =>
+        read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
       versions: async (agentID: string) =>
         read(await send(Api.routes.agent.versions, { params: { agentID } }), Api.routes.agent.versions.response),
       version: async (agentID: string, version: number) =>
@@ -377,6 +379,40 @@ export function create(options: Options = {}) {
           created: response.status === 201,
         }
       },
+    },
+
+    agentTest: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.agentTest.list, { params: { agentID } }), Api.routes.agentTest.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.agentTest.create.body>) =>
+        read(
+          await send(Api.routes.agentTest.create, { params: { agentID }, body: input }),
+          Api.routes.agentTest.create.response,
+        ),
+      get: async (agentID: string, testID: string) =>
+        read(await send(Api.routes.agentTest.get, { params: { agentID, testID } }), Api.routes.agentTest.get.response),
+      update: async (agentID: string, testID: string, input: z.input<typeof Api.routes.agentTest.update.body>) =>
+        read(
+          await send(Api.routes.agentTest.update, { params: { agentID, testID }, body: input }),
+          Api.routes.agentTest.update.response,
+        ),
+      remove: async (agentID: string, testID: string) =>
+        void (await send(Api.routes.agentTest.remove, { params: { agentID, testID } })),
+      run: async (agentID: string, input: z.input<typeof Api.routes.agentTest.run.body>) =>
+        read(
+          await send(Api.routes.agentTest.run, { params: { agentID }, body: input }),
+          Api.routes.agentTest.run.response,
+        ),
+      runs: async (agentID: string, testID: string) =>
+        read(
+          await send(Api.routes.agentTest.runs, { params: { agentID, testID } }),
+          Api.routes.agentTest.runs.response,
+        ),
+      getRun: async (agentID: string, runID: string) =>
+        read(
+          await send(Api.routes.agentTest.getRun, { params: { agentID, runID } }),
+          Api.routes.agentTest.getRun.response,
+        ),
     },
 
     trigger: {
@@ -734,23 +770,10 @@ export function create(options: Options = {}) {
         ),
       usage: async (itemID: string) =>
         read(await send(Api.routes.registry.usage, { params: { itemID } }), Api.routes.registry.usage.response),
-      test: async (itemID: string) =>
-        read(await send(Api.routes.registry.test, { params: { itemID } }), Api.routes.registry.test.response),
       testGuardrail: async (itemID: string, input: z.input<typeof Api.routes.registry.testGuardrail.body>) =>
         read(
           await send(Api.routes.registry.testGuardrail, { params: { itemID }, body: input }),
           Api.routes.registry.testGuardrail.response,
-        ),
-      reviews: async (itemID: string) =>
-        read(await send(Api.routes.registry.reviews, { params: { itemID } }), Api.routes.registry.reviews.response),
-      acceptReview: async (
-        itemID: string,
-        toolName: string,
-        input: z.input<typeof Api.routes.registry.acceptReview.body> = {},
-      ) =>
-        read(
-          await send(Api.routes.registry.acceptReview, { params: { itemID, toolName }, body: input }),
-          Api.routes.registry.acceptReview.response,
         ),
       categories: async () => read(await send(Api.routes.registry.categories), Api.routes.registry.categories.response),
       /** Attaches a file to a skill. `name` keeps the extension, which decides how its text is read. */
@@ -842,6 +865,10 @@ export function create(options: Options = {}) {
       /** Answers a pending `ask_user` question, or queues a follow-up message for a running run. */
       input: async (runID: string, input: z.input<typeof Api.routes.run.input.body>) =>
         void (await send(Api.routes.run.input, { params: { runID }, body: input })),
+      scores: async (runID: string) =>
+        read(await send(Api.routes.run.scores, { params: { runID } }), Api.routes.run.scores.response),
+      feedback: async (runID: string, input: z.input<typeof Api.routes.run.feedback.body>) =>
+        read(await send(Api.routes.run.feedback, { params: { runID }, body: input }), Api.routes.run.feedback.response),
 
       /**
        * Calls `onEvent` for every event after `after` (0 = from the start), then for live ones, until the run
@@ -934,7 +961,7 @@ async function exported(response: Response): Promise<ExportedFile> {
   return {
     content: new Uint8Array(await response.arrayBuffer()),
     contentType: response.headers.get("content-type") ?? "",
-    filename: encoded ? decodeFilename(encoded) ?? fallback : fallback,
+    filename: encoded ? (decodeFilename(encoded) ?? fallback) : fallback,
   }
 }
 

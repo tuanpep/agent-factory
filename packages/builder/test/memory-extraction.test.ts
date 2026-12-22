@@ -432,6 +432,8 @@ describe("background memory extraction", () => {
       memory: agent.memory ?? Memory.DEFAULT_SETTINGS,
       limits: {},
       mode: "primary",
+      fallbacks: [],
+      scoring: { scorers: [] },
     })
     const published = await agentStore.publish(agentID, { author: "maintainer", changelog: "baseline" })
     const scripted = ScriptedModel.create([

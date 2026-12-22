@@ -1,4 +1,3 @@
-import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
@@ -80,17 +79,6 @@ beforeEach(() => {
 
 afterEach(() => clearClientCache());
 
-const servers = [
-  Registry.Summary.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-];
-
 const toolboxes = [
   Toolbox.Summary.parse({
     id: TOOLBOX_ID,
@@ -153,7 +141,6 @@ function Harness({
         setValue(next);
         onChange?.(next);
       }}
-      servers={servers}
       toolboxes={toolboxes}
     />
   );
@@ -201,7 +188,7 @@ it("expands a toolbox card, updates its pin, toggles discover and removes it", a
   fireEvent.click(screen.getByRole("button", { name: "Remove Orders 1.1.0" }));
   expect(onChange).toHaveBeenLastCalledWith([]);
   expect(
-    screen.getByText("No tools yet — add an MCP server or published toolbox."),
+    screen.getByText("No tools yet — add a published toolbox."),
   ).toBeInTheDocument();
 });
 
@@ -240,18 +227,18 @@ it("shows a per-scheme auth mode picker for a pinned toolbox version", async () 
   expect(mocks.version).toHaveBeenCalledWith(TOOLBOX_ID, 2);
 });
 
-it("shows MCP cards with all-tools coverage and a free tool list", () => {
+it("shows legacy MCP cards by ID with all-tools coverage and a free tool list", () => {
   render(<Harness initial={[{ source: "mcp", ref: MCP_ID, tools: [] }]} />);
 
   expect(screen.getByText("MCP")).toBeInTheDocument();
   expect(screen.getByText("All tools")).toBeInTheDocument();
-  const toggle = screen.getByRole("button", { name: /^GitHub/ });
+  const toggle = screen.getByRole("button", { name: new RegExp(`^${MCP_ID}`) });
   fireEvent.click(toggle);
   expect(
     screen.getByRole("combobox", { name: "Only these tools" }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "Remove GitHub" }),
+    screen.getByRole("button", { name: `Remove ${MCP_ID}` }),
   ).toBeInTheDocument();
 });
 
@@ -273,7 +260,6 @@ it("picks exact, patch and compatible ranges and shows the resolved version", as
           setValue(next);
           onChange(next);
         }}
-        servers={servers}
         toolboxes={toolboxes}
       />
     );

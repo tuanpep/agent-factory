@@ -282,6 +282,7 @@
       "budget_exceeded": "Stopped: budget exceeded"
     },
     "retried": "Model call failed ({reason}); retrying (attempt {attempt})",
+    "switched": "Switched model from {from} to {to} ({reason})",
     "loopNudged": "Repeated the same tool calls {repeats} times; asked to change approach",
     "loopStopped": "Repeated the same tool calls {repeats} times; run stopped",
     "guardrailTripped": "Guardrail {guardrail} {action} at {stage}: {reason}",
@@ -387,6 +388,9 @@
     },
     "subagentRunning": "Delegated to {agent}",
     "subagentFinished": "{agent} finished: {status} · {tokens} tokens",
-    "security": "Security"
+    "security": "Security",
+    "thumbsUp": "Good answer",
+    "thumbsDown": "Bad answer",
+    "feedbackFailed": "Couldn’t save feedback. Try again."
   }
 }

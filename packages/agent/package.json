@@ -14,6 +14,7 @@
     "typecheck:tsc": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
     "@xone/contracts": "workspace:*",
     "openai": "catalog:",

@@ -13,9 +13,9 @@ export type LabelImpact = {
   otherLabels: Registry.UsageEntry[];
 };
 
-/** Labels on a versioned item; MCP servers are never labelled. */
+/** Labels on a versioned item. */
 export function labelsOf(item: Registry.Item): Registry.Labels {
-  return item.kind === "mcp" ? {} : (item.labels ?? {});
+  return item.labels ?? {};
 }
 
 /** Labels ordered for display: production first, custom labels next, latest last. */
@@ -42,7 +42,6 @@ export const autoPromoteOff = (settings: Settings.Info | undefined): boolean =>
  * version that production does not point at yet.
  */
 export function hasUnpublishedChanges(item: Registry.Item): boolean {
-  if (item.kind === "mcp") return false;
   const labels = item.labels ?? {};
   const latest = labels[Registry.LATEST];
   const production = labels[Registry.DEFAULT_LABEL];

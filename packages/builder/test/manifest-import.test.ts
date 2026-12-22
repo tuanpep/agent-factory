@@ -254,13 +254,13 @@ describe("registry manifest import", () => {
     expect(await ctx.builder.registry.versions(policy.id)).toEqual([])
   })
 
-  test("refuses MCP imports and reports schema errors at manifest paths", async () => {
+  test("refuses unknown import kinds and reports schema errors at manifest paths", async () => {
     await using ctx = await setup()
-    const mcp = await ctx.builder.registry.import({
+    const unknown = await ctx.builder.registry.import({
       kind: "mcp",
       manifest: { name: "orders", category: "common", description: "", spec: { prefix: "orders" } },
     })
-    expect(mcp).toMatchObject({ errors: [{ path: ["kind"] }] })
+    expect(unknown).toMatchObject({ errors: [{ path: ["kind"] }] })
     const invalid = await ctx.builder.registry.import({
       kind: "prompt",
       manifest: { name: "Bad Name", description: "", metadata: {}, body: "", extra: true },

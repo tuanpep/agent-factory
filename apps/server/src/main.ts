@@ -5,6 +5,7 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
@@ -18,6 +19,7 @@ import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
@@ -46,6 +48,8 @@ const adapters = [
   PostgresRateLimitStore,
   PostgresMemoryStore,
   PostgresTriggerStore,
+  PostgresScoreStore,
+  PostgresAgentTestStore,
   PostgresKnowledgeStore,
 ] as const
 await Migrations.applyAll(
@@ -68,6 +72,8 @@ const [
   rateLimitAdapter,
   memoryAdapter,
   triggerAdapter,
+  scoreAdapter,
+  agentTestAdapter,
   knowledgeAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
@@ -82,6 +88,8 @@ const rateLimit = rateLimitAdapter.connect(sql)
 const memoryStore = memoryAdapter.connect(sql)
 const memoryJobs = memoryAdapter.connectJobs(sql)
 const triggers = triggerAdapter.connect(sql)
+const scores = scoreAdapter.connect(sql)
+const agentTests = agentTestAdapter.connect(sql)
 const knowledgeStore = knowledgeAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
@@ -118,6 +126,8 @@ const application = await Server.compose(config, {
   rateLimit,
   memoryStore,
   triggers,
+  scores,
+  agentTests,
   knowledgeStore,
   files,
   artifacts,
@@ -126,7 +136,9 @@ const application = await Server.compose(config, {
   publicUrl: process.env.XONE_PUBLIC_URL,
 })
 // Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
-const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env))
+const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
+  scores: application.builder.scores,
+})
 const app = application.builder
 activeApp = app
 const memoryExtraction = MemoryExtraction.create({

@@ -148,6 +148,15 @@ describe("applyEvent", () => {
       {
         ...base,
         seq: 2,
+        type: "model.switched",
+        step: 2,
+        from: "primary",
+        to: "backup",
+        reason: "rate_limit",
+      },
+      {
+        ...base,
+        seq: 3,
         type: "loop.detected",
         step: 3,
         repeats: 3,
@@ -155,7 +164,7 @@ describe("applyEvent", () => {
       },
       {
         ...base,
-        seq: 3,
+        seq: 4,
         type: "run.finished",
         status: "looped",
         answer: null,
@@ -174,6 +183,13 @@ describe("applyEvent", () => {
         delayMs: 500,
         reason: "rate_limit",
         message: "429",
+      },
+      {
+        kind: "switched",
+        step: 2,
+        from: "primary",
+        to: "backup",
+        reason: "rate_limit",
       },
       { kind: "loop", step: 3, repeats: 3, action: "stopped" },
     ]);

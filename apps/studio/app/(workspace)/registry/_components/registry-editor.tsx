@@ -58,7 +58,6 @@ import {
 import { autoPromoteOff, hasUnpublishedChanges } from "../_lib/labels";
 import {
   emptyDraft,
-  isLegacyStdio,
   patchCommonFields,
   toDraft,
   toInput,
@@ -69,8 +68,6 @@ import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import { GuardrailTestBench } from "./guardrail-test-bench";
 import { RegistryLabelsPanel } from "./labels-panel";
-import { McpMigrationNotice } from "./mcp-migration-notice";
-import { McpSection } from "./mcp-section";
 import {
   BasicsSection,
   GuardrailSection,
@@ -92,7 +89,7 @@ export type RegistryEditorProps = {
   onReload?: () => void;
 };
 
-/** Controlled registry item editor for policies, skills, MCP servers and prompt blocks. */
+/** Controlled registry item editor for policies, guardrails, skills and prompt blocks. */
 export function RegistryEditor({
   kind,
   detail,
@@ -129,10 +126,8 @@ export function RegistryEditor({
     }),
     [id],
   );
-  const legacy = isLegacyStdio(detail);
-  const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
-  const locked = readOnly || mcpReadOnly;
-  const versioned = detail !== undefined && detail.kind !== "mcp";
+  const locked = readOnly;
+  const versioned = detail !== undefined;
   const guardrail = kind === "guardrail" || detail?.kind === "guardrail";
   const tab = parseRegistryEditorTab(
     searchParams.get("tab"),
@@ -179,7 +174,7 @@ export function RegistryEditor({
   const guard = useDirtyGuard(
     { draft, changelog },
     { draft: baseline, changelog: "" },
-    { disabled: locked || legacy },
+    { disabled: locked },
   );
 
   useEffect(() => {
@@ -210,7 +205,6 @@ export function RegistryEditor({
     if (
       !id ||
       locked ||
-      legacy ||
       guard.dirty ||
       conflict ||
       pending ||
@@ -268,10 +262,6 @@ export function RegistryEditor({
       tool: tRules("issues.tool"),
       duplicate: tRules("issues.duplicate"),
     },
-    header: {
-      emptyKey: t("mcp.headerIssues.emptyKey"),
-      duplicate: t("mcp.headerIssues.duplicate"),
-    },
     guardrail: {
       schema: t("guardrail.schemaInvalid"),
       template: t("guardrail.templateInvalid"),
@@ -279,10 +269,8 @@ export function RegistryEditor({
     },
   };
 
-  const labels = { labels: { transport: t("mcp.transport") } };
-
   async function submit() {
-    if (locked || pending || conflict || legacy) return;
+    if (locked || pending || conflict) return;
     const found = toInput(draft, formMessages, changelog);
     if ("issues" in found) {
       focusRequest.current = true;
@@ -426,7 +414,7 @@ export function RegistryEditor({
           ? t("usage.agentsHint", { count: usage.agents.length })
           : undefined;
 
-  const fieldDisabled = locked || pending || legacy;
+  const fieldDisabled = locked || pending;
   const saveState: SaveState = pending
     ? "saving"
     : saveError || conflict
@@ -489,18 +477,7 @@ export function RegistryEditor({
           providers={providers.data ?? []}
         />
       )}
-      {draft.kind === "mcp" && (
-        <McpSection
-          itemID={id}
-          legacy={legacy}
-          draft={draft}
-          onChange={updateDraft}
-          issues={issues}
-          readOnly={locked}
-          pending={pending}
-        />
-      )}
-      {!locked && draft.kind !== "mcp" && (
+      {!locked && (
         <FormSection
           id="changelog"
           title={t("changelog.title")}
@@ -691,15 +668,9 @@ export function RegistryEditor({
         }
       >
         <Stack gap="xl">
-          {mcpReadOnly && <McpMigrationNotice />}
-          {readOnly && !mcpReadOnly && (
+          {readOnly && (
             <Alert color="blue" title={t("readOnlyTitle")}>
               {t("readOnlyHint")}
-            </Alert>
-          )}
-          {legacy && (
-            <Alert color="yellow" title={t("mcp.legacyTitle")}>
-              {t("mcp.legacyHint")}
             </Alert>
           )}
           {exportError && (
@@ -725,7 +696,7 @@ export function RegistryEditor({
               </Stack>
             </Alert>
           )}
-          <FieldIssueSummary issues={issues} labels={labels} />
+          <FieldIssueSummary issues={issues} />
           {tabItems ? (
             <SectionPanels items={tabItems} />
           ) : (
@@ -735,7 +706,7 @@ export function RegistryEditor({
             </>
           )}
         </Stack>
-        {!locked && !legacy && (
+        {!locked && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}
