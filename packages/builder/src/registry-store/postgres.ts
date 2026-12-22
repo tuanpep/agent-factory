@@ -215,8 +215,7 @@ const readRelease = (row: ReleaseRow): Audit.RegistryRelease =>
   })
 
 const withoutLabels = (item: Registry.Item): Record<string, unknown> => {
-  const value = { ...item } as Record<string, unknown>
-  if (item.kind !== "mcp") delete value.labels
+  const { labels: _labels, ...value } = item
   return value
 }
 
@@ -243,8 +242,7 @@ export function connect(sql: SQL): RegistryStore.Store {
       await sql`SELECT label, version::int AS version FROM registry_item_label WHERE item_id = ${itemID}`
     return Object.fromEntries(rows.map((row) => [row.label, row.version]))
   }
-  const withLabels = (item: Registry.Item, labels: Registry.Labels): Registry.Item =>
-    item.kind === "mcp" ? item : { ...item, labels }
+  const withLabels = (item: Registry.Item, labels: Registry.Labels): Registry.Item => ({ ...item, labels })
   const entries = async (): Promise<Revision.Entry<Registry.Item>[]> => {
     const rows: { item: string; revision: number }[] =
       await sql`SELECT item::text AS item, revision::int AS revision FROM registry_item ORDER BY created_at, id`
@@ -375,7 +373,6 @@ export function connect(sql: SQL): RegistryStore.Store {
             revision: row.revision,
           })
         }
-        if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
         const [latest]: { version: number }[] = await tx`SELECT COALESCE(MAX(version), 0)::int AS version
           FROM registry_item_version WHERE item_id = ${itemID}`
         const [previous]: { version: number }[] = await tx`SELECT version::int AS version
@@ -409,7 +406,6 @@ export function connect(sql: SQL): RegistryStore.Store {
         const row = rows[0]
         if (!row) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
         const item = Registry.Item.parse(JSON.parse(row.item))
-        if (item.kind === "mcp") throw new Error("MCP items are not versioned, labelled or hashed")
         const name = Registry.Label.parse(label)
         const versions: { version: number }[] =
           await tx`SELECT version FROM registry_item_version WHERE item_id = ${itemID} AND version = ${version}`
@@ -473,7 +469,6 @@ export function connect(sql: SQL): RegistryStore.Store {
       sql.begin(async (tx) => {
         const items: { kind: string }[] = await tx`SELECT kind FROM registry_item WHERE id = ${itemID} FOR UPDATE`
         if (!items[0]) throw new Revision.ConflictError(`Registry item ${itemID} does not exist`)
-        if (items[0].kind === "mcp") throw new Error("MCP items are not versioned, labelled or hashed")
         const rows: VersionRow[] =
           await tx`SELECT item_id, version, spec::text AS spec, hash, changelog, author, created_at, deprecated_at
             FROM registry_item_version WHERE item_id = ${itemID} AND version = ${version} FOR UPDATE`

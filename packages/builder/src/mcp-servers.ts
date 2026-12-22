@@ -4,15 +4,14 @@ import { Redact } from "@xone/agent/redact"
 import { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Registry } from "@xone/contracts/registry"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
-/** One HTTP MCP server to connect to: a registry item or a toolbox source, keyed by `id`. */
+/** One HTTP MCP server to connect to: a toolbox source, keyed by `id`. */
 export interface Target {
   id: string
   prefix: string
-  transport: Registry.McpSpec["transport"]
+  transport: Toolbox.McpSource["transport"]
 }
-
-type Subject = Target | Registry.Of<"mcp">
 
 /**
  * Live connections to MCP servers, by target key. A server that fails keeps its error, which agents using it report
@@ -22,26 +21,21 @@ export interface Pool {
   /** The server's tools, or why it has none. */
   get(id: string): McpTools.Connection | { error: string }
   /** Connects with the new settings, then closes the old connection. Rejects, changing nothing, when it fails. */
-  replace(item: Subject): Promise<void>
+  replace(item: Target): Promise<void>
   /** Connects without keeping the connection, and lists the tools. */
-  test(item: Subject): Promise<McpTools.Connection["tools"]>
+  test(item: Target): Promise<McpTools.Connection["tools"]>
   /**
    * Connects with current settings and closes the old connection, recording the failure instead of rejecting: used
    * at startup and when settings change, so one bad server does not stop the app.
    */
-  start(item: Subject): Promise<void>
+  start(item: Target): Promise<void>
   close(id: string): Promise<void>
   closeAll(): Promise<void>
 }
 
-function targetOf(item: Subject): Target {
-  return "spec" in item ? { id: item.id, prefix: item.spec.prefix, transport: item.spec.transport } : item
-}
-
 /**
  * `env` fills `${env:NAME}` in header values, for the names the settings `registry.allowEnv` currently allows: a name
- * outside it, or in a URL, is refused, so an item's author cannot read a secret the operator did not offer. Servers
- * that start a command are never started here: only HTTP MCP servers are supported.
+ * outside it, or in a URL, is refused, so an author cannot read a secret the operator did not offer.
  */
 export function pool(
   env: Record<string, string | undefined>,
@@ -63,8 +57,7 @@ export function pool(
   }
 
   // Async, so a missing variable rejects like a failed connection instead of throwing.
-  const connect = async (subject: Subject) => {
-    const item = targetOf(subject)
+  const connect = async (item: Target) => {
     try {
       const connection = await McpTools.connect(item.prefix, server(item.transport, env, allowedEnv()))
       // Keep the secrets resolved at connect time redacted until this connection closes, while also redacting any
@@ -163,20 +156,18 @@ export function pool(
 
   return {
     get: (id) => live.get(id) ?? { error: "not connected" },
-    async replace(subject) {
-      const item = targetOf(subject)
+    async replace(item) {
       const next = await connect(item)
       const previous = live.get(item.id)
       live.set(item.id, next)
       if (previous && "close" in previous) await previous.close().catch(() => undefined)
     },
-    async test(subject) {
-      const connection = await connect(subject)
+    async test(item) {
+      const connection = await connect(item)
       await connection.close().catch(() => undefined)
       return connection.tools
     },
-    async start(subject) {
-      const item = targetOf(subject)
+    async start(item) {
       const next = await connect(item).catch((cause: unknown) => ({
         error: Redact.text(cause instanceof Error ? cause.message : String(cause), secretsList()),
       }))
@@ -189,9 +180,8 @@ export function pool(
   }
 }
 
-/** Names the item uses that `allowEnv` does not list. */
-export function refused(transport: Registry.McpSpec["transport"], allowEnv: readonly string[]): string[] {
-  if (transport.type !== "http") return []
+/** Names the source uses that `allowEnv` does not list. */
+export function refused(transport: Toolbox.McpSource["transport"], allowEnv: readonly string[]): string[] {
   const names = Object.values(transport.headers).flatMap((value) =>
     [...value.matchAll(Registry.ENV_REFERENCE)].map((match) => match[1]!),
   )
@@ -200,12 +190,10 @@ export function refused(transport: Registry.McpSpec["transport"], allowEnv: read
 
 /** The transport with every `${env:NAME}` in header values filled. Throws, naming the variable, when it cannot be. */
 function server(
-  transport: Registry.McpSpec["transport"],
+  transport: Toolbox.McpSource["transport"],
   env: Record<string, string | undefined>,
   allowEnv: readonly string[],
 ): McpTools.Server {
-  if (transport.type === "stdio")
-    throw new Error("Stdio MCP servers are not started from the registry; use an HTTP MCP server instead")
   const [name] = refused(transport, allowEnv)
   if (name) throw new Error(`Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`)
   const fill = (value: string) =>

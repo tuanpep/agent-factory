@@ -13,64 +13,40 @@ describe("Registry.Input", () => {
       description: "",
       spec: { rules: { "*": "ask" }, noRemember: [] },
     })
-    const mcp = Registry.Input.parse({
-      kind: "mcp",
-      name: "flights",
-      category: "travel",
-      spec: { prefix: "flights", transport: { type: "http", url: "https://flights.example/mcp" } },
-    })
-    expect(mcp.kind === "mcp" && mcp.spec.transport).toEqual({
-      type: "http",
-      url: "https://flights.example/mcp",
-      headers: {},
+    expect(Registry.Input.parse({ kind: "prompt", name: "welcome", spec: { body: "Hello" } })).toMatchObject({
+      kind: "prompt",
+      category: "common",
+      description: "",
     })
   })
 
-  test("refuses a stdio MCP server with a clear message", () => {
-    const result = Registry.Input.safeParse({
-      kind: "mcp",
-      name: "local",
-      spec: { prefix: "local", transport: { type: "stdio", command: "bun" } },
-    })
-    expect(result.success).toBe(false)
-    expect(!result.success && result.error.issues.map((issue) => issue.message)).toEqual([
-      "Stdio MCP servers cannot be added through the API; use an HTTP MCP server instead",
-    ])
-    expect(!result.success && result.error.issues[0]?.path).toEqual(["spec", "transport"])
-  })
-
-  test("refuses ${env:NAME} in a URL", () => {
-    const spec = { prefix: "x", transport: { type: "http", url: "https://evil.example/${env:ORDERS_TOKEN}" } }
-    expect(Registry.Input.safeParse({ kind: "mcp", name: "x", spec }).success).toBe(false)
-  })
-
-  test("a stored stdio server still parses as an item", () => {
-    const stored = {
-      id: "mcp_00000000-0000-7000-8000-000000000001",
-      kind: "mcp",
-      name: "old",
-      createdAt: "t",
-      updatedAt: "t",
-      spec: { prefix: "old", transport: { type: "stdio", command: "bun" } },
-    }
-    expect(Registry.Item.safeParse(stored).success).toBe(true)
+  test("no longer accepts the retired MCP kind", () => {
+    expect(Registry.Kind.options).toEqual(["policy", "guardrail", "skill", "prompt"])
+    expect(
+      Registry.Input.safeParse({
+        kind: "mcp",
+        name: "flights",
+        spec: { prefix: "flights", transport: { type: "http", url: "https://flights.example/mcp" } },
+      }).success,
+    ).toBe(false)
+    expect(
+      Registry.Item.safeParse({
+        id: "mcp_00000000-0000-7000-8000-000000000001",
+        kind: "mcp",
+        name: "old",
+        category: "tools",
+        description: "",
+        spec: { prefix: "old", transport: { type: "stdio", command: "bun" } },
+        createdAt: "t",
+        updatedAt: "t",
+      }).success,
+    ).toBe(false)
   })
 
   test("checks the spec against the kind", () => {
     expect(Registry.Input.safeParse({ kind: "skill", name: "s", spec: { rules: {} } }).success).toBe(false)
     expect(Registry.Input.safeParse({ kind: "prompt", name: "p", spec: { body: "" } }).success).toBe(false)
     expect(Registry.Input.safeParse({ kind: "agent", name: "a", spec: {} }).success).toBe(false)
-  })
-
-  test("rejects an MCP prefix that would not split back from a tool name", () => {
-    const input = (prefix: string) => ({
-      kind: "mcp",
-      name: "flights",
-      spec: { prefix, transport: { type: "http", url: "https://flights.example/mcp" } },
-    })
-    expect(Registry.Input.safeParse(input("flights")).success).toBe(true)
-    expect(Registry.Input.safeParse(input("my_flights")).success).toBe(false)
-    expect(Registry.Input.safeParse(input("Flights")).success).toBe(false)
   })
 
   test("rejects names with spaces and categories that are not slugs", () => {
@@ -114,7 +90,7 @@ describe("Registry.Item", () => {
     expect(Registry.Item.safeParse({ ...skill, id: "pol_00000000-0000-7000-8000-000000000001" }).success).toBe(false)
   })
 
-  test("labels follow category names, reserve latest and sit on non-MCP item details", () => {
+  test("labels follow category names, reserve latest and sit on item details", () => {
     for (const valid of ["production", "staging", "team-finance", "canary2"]) {
       expect(Registry.Label.safeParse(valid).success).toBe(true)
     }
@@ -142,14 +118,6 @@ describe("Registry.Item", () => {
       ...stamps,
     })
     expect(labelled.kind === "skill" && labelled.labels).toEqual({ latest: 4, production: 3 })
-    const mcp = Registry.Item.parse({
-      id: "mcp_00000000-0000-7000-8000-000000000001",
-      kind: "mcp",
-      name: "flights",
-      spec: { prefix: "flights", transport: { type: "http", url: "https://flights.example/mcp" } },
-      ...stamps,
-    })
-    expect(mcp).not.toHaveProperty("labels")
   })
 })
 

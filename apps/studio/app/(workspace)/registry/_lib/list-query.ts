@@ -94,7 +94,6 @@ export function kindCounts(
     policy: 0,
     guardrail: 0,
     skill: 0,
-    mcp: 0,
     prompt: 0,
   };
   for (const entry of categories) {

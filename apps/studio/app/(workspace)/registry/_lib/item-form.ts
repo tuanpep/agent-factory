@@ -9,8 +9,6 @@ import {
   type RuleRow,
 } from "@/app/_lib/rules";
 
-export type HeaderRow = { key: string; value: string };
-
 export type CommonFields = {
   name: string;
   description: string;
@@ -31,13 +29,6 @@ export type SkillDraft = CommonFields & {
 export type PromptDraft = CommonFields & {
   kind: "prompt";
   body: string;
-};
-
-export type McpDraft = CommonFields & {
-  kind: "mcp";
-  prefix: string;
-  url: string;
-  headers: HeaderRow[];
 };
 
 export type GuardrailDraft = CommonFields & {
@@ -68,15 +59,12 @@ export type GuardrailDraft = CommonFields & {
 };
 
 export type RegistryDraft =
-  PolicyDraft | SkillDraft | PromptDraft | McpDraft | GuardrailDraft;
-
-export type HeaderIssue = "emptyKey" | "duplicate";
+  PolicyDraft | SkillDraft | PromptDraft | GuardrailDraft;
 
 export type GuardrailIssue = "schema" | "template" | "blockValues";
 
 export type ItemFormMessages = {
   rules: Record<RuleError, string>;
-  header: Record<HeaderIssue, string>;
   guardrail: Record<GuardrailIssue, string>;
 };
 
@@ -84,10 +72,6 @@ export const DEFAULT_ITEM_FORM_MESSAGES: ItemFormMessages = {
   rules: {
     tool: "Every rule needs a tool.",
     duplicate: "Two rules cover the same tool and pattern.",
-  },
-  header: {
-    emptyKey: "Every header needs a name.",
-    duplicate: "Two headers have the same name.",
   },
   guardrail: {
     schema: "Enter a JSON object for the schema.",
@@ -143,14 +127,6 @@ export const emptyDraft = (kind: Registry.Kind): RegistryDraft => {
       return { ...common, kind: "skill", body: "" };
     case "prompt":
       return { ...common, kind: "prompt", body: "" };
-    case "mcp":
-      return {
-        ...common,
-        kind: "mcp",
-        prefix: "",
-        url: "",
-        headers: [],
-      };
     case "guardrail":
       return {
         ...common,
@@ -182,62 +158,10 @@ export const emptyDraft = (kind: Registry.Kind): RegistryDraft => {
   }
 };
 
-export const toHeaderRows = (headers: Record<string, string>): HeaderRow[] =>
-  Object.entries(headers).map(([key, value]) => ({ key, value }));
-
-export const headersFromRows = (
-  rows: readonly HeaderRow[],
-): { headers: Record<string, string> } | { error: HeaderIssue } => {
-  const entries: [string, string][] = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    const key = row.key.trim();
-    if (!key) {
-      if (row.value.trim() !== "") return { error: "emptyKey" };
-      continue;
-    }
-    const lower = key.toLowerCase();
-    if (seen.has(lower)) return { error: "duplicate" };
-    seen.add(lower);
-    entries.push([key, row.value]);
-  }
-  return { headers: Object.fromEntries(entries) };
-};
-
-/** Unique environment names referenced by `${env:NAME}` in the given values, in first-seen order. */
-export function envReferences(values: readonly string[]): string[] {
-  const names = new Set<string>();
-  for (const value of values) {
-    for (const match of value.matchAll(new RegExp(Registry.ENV_REFERENCE))) {
-      const name = match[1];
-      if (name) names.add(name);
-    }
-  }
-  return [...names];
-}
-
-export const headerEnvReferences = (
-  headers: Record<string, string>,
-): string[] => envReferences(Object.values(headers));
-
-export const disallowedEnvReferences = (
-  headers: Record<string, string>,
-  allowEnv: readonly string[],
-): string[] => {
-  const allowed = new Set(allowEnv);
-  return headerEnvReferences(headers).filter((name) => !allowed.has(name));
-};
-
-export const hasEnvReference = (value: string): boolean =>
-  envReferences([value]).length > 0;
-
 const normalizeTags = (tags: readonly string[]): string[] =>
   tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0);
 
-export const isLegacyStdio = (item: Registry.Item | undefined): boolean =>
-  item?.kind === "mcp" && item.spec.transport.type === "stdio";
-
-/** Converts a stored item into the editable draft, keeping rules and header order. */
+/** Converts a stored item into the editable draft, keeping rules order. */
 export function toDraft(item: Registry.Item): RegistryDraft {
   const common: CommonFields = {
     name: item.name,
@@ -256,17 +180,6 @@ export function toDraft(item: Registry.Item): RegistryDraft {
       return { ...common, kind: "skill", body: item.spec.body };
     case "prompt":
       return { ...common, kind: "prompt", body: item.spec.body };
-    case "mcp": {
-      const transport = item.spec.transport;
-      return {
-        ...common,
-        kind: "mcp",
-        prefix: item.spec.prefix,
-        url: transport.type === "http" ? transport.url : "",
-        headers:
-          transport.type === "http" ? toHeaderRows(transport.headers) : [],
-      };
-    }
     case "guardrail": {
       const spec = item.spec;
       const action =
@@ -339,8 +252,6 @@ export function patchCommonFields(
       return { ...draft, ...patch };
     case "prompt":
       return { ...draft, ...patch };
-    case "mcp":
-      return { ...draft, ...patch };
     case "guardrail":
       return { ...draft, ...patch };
   }
@@ -357,7 +268,7 @@ export function toInput(
     description: draft.description,
     category: draft.category.trim() || Registry.DEFAULT_CATEGORY,
   };
-  const note = draft.kind === "mcp" ? "" : changelog.trim();
+  const note = changelog.trim();
   const versionNote = note ? { changelog: note } : {};
 
   if (draft.kind === "guardrail") {
@@ -544,37 +455,14 @@ export function toInput(
     );
   }
 
-  if (draft.kind === "prompt") {
-    return finish(
-      Registry.Input.safeParse({
-        kind: "prompt",
-        ...common,
-        ...versionNote,
-        spec: { body: draft.body },
-      }),
-      {},
-    );
-  }
-
-  const headers = headersFromRows(draft.headers);
-  const local: Issues =
-    "error" in headers
-      ? { "spec.transport.headers": messages.header[headers.error] }
-      : {};
   return finish(
     Registry.Input.safeParse({
-      kind: "mcp",
+      kind: "prompt",
       ...common,
-      spec: {
-        prefix: draft.prefix.trim(),
-        transport: {
-          type: "http",
-          url: draft.url.trim(),
-          headers: "headers" in headers ? headers.headers : {},
-        },
-      },
+      ...versionNote,
+      spec: { body: draft.body },
     }),
-    local,
+    {},
   );
 }
 
