@@ -269,7 +269,7 @@ tests:
 
 - **Composite tools** (Arazzo-shaped): a declarative sequence of operations from the same toolbox with input/output
   mapping and success criteria, compiled into one tool. No code, so it fits the phase 5 decision. Only after the
-  pieces above ship and a real use case asks for it.
+  pieces above ship and a real use case asks for it. Design: [composite-tools.md](composite-tools.md).
 - **Serve toolboxes over MCP**: because operation fields match MCP, a published toolbox version can be exposed as a
   Streamable HTTP MCP endpoint with a Server Card, so other agent products can use Xone-managed tools under the same
   permission, approval and audit rules.
