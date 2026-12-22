@@ -6,7 +6,6 @@ import { useTranslations } from "next-intl";
 export type ReadinessStatus = "ready" | "broken";
 export type ToolboxReviewStatus =
   "pending" | "approved" | "rejected" | "superseded";
-export type McpReviewStatus = "approved" | "changed" | "pending";
 export type RiskStatus = "read" | "write" | "destructive";
 export type PermissionStatus = "allow" | "ask" | "deny";
 export type ProjectionStatus =
@@ -15,7 +14,6 @@ export type ProjectionStatus =
 export type StatusBadgeProps =
   | { kind: "readiness"; value: ReadinessStatus }
   | { kind: "toolboxReview"; value: ToolboxReviewStatus }
-  | { kind: "mcpReview"; value: McpReviewStatus }
   | { kind: "risk"; value: RiskStatus }
   | { kind: "permission"; value: PermissionStatus }
   | { kind: "projection"; value: ProjectionStatus };
@@ -28,7 +26,6 @@ const COLORS: Record<StatusBadgeProps["kind"], Record<string, MantineColor>> = {
     rejected: "red",
     superseded: "gray",
   },
-  mcpReview: { approved: "green", changed: "yellow", pending: "orange" },
   risk: { read: "blue", write: "orange", destructive: "red" },
   permission: { allow: "green", ask: "yellow", deny: "red" },
   projection: {

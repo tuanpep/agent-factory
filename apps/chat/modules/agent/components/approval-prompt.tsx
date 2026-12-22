@@ -24,6 +24,8 @@ import { useState } from "react";
 import { errorMessage } from "../lib/format";
 import { prettyJson } from "../lib/format";
 import type { OnReply } from "../lib/reply";
+import type { QuestionExchange } from "../lib/run-state";
+import { AgentAnswer } from "./agent-answer";
 
 /** Asks the user to allow one tool call. The run waits until they answer. */
 export function ApprovalPrompt({
@@ -204,6 +206,52 @@ export function ApprovalPrompt({
         )}
       </Stack>
     </Paper>
+  );
+}
+
+/** A past ask_user question and answer, read-only, when an old conversation is loaded. */
+export function QuestionHistory({
+  agentName,
+  exchange,
+  showText,
+}: {
+  agentName: string;
+  exchange: QuestionExchange;
+  showText: boolean;
+}) {
+  const t = useTranslations("Agent");
+  const answer =
+    exchange.answer ??
+    (exchange.timedOut ? t("timedOut") : t("questionUnanswered"));
+  return (
+    <Stack gap="md">
+      {showText && exchange.text && <AgentAnswer answer={exchange.text} />}
+      <Paper
+        p="md"
+        bg="var(--mantine-color-blue-light)"
+        withBorder={false}
+        role="group"
+        aria-label={t("questionTitle")}
+      >
+        <Stack gap="sm">
+          <Text size="sm" fw={600}>
+            <IconMessageCircle size={14} aria-hidden /> {t("questionTitle")} ·{" "}
+            {agentName}
+          </Text>
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            {exchange.request.question}
+          </Text>
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            <Text span c="dimmed">
+              {t("yourAnswer")}:{" "}
+            </Text>
+            <Text span fw={500}>
+              {answer}
+            </Text>
+          </Text>
+        </Stack>
+      </Paper>
+    </Stack>
   );
 }
 

@@ -1,8 +1,9 @@
 # Decision: cloud tool model and default agent tools
 
 Status: decision note (2026-12-17), checked against the working tree that removed code-defined tool packs. It records
-what Xone keeps from a study of the OpenCode harness and what it rejects. The tool model below is the one already
-implemented; the code cleanup beside it removes the orphaned weather card left by the removed packs.
+what Xone keeps from a study of the OpenCode harness and what it rejects. The topology and tool list below are the
+decision-time snapshot; use the [toolbox schema](../../packages/contracts/src/toolbox.ts) for current sources and tool names.
+The code cleanup beside the original decision removed the orphaned weather card left by the removed packs.
 
 ## Decision
 
@@ -58,7 +59,7 @@ route). This decision also removes the orphaned weather card those packs produce
 `openui-weather` Chat component, its run-answer dispatch and e2e spec, and its Chat messages): no remaining tool can
 return a `Weather` presentation, while the generic `Presentation` envelope and the `/openui-preview` demo stay for a
 future trusted tool. Live proposal text that still named native packs was updated in `studio-tools.md`,
-`phase5-custom-code-decision.md`, `studio-forms-ux.md`, `studio-ui-redesign.md` and the flight-booking use case.
+`phase5-custom-code-decision.md`, `studio-forms-ux.md` and the flight-booking use case.
 Superseded design records that still described packs (`agent-builder.md`, `agent-builder-storage.md`,
 `artifact-output.md`) were deleted.
 

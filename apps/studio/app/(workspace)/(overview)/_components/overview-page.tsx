@@ -1,12 +1,9 @@
 "use client";
 
 import {
-  Alert,
   Anchor,
   Badge,
-  Box,
   Button,
-  Card,
   Group,
   SimpleGrid,
   Skeleton,
@@ -15,580 +12,501 @@ import {
   Title,
 } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import type { AgentSpec } from "@xone/contracts/agent-spec";
-import type { Auth } from "@xone/contracts/auth";
-import type { Catalog } from "@xone/contracts/catalog";
-import type { Registry } from "@xone/contracts/registry";
-import type { Toolbox } from "@xone/contracts/toolbox";
-import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
-import { PageContainer } from "@/app/_components/page-container";
-import { StatusBadge } from "@/app/_components/status-badge";
+import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
-import { useResource, type ResourceState } from "@/app/_lib/use-request";
-import { summarizeOverview, type OverviewSummary } from "../_lib/summary";
-
-const MAX_ROWS = 5;
+import { useResource } from "@/app/_lib/use-request";
+import { summarizeOverview } from "../_lib/summary";
+import classes from "./overview-page.module.css";
 
 const loadAgents = () => client.agent.specs();
 const loadToolboxes = () => client.toolbox.list();
 const loadRegistry = () => client.registry.list();
 const loadCatalog = () => client.catalog.tools();
 const loadPendingReviews = () => client.review.queue({ state: "pending" });
+const loadRuns = () => client.run.list();
 
-type Resource<T> = ResourceState<T> & { reload: () => void };
-
-type Loadable = {
-  data: unknown;
-  error: unknown;
-  reload: () => void;
+type Resource = { data: unknown; error: unknown; reload: () => void };
+type AttentionRow = {
+  id: string;
+  name: string;
+  href: string;
+  detail?: ReactNode;
 };
 
-type OverviewResources = {
-  agents: Resource<AgentSpec.Detail[]>;
-  toolboxes: Resource<Toolbox.Summary[]>;
-  registry: Resource<Registry.Summary[]>;
-  tools: Resource<Catalog.Tool[]>;
-};
-
-function RowsSkeleton() {
+function Result({
+  resource,
+  children,
+}: {
+  resource: Resource;
+  children: ReactNode;
+}) {
   const t = useTranslations("Common");
+  if (resource.data !== undefined) return children;
+  if (resource.error !== undefined)
+    return (
+      <LoadState
+        error={errorMessage(resource.error)}
+        onRetry={resource.reload}
+      />
+    );
   return (
-    <Stack gap="xs" role="status" aria-label={t("loading")}>
-      {[0, 1, 2].map((row) => (
-        <Skeleton
-          key={row}
-          height={16}
-          width={`${70 - row * 10}%`}
-          aria-hidden
-        />
-      ))}
+    <Stack gap="sm" role="status" aria-label={t("loading")}>
+      <Skeleton height={16} width="65%" />
+      <Skeleton height={16} width="40%" />
     </Stack>
   );
 }
 
-function ModuleError({
-  error,
-  onRetry,
-}: {
-  error: unknown;
-  onRetry: () => void;
-}) {
-  const t = useTranslations("Common");
-  return (
-    <Alert color="red" title={t("loadFailed")}>
-      <Stack gap="sm">
-        <Text size="sm">{errorMessage(error)}</Text>
-        <Button variant="default" size="xs" w="fit-content" onClick={onRetry}>
-          {t("retry")}
-        </Button>
-      </Stack>
-    </Alert>
-  );
-}
-
-function Loaded({
+function Metric({
+  label,
+  value,
+  note,
   resource,
-  children,
 }: {
-  resource: Loadable;
-  children: ReactNode;
+  label: string;
+  value: ReactNode;
+  note?: ReactNode;
+  resource: Resource;
 }) {
-  if (resource.data === undefined) {
-    return resource.error === undefined ? (
-      <RowsSkeleton />
-    ) : (
-      <ModuleError error={resource.error} onRetry={resource.reload} />
-    );
-  }
-  return <>{children}</>;
-}
-
-function AttentionList({ children }: { children: ReactNode }) {
   return (
     <Stack
-      component="ul"
-      gap="xs"
-      style={{ listStyle: "none", margin: 0, padding: 0 }}
+      component="section"
+      aria-label={label}
+      gap="sm"
+      className="studio-surface"
     >
-      {children}
+      <Text c="dimmed">{label}</Text>
+      <Result resource={resource}>
+        <Text className={classes.metric} fw={600}>
+          {value}
+        </Text>
+        {note}
+      </Result>
     </Stack>
   );
 }
 
-function ModuleCard({
-  title,
-  count,
-  href,
-  shortcut,
-  children,
-}: {
-  title: string;
-  count?: number;
-  href: string;
-  shortcut: string;
-  children: ReactNode;
-}) {
-  const t = useTranslations("Overview");
-  return (
-    <Card
-      component="section"
-      aria-label={title}
-      withBorder
-      padding="md"
-      radius="sm"
-    >
-      <Stack gap="sm">
-        <Group justify="space-between" align="center" gap="sm" wrap="wrap">
-          <Title order={2} size="h4">
-            {title}
-          </Title>
-          <Group gap="sm" wrap="nowrap">
-            {count !== undefined && (
-              <Badge variant="light" color="gray">
-                {t("total", { count })}
-              </Badge>
-            )}
-            <Anchor component={Link} href={href} size="sm">
-              {shortcut}
-            </Anchor>
-          </Group>
-        </Group>
-        {children}
-      </Stack>
-    </Card>
-  );
-}
-
-function CountCard({
-  title,
-  href,
-  count,
-  resource,
-}: {
-  title: string;
-  href: string;
-  count: number;
-  resource: Loadable;
-}) {
-  const tCommon = useTranslations("Common");
-  const failed = resource.data === undefined && resource.error !== undefined;
-  const loading = resource.data === undefined && !failed;
-
-  return (
-    <Card
-      component="section"
-      aria-label={title}
-      withBorder
-      padding="md"
-      radius="sm"
-    >
-      <Stack gap="sm" h="100%" justify="space-between">
-        <Anchor component={Link} href={href} size="sm" fw={500}>
-          {title}
-        </Anchor>
-        {failed ? (
-          <Stack gap="sm">
-            <Text size="sm" fw={500}>
-              {tCommon("loadFailed")}
-            </Text>
-            <Text size="sm" c="red">
-              {errorMessage(resource.error)}
-            </Text>
-            <Button
-              variant="default"
-              size="xs"
-              w="fit-content"
-              onClick={resource.reload}
-            >
-              {tCommon("retry")}
-            </Button>
-          </Stack>
-        ) : loading ? (
-          <Box role="status" aria-label={tCommon("loading")}>
-            <Skeleton height={32} width={72} aria-hidden />
-          </Box>
-        ) : (
-          <Title order={2} size="h2">
-            {count}
-          </Title>
-        )}
-      </Stack>
-    </Card>
-  );
-}
-
-function QuickActions({ admin }: { admin: boolean }) {
-  const t = useTranslations("Overview");
-  return (
-    <>
-      {admin && (
-        <Button
-          component={Link}
-          href="/agents/new"
-          leftSection={<IconPlus size={16} aria-hidden />}
-        >
-          {t("actions.newAgent")}
-        </Button>
-      )}
-      <Button
-        component={Link}
-        href="/toolboxes/new"
-        variant={admin ? "default" : undefined}
-        leftSection={<IconPlus size={16} aria-hidden />}
-      >
-        {t("actions.newToolbox")}
-      </Button>
-    </>
-  );
-}
-
-function BrokenAgentsCard({
-  resource,
-  items,
-}: {
-  resource: Loadable;
-  items: OverviewSummary["brokenAgents"];
-}) {
-  const t = useTranslations("Overview");
-  const shown = items.slice(0, MAX_ROWS);
-  return (
-    <ModuleCard
-      title={t("agents.title")}
-      count={resource.data === undefined ? undefined : items.length}
-      href="/agents"
-      shortcut={t("agents.shortcut")}
-    >
-      <Loaded resource={resource}>
-        {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("agents.empty")}
-          </Text>
-        ) : (
-          <AttentionList>
-            {shown.map((agent) => (
-              <Box component="li" key={agent.id}>
-                <Group justify="space-between" gap="sm">
-                  <Anchor
-                    component={Link}
-                    href={`/agents/${agent.id}`}
-                    size="sm"
-                    fw={500}
-                  >
-                    {agent.name}
-                  </Anchor>
-                  <Text size="xs" c="red">
-                    {t("agents.issues", { count: agent.errorCount })}
-                  </Text>
-                </Group>
-              </Box>
-            ))}
-            {items.length > MAX_ROWS && (
-              <Box component="li">
-                <Text size="xs" c="dimmed">
-                  {t("more", { count: items.length - MAX_ROWS })}
-                </Text>
-              </Box>
-            )}
-          </AttentionList>
-        )}
-      </Loaded>
-    </ModuleCard>
-  );
-}
-
-function DraftToolboxesCard({
-  resource,
-  items,
-}: {
-  resource: Loadable;
-  items: OverviewSummary["draftToolboxes"];
-}) {
-  const t = useTranslations("Overview");
-  const shown = items.slice(0, MAX_ROWS);
-  return (
-    <ModuleCard
-      title={t("drafts.title")}
-      count={resource.data === undefined ? undefined : items.length}
-      href="/toolboxes"
-      shortcut={t("drafts.shortcut")}
-    >
-      <Loaded resource={resource}>
-        {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("drafts.empty")}
-          </Text>
-        ) : (
-          <AttentionList>
-            {shown.map((toolbox) => (
-              <Box component="li" key={toolbox.id}>
-                <Group justify="space-between" gap="sm">
-                  <Anchor
-                    component={Link}
-                    href={`/toolboxes/${toolbox.id}`}
-                    size="sm"
-                    fw={500}
-                  >
-                    {toolbox.name}
-                  </Anchor>
-                  <StatusBadge kind="projection" value="unpublished" />
-                </Group>
-              </Box>
-            ))}
-            {items.length > MAX_ROWS && (
-              <Box component="li">
-                <Text size="xs" c="dimmed">
-                  {t("more", { count: items.length - MAX_ROWS })}
-                </Text>
-              </Box>
-            )}
-          </AttentionList>
-        )}
-      </Loaded>
-    </ModuleCard>
-  );
-}
-
-function PendingReviewsCard({
-  admin,
-  resource,
-  items,
-}: {
-  admin: boolean;
-  resource: Loadable;
-  items: OverviewSummary["pendingReviews"];
-}) {
-  const t = useTranslations("Overview");
-  const shown = items.slice(0, MAX_ROWS);
-  return (
-    <ModuleCard
-      title={t("reviews.title")}
-      count={resource.data === undefined ? undefined : items.length}
-      href={admin ? "/reviews" : "/toolboxes"}
-      shortcut={t(
-        admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",
-      )}
-    >
-      <Loaded resource={resource}>
-        {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t(admin ? "reviews.emptyAdmin" : "reviews.emptyContributor")}
-          </Text>
-        ) : (
-          <AttentionList>
-            {shown.map((review) => (
-              <Box component="li" key={review.id}>
-                <Group justify="space-between" gap="sm">
-                  <Anchor
-                    component={Link}
-                    href={`/toolboxes/${review.toolboxID}?tab=versions`}
-                    size="sm"
-                    fw={500}
-                  >
-                    {review.name}
-                  </Anchor>
-                  {admin ? (
-                    <Stack gap={0} align="flex-end">
-                      {review.submitterName && (
-                        <Text size="xs" c="dimmed">
-                          {review.submitterName}
-                        </Text>
-                      )}
-                      {review.version !== undefined && (
-                        <Text size="xs" c="dimmed">
-                          {t("reviews.version", { version: review.version })}
-                        </Text>
-                      )}
-                    </Stack>
-                  ) : (
-                    <StatusBadge kind="toolboxReview" value="pending" />
-                  )}
-                </Group>
-              </Box>
-            ))}
-            {items.length > MAX_ROWS && (
-              <Box component="li">
-                <Text size="xs" c="dimmed">
-                  {t("more", { count: items.length - MAX_ROWS })}
-                </Text>
-              </Box>
-            )}
-          </AttentionList>
-        )}
-      </Loaded>
-    </ModuleCard>
-  );
-}
-
-function McpReviewsCard({
-  resource,
-  items,
-}: {
-  resource: Loadable;
-  items: OverviewSummary["mcpReviews"];
-}) {
-  const t = useTranslations("Overview");
-  const shown = items.slice(0, MAX_ROWS);
-  return (
-    <ModuleCard
-      title={t("mcp.title")}
-      count={resource.data === undefined ? undefined : items.length}
-      href="/catalog"
-      shortcut={t("mcp.shortcut")}
-    >
-      <Loaded resource={resource}>
-        {items.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("mcp.empty")}
-          </Text>
-        ) : (
-          <AttentionList>
-            {shown.map((review) => (
-              <Box component="li" key={review.name}>
-                <Group justify="space-between" gap="sm" wrap="nowrap">
-                  <Stack gap={0} miw={0}>
-                    <Anchor
-                      component={Link}
-                      href={`/registry/${review.mcpID}`}
-                      size="sm"
-                      fw={500}
-                    >
-                      {review.name}
-                    </Anchor>
-                    <Text size="xs" c="dimmed">
-                      {t("mcp.server", {
-                        name: `${review.server} (${review.prefix})`,
-                      })}
-                    </Text>
-                  </Stack>
-                  <StatusBadge kind="mcpReview" value={review.reviewState} />
-                </Group>
-              </Box>
-            ))}
-            {items.length > MAX_ROWS && (
-              <Box component="li">
-                <Text size="xs" c="dimmed">
-                  {t("more", { count: items.length - MAX_ROWS })}
-                </Text>
-              </Box>
-            )}
-          </AttentionList>
-        )}
-      </Loaded>
-    </ModuleCard>
-  );
-}
-
-function OverviewWorkbench({
-  user,
-  resources,
-  pendingAdmin,
-}: {
-  user: Auth.User;
-  resources: OverviewResources;
-  pendingAdmin?: Resource<ToolboxReview.Record[]>;
-}) {
-  const t = useTranslations("Overview");
-  const admin = isAdmin(user);
-  const summary = summarizeOverview({
-    user,
-    agents: resources.agents.data ?? [],
-    toolboxes: resources.toolboxes.data ?? [],
-    registry: resources.registry.data ?? [],
-    tools: resources.tools.data ?? [],
-    reviews: admin ? pendingAdmin?.data : undefined,
-  });
-  const pendingResource =
-    admin && pendingAdmin ? pendingAdmin : resources.toolboxes;
-
-  return (
-    <PageContainer variant="full">
-      <Stack gap="lg">
-        <PageHeader
-          title={t("title")}
-          actions={<QuickActions admin={admin} />}
-        />
-        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="lg">
-          <CountCard
-            title={t("cards.agents")}
-            href="/agents"
-            count={summary.counts.agents}
-            resource={resources.agents}
-          />
-          <CountCard
-            title={t("cards.toolboxes")}
-            href="/toolboxes"
-            count={summary.counts.toolboxes}
-            resource={resources.toolboxes}
-          />
-          <CountCard
-            title={t("cards.registry")}
-            href="/registry"
-            count={summary.counts.registry}
-            resource={resources.registry}
-          />
-          <CountCard
-            title={t("cards.catalog")}
-            href="/catalog"
-            count={summary.counts.catalog}
-            resource={resources.tools}
-          />
-        </SimpleGrid>
-        <BrokenAgentsCard
-          resource={resources.agents}
-          items={summary.brokenAgents}
-        />
-        <DraftToolboxesCard
-          resource={resources.toolboxes}
-          items={summary.draftToolboxes}
-        />
-        <PendingReviewsCard
-          admin={admin}
-          resource={pendingResource}
-          items={summary.pendingReviews}
-        />
-        <McpReviewsCard resource={resources.tools} items={summary.mcpReviews} />
-      </Stack>
-    </PageContainer>
-  );
-}
-
-function AdminOverview({
-  user,
-  resources,
-}: {
-  user: Auth.User;
-  resources: OverviewResources;
-}) {
-  const pending = useResource("review.queue:pending", loadPendingReviews);
-  return (
-    <OverviewWorkbench
-      user={user}
-      resources={resources}
-      pendingAdmin={pending}
-    />
-  );
-}
-
-/** Signed-in landing workbench built from the existing list endpoints. */
 export function OverviewPage() {
+  const t = useTranslations("Overview");
+  const format = useFormatter();
   const { user } = useAuth();
+  const admin = isAdmin(user);
   const agents = useResource("agent.specs", loadAgents);
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const registry = useResource("registry.list", loadRegistry);
   const tools = useResource("catalog.tools", loadCatalog);
-  const resources: OverviewResources = { agents, toolboxes, registry, tools };
+  const pending = useResource(
+    admin ? "review.queue:pending" : "overview:no-review-queue",
+    () => (admin ? loadPendingReviews() : Promise.resolve(undefined)),
+  );
+  const runs = useResource("run.list", loadRuns);
+  const [filter, setFilter] = useState("all");
+  const summary = summarizeOverview({
+    user,
+    agents: agents.data ?? [],
+    toolboxes: toolboxes.data ?? [],
+    registry: registry.data ?? [],
+    tools: tools.data ?? [],
+    reviews: pending.data,
+  });
+  const reviewResource = admin ? pending : toolboxes;
+  const now = new Date();
+  const startOfDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  // Child usage is already folded into its parent. Count only top-level runs here.
+  const topLevelRuns = (runs.data ?? []).filter(
+    (run) => run.parentRunID === null,
+  );
+  const today = topLevelRuns.filter(
+    (run) => Date.parse(run.createdAt) >= startOfDay,
+  );
+  const ended = today.filter((run) => run.status !== "running");
+  const completed = ended.filter((run) => run.status === "completed").length;
+  const spend = new Map<string, { id: string; name: string; cost: number }>();
+  for (const run of topLevelRuns) {
+    if (Date.parse(run.createdAt) < startOfMonth) continue;
+    const previous = spend.get(run.agentID);
+    spend.set(run.agentID, {
+      id: run.agentID,
+      name: run.agent,
+      cost: (previous?.cost ?? 0) + run.usage.cost,
+    });
+  }
+  const rankedSpend = [...spend.values()].sort((a, b) => b.cost - a.cost);
+  function currency(amount: number) {
+    return format.number(amount, {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 4,
+    });
+  }
 
-  return isAdmin(user) ? (
-    <AdminOverview user={user} resources={resources} />
-  ) : (
-    <OverviewWorkbench user={user} resources={resources} />
+  const categories = [
+    {
+      key: "broken",
+      label: t("triage.broken"),
+      color: "red",
+      resource: agents,
+      rows: summary.brokenAgents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        href: `/agents/${agent.id}`,
+        detail: t("agents.issues", { count: agent.errorCount }),
+      })),
+    },
+    {
+      key: "reviews",
+      label: t("triage.reviews"),
+      color: "blue",
+      resource: reviewResource,
+      rows: summary.pendingReviews.map((review) => ({
+        id: review.id,
+        name: review.name,
+        href: `/toolboxes/${review.toolboxID}?tab=versions`,
+        detail: (
+          <>
+            {review.submitterName && <span>{review.submitterName}</span>}
+            {review.submitterName && review.version !== undefined && " · "}
+            {review.version !== undefined && (
+              <span>{t("reviews.version", { version: review.version })}</span>
+            )}
+          </>
+        ),
+      })),
+    },
+    {
+      key: "drafts",
+      label: t("triage.drafts"),
+      color: "gray",
+      resource: toolboxes,
+      rows: summary.draftToolboxes.map((draft) => ({
+        id: draft.id,
+        name: draft.name,
+        href: `/toolboxes/${draft.id}`,
+        detail: t("triage.unpublished"),
+      })),
+    },
+  ];
+  const visible =
+    filter === "all"
+      ? categories
+      : categories.filter(({ key }) => key === filter);
+  const allKnown = categories.every(
+    ({ resource }) => resource.data !== undefined,
+  );
+  const allCount = categories.reduce((sum, { rows }) => sum + rows.length, 0);
+
+  return (
+    <Stack gap="xl">
+      <Stack gap="xs">
+        <Text component="time" c="dimmed" dateTime={now.toISOString()}>
+          {format.dateTime(now, {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+          })}
+        </Text>
+        <PageHeader
+          title={t("title")}
+          actions={
+            <>
+              <Button
+                component={Link}
+                href="/toolboxes/new"
+                variant={admin ? "default" : "filled"}
+                className="studio-touch"
+              >
+                {t("actions.newToolbox")}
+              </Button>
+              {admin && (
+                <Button
+                  component={Link}
+                  href="/agents/new"
+                  variant="filled"
+                  className="studio-touch"
+                  leftSection={<IconPlus size={16} aria-hidden />}
+                >
+                  {t("actions.newAgent")}
+                </Button>
+              )}
+            </>
+          }
+        />
+      </Stack>
+      <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="md">
+        <Metric
+          label={t("cards.agents")}
+          value={format.number(summary.counts.agents)}
+          resource={agents}
+          note={
+            <Anchor component={Link} href="/agents" c="red" size="xs">
+              {t("triage.brokenCount", { count: summary.brokenAgents.length })}
+            </Anchor>
+          }
+        />
+        <Metric
+          label={t("triage.runsToday")}
+          value={format.number(today.length)}
+          resource={runs}
+        />
+        <Metric
+          label={t("triage.successRate")}
+          value={
+            ended.length
+              ? format.number(completed / ended.length, {
+                  style: "percent",
+                  maximumFractionDigits: 1,
+                })
+              : "—"
+          }
+          resource={runs}
+          note={
+            <Text size="xs" c="dimmed">
+              {t("triage.unsuccessful", { count: ended.length - completed })}
+            </Text>
+          }
+        />
+        <Metric
+          label={t("reviews.title")}
+          value={format.number(summary.pendingReviews.length)}
+          resource={reviewResource}
+          note={
+            <Anchor
+              component={Link}
+              size="xs"
+              href={admin ? "/reviews" : "/toolboxes"}
+            >
+              {t(
+                admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",
+              )}
+            </Anchor>
+          }
+        />
+      </SimpleGrid>
+      <div className={classes.workbench}>
+        <section
+          className={`studio-surface ${classes.queue}`}
+          aria-labelledby="attention-title"
+        >
+          <Group justify="space-between" px="lg" py="lg">
+            <Title order={2} size="h4" id="attention-title">
+              {t("triage.title")}
+            </Title>
+            <div
+              role="group"
+              aria-label={t("triage.filters")}
+              className={classes.filters}
+            >
+              {[
+                {
+                  key: "all",
+                  label: t("triage.all"),
+                  count: allKnown ? allCount : undefined,
+                },
+                ...categories.map(({ key, label, rows, resource }) => ({
+                  key,
+                  label,
+                  count: resource.data === undefined ? undefined : rows.length,
+                })),
+              ].map(({ key, label, count }) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="studio-touch"
+                  aria-pressed={key === filter}
+                  onClick={() => setFilter(key)}
+                >
+                  {label}
+                  {count === undefined ? "" : ` ${format.number(count)}`}
+                </button>
+              ))}
+            </div>
+          </Group>
+          {visible.map(({ key, label, color, rows, resource }) => (
+            <AttentionRows
+              key={key}
+              label={label}
+              color={color}
+              rows={rows}
+              resource={resource}
+            />
+          ))}
+          {visible.every(
+            ({ rows, resource }) =>
+              resource.data !== undefined && rows.length === 0,
+          ) && (
+            <Text c="dimmed" px="lg" py="xl">
+              {t("triage.clear")}
+            </Text>
+          )}
+          <Group px="lg" py="md" className={classes.footer}>
+            {admin && (
+              <Anchor component={Link} href="/audit">
+                {t("triage.activity")}
+              </Anchor>
+            )}
+            <Anchor component={Link} href="/toolboxes">
+              {t("drafts.shortcut")}
+            </Anchor>
+          </Group>
+        </section>
+        <Stack gap="lg">
+          <Stack
+            component="section"
+            gap="lg"
+            className="studio-surface"
+            aria-labelledby="recent-runs-title"
+          >
+            <Group justify="space-between">
+              <Title order={2} size="h4" id="recent-runs-title">
+                {t("triage.recent")}
+              </Title>
+              {admin && (
+                <Anchor component={Link} href="/audit/runs">
+                  {t("triage.allRuns")}
+                </Anchor>
+              )}
+            </Group>
+            <Result resource={runs}>
+              {topLevelRuns.length === 0 ? (
+                <Text c="dimmed">{t("triage.noRuns")}</Text>
+              ) : (
+                topLevelRuns
+                  .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+                  .slice(0, 5)
+                  .map((run) => (
+                    <Group key={run.id} justify="space-between" wrap="nowrap">
+                      <Group gap="sm" wrap="nowrap" miw={0}>
+                        <span
+                          className={classes.dot}
+                          data-status={run.status}
+                          aria-hidden
+                        />
+                        <Stack gap={0} miw={0}>
+                          {admin ? (
+                            <Anchor
+                              component={Link}
+                              href={`/audit/runs?run=${encodeURIComponent(run.id)}`}
+                              style={{ overflowWrap: "anywhere" }}
+                            >
+                              {run.agent}
+                            </Anchor>
+                          ) : (
+                            <Text style={{ overflowWrap: "anywhere" }}>
+                              {run.agent}
+                            </Text>
+                          )}
+                          <Text c="dimmed" size="xs">
+                            {t(`triage.status.${run.status}`)} ·{" "}
+                            {t("triage.calls", { count: run.toolCalls })}
+                          </Text>
+                        </Stack>
+                      </Group>
+                      <Text size="xs">{currency(run.usage.cost)}</Text>
+                    </Group>
+                  ))
+              )}
+            </Result>
+          </Stack>
+          <Stack
+            component="section"
+            className="studio-surface"
+            aria-labelledby="spend-title"
+          >
+            <Title order={2} size="h4" id="spend-title">
+              {t("triage.spend")}
+            </Title>
+            <Result resource={runs}>
+              <Text className={classes.metric} fw={600}>
+                {currency(rankedSpend.reduce((sum, row) => sum + row.cost, 0))}
+              </Text>
+              {rankedSpend.slice(0, 3).map(({ id, name, cost }) => (
+                <Group key={id} justify="space-between">
+                  <Text>{name}</Text>
+                  <Text>{currency(cost)}</Text>
+                </Group>
+              ))}
+            </Result>
+            <Anchor component={Link} href="/usage">
+              {t("triage.usage")}
+            </Anchor>
+          </Stack>
+          <Group gap="lg" px="xs">
+            <Anchor component={Link} href="/catalog">
+              {t("cards.catalog")}
+            </Anchor>
+            <Anchor component={Link} href="/registry">
+              {t("cards.registry")}
+            </Anchor>
+            {registry.error !== undefined && (
+              <Result resource={registry}>{null}</Result>
+            )}
+          </Group>
+        </Stack>
+      </div>
+    </Stack>
+  );
+}
+
+function AttentionRows({
+  label,
+  color,
+  rows,
+  resource,
+}: {
+  label: string;
+  color: string;
+  rows: AttentionRow[];
+  resource: Resource;
+}) {
+  if (resource.data === undefined)
+    return (
+      <div className={classes.footer}>
+        <Result resource={resource}>{null}</Result>
+      </div>
+    );
+  if (!rows.length) return null;
+  return (
+    <ul className={classes.rows} aria-label={label}>
+      {rows.map(({ id, name, href, detail }) => (
+        <li key={id}>
+          <Anchor
+            component={Link}
+            href={href}
+            className={classes.row}
+            underline="never"
+            c="inherit"
+            aria-label={name}
+          >
+            <Badge variant="light" color={color}>
+              {label}
+            </Badge>
+            <div>
+              <Text fw={600}>{name}</Text>
+              {detail && (
+                <Text c="dimmed" size="xs">
+                  {detail}
+                </Text>
+              )}
+            </div>
+            <span aria-hidden className={classes.arrow}>
+              ›
+            </span>
+          </Anchor>
+        </li>
+      ))}
+    </ul>
   );
 }

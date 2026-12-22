@@ -3,7 +3,9 @@
 Status: decided security design for phase 5, 2026-12-19. Phase 5 child issues must follow this document. It
 builds on `phase4-auth-security.md` (accounts, route policy, secret keyring, scoped redaction) and on section 4.3 of
 `toolbox-v2.md` (auth schemes, connections, per-user runs). It replaces only the version-owner credential binding for
-new auth schemes and connections; migrated legacy credentials keep the phase 4 rules (see Migration).
+new auth schemes and connections; migrated legacy credentials keep the phase 4 rules (see Migration). This is the
+security design, not a claim that every follow-up shipped. For current routes and policy see
+[Connections and OAuth](../../README.md#connections-and-oauth) and [route policy](../../apps/server/src/auth/policy.ts).
 
 ## Boundary and threat model
 

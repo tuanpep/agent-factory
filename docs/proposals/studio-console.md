@@ -1,10 +1,9 @@
 # Design: Xone Studio console rebuild (design-first with FE DevKit)
 
-Status: proposed (2026-12-18, checked against `5ad2308` and FE DevKit `0.8.0`). This is the source of truth for the
-Studio console rebuild epic and its phase child issues. It supersedes the remaining phases of
-[studio-ui-redesign.md](studio-ui-redesign.md) after commit `5ad2308` stripped Studio to a foundation shell;
-[studio-forms-ux.md](studio-forms-ux.md) remains the detailed field/interaction reference. No server contract change is
-required.
+Historical delivery plan (2026-12-18, `5ad2308`, FE DevKit `0.8.0`). Screen designs and the rebuild epic explain
+the earlier delivery, not current Studio behavior. [Design language](studio-design-language.md) governs visual
+language and templates; [Form UX](studio-forms-ux.md) governs field interactions within that language. For proposed
+navigation, API and storage changes, start with [Studio consolidation](studio-consolidation.md).
 
 ## Decision needed
 
@@ -12,7 +11,7 @@ Approve rebuilding the Xone Studio console on the existing foundation shell in s
 FE DevKit (`@fe-kit` -> `@fe-next`, profile `next-app`) and the Studio binding in
 `apps/studio/.cursor/skills/project-binding.md`, with no agent-runtime, storage, permission, or API changes.
 
-## Current state (evidence)
+## Rebuild starting point (`5ad2308`)
 
 - `5ad2308` ("strip Studio to a shell") removed every Studio feature screen, module, route, message namespace, and
   logic test. `apps/studio` now has only:

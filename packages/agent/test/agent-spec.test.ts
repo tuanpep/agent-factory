@@ -21,7 +21,6 @@ function setup(
   const catalog: AgentSpec.Catalog = {
     agent: () => undefined,
     item: () => undefined,
-    mcp: () => ({ error: "not connected" }),
     toolbox: () => ({ error: "Unknown toolbox" }),
     readFile: async () => "",
     provider: (id) =>

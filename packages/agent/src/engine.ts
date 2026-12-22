@@ -770,8 +770,9 @@ export function create(options: Options) {
     )
     const guards = mergedGuards(options.guards, agent.guards)
     const systemPrompt = async () => {
+      const prompt = agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM
       const sharedAccess = agent.memory?.shared?.access ?? "none"
-      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return agent.prompt
+      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return prompt
       const recall = agent.memory?.recall
       const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
       const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
@@ -796,7 +797,7 @@ export function create(options: Options) {
         })),
         budgetChars,
       )
-      return section ? (agent.prompt.trim() ? `${agent.prompt}\n\n${section}` : section) : agent.prompt
+      return section ? `${prompt}\n\n${section}` : prompt
     }
     const done = systemPrompt()
       .then((prompt) =>
@@ -1231,7 +1232,7 @@ function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
     definitions: () => [...base.definitions(), ...extra.definitions()],
     add: (tools) => base.add(tools),
     lookup: (name) => (mine(name) ? extra : base).lookup(name),
-    prepare: (name, raw) => (mine(name) ? extra : base).prepare(name, raw),
+    prepare: (name, raw, context) => (mine(name) ? extra : base).prepare(name, raw, context),
     execute: (prepared, context) => (mine(prepared.tool.name) ? extra : base).execute(prepared, context),
   }
 }

@@ -68,6 +68,8 @@ const STEPS = [
   UPDATE session_file f SET version = r.version FROM ranked r WHERE r.kind = 'session' AND r.id = f.id;
   ALTER TABLE run_artifact ALTER COLUMN version SET NOT NULL;
   ALTER TABLE session_file ALTER COLUMN version SET NOT NULL;`,
+  `ALTER TABLE session_file ADD COLUMN cleanup_at TIMESTAMPTZ;
+  CREATE INDEX session_file_cleanup ON session_file (cleanup_at, id) WHERE cleanup_at IS NOT NULL;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run_artifact", steps: STEPS }
@@ -225,7 +227,7 @@ export function connect(sql: SQL): ArtifactStore.Store {
           WHERE status = 'ready' AND created_at < ${cutoff}::timestamptz
           ORDER BY created_at, id LIMIT ${ArtifactStore.BATCH}`,
         sql<{ sessionID: string; id: string }[]>`SELECT session_id AS "sessionID", id FROM session_file
-          WHERE created_at < ${cutoff}::timestamptz
+          WHERE cleanup_at IS NULL AND created_at < ${cutoff}::timestamptz
           ORDER BY created_at, id LIMIT ${ArtifactStore.BATCH}`,
       ])
       return { artifacts, sessionFiles: files }
@@ -248,18 +250,25 @@ export function connect(sql: SQL): ArtifactStore.Store {
     },
     async listSessionFiles(sessionID) {
       const rows: InfoRow[] = await sql`SELECT ${columns} FROM session_file
-        WHERE session_id = ${sessionID} ORDER BY created_at, id`
+        WHERE session_id = ${sessionID} AND cleanup_at IS NULL ORDER BY created_at, id`
       return rows.map(info)
     },
     async getSessionFile(sessionID, id) {
       const [row]: InfoRow[] = await sql`SELECT ${columns} FROM session_file
-        WHERE session_id = ${sessionID} AND id = ${id}`
+        WHERE session_id = ${sessionID} AND id = ${id} AND cleanup_at IS NULL`
       return row && info(row)
     },
-    async sessionFileScopes(sessionIDs) {
+    async tombstoneSessionFiles(sessionIDs) {
       if (!sessionIDs.length) return []
-      return await sql`SELECT session_id AS "sessionID", id FROM session_file
-        WHERE session_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(sessionIDs)}::text::jsonb))`
+      return await sql`UPDATE session_file SET cleanup_at = COALESCE(cleanup_at, now())
+        WHERE session_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(sessionIDs)}::text::jsonb))
+        RETURNING session_id AS "sessionID", id`
+    },
+    async dueSessionFiles() {
+      return await sql`UPDATE session_file SET cleanup_at = now()
+        WHERE id IN (SELECT id FROM session_file WHERE cleanup_at IS NOT NULL
+          ORDER BY cleanup_at, id LIMIT ${ArtifactStore.BATCH} FOR UPDATE SKIP LOCKED)
+        RETURNING session_id AS "sessionID", id`
     },
     async removeSessionFiles(scopes) {
       if (!scopes.length) return

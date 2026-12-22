@@ -22,9 +22,7 @@ import {
   catalogToolHref,
   catalogToolsKey,
   catalogToolsQuery,
-  filterCatalogTools,
   formatSourceDetail,
-  isCatalogSourceKind,
   parseCatalogSearch,
   sourceHref,
   sourceName,
@@ -69,7 +67,7 @@ export function CatalogPage() {
   );
 
   const clearFilters = useCallback(() => {
-    update({ q: "", category: "", source: "" });
+    update({ q: "", category: "" });
   }, [update]);
 
   const categoryCounts = categories.data;
@@ -94,10 +92,7 @@ export function CatalogPage() {
           count: totalCategoryCount(categoryCounts),
         });
 
-  const rows = useMemo(
-    () => filterCatalogTools(tools.data ?? [], search),
-    [tools.data, search],
-  );
+  const rows = tools.data ?? [];
   const error =
     tools.error === undefined ? undefined : errorMessage(tools.error);
   const loading = tools.data === undefined && tools.error === undefined;
@@ -163,13 +158,6 @@ export function CatalogPage() {
       render: (tool) => <Text size="sm">{tool.category}</Text>,
     },
     {
-      key: "review",
-      header: t("table.columns.review"),
-      render: (tool) => (
-        <StatusBadge kind="mcpReview" value={tool.review.state} />
-      ),
-    },
-    {
       key: "permission",
       header: t("table.columns.permission"),
       render: (tool) => (
@@ -201,7 +189,10 @@ export function CatalogPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
+        <Stack gap="xs">
+          <PageHeader title={t("title")} />
+          <Text c="dimmed">{t("intro")}</Text>
+        </Stack>
         <ListToolbar
           searchLabel={t("filters.searchLabel")}
           searchPlaceholder={t("filters.searchPlaceholder")}
@@ -211,26 +202,6 @@ export function CatalogPage() {
           onClear={clearFilters}
           filters={
             <Group gap="sm" align="flex-end" wrap="wrap">
-              <Select
-                aria-label={t("filters.source")}
-                placeholder={t("filters.allSources")}
-                data={[
-                  {
-                    value: "toolbox",
-                    label: t("detail.sourceTypes.toolbox"),
-                  },
-                  { value: "mcp", label: t("detail.sourceTypes.mcp") },
-                ]}
-                value={search.source === "" ? null : search.source}
-                onChange={(value) =>
-                  update({
-                    source: value && isCatalogSourceKind(value) ? value : "",
-                  })
-                }
-                clearable
-                w={180}
-                comboboxProps={{ withinPortal: true }}
-              />
               <Select
                 aria-label={t("filters.category")}
                 placeholder={categoryPlaceholder}

@@ -17,15 +17,12 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
-import { Id } from "@xone/contracts/id"
 import type { Event } from "@xone/contracts/event"
-import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxManifest } from "@xone/contracts/toolbox-manifest"
 
 import { Server } from "../src/server"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
-import { adminActor } from "../../../packages/builder/test/lib/native"
 import { adminSession, userSession } from "./lib/client"
 
 const token = "orders-secret-token"
@@ -33,9 +30,6 @@ const cleanup: (() => unknown)[] = []
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
-
-/** Legacy stored agents may still carry registry MCP refs, which API input refuses. */
-const legacySpec = (input: object) => AgentSpec.Info.parse({ id: Id.agent(), ...input })
 
 async function setup(script: ScriptedModel.Reply[] = [], model?: Model.Info) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-toolbox-server-"))
@@ -368,7 +362,6 @@ test("write test confirmation, write permission ask, rollback, delete and typed 
   })
   const catalogTool = (await ctx.client.catalog.tools()).find((tool) => tool.name === "orders_create_order")!
   expect(catalogTool.source.type === "toolbox" && catalogTool.source.toolboxVersion).toBe(5)
-  expect(catalogTool.review.state).toBe("approved")
   const versionTwo = await ctx.client.toolbox.version(created.id, 2)
   expect(versionTwo.references).toContainEqual({
     agentID: agent.id,
@@ -532,64 +525,6 @@ test("MCP toolbox source routes test a live connection and sync the draft over H
   )
 })
 
-test("MCP review routes gate new agent selection and expose provenance in the catalog", async () => {
-  let annotations: Record<string, unknown> = { readOnlyHint: true }
-  let outputSchema: Record<string, unknown> = { type: "object" }
-  await using remote = httpMcp({ annotations: () => annotations, outputSchema: () => outputSchema })
-  const ctx = await setup()
-  const created = await ctx.client.registry.create({
-    kind: "mcp",
-    name: "echo",
-    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
-  })
-  const initial = await ctx.client.registry.reviews(created.id)
-  const ping = initial.find((record) => record.toolName === "echo_ping")!
-  expect(ping).toMatchObject({
-    state: "approved",
-    baselineHash: ping.currentHash,
-    current: { outputSchema: { type: "object" } },
-  })
-  expect((await ctx.client.registry.reviews(created.id))[0]?.toolName).toBe("echo_add")
-
-  annotations = { readOnlyHint: true, title: "Changed" }
-  outputSchema = { type: "object", properties: { ok: { type: "boolean" } } }
-  await ctx.client.registry.update(created.id, {
-    kind: "mcp",
-    name: "echo",
-    spec: { prefix: "echo", transport: { type: "http", url: remote.url, headers: {} } },
-    revision: created.revision,
-  })
-  const changed = (await ctx.client.registry.reviews(created.id)).find((record) => record.toolName === "echo_ping")!
-  expect(changed.state).toBe("changed")
-  expect(changed.baselineHash).toBe(ping.baselineHash)
-  expect(changed.currentHash).not.toBe(ping.baselineHash)
-  const catalogEntry = (await ctx.client.catalog.tools()).find((tool) => tool.name === "echo_ping")!
-  expect(catalogEntry).toMatchObject({
-    source: { type: "mcp", mcpID: created.id, mcpName: "echo", prefix: "echo", remoteName: "ping" },
-    version: null,
-    review: { state: "changed", baselineHash: ping.baselineHash, currentHash: changed.currentHash },
-  })
-  await expect(
-    ctx.client.agent.create({ name: "blocked", tools: [{ mcp: created.id, tools: ["ping"] }] }),
-  ).rejects.toMatchObject({
-    status: 400,
-    message: expect.stringContaining("MCP refs are read-only"),
-  })
-
-  const accepted = await ctx.client.registry.acceptReview(created.id, "echo_ping", { note: "Checked." })
-  expect(accepted).toMatchObject({
-    state: "approved",
-    baselineHash: changed.currentHash,
-    note: "Checked.",
-  })
-  expect((await ctx.client.catalog.tools()).find((tool) => tool.name === "echo_ping")?.review.state).toBe("approved")
-  const saved = await ctx.app.agents.create(
-    legacySpec({ name: "allowed", tools: [{ mcp: created.id, tools: ["ping"] }] }),
-    adminActor,
-  )
-  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
-  expect((await ctx.client.agent.get(saved.spec.id)).effective?.tools).toEqual(["echo_ping"])
-})
 test("OpenAPI import preview and apply route adds selected operations without publishing and returns typed errors", async () => {
   const api = serve()
   const ctx = await setup()

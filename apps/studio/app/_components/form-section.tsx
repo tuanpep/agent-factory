@@ -3,18 +3,20 @@
 import { Group, Stack, Text, Title } from "@mantine/core";
 import { useId, type ReactNode } from "react";
 
-/** Form region with a heading; proximity only-no nested card chrome. */
+/** Form region with a heading. Use a surface for top-level editor sections. */
 export function FormSection({
   id,
   title,
   description,
   actions,
+  surface = true,
   children,
 }: {
   id?: string;
   title: string;
   description?: string;
   actions?: ReactNode;
+  surface?: boolean;
   children: ReactNode;
 }) {
   const generatedId = useId();
@@ -27,6 +29,7 @@ export function FormSection({
       gap="lg"
       component="section"
       aria-labelledby={titleId}
+      className={surface ? "studio-surface" : undefined}
     >
       <Stack gap="sm">
         <Group justify="space-between" align="flex-start" gap="sm" wrap="wrap">

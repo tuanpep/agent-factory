@@ -10,7 +10,7 @@ vi.mock("../i18n/actions", () => ({
   setLocale: vi.fn().mockResolvedValue(undefined),
 }));
 
-it("shows the shared settings dialog with General in its sidebar", async () => {
+it("shows the shared settings dialog with General in its tabs", async () => {
   render(<SettingsDialog opened onClose={() => {}} />);
 
   expect(

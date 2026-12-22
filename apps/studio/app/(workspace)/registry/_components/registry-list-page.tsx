@@ -28,7 +28,6 @@ import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
 import { invalidate, useResource } from "@/app/_lib/use-request";
-import { McpMigrationNotice } from "./mcp-migration-notice";
 import { RegistryManifestImportModal } from "./manifest-import";
 import {
   activeRegistryFilterCount,
@@ -121,7 +120,6 @@ export function RegistryListPage() {
   const error = list.error === undefined ? undefined : errorMessage(list.error);
   const filtersActive = activeRegistryFilterCount(query) > 0;
   const activeKind = query.kind ?? "all";
-  const mcpTab = activeKind === "mcp";
   const newHref = query.kind
     ? `/registry/new?kind=${query.kind}`
     : "/registry/new";
@@ -191,7 +189,7 @@ export function RegistryListPage() {
       description={filtersActive ? t("filteredEmptyDescription") : undefined}
       onClearFilters={filtersActive ? clearFilters : undefined}
       action={
-        !filtersActive && admin && !mcpTab
+        !filtersActive && admin
           ? {
               label: t("new"),
               href: newHref,
@@ -216,7 +214,7 @@ export function RegistryListPage() {
         <PageHeader
           title={t("title")}
           actions={
-            admin && !mcpTab ? (
+            admin ? (
               <Group gap="sm">
                 <Button
                   type="button"
@@ -269,7 +267,6 @@ export function RegistryListPage() {
           </Tabs.List>
           <Tabs.Panel value={activeKind} pt="md">
             <Stack gap="lg">
-              {mcpTab && <McpMigrationNotice />}
               <ListToolbar
                 searchLabel={t("searchLabel")}
                 searchPlaceholder={t("searchPlaceholder")}

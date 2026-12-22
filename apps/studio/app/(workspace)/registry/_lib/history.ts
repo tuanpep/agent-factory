@@ -5,16 +5,26 @@ import { ErrorBody } from "@xone/contracts/error";
 import type { Registry } from "@xone/contracts/registry";
 import type { z } from "zod";
 
-export const REGISTRY_EDITOR_TABS = ["editor", "versions", "labels", "test"] as const;
+export const REGISTRY_EDITOR_TABS = [
+  "editor",
+  "versions",
+  "labels",
+  "test",
+  "usage",
+] as const;
 export type RegistryEditorTab = (typeof REGISTRY_EDITOR_TABS)[number];
 
-/** Unknown or missing `?tab=` values fall back to the editor; only versioned items expose versions and labels. */
+/** Unknown or missing `?tab=` values fall back to the editor; only versioned items expose versions, labels and usage. */
 export function parseRegistryEditorTab(
   value: string | null | undefined,
   versioned: boolean,
   guardrail = false,
 ): RegistryEditorTab {
-  if (versioned && (value === "versions" || value === "labels")) return value;
+  if (
+    versioned &&
+    (value === "versions" || value === "labels" || value === "usage")
+  )
+    return value;
   if (guardrail && value === "test") return "test";
   return "editor";
 }

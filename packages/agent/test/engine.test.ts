@@ -6,6 +6,7 @@ import type { Run } from "@xone/contracts/run"
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
 import { Loop } from "../src/loop"
+import { Prompts } from "../src/prompts"
 import { ScriptedModel } from "../src/model/scripted"
 import { Store } from "../src/store"
 import { equip, type Template, testTools } from "./lib/tools"
@@ -42,6 +43,17 @@ function setup(
 const write = { calls: [{ name: "write_file", arguments: { filename: "r.md", content: "# hi" } }] }
 
 describe("Engine", () => {
+  test("blank prompts use the default before recalled memory", async () => {
+    const ctx = setup([{ text: "ok" }], {
+      agents: [{ ...assistant, prompt: "" }],
+      memory: async () => ["Prefers concise answers"],
+    })
+    await ctx.engine.run({ task: "hello" })
+    expect(ctx.scripted.requests[0]?.messages[0]?.content).toContain(
+      `${Prompts.DEFAULT_SYSTEM}\n\n${Prompts.memory(["Prefers concise answers"])}`,
+    )
+  })
+
   test("loops until the model stops calling tools, then records the run", async () => {
     const ctx = setup([{ text: "Listing.", calls: [{ name: "list_files", arguments: {} }] }, { text: "One file." }])
     const result = await ctx.engine.run({ task: "What files are there?" })

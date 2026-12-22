@@ -1,7 +1,9 @@
 # Resumable runs
 
-Status: implemented, then moved from SQLite to PostgreSQL. This proposal records the original recovery design;
-see the [README](../../README.md#how-a-run-flows) for current behavior.
+Status: historical recovery design. Implementation moved from SQLite to PostgreSQL. Use the
+[README](../../README.md#how-a-run-flows), [engine](../../packages/agent/src/engine.ts) and
+[settings](../../packages/contracts/src/settings.ts) for current behavior at `560ec13`. The PID and SQLite examples
+below explain earlier failures and fixes, not current operating instructions.
 
 ## What exists
 

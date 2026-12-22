@@ -19,12 +19,13 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   get: vi.fn(),
   toolboxVersion: vi.fn(),
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
   usePathname: () => "/agents",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -47,7 +48,6 @@ const NEW_ID = "agt_01900000-0000-7000-8000-000000000021";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000010";
 const POLICY_ID = "pol_01900000-0000-7000-8000-000000000011";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000012";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000013";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000014";
 const PROVIDER_ID = "prv_01900000-0000-7000-8000-000000000015";
 
@@ -72,14 +72,6 @@ const items = [
     id: SKILL_ID,
     kind: "skill",
     name: "Search",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-  Registry.Summary.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
     category: "common",
     description: "",
     updatedAt: STAMP,
@@ -230,6 +222,7 @@ function renderEditor(props: Partial<ComponentProps<typeof AgentEditor>> = {}) {
 const nameField = () => screen.getByRole("textbox", { name: /Name/ });
 
 beforeEach(() => {
+  mocks.search = "";
   mocks.push.mockReset();
   mocks.create.mockReset();
   mocks.update.mockReset();
@@ -345,6 +338,37 @@ it("saves an admin edit to the draft, updates the baseline and reports Saved", a
   expect(nameField()).toHaveValue("renamed-agent");
 });
 
+it("saves and clears the generated filename template without changing declared outputs", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  const files = [{ name: "report.csv", required: true }];
+  renderEditor({
+    detail: detail({ spec: { ...spec(), io: { output: { files } } } }),
+  });
+  const input = screen.getByRole("textbox", {
+    name: "Generated filename template",
+  });
+  const saveButton = screen.getByRole("button", { name: "Save" });
+
+  fireEvent.change(input, { target: { value: "report-{index}" } });
+  fireEvent.click(saveButton);
+  expect(input).toHaveFocus();
+  expect(save.requests).toHaveLength(0);
+
+  const filenameTemplate = "report-{runId}-{index}";
+  fireEvent.change(input, { target: { value: filenameTemplate } });
+  fireEvent.click(saveButton);
+  await screen.findByText("Saved");
+  expect(input).toHaveValue(filenameTemplate);
+  expect(save.requests[0]?.body.io).toEqual({
+    output: { files, filenameTemplate },
+  });
+
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(saveButton);
+  await screen.findByText("Saved");
+  expect(save.requests[1]?.body.io).toEqual({ output: { files } });
+});
+
 it("shows version tabs for saved agents and keeps the changelog out of draft saves", async () => {
   const save = stubSaveDraft((body) => draftFromBody(body, 2));
   renderEditor({ detail: detail(), onReload: vi.fn() });
@@ -383,10 +407,10 @@ it("renders read-only contributor view without save or delete actions", () => {
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   expect(nameField()).toBeDisabled();
-  expect(screen.getByText("Model: gpt-4.1")).toBeInTheDocument();
 });
 
-it("shows compile errors and saved effective configuration in the aside", () => {
+it("shows compile errors above the tabs and saved effective configuration in its tab", () => {
+  mocks.search = "tab=effective";
   renderEditor({
     detail: detail({
       errors: [{ path: ["subagents", 0], message: "Subagent 'x' cannot run" }],
@@ -397,6 +421,10 @@ it("shows compile errors and saved effective configuration in the aside", () => 
   expect(
     screen.getByText(/Subagents → #1: Subagent 'x' cannot run/),
   ).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Effective config" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(
     screen.getByText(
       "Resolved from the saved agent. Unsaved edits are not included.",

@@ -1,6 +1,6 @@
 "use client";
 
-import { Group, Paper, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Group, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import type { Usage } from "@xone/contracts/usage";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
+import { FormSection } from "@/app/_components/form-section";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
@@ -29,7 +30,11 @@ export function UsagePage() {
   const [groupBy, setGroupBy] = useState<Usage.GroupBy>("agent");
   const [origin, setOrigin] = useState<Usage.Query["origin"]>();
   const load = useCallback(
-    () => client.usage.get({ groupBy, ...(origin === undefined ? {} : { origin }) }),
+    () =>
+      client.usage.get({
+        groupBy,
+        ...(origin === undefined ? {} : { origin }),
+      }),
     [groupBy, origin],
   );
   const resource = useResource<Usage.Report>(
@@ -47,7 +52,7 @@ export function UsagePage() {
             {row.label ?? row.key}
           </Text>
           {row.label && row.label !== row.key ? (
-            <Text size="xs" c="dimmed">
+            <Text size="xs" c="dimmed" ff="monospace">
               {row.key}
             </Text>
           ) : null}
@@ -110,58 +115,8 @@ export function UsagePage() {
         <Text size="sm" c="dimmed">
           {t("hint")}
         </Text>
-        <Group gap="sm">
-          <Select
-            label={t("groupBy")}
-            value={groupBy}
-            onChange={(value) => {
-              const next = GROUPS.find((group) => group === value);
-              if (next) setGroupBy(next);
-            }}
-            data={GROUPS.map((group) => ({
-              value: group,
-              label: t(`groups.${group}`),
-            }))}
-            allowDeselect={false}
-            w={220}
-          />
-          <Select
-            label={t("origin")}
-            value={origin ?? ""}
-            onChange={(value) => {
-              setOrigin(
-                value === "" || value === null
-                  ? undefined
-                  : ORIGINS.find((item) => item === value),
-              );
-            }}
-            data={[
-              { value: "", label: t("origins.all") },
-              ...ORIGINS.map((item) => ({
-                value: item,
-                label: t(`origins.${item}`),
-              })),
-            ]}
-            allowDeselect={false}
-            w={220}
-          />
-        </Group>
         {totals && (
-          <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
-            <SummaryCard
-              label={t("totals.runs")}
-              value={format.number(
-                rows.reduce((sum, row) => sum + row.runs, 0),
-              )}
-            />
-            <SummaryCard
-              label={t("totals.tokens")}
-              value={format.number(totals.total)}
-            />
-            <SummaryCard
-              label={t("totals.cached")}
-              value={format.number(totals.cached)}
-            />
+          <SimpleGrid cols={{ base: 2, md: 4 }}>
             <SummaryCard
               label={t("totals.cost")}
               value={format.number(totals.cost, {
@@ -170,38 +125,104 @@ export function UsagePage() {
                 maximumFractionDigits: 4,
               })}
             />
+            <SummaryCard
+              label={t("totals.runs")}
+              value={format.number(
+                rows.reduce((sum, row) => sum + row.runs, 0),
+              )}
+            />
+            <SummaryCard
+              label={t("columns.input")}
+              value={format.number(totals.input)}
+              note={`${t("columns.cached")}: ${format.number(totals.cached)}`}
+            />
+            <SummaryCard
+              label={t("columns.output")}
+              value={format.number(totals.output)}
+            />
           </SimpleGrid>
         )}
-        <DataTable
-          ariaLabel={t("table.label")}
-          columns={columns}
-          rows={rows}
-          getRowKey={(row) => row.key}
-          loading={loading}
-          error={loadError}
-          onRetry={resource.reload}
-          minWidth={760}
-          empty={
-            <EmptyState
-              title={t("empty.title")}
-              description={t("empty.description")}
+        <FormSection title={t("breakdown")}>
+          <Group gap="sm">
+            <Select
+              label={t("groupBy")}
+              value={groupBy}
+              onChange={(value) => {
+                const next = GROUPS.find((group) => group === value);
+                if (next) setGroupBy(next);
+              }}
+              data={GROUPS.map((group) => ({
+                value: group,
+                label: t(`groups.${group}`),
+              }))}
+              allowDeselect={false}
+              w={220}
             />
-          }
-        />
+            <Select
+              label={t("origin")}
+              value={origin ?? ""}
+              onChange={(value) => {
+                setOrigin(
+                  value === "" || value === null
+                    ? undefined
+                    : ORIGINS.find((item) => item === value),
+                );
+              }}
+              data={[
+                { value: "", label: t("origins.all") },
+                ...ORIGINS.map((item) => ({
+                  value: item,
+                  label: t(`origins.${item}`),
+                })),
+              ]}
+              allowDeselect={false}
+              w={220}
+            />
+          </Group>
+          <DataTable
+            ariaLabel={t("table.label")}
+            columns={columns}
+            rows={rows}
+            getRowKey={(row) => row.key}
+            loading={loading}
+            error={loadError}
+            onRetry={resource.reload}
+            minWidth={760}
+            empty={
+              <EmptyState
+                title={t("empty.title")}
+                description={t("empty.description")}
+              />
+            }
+          />
+        </FormSection>
       </Stack>
     </PageContainer>
   );
 }
 
-function SummaryCard({ label, value }: { label: string; value: string }) {
+function SummaryCard({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+}) {
   return (
-    <Paper withBorder radius="sm" p="md">
+    <Stack gap="xs" className="studio-surface">
       <Text size="xs" c="dimmed">
         {label}
       </Text>
       <Text size="lg" fw={600}>
         {value}
       </Text>
-    </Paper>
+      {note && (
+        <Text size="xs" c="dimmed">
+          {note}
+        </Text>
+      )}
+    </Stack>
   );
 }

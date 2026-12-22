@@ -100,7 +100,6 @@ function compileSetup(extra: { collide?: boolean } = {}) {
   const catalog = {
     agent: () => undefined,
     item: () => undefined,
-    mcp: () => ({ error: "not connected" }),
     toolbox: (id: string, version: number) =>
       (id === "tbx_00000000-0000-7000-8000-000000000001" || id === "tbx_00000000-0000-7000-8000-000000000002") &&
       version === 1

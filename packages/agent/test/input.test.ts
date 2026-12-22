@@ -109,7 +109,6 @@ describe("declared run input validation", () => {
       {
         agent: () => undefined,
         item: () => undefined,
-        mcp: () => ({ error: "none" }),
         toolbox: () => ({ error: "none" }),
         readFile: async () => "",
       },

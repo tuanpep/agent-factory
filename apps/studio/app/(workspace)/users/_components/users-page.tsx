@@ -3,6 +3,7 @@
 import {
   Alert,
   Anchor,
+  Avatar,
   Badge,
   Button,
   Group,
@@ -84,18 +85,22 @@ export function UsersPage() {
       key: "name",
       header: t("table.name"),
       render: (user) => (
-        <Anchor component={Link} href={`/users/${user.id}`} size="sm" fw={600}>
-          {user.name}
-        </Anchor>
-      ),
-    },
-    {
-      key: "email",
-      header: t("table.email"),
-      render: (user) => (
-        <Text size="sm" c="dimmed">
-          {user.email}
-        </Text>
+        <Group gap="sm" wrap="nowrap">
+          <Avatar name={user.name} color="initials" size={28} aria-hidden />
+          <Stack gap={0}>
+            <Anchor
+              component={Link}
+              href={`/users/${user.id}`}
+              size="sm"
+              fw={600}
+            >
+              {user.name}
+            </Anchor>
+            <Text size="xs" c="dimmed">
+              {user.email}
+            </Text>
+          </Stack>
+        </Group>
       ),
     },
     {
@@ -182,6 +187,7 @@ export function UsersPage() {
             </Button>
           }
         />
+        <Text c="dimmed">{t("intro")}</Text>
         {issued && (
           <Alert color="green" role="status">
             <Stack gap={4}>

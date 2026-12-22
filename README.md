@@ -46,6 +46,13 @@ production dependencies only. `chat` and `studio` are Next.js standalone builds 
   the API port, set `XONE_S3_ENDPOINT` to match for `bun run dev`.
 - On Docker Desktop with WSL, turn on WSL integration for your distro, or mounting `./workspace` fails.
 
+## Demo snapshot
+
+A runnable end-to-end demo kit — build a model provider, toolbox and agent in Studio, then run the agent in Chat
+with tool use, approval and a downloadable file — lives in [demo/README.md](demo/README.md). It includes a local
+deterministic OpenAI-compatible model (`bun run demo:model`) and an API seed (`bun run demo:seed`), so it runs
+without an API key.
+
 ## Workspace and generated files
 
 Each session has its own workspace in the existing private artifact store, never one folder shared by every user and

@@ -1,10 +1,12 @@
 # Proposal: Registry v2, versioned skills, prompts, policies and agents
 
-Status: draft for discussion, 2026-12-19. Companion to `toolbox-v2.md`, which covers toolboxes and MCP servers. This
-one covers the rest of the registry (`skill`, `prompt`, `policy`) and the agent itself, and the release pipeline that
-ties them together.
+Status: historical proposal (2026-12-19) with decisions, not an API specification. At `560ec13`, versioned registry
+parts include guardrails as well as skills, prompts and policies; agents and versioned items have drafts, immutable
+versions and labels, and runs record pins. Saved agent test cases and registry label gates exist. The
+[contracts](../../packages/contracts/src/api.ts) and [current release model](../../README.md#versions-and-history)
+take precedence over the baseline, sketches and phase names below. For toolbox lifecycle see [Toolbox v2](toolbox-v2.md).
 
-## Summary
+## Original summary
 
 Toolboxes already have immutable versions, hashes and run pins. Everything else an agent is made of does not:
 
@@ -26,7 +28,7 @@ by label or exact version; every run records the exact versions and hashes it re
 separate steps, promotion to `production` is protected and can be gated by checks.** Toolboxes keep the semver ranges
 of `toolbox-v2.md`, because their compatibility can be computed; prose cannot, so labels replace ranges for it.
 
-## 1. Where we are
+## 1. Original baseline
 
 | Area        | Today                                                                                  | Where                                                    |
 | ----------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |

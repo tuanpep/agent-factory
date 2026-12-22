@@ -1,7 +1,5 @@
 import { Client } from "@xone/contracts/client";
-import type { McpReview } from "@xone/contracts/mcp-review";
 import { Registry } from "@xone/contracts/registry";
-import type { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -21,16 +19,14 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn(),
   fileText: vi.fn(),
   removeFile: vi.fn(),
-  test: vi.fn(),
-  reviews: vi.fn(),
-  acceptReview: vi.fn(),
   settingsGet: vi.fn(),
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
   usePathname: () => "/registry",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -44,9 +40,6 @@ vi.mock("@/app/_lib/client", () => ({
       download: (...args: unknown[]) => mocks.download(...args),
       fileText: (...args: unknown[]) => mocks.fileText(...args),
       removeFile: (...args: unknown[]) => mocks.removeFile(...args),
-      test: (...args: unknown[]) => mocks.test(...args),
-      reviews: (...args: unknown[]) => mocks.reviews(...args),
-      acceptReview: (...args: unknown[]) => mocks.acceptReview(...args),
     },
     settings: {
       get: (...args: unknown[]) => mocks.settingsGet(...args),
@@ -61,7 +54,6 @@ const NEW_PROMPT_ID = "prm_01900000-0000-7000-8000-000000000098";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000011";
 const FILE_ID = "fil_01900000-0000-7000-8000-000000000021";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000013";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000012";
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000020";
 
 function policy(overrides: Record<string, unknown> = {}): Registry.Item {
@@ -122,59 +114,10 @@ function skill(files: Registry.SkillFile[] = []): Registry.Item {
   });
 }
 
-function mcp(transport?: Record<string, unknown>): Registry.Item {
-  return Registry.Item.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
-    description: "GitHub tools",
-    category: "dev",
-    createdAt: STAMP,
-    updatedAt: STAMP,
-    spec: {
-      prefix: "gh",
-      transport: transport ?? {
-        type: "http",
-        url: "https://mcp.example.test/rpc",
-        headers: { authorization: "Bearer ${env:GITHUB_TOKEN}" },
-      },
-    },
-  });
-}
-
-function definition(description: string): Toolbox.Definition {
-  return {
-    name: "gh_search",
-    description,
-    parameters: { type: "object", properties: {} },
-    strict: false,
-  };
-}
-
-function review(
-  state: McpReview.State,
-  overrides: Partial<McpReview.Record> = {},
-): McpReview.Record {
-  return {
-    serverID: MCP_ID,
-    serverName: "GitHub",
-    toolName: "gh_search",
-    remoteName: "search",
-    state,
-    baseline: definition("Baseline tool description"),
-    current: definition("Changed tool description"),
-    baselineHash: "a".repeat(64),
-    currentHash: "b".repeat(64),
-    changedAt: null,
-    reviewedAt: null,
-    note: null,
-    ...overrides,
-  };
-}
-
 const unused = { agents: [], ceiling: false };
 
 beforeEach(() => {
+  mocks.search = "";
   clearClientCache();
   mocks.push.mockReset();
   mocks.create.mockReset();
@@ -185,11 +128,8 @@ beforeEach(() => {
   mocks.download.mockReset();
   mocks.fileText.mockReset();
   mocks.removeFile.mockReset();
-  mocks.test.mockReset();
-  mocks.reviews.mockReset().mockResolvedValue([]);
-  mocks.acceptReview.mockReset();
   mocks.settingsGet.mockReset().mockResolvedValue({
-    registry: { allowEnv: ["GITHUB_TOKEN"] },
+    registry: { allowEnv: [] },
   });
 });
 
@@ -255,16 +195,6 @@ it("shows version tabs for versioned items and sends a trimmed changelog on save
     ),
   );
   await waitFor(() => expect(changelog).toHaveValue(""));
-});
-
-it("keeps MCP items unversioned without version tabs or a changelog field", () => {
-  const fetchMock = vi.fn();
-  vi.stubGlobal("fetch", fetchMock);
-  render(<RegistryEditor detail={mcp()} usage={unused} />);
-
-  expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
-  expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
-  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("shows a saved-after hint for a new item instead of checking usage", () => {
@@ -359,6 +289,7 @@ it("creates a prompt block and requires its body", async () => {
 });
 
 it("disables delete while agents use the item or it is the ceiling", async () => {
+  mocks.search = "tab=usage";
   const used = render(
     <RegistryEditor
       detail={policy()}
@@ -395,6 +326,7 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
 });
 
 it("shows each using agent's ref form and lag behind production", () => {
+  mocks.search = "tab=usage";
   render(
     <RegistryEditor
       detail={policy()}
@@ -632,106 +564,7 @@ it("keeps skill files downloadable and viewable for read-only contributors witho
   expect(await screen.findByText("Policy text")).toBeInTheDocument();
 });
 
-it("shows an unsupported legacy stdio server without transport editing or save", async () => {
-  render(
-    <RegistryEditor
-      detail={mcp({
-        type: "stdio",
-        command: "node",
-        args: ["server.js"],
-      })}
-      usage={unused}
-    />,
-  );
-  expect(
-    await screen.findByText("Unsupported stdio server"),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/This stored server uses the legacy stdio transport/),
-  ).toBeInTheDocument();
-  expect(screen.queryByLabelText(/^URL/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(
-    await screen.findByText(
-      "No tool definitions have been discovered for this server yet.",
-    ),
-  ).toBeInTheDocument();
-});
-
-it("shows MCP fields and reviews read-only with a migration notice", async () => {
-  mocks.reviews.mockResolvedValueOnce([review("changed")]);
-  render(<RegistryEditor detail={mcp()} usage={unused} />);
-
-  expect(
-    await screen.findByRole("heading", { name: "GitHub" }),
-  ).toBeInTheDocument();
-  expect(
-    await screen.findByText("MCP servers moved to toolboxes"),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/Registry MCP servers are read-only/),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("link", { name: "Create an MCP source in a toolbox" }),
-  ).toHaveAttribute("href", "/toolboxes/new");
-  const prefix = screen.getByLabelText(/^Prefix/);
-  expect(prefix).toHaveValue("gh");
-  expect(prefix).toBeDisabled();
-  expect(screen.getByLabelText(/^URL/)).toHaveValue(
-    "https://mcp.example.test/rpc",
-  );
-  expect(screen.getByLabelText(/^URL/)).toBeDisabled();
-  const headers = screen.getByRole("group", { name: "Headers" });
-  expect(within(headers).getByLabelText("Value 1")).toHaveValue(
-    "Bearer ${env:GITHUB_TOKEN}",
-  );
-  expect(within(headers).getByLabelText("Value 1")).toBeDisabled();
-
-  expect(await screen.findByText("Changed")).toBeInTheDocument();
-  expect(screen.getByText("a".repeat(64))).toBeInTheDocument();
-  expect(screen.getByText("b".repeat(64))).toBeInTheDocument();
-  expect(screen.getByText("Baseline definition")).toBeInTheDocument();
-  expect(screen.getByText("Current definition")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "Accept current definition" }),
-  ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(screen.getByLabelText(/^Name/)).toBeDisabled();
-  expect(mocks.test).not.toHaveBeenCalled();
-});
-
-it("does not allow creating a new registry MCP server", () => {
-  render(<RegistryEditor kind="mcp" />);
-  expect(
-    screen.getByText("MCP servers moved to toolboxes"),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.getByLabelText(/^URL/)).toBeDisabled();
-});
-
-it("shows MCP reviews read-only for contributors and warns on disallowed env refs", async () => {
-  mocks.settingsGet.mockResolvedValueOnce({ registry: { allowEnv: [] } });
-  mocks.reviews.mockResolvedValueOnce([review("changed")]);
-  render(<RegistryEditor detail={mcp()} usage={unused} readOnly />);
-  expect(await screen.findByText("Changed")).toBeInTheDocument();
-  expect(
-    await screen.findByText(/No environment names are allowed yet/),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/These environment names are not allowed/),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "Accept current definition" }),
-  ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.getByLabelText(/^Name/)).toBeDisabled();
-});
-
-it("exports the current draft manifest and hides export for MCP items", async () => {
+it("exports the current draft manifest", async () => {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith(`/api/registry/${POLICY_ID}/export`)) {
@@ -780,12 +613,6 @@ it("exports the current draft manifest and hides export for MCP items", async ()
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
   click.mockRestore();
   view.unmount();
-
-  render(<RegistryEditor detail={mcp()} usage={unused} />);
-  expect(
-    await screen.findByRole("heading", { name: "GitHub" }),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Export manifest" })).toBeNull();
 });
 
 it("shows a draft export failure alert", async () => {

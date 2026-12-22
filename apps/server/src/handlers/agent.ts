@@ -128,7 +128,9 @@ export function agentHandlers(app: Builder.Info) {
         return new Response(exported.content.slice().buffer, {
           headers: {
             "Content-Type": exported.contentType,
-            "Content-Disposition": `attachment; filename="${exported.filename}"`,
+            "Content-Disposition": /^[\x20-\x7e]+$/.test(exported.filename)
+              ? `attachment; filename="${exported.filename}"`
+              : `attachment; filename="agent.yaml"; filename*=UTF-8''${encodeURIComponent(exported.filename)}`,
           },
         })
       })

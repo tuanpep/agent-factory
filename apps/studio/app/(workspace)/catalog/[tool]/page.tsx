@@ -9,7 +9,7 @@ export async function generateMetadata({
   params: Promise<{ tool: string }>;
 }): Promise<Metadata> {
   const { tool } = await params;
-  return { title: decodeURIComponent(tool) };
+  return { title: tool };
 }
 
 export default async function Page({
@@ -17,8 +17,7 @@ export default async function Page({
 }: {
   params: Promise<{ tool: string }>;
 }) {
-  const { tool } = await params;
-  const name = decodeURIComponent(tool);
+  const { tool: name } = await params;
   return (
     <Suspense fallback={null}>
       <CatalogDetailPage key={name} name={name} />

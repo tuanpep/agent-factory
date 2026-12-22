@@ -38,6 +38,7 @@ it("parses editor tabs and falls back for missing, unknown or new agents", () =>
   expect(parseAgentEditorTab("tests", true)).toBe("tests");
   expect(parseAgentEditorTab("test", true)).toBe("test");
   expect(parseAgentEditorTab("triggers", true)).toBe("triggers");
+  expect(parseAgentEditorTab("effective", true)).toBe("effective");
   expect(parseAgentEditorTab("editor", true)).toBe("editor");
   expect(parseAgentEditorTab("unknown", true)).toBe("editor");
   expect(parseAgentEditorTab("versions", false)).toBe("editor");

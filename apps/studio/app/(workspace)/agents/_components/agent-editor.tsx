@@ -4,14 +4,16 @@ import {
   Alert,
   Anchor,
   Badge,
-  Breadcrumbs,
   Button,
   Group,
   List,
   Stack,
   Text,
   Textarea,
+  TextInput,
+  Title,
 } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import type { Agent } from "@xone/contracts/agent";
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
@@ -32,7 +34,6 @@ import {
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DeleteButton } from "@/app/_components/delete-button";
-import { EditorGrid, EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   fieldAnchorId,
@@ -40,13 +41,17 @@ import {
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import { SectionTabs } from "@/app/_components/section-tabs";
+import {
+  SectionPanels,
+  SectionTabList,
+  SectionTabsRoot,
+  type SectionTabItem,
+} from "@/app/_components/section-tabs";
 import { StatusBadge } from "@/app/_components/status-badge";
-import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
-import { fieldLabel, type Issues } from "@/app/_lib/issues";
+import { fieldLabel, issueAt, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
@@ -82,6 +87,7 @@ import { TriggersPanel } from "./triggers-panel";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { MemorySettingsSection } from "./memory-section";
 import { AgentVersionsPanel } from "./versions-panel";
+import classes from "./agent-editor.module.css";
 
 export type AgentDetail = AgentSpec.Detail & {
   effective?: Agent.Effective;
@@ -119,6 +125,9 @@ export function AgentEditor({
   const id = detail?.spec.id ?? draftRecord?.agentID;
   const versioned = detail !== undefined;
   const tab = parseAgentEditorTab(searchParams.get("tab"), versioned);
+  const showTestAside =
+    useMediaQuery("(min-width: 75em)") &&
+    Boolean(id && versioned && tab === "editor");
   const initialSpec = draftRecord?.spec ?? detail?.spec;
   const [draft, setDraft] = useState<AgentDraft>(() =>
     initialSpec ? toDraft(initialSpec) : emptyDraft(),
@@ -155,7 +164,6 @@ export function AgentEditor({
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const partIDsKey = items
-    .filter((item) => item.kind !== "mcp")
     .map((item) => item.id)
     .toSorted()
     .join(",");
@@ -376,8 +384,14 @@ export function AgentEditor({
     skills: ofKind("skill"),
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,
-    servers: ofKind("mcp"),
   });
+  const filenameTemplatePath = "io.output.filenameTemplate";
+  const filenameTemplateLabel = t("outputs.filenameTemplate");
+  const filenameTemplateExample = "report-{runId}-{index}";
+  labels.items = {
+    ...labels.items,
+    [filenameTemplatePath]: filenameTemplateLabel,
+  };
   const fieldDisabled = readOnly || pending;
   const saveState: SaveState = pending
     ? "saving"
@@ -411,11 +425,36 @@ export function AgentEditor({
         issues={issues}
         disabled={fieldDisabled}
       />
+      <FormSection id="outputs" title={t("outputs.title")}>
+        <TextInput
+          id={fieldAnchorId(filenameTemplatePath)}
+          label={filenameTemplateLabel}
+          description={t("outputs.filenameTemplateHelp", {
+            nameToken: "{name}",
+            runToken: "{runId}",
+            indexToken: "{index}",
+            example: filenameTemplateExample,
+          })}
+          placeholder={filenameTemplateExample}
+          value={draft.filenameTemplate}
+          onChange={(event) =>
+            update({ filenameTemplate: event.currentTarget.value })
+          }
+          error={issueAt(issues, filenameTemplatePath)}
+          disabled={fieldDisabled}
+        />
+      </FormSection>
+      <ModelSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        providers={providers}
+        disabled={fieldDisabled}
+      />
       <ToolsSection
         draft={draft}
         onChange={update}
         issues={issues}
-        servers={ofKind("mcp")}
         toolboxes={toolboxes}
         disabled={fieldDisabled}
       />
@@ -433,13 +472,6 @@ export function AgentEditor({
         draft={draft}
         onChange={update}
         issues={issues}
-        disabled={fieldDisabled}
-      />
-      <ModelSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        providers={providers}
         disabled={fieldDisabled}
       />
       {!versioned && (
@@ -472,41 +504,145 @@ export function AgentEditor({
     </>
   );
 
-  return (
-    <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
-      <EditorPage
-        width="agent"
-        title={detail ? detail.spec.name : t("new")}
-        breadcrumbs={
-          <Breadcrumbs>
-            <Anchor
-              component={Link}
-              href="/agents"
-              size="sm"
-              onNavigate={guard.onNavigate}
-            >
-              {t("title")}
-            </Anchor>
-          </Breadcrumbs>
-        }
-        meta={
-          detail ? (
+  const tabItems: SectionTabItem[] | undefined = versioned
+    ? [
+        {
+          value: "editor",
+          label: t("tabs.editor"),
+          content: <Stack gap="xl">{editorFields}</Stack>,
+        },
+        {
+          value: "tests",
+          label: t("tabs.tests"),
+          content: id ? (
+            <AgentTestsPanel agentID={id} readOnly={readOnly} />
+          ) : null,
+        },
+        {
+          value: "test",
+          label: t("tabs.test"),
+          content: id ? <AgentTestPanel agentID={id} /> : null,
+        },
+        {
+          value: "versions",
+          label: t("tabs.versions"),
+          content: id ? (
+            <AgentVersionsPanel
+              agentID={id}
+              labels={release.labels}
+              revision={release.revision}
+              dirty={guard.dirty}
+              readOnly={readOnly}
+              onDraftChange={applyRelease}
+              name={detail?.spec.name}
+            />
+          ) : null,
+        },
+        {
+          value: "scores",
+          label: t("tabs.scores"),
+          content: id ? (
+            <ScoresPanel
+              agentID={id}
+              spec={detail.spec}
+              readOnly={readOnly}
+            />
+          ) : null,
+        },
+        {
+          value: "triggers",
+          label: t("tabs.triggers"),
+          content: id ? (
+            <TriggersPanel agentID={id} readOnly={readOnly} />
+          ) : null,
+        },
+        {
+          value: "memory",
+          label: t("tabs.memory"),
+          content: (
+            <Stack gap="xl">
+              <MemorySettingsSection
+                draft={draft}
+                onChange={update}
+                issues={issues}
+                disabled={fieldDisabled}
+              />
+              {id ? (
+                <AgentMemoryPanel agentID={id} readOnly={readOnly} />
+              ) : null}
+            </Stack>
+          ),
+        },
+        {
+          value: "effective",
+          label: t("tabs.effective"),
+          content: (
+            <Stack gap="xl">
+              <EffectiveConfiguration
+                effective={detail?.effective}
+                saved={Boolean(detail)}
+              />
+              {id && detail && <McpPanel agentID={id} spec={detail.spec} />}
+            </Stack>
+          ),
+        },
+      ]
+    : undefined;
+
+  const tabConfig = tabItems && {
+    items: tabItems,
+    value: tab,
+    onChange: changeTab,
+    ariaLabel: t("tabs.label"),
+  };
+  const sectionLinks = [
+    { id: "basics", label: t("sections.basics") },
+    { id: "prompt", label: t("sections.prompt") },
+    { id: "inputs", label: t("inputs.title") },
+    { id: "outputs", label: t("outputs.title") },
+    { id: "model", label: t("sections.model") },
+    { id: "tools", label: t("sections.tools") },
+    { id: "references", label: t("sections.references") },
+    { id: "permissions", label: t("sections.permissions") },
+  ];
+  const content = (
+    <>
+      <Group className={classes.header} justify="space-between" gap="sm">
+        <Group gap="sm" miw={0}>
+          <Anchor
+            component={Link}
+            href="/agents"
+            size="sm"
+            onNavigate={guard.onNavigate}
+          >
+            {t("title")}
+          </Anchor>
+          <Text c="dimmed" aria-hidden>
+            /
+          </Text>
+          <Title order={1}>{detail ? detail.spec.name : t("new")}</Title>
+          {detail && (
             <Group gap="xs">
               <StatusBadge
                 kind="readiness"
                 value={serverErrors.length > 0 ? "broken" : "ready"}
               />
+              {release.labels?.production !== undefined && (
+                <Text c="dimmed" size="xs">
+                  {t("workspace.live", { version: release.labels.production })}
+                </Text>
+              )}
               {unpublishedChanges && (
                 <Badge variant="light" color="yellow">
                   {t("unpublishedChanges")}
                 </Badge>
               )}
             </Group>
-          ) : undefined
-        }
-        actions={
-          id && detail ? (
-            <Group gap="sm">
+          )}
+        </Group>
+        <Group gap="sm">
+          {id && detail && (
+            <>
               <Button
                 type="button"
                 variant="default"
@@ -524,165 +660,103 @@ export function AgentEditor({
                   onConfirm={remove}
                 />
               )}
-            </Group>
-          ) : undefined
-        }
-      >
-        <EditorGrid
-          main={
-            <Stack gap="xl">
-              {readOnly && (
-                <Alert color="blue" title={t("readOnlyTitle")}>
-                  {t("readOnlyHint")}
-                </Alert>
-              )}
-              {exportError && (
-                <Alert
-                  color="red"
-                  title={t("manifest.exportFailed")}
-                  role="alert"
-                >
-                  <Text size="sm">{exportError}</Text>
-                </Alert>
-              )}
-              {conflict && (
-                <Alert color="red" title={t("conflictTitle")} role="alert">
-                  <Stack gap="sm">
-                    <Text size="sm">{t("conflictHint")}</Text>
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="xs"
-                      w="fit-content"
-                      onClick={() => setReloadOpen(true)}
-                    >
-                      {t("reload")}
-                    </Button>
-                  </Stack>
-                </Alert>
-              )}
-              <FieldIssueSummary issues={issues} labels={labels} />
-              {versioned ? (
-                <SectionTabs
-                  ariaLabel={t("tabs.label")}
-                  value={tab}
-                  onChange={changeTab}
-                  items={[
-                    {
-                      value: "editor",
-                      label: t("tabs.editor"),
-                      content: <Stack gap="xl">{editorFields}</Stack>,
-                    },
-                    {
-                      value: "tests",
-                      label: t("tabs.tests"),
-                      content: id ? (
-                        <AgentTestsPanel agentID={id} readOnly={readOnly} />
-                      ) : null,
-                    },
-                    {
-                      value: "test",
-                      label: t("tabs.test"),
-                      content: id ? <AgentTestPanel agentID={id} /> : null,
-                    },
-                    {
-                      value: "versions",
-                      label: t("tabs.versions"),
-                      content: id ? (
-                        <AgentVersionsPanel
-                          agentID={id}
-                          labels={release.labels}
-                          revision={release.revision}
-                          dirty={guard.dirty}
-                          readOnly={readOnly}
-                          onDraftChange={applyRelease}
-                          name={detail?.spec.name}
-                        />
-                      ) : null,
-                    },
-                    {
-                      value: "scores",
-                      label: t("tabs.scores"),
-                      content: id ? (
-                        <ScoresPanel
-                          agentID={id}
-                          spec={detail.spec}
-                          readOnly={readOnly}
-                        />
-                      ) : null,
-                    },
-                    {
-                      value: "triggers",
-                      label: t("tabs.triggers"),
-                      content: id ? (
-                        <TriggersPanel agentID={id} readOnly={readOnly} />
-                      ) : null,
-                    },
-                    {
-                      value: "memory",
-                      label: t("tabs.memory"),
-                      content: (
-                        <Stack gap="xl">
-                          <MemorySettingsSection
-                            draft={draft}
-                            onChange={update}
-                            issues={issues}
-                            disabled={fieldDisabled}
-                          />
-                          {id ? (
-                            <AgentMemoryPanel
-                              agentID={id}
-                              readOnly={readOnly}
-                            />
-                          ) : null}
-                        </Stack>
-                      ),
-                    },
-                  ]}
-                />
-              ) : (
-                editorFields
-              )}
-            </Stack>
-          }
-          aside={
-            <Stack gap="xl">
-              {serverErrors.length > 0 && (
-                <Alert color="red" title={t("cannotRun")} role="alert">
-                  <List size="sm">
-                    {serverErrors.map((error, index) => (
-                      <List.Item key={index}>
-                        {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
-                        {error.message}
-                      </List.Item>
-                    ))}
-                  </List>
-                </Alert>
-              )}
-              <EffectiveConfiguration
-                effective={detail?.effective}
-                saved={Boolean(detail)}
+            </>
+          )}
+          {!readOnly && (tab === "editor" || tab === "memory") && (
+            <>
+              <SaveStatus
+                state={saveState}
+                error={conflict ? t("conflictTitle") : saveError}
               />
-              {detail && id && <McpPanel agentID={id} spec={detail.spec} />}
-            </Stack>
-          }
-        />
-        {!readOnly && (tab === "editor" || tab === "memory") && (
-          <StickyActionBar>
-            <SaveStatus
-              state={saveState}
-              error={conflict ? t("conflictTitle") : saveError}
-            />
-            <Button
-              type="submit"
-              loading={pending}
-              disabled={pending || Boolean(conflict)}
-            >
-              {tCommon("save")}
-            </Button>
-          </StickyActionBar>
+              <Button
+                type="submit"
+                variant="filled"
+                className="studio-touch"
+                loading={pending}
+                disabled={pending || Boolean(conflict)}
+              >
+                {tCommon("save")}
+              </Button>
+            </>
+          )}
+        </Group>
+      </Group>
+      <div
+        className={classes.workbench}
+        data-editor={tab === "editor"}
+        data-test={Boolean(id && versioned && tab === "editor")}
+      >
+        <nav className={classes.sections} aria-label={t("workspace.sections")}>
+          {tab === "editor" &&
+            sectionLinks.map(({ id, label }) => (
+              <Anchor key={id} href={`#${id}`} c="inherit" underline="never">
+                {label}
+              </Anchor>
+            ))}
+          {tabConfig && <SectionTabList tabs={tabConfig} />}
+        </nav>
+        <Stack gap="lg" miw={0} className={classes.fields}>
+          {readOnly && (
+            <Alert color="blue" title={t("readOnlyTitle")}>
+              {t("readOnlyHint")}
+            </Alert>
+          )}
+          {exportError && (
+            <Alert color="red" title={t("manifest.exportFailed")} role="alert">
+              <Text size="sm">{exportError}</Text>
+            </Alert>
+          )}
+          {conflict && (
+            <Alert color="red" title={t("conflictTitle")} role="alert">
+              <Stack gap="sm">
+                <Text size="sm">{t("conflictHint")}</Text>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  w="fit-content"
+                  onClick={() => setReloadOpen(true)}
+                >
+                  {t("reload")}
+                </Button>
+              </Stack>
+            </Alert>
+          )}
+          {serverErrors.length > 0 && (
+            <Alert color="red" title={t("cannotRun")} role="alert">
+              <List size="sm">
+                {serverErrors.map((error, index) => (
+                  <List.Item key={index}>
+                    {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
+                    {error.message}
+                  </List.Item>
+                ))}
+              </List>
+            </Alert>
+          )}
+          <FieldIssueSummary issues={issues} labels={labels} />
+          {tabItems ? (
+            <SectionPanels items={tabItems} />
+          ) : (
+            <Stack gap="lg">{editorFields}</Stack>
+          )}
+        </Stack>
+        {id && showTestAside && (
+          <aside className={classes.test} aria-label={t("test.title")}>
+            <AgentTestPanel agentID={id} side />
+          </aside>
         )}
-      </EditorPage>
+      </div>
+    </>
+  );
+
+  return (
+    <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
+      {tabConfig ? (
+        <SectionTabsRoot tabs={tabConfig}>{content}</SectionTabsRoot>
+      ) : (
+        content
+      )}
       <ConfirmModal
         opened={reloadOpen}
         onClose={() => setReloadOpen(false)}
@@ -720,8 +794,13 @@ function EffectiveConfiguration({
     );
   }
 
-  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling, riskSummary } =
-    effective;
+  const {
+    maxSteps,
+    runTokenBudget,
+    completionTokenLimit,
+    ceiling,
+    riskSummary,
+  } = effective;
   const riskCount = (
     risk: "read" | "write" | "destructive",
     action: "allow" | "ask" | "deny",

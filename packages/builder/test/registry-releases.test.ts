@@ -15,7 +15,6 @@ import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { RegistryStore } from "../src/registry-store"
-import { httpMcp } from "./lib/http-mcp"
 import { adminActor } from "./lib/native"
 
 const contributor: Auth.Actor = {
@@ -350,27 +349,5 @@ describe("registry releases", () => {
 
     expect(await ctx.builder.registry.promote(prompt.id, "production", { version: 1 }, adminActor)).toBeUndefined()
     expect(await ctx.builder.registry.deprecate(prompt.id, 1, {}, adminActor)).toBeUndefined()
-  })
-
-  test("MCP items stay unversioned, unlabelled and outside release routes", async () => {
-    await using remote = httpMcp()
-    await using ctx = await setup()
-    const server = await created(ctx.builder, {
-      kind: "mcp",
-      name: "remote",
-      spec: { prefix: "remote", transport: { type: "http", url: remote.url, headers: {} } },
-    })
-    expect(ctx.builder.registry.get(server.id)).not.toHaveProperty("labels")
-    expect(await ctx.builder.registry.publish(server.id, {}, adminActor)).toEqual({
-      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
-    })
-    expect(await ctx.builder.registry.promote(server.id, "production", { version: 1 }, adminActor)).toEqual({
-      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
-    })
-    expect(await ctx.builder.registry.deprecate(server.id, 1, {}, adminActor)).toEqual({
-      errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }],
-    })
-    expect(await ctx.builder.registry.releases(server.id)).toEqual([])
-    expect(await ctx.builder.registry.versions(server.id)).toEqual([])
   })
 })

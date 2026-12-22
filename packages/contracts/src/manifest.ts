@@ -162,8 +162,8 @@ export const PolicyRef = z.union([
 export type PolicyRef = z.infer<typeof PolicyRef>
 
 export const AgentRef = z.union([
-  z.strictObject({ agent: Name, label: Label }),
-  z.strictObject({ agent: Name, version: PositiveVersion }),
+  z.strictObject({ agent: AgentSpec.Name, label: Label }),
+  z.strictObject({ agent: AgentSpec.Name, version: PositiveVersion }),
 ])
 export type AgentRef = z.infer<typeof AgentRef>
 
@@ -181,14 +181,16 @@ export const ToolboxRef = z.strictObject({
 export type ToolboxRef = z.infer<typeof ToolboxRef>
 
 /** One resolved reference in an agent export's optional lock: the matched item, selector, version and hash. */
-export const LockEntry = z.strictObject({
-  kind: z.enum(["skill", "prompt", "policy", "agent"]),
-  name: Name,
+const lockFields = {
   /** Present only when the reference resolved through a label. */
   label: Label.optional(),
   version: PositiveVersion,
   hash: Hash,
-})
+}
+export const LockEntry = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.enum(["skill", "prompt", "policy"]), name: Name, ...lockFields }),
+  z.strictObject({ kind: z.literal("agent"), name: AgentSpec.Name, ...lockFields }),
+])
 export type LockEntry = z.infer<typeof LockEntry>
 
 const Lock = z
@@ -248,7 +250,7 @@ const AgentLimits = z.strictObject({
 /** An agent manifest, YAML with `apiVersion: xone.dev/agent/v1`. Every object is strict. */
 export const AgentInfo = z.strictObject({
   apiVersion: z.literal(AGENT_API_VERSION),
-  name: Name,
+  name: AgentSpec.Name,
   description: z.string().default(""),
   category: Registry.Category,
   /** Exported published version; omitted for a draft, ignored on import. */
@@ -285,7 +287,7 @@ export type SkillManifest = Skill
 export const PromptManifest = Prompt
 export type PromptManifest = Prompt
 
-/** Any registry manifest a route may carry. `mcp` has no manifest. */
+/** Any registry manifest a route may carry. */
 export const RegistryManifest = z.union([Policy, Skill, Prompt])
 export type RegistryManifest = z.infer<typeof RegistryManifest>
 

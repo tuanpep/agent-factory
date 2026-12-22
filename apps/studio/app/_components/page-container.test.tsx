@@ -1,10 +1,12 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { render } from "@/test/render";
-import { EditorGrid, EditorPage } from "./editor-page";
+import { EditorPage } from "./editor-page";
 import { FormSection } from "./form-section";
 import { PageContainer, PAGE_WIDTHS } from "./page-container";
+import { SectionPanels } from "./section-tabs";
 
 describe("PageContainer", () => {
   it.each([
@@ -37,7 +39,7 @@ describe("PageContainer", () => {
   });
 });
 
-describe("EditorPage and EditorGrid", () => {
+describe("EditorPage", () => {
   it("renders the page header inside the capped container", () => {
     render(
       <EditorPage
@@ -58,20 +60,61 @@ describe("EditorPage and EditorGrid", () => {
     ).toHaveAttribute("data-page-width", "toolbox");
   });
 
-  it("renders main and aside slots", () => {
-    render(
-      <EditorGrid
-        main={<div>Main column</div>}
-        aside={<div>Effective config</div>}
-      />,
+  it("puts the tab strip under the header and shows the active panel", () => {
+    const items = [
+      { value: "editor", label: "Editor", content: <p>Editor panel</p> },
+      { value: "versions", label: "Versions", content: <p>Versions panel</p> },
+    ];
+    function Harness() {
+      const [tab, setTab] = useState("editor");
+      return (
+        <EditorPage
+          title="Agent"
+          tabs={{
+            items,
+            value: tab,
+            onChange: setTab,
+            ariaLabel: "Agent sections",
+          }}
+        >
+          <p>Notice</p>
+          <SectionPanels items={items} />
+        </EditorPage>
+      );
+    }
+    render(<Harness />);
+    const list = screen.getByRole("tablist", { name: "Agent sections" });
+    const heading = screen.getByRole("heading", { name: "Agent" });
+    expect(
+      heading.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("Notice")).toBeInTheDocument();
+    expect(screen.getByText("Editor panel")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Versions" }));
+    expect(screen.getByRole("tab", { name: "Versions" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
-    expect(screen.getByText("Main column")).toBeInTheDocument();
-    expect(screen.getByText("Effective config")).toBeInTheDocument();
+    expect(screen.getByText("Versions panel")).toBeInTheDocument();
+    expect(screen.queryByText("Editor panel")).not.toBeInTheDocument();
   });
 
-  it("renders only main when no aside is supplied", () => {
-    render(<EditorGrid main={<div>Main only</div>} />);
-    expect(screen.getByText("Main only")).toBeInTheDocument();
+  it("labels the tab strip with the shared section label by default", () => {
+    render(
+      <EditorPage
+        title="Toolbox"
+        tabs={{
+          items: [{ value: "general", label: "General" }],
+          value: "general",
+          onChange: () => {},
+        }}
+      >
+        <p>Body</p>
+      </EditorPage>,
+    );
+    expect(
+      screen.getByRole("tablist", { name: "Sections" }),
+    ).toBeInTheDocument();
   });
 });
 

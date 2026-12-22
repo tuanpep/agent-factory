@@ -34,7 +34,7 @@ export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
       ? { mode: "per-user", allowShared: true }
       : "shared";
 
-/** An MCP server or published toolbox version the agent takes. No tools listed means all of them. */
+/** A legacy MCP server ref or a published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {
   source: "mcp" | "toolbox";
   ref: string;
@@ -83,8 +83,9 @@ export type AgentDraft = Omit<
   inputFiles: InputFilesDraft;
   /** Stored input schema; edited rows patch it so unsupported fields and constraints survive. */
   inputSchemaBase?: Record<string, unknown>;
-  /** Preserved unchanged; this editor only builds the input contract. */
-  ioOutput?: AgentSpec.IO["output"];
+  filenameTemplate: string;
+  /** Output declarations the editor does not edit. */
+  ioOutput?: Omit<AgentSpec.Output, "filenameTemplate">;
 };
 
 export type RuleMessages = Record<RuleError, string>;
@@ -124,6 +125,7 @@ export const emptyDraft = (): AgentDraft => ({
   maxCost: "",
   inputFields: [],
   inputFiles: emptyInputFiles(),
+  filenameTemplate: "",
 });
 
 const editableFieldType = (
@@ -206,10 +208,15 @@ const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
 export function toDraft(spec: AgentSpec.Info): AgentDraft {
   const { id: _, tools, permission, limits, io, ...rest } = spec;
   const inputSchemaBase = io?.input?.schema;
+  const { filenameTemplate, ...ioOutput } = io?.output ?? {};
   return {
     ...rest,
     fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })),
-    ...(io?.output === undefined ? {} : { ioOutput: io.output }),
+    filenameTemplate: filenameTemplate ?? "",
+    ...(io?.output &&
+    (filenameTemplate === undefined || Object.keys(ioOutput).length)
+      ? { ioOutput }
+      : {}),
     ...(inputSchemaBase === undefined ? {} : { inputSchemaBase }),
     inputFields: inputFieldsFromSchema(inputSchemaBase),
     inputFiles: inputFilesFrom(io?.input?.files),
@@ -503,6 +510,7 @@ export function toInput(
     inputFields,
     inputFiles,
     inputSchemaBase,
+    filenameTemplate,
     ioOutput,
     ...rest
   } = draft;
@@ -568,12 +576,16 @@ export function toInput(
           ...(schema === undefined ? {} : { schema }),
           ...(files === undefined ? {} : { files }),
         };
+  const template = filenameTemplate.trim();
+  const output = template
+    ? { ...ioOutput, filenameTemplate: template }
+    : ioOutput;
   const io =
-    input === undefined && ioOutput === undefined
+    input === undefined && output === undefined
       ? undefined
       : {
           ...(input === undefined ? {} : { input }),
-          ...(ioOutput === undefined ? {} : { output: ioOutput }),
+          ...(output === undefined ? {} : { output }),
         };
 
   const parsed = AgentSpec.Input.safeParse({
@@ -685,7 +697,6 @@ export type AgentLabelSources = {
   skills?: readonly NamedItem[];
   subagents?: readonly NamedItem[];
   toolboxes?: readonly NamedItem[];
-  servers?: readonly NamedItem[];
 };
 
 const sourceName = (
@@ -703,7 +714,7 @@ export function agentPathLabels(
     items[`tools.${index}`] =
       tool.source === "toolbox"
         ? `${sourceName(sources.toolboxes, tool.ref)} v${tool.version ?? "?"}`
-        : sourceName(sources.servers, tool.ref);
+        : tool.ref;
   });
   draft.prompts.forEach((ref, index) => {
     items[`prompts.${index}`] = sourceName(sources.prompts, partID(ref));

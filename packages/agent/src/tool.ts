@@ -60,6 +60,8 @@ export interface Info<Input = unknown> {
   parameters: Record<string, unknown>
   /** Parses the model's arguments. Failures go back to the model as errors. */
   input: z.ZodType<Input>
+  /** Applies run-specific input before computing permission resources and executing the tool. */
+  prepareInput?: (input: Input, context: PrepareContext) => PreparedInput<Input>
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
   execute: (input: Input, context: Context) => Promise<Result>
@@ -120,7 +122,17 @@ export function effectOf(tool: Pick<Info, "effect" | "readOnly">): Effect {
   return tool.effect ?? "unsafe"
 }
 
-export type Prepared = { tool: Info; input: unknown; resources: string[] }
+export type PrepareContext = {
+  runID: string
+  /** Position of the call in the assistant reply, qualified by the reply's step number. */
+  index: string
+  filenameTemplate: string
+}
+type PreparedInput<Input> = { input: Input; outputFile?: { name: string; filename: string } }
+export type Prepared = {
+  tool: Info
+  resources: string[]
+} & PreparedInput<unknown>
 /** Only local tools can attach a visual answer, always with nonempty, copyable fallback text. */
 export type Visual = { presentation: Presentation.Info; fallback: string }
 export type Result =
@@ -136,7 +148,7 @@ export interface Registry {
   /** The tool definition by name, without parsing arguments, for audit metadata on parse failure or cancellation. */
   lookup(name: string): Info | undefined
   /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
-  prepare(name: string, raw: string): Prepared | { error: string }
+  prepare(name: string, raw: string, context?: PrepareContext): Prepared | { error: string }
   /** Never throws: every failure becomes text the model reads. */
   execute(prepared: Prepared, context: Context): Promise<Outcome>
 }
@@ -170,7 +182,7 @@ export function registry(tools: Info[]): Registry {
     lookup: (name) => byName.get(name),
 
     /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
-    prepare(name: string, raw: string): Prepared | { error: string } {
+    prepare(name: string, raw: string, context?: PrepareContext): Prepared | { error: string } {
       const tool = byName.get(name)
       if (!tool)
         return { error: `Unknown tool '${name}'. Available tools: ${ordered.map((entry) => entry.name).join(", ")}.` }
@@ -181,7 +193,13 @@ export function registry(tools: Info[]): Registry {
         const details = parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
         return { error: `Invalid arguments for '${name}': ${details.join("; ")}.` }
       }
-      return { tool, input: parsed.data, resources: tool.resources?.(parsed.data) ?? [] }
+      try {
+        const prepared = (context && tool.prepareInput?.(parsed.data, context)) ?? { input: parsed.data }
+        return { ...prepared, tool, resources: tool.resources?.(prepared.input) ?? [] }
+      } catch (cause) {
+        if (cause instanceof Error) return { error: cause.message }
+        throw cause
+      }
     },
 
     /** Never throws: every failure becomes text the model reads. */

@@ -1,17 +1,27 @@
 "use client";
 
-import { Grid, Stack } from "@mantine/core";
+import { Stack } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
 import type { ReactNode } from "react";
 
 import { PageContainer, type PageWidth } from "./page-container";
+import {
+  SectionTabList,
+  SectionTabsRoot,
+  type SectionTabsConfig,
+} from "./section-tabs";
 
-/** Editor frame: capped PageContainer, page header, and editor content. */
+/**
+ * Editor frame: capped PageContainer, page header, and editor content. With `tabs`, the tab strip sits right under
+ * the header and the content places the panels with `SectionPanels`. Editors use one column: secondary information is
+ * a tab, not a side column.
+ */
 export function EditorPage({
   title,
   breadcrumbs,
   meta,
   actions,
+  tabs,
   width = "agent",
   children,
 }: {
@@ -19,39 +29,36 @@ export function EditorPage({
   breadcrumbs?: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
+  tabs?: SectionTabsConfig;
   width?: PageWidth;
   children: ReactNode;
 }) {
+  const header = (
+    <PageHeader
+      title={title}
+      breadcrumbs={breadcrumbs}
+      meta={meta}
+      actions={actions}
+    />
+  );
   return (
     <PageContainer variant={width}>
-      <Stack gap="lg">
-        <PageHeader
-          title={title}
-          breadcrumbs={breadcrumbs}
-          meta={meta}
-          actions={actions}
-        />
-        {children}
-      </Stack>
+      {tabs ? (
+        <SectionTabsRoot tabs={tabs}>
+          <Stack gap="lg">
+            <Stack gap="md">
+              {header}
+              <SectionTabList tabs={tabs} />
+            </Stack>
+            {children}
+          </Stack>
+        </SectionTabsRoot>
+      ) : (
+        <Stack gap="lg">
+          {header}
+          {children}
+        </Stack>
+      )}
     </PageContainer>
-  );
-}
-
-/** Editor columns: main content plus an optional aside that stacks below on small screens. */
-export function EditorGrid({
-  main,
-  aside,
-}: {
-  main: ReactNode;
-  aside?: ReactNode;
-}) {
-  if (!aside) {
-    return <Grid gap="lg">{main}</Grid>;
-  }
-  return (
-    <Grid gap="lg" align="flex-start">
-      <Grid.Col span={{ base: 12, lg: 8 }}>{main}</Grid.Col>
-      <Grid.Col span={{ base: 12, lg: 4 }}>{aside}</Grid.Col>
-    </Grid>
   );
 }
