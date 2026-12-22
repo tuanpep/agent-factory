@@ -4,6 +4,8 @@ import { toIssues, type Issues } from "@/app/_lib/issues";
 
 export type ProviderForm = {
   name: string;
+  /** Wire protocol; omitted leaves the provider default (OpenAI-compatible, or the stored kind on update). */
+  kind?: Provider.Kind;
   models: string[];
   baseUrl: string;
   apiKey: string;
@@ -32,6 +34,7 @@ export function createProviderInput(
   if ("issues" in pricing) return pricing;
   const parsed = Provider.CreateInput.safeParse({
     name: form.name.trim(),
+    ...(form.kind === undefined ? {} : { kind: form.kind }),
     models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
     ...(pricing.value === undefined ? {} : { pricing: pricing.value }),
@@ -53,6 +56,7 @@ export function updateProviderInput(
   if ("issues" in pricing) return pricing;
   const parsed = Provider.UpdateInput.safeParse({
     name: form.name.trim(),
+    ...(form.kind === undefined ? {} : { kind: form.kind }),
     models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
     ...(pricing.value === undefined ? {} : { pricing: pricing.value }),

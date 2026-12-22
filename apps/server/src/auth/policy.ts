@@ -123,6 +123,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.approveChange": "authenticated",
   "agent.rejectChange": "authenticated",
   "agent.rebaseChange": "authenticated",
+  "agent.scores": "authenticated",
 
   "agentTest.list": "authenticated",
   "agentTest.create": "admin",
@@ -211,10 +212,7 @@ export const MATRIX: Record<string, Policy> = {
   "registry.labelGate": "admin",
   "registry.remove": "authenticated",
   "registry.usage": "authenticated",
-  "registry.test": "admin",
   "registry.testGuardrail": "admin",
-  "registry.reviews": "authenticated",
-  "registry.acceptReview": "admin",
   "registry.categories": "authenticated",
   "registry.upload": "authenticated",
   "registry.download": "authenticated",
@@ -253,6 +251,12 @@ export const MATRIX: Record<string, Policy> = {
   "run.events": "authenticated",
   "run.cancel": "authenticated",
   "run.input": "authenticated",
+  "run.scores": "authenticated",
+  "run.feedback": "authenticated",
+
+  "mcp.post": "authenticated",
+  "mcp.stream": "authenticated",
+  "mcp.remove": "authenticated",
 
   "search.query": "authenticated",
 

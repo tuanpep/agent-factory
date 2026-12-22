@@ -33,6 +33,7 @@ afterEach(() => {
 
 it("parses editor tabs and falls back for missing, unknown or new agents", () => {
   expect(parseAgentEditorTab("versions", true)).toBe("versions");
+  expect(parseAgentEditorTab("scores", true)).toBe("scores");
   expect(parseAgentEditorTab("memory", true)).toBe("memory");
   expect(parseAgentEditorTab("tests", true)).toBe("tests");
   expect(parseAgentEditorTab("test", true)).toBe("test");
@@ -164,6 +165,8 @@ it("reads and saves the agent draft with its revision and error details", async 
       memory: { scope: "user_agent", shared: { access: "none" } },
       limits: {},
       mode: "primary",
+      fallbacks: [],
+      scoring: { scorers: [] },
       changelog: "ignored on draft save",
     },
     draft.revision,
@@ -217,6 +220,8 @@ it("reads and saves the agent draft with its revision and error details", async 
         memory: { scope: "user_agent", shared: { access: "none" } },
         limits: {},
         mode: "primary",
+        fallbacks: [],
+        scoring: { scorers: [] },
       },
       2,
     ),

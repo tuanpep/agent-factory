@@ -36,6 +36,8 @@ const draft: AgentDraft = {
       ],
     },
   },
+  fallbacks: [],
+  scoring: { scorers: [] },
   rules: [],
   maxSteps: "",
   maxTokens: "",

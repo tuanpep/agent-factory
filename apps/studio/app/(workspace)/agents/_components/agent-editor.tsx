@@ -82,6 +82,8 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { McpPanel } from "./mcp-panel";
+import { ScoresPanel } from "./scores-panel";
 import { AgentTestsPanel } from "./tests-panel";
 import { AgentTestPanel } from "./agent-test-panel";
 import { InputSection } from "./input-section";
@@ -179,7 +181,6 @@ export function AgentEditor({
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
   const partIDsKey = items
-    .filter((item) => item.kind !== "mcp")
     .map((item) => item.id)
     .toSorted()
     .join(",");
@@ -400,7 +401,6 @@ export function AgentEditor({
     skills: ofKind("skill"),
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,
-    servers: ofKind("mcp"),
   });
   const filenameTemplatePath = "io.output.filenameTemplate";
   const filenameTemplateLabel = t("outputs.filenameTemplate");
@@ -472,7 +472,6 @@ export function AgentEditor({
         draft={draft}
         onChange={update}
         issues={issues}
-        servers={ofKind("mcp")}
         toolboxes={toolboxes}
         disabled={fieldDisabled}
       />
@@ -585,6 +584,17 @@ export function AgentEditor({
           ) : null,
         },
         {
+          value: "scores",
+          label: t("tabs.scores"),
+          content: id ? (
+            <ScoresPanel
+              agentID={id}
+              spec={detail.spec}
+              readOnly={readOnly}
+            />
+          ) : null,
+        },
+        {
           value: "triggers",
           label: t("tabs.triggers"),
           content: id ? (
@@ -612,10 +622,13 @@ export function AgentEditor({
           value: "effective",
           label: t("tabs.effective"),
           content: (
-            <EffectiveConfiguration
-              effective={detail?.effective}
-              saved={Boolean(detail)}
-            />
+            <Stack gap="xl">
+              <EffectiveConfiguration
+                effective={detail?.effective}
+                saved={Boolean(detail)}
+              />
+              {id && detail && <McpPanel agentID={id} spec={detail.spec} />}
+            </Stack>
           ),
         },
       ]

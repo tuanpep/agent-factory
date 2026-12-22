@@ -16,7 +16,7 @@ import { Guardrail } from "./guardrail"
 import { Health } from "./health"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
-import { McpReview } from "./mcp-review"
+import { McpEndpoint } from "./mcp-endpoint"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
@@ -24,6 +24,7 @@ import { Preferences } from "./preferences"
 import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Run } from "./run"
+import { Score } from "./score"
 import { Search } from "./search"
 import { Secret } from "./secret"
 import { Session } from "./session"
@@ -463,6 +464,8 @@ export const routes = {
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+    /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
+    scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
     /** Export an agent manifest; `version` omitted exports the current draft, and `lock=true` includes resolved pins. */
     export: {
       method: "GET",
@@ -927,27 +930,12 @@ export const routes = {
     /** Refused while an agent uses the item or it is the ceiling. */
     remove: { method: "DELETE", path: "/api/registry/:itemID" },
     usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },
-    /** MCP servers only: connect with the stored settings and list the tools, without changing anything. */
-    test: { method: "POST", path: "/api/registry/:itemID/test", response: Registry.McpTest },
     /** Guardrails only: evaluate the saved guardrail against sample content without changing anything. */
     testGuardrail: {
       method: "POST",
       path: "/api/registry/:itemID/guardrail/test",
       body: Guardrail.TestInput,
       response: Guardrail.TestResult,
-    },
-    /** MCP servers only: discovered tool definitions with their approved baseline and review state. */
-    reviews: {
-      method: "GET",
-      path: "/api/registry/:itemID/reviews",
-      response: z.array(McpReview.Record),
-    },
-    /** Operator accepts the current discovered definition as the new baseline for selection. */
-    acceptReview: {
-      method: "POST",
-      path: "/api/registry/:itemID/reviews/:toolName/accept",
-      body: McpReview.AcceptInput,
-      response: McpReview.Record,
     },
     categories: { method: "GET", path: "/api/categories", response: z.array(Registry.CategoryCount) },
     /**
@@ -960,14 +948,14 @@ export const routes = {
     download: { method: "GET", path: "/api/registry/:itemID/files/:fileID" },
     fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
-    /** Export a skill, prompt or policy manifest; omitted `version` exports the current draft. `mcp` is refused. */
+    /** Export a skill, prompt or policy manifest; omitted `version` exports the current draft. */
     export: {
       method: "GET",
       path: "/api/registry/:itemID/export",
       query: Manifest.RegistryExportQuery,
       response: Manifest.RegistryManifest,
     },
-    /** Import a skill, prompt or policy manifest as a draft; never publishes or moves a label. `mcp` is refused. */
+    /** Import a skill, prompt or policy manifest as a draft; never publishes or moves a label. */
     import: {
       method: "POST",
       path: "/api/registry/import",
@@ -1036,6 +1024,25 @@ export const routes = {
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
     /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
+    /** Scores recorded for this run, oldest first. */
+    scores: { method: "GET", path: "/api/runs/:runID/scores", response: z.array(Score.Info) },
+    /** The run's owner records thumbs-up or thumbs-down feedback as a user score. */
+    feedback: {
+      method: "POST",
+      path: "/api/runs/:runID/feedback",
+      body: Score.FeedbackInput,
+      response: Score.Info,
+    },
+  },
+  /**
+   * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end
+   * over DELETE. Bearer tokens only; the bodies are MCP messages, not the API's JSON shapes. `?session=true`
+   * maps the MCP session to one Xone session for follow-up calls.
+   */
+  mcp: {
+    post: { method: "POST", path: "/api/mcp", query: McpEndpoint.Query },
+    stream: { method: "GET", path: "/api/mcp" },
+    remove: { method: "DELETE", path: "/api/mcp" },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },

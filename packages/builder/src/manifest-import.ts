@@ -226,6 +226,8 @@ export async function agentInput(
       memory: Memory.Settings.parse(manifest.memory),
       limits: manifest.limits,
       mode: manifest.mode,
+      fallbacks: [],
+      scoring: { scorers: [] },
       ...(provider === undefined ? {} : { provider }),
       ...(manifest.model === undefined ? {} : { model: manifest.model }),
     },

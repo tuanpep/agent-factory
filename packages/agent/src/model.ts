@@ -66,6 +66,8 @@ export interface Usage {
   total: number
   /** Prompt tokens served from the provider's cache; included in `input`. */
   cached?: number
+  /** Prompt tokens written to the provider's cache; included in `input`. */
+  cacheWrite?: number
   /** US-dollar cost when an adapter or wrapper knows it. */
   cost?: number
 }
@@ -78,6 +80,15 @@ export interface Retry {
   message: string
 }
 
+/** One switch to the next fallback model, reported before it is called. */
+export interface Switch {
+  /** The model that ran out of retries. */
+  from: string
+  /** The fallback model tried next. */
+  to: string
+  reason: ErrorReason
+}
+
 export interface Request {
   messages: Message[]
   tools?: ToolDefinition[]
@@ -86,12 +97,16 @@ export interface Request {
   attachments?: AttachmentReader
   /** Called, and awaited, by a retrying adapter before each retry. Plain adapters ignore it. */
   onRetry?: (retry: Retry) => unknown
+  /** Called, and awaited, by a fallback adapter before it switches models. Plain adapters ignore it. */
+  onSwitch?: (switched: Switch) => unknown
 }
 
 export interface Response {
   message: AssistantMessage
   finishReason: string | null
   usage: Usage | null
+  /** The model that answered, when a fallback adapter can have switched. Absent means the requested model. */
+  model?: string
 }
 
 /**

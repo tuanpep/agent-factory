@@ -3,9 +3,9 @@ export * as Hash from "./hash"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Registry } from "@xone/contracts/registry"
 
-/** Registry kinds that carry immutable versions and content hashes; MCP servers never do. */
-export type VersionedKind = Exclude<Registry.Kind, "mcp">
-export type VersionedItem = Registry.Of<VersionedKind>
+/** Registry kinds that carry immutable versions and content hashes. */
+export type VersionedKind = Registry.Kind
+export type VersionedItem = Registry.Item
 
 /** The content of a skill version: its description, body and attached files. */
 export interface SkillSnapshot {
@@ -46,13 +46,16 @@ export function skill(input: Registry.Of<"skill"> | SkillSnapshot): string {
   })
 }
 
-/** A versioned registry item's content hash. MCP items are refused because they are never versioned. */
+/** A versioned registry item's content hash. */
 export function item(item: Registry.Item): string {
-  if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
   return item.kind === "skill" ? skill(item) : sha256(item.spec)
 }
 
-/** An agent's content hash, over its spec as written without resolving part references. */
+/**
+ * An agent's content hash, over its spec as written without resolving part references. An empty scoring list is
+ * omitted so specs stored before scoring existed keep their hash.
+ */
 export function agent(spec: AgentSpec.Info): string {
-  return sha256(spec)
+  const { scoring, ...rest } = spec
+  return sha256(scoring && scoring.scorers.length > 0 ? spec : rest)
 }

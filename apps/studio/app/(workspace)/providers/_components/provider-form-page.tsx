@@ -7,12 +7,13 @@ import {
   Button,
   Group,
   PasswordInput,
+  Select,
   Stack,
   TagsInput,
   Text,
   TextInput,
 } from "@mantine/core";
-import type { Provider } from "@xone/contracts/provider";
+import { Provider } from "@xone/contracts/provider";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -71,6 +72,9 @@ function ProviderForm({
     editing?.revision,
   );
   const [name, setName] = useState(editing?.name ?? "");
+  const [kind, setKind] = useState<Provider.Kind>(
+    editing?.kind ?? "openai-compatible",
+  );
   const [models, setModels] = useState<string[]>(editing?.models ?? []);
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
   const [pricing, setPricing] = useState(
@@ -102,7 +106,7 @@ function ProviderForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const form = { name, models, baseUrl, apiKey, pricing };
+    const form = { name, kind, models, baseUrl, apiKey, pricing };
     if (editing) {
       const found = updateProviderInput(form, revision ?? editing.revision);
       if ("issues" in found) {
@@ -177,6 +181,22 @@ function ProviderForm({
               error={issues.name}
               disabled={pending}
               required
+            />
+            <Select
+              id={fieldAnchorId("kind")}
+              label={t("fields.kind")}
+              description={t("kindHint")}
+              data={Provider.Kind.options.map((value) => ({
+                value,
+                label: t(`kinds.${value}`),
+              }))}
+              value={kind}
+              onChange={(value) => {
+                if (value) setKind(Provider.Kind.parse(value));
+              }}
+              allowDeselect={false}
+              error={issues.kind}
+              disabled={pending}
             />
             <TagsInput
               id={fieldAnchorId("models")}

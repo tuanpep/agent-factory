@@ -968,6 +968,7 @@ async function generate(
         }
       : {}),
     onRetry: (retry) => options.publish({ type: "model.retried", step: state.steps, ...retry }),
+    onSwitch: (switched) => options.publish({ type: "model.switched", step: state.steps, ...switched }),
   }
   const model = options.model
   const outputGuards = (options.guards ?? []).filter((guard) => guard.stages.includes("output"))
@@ -1087,6 +1088,7 @@ async function generate(
       text: null,
       finishReason: response.finishReason,
       usage,
+      model: response.model ?? model.id,
     })
     return {
       response,
@@ -1129,6 +1131,7 @@ async function generate(
         text: null,
         finishReason: response.finishReason,
         usage,
+        model: response.model ?? model.id,
       })
       return { response, presentation: undefined, blocked: blockedMessage(outputOutcome) }
     }
@@ -1151,6 +1154,7 @@ async function generate(
       text: outputOutcome.content,
       finishReason: response.finishReason,
       usage,
+      model: response.model ?? model.id,
     })
     return { response, presentation: outputOutcome.action === "allow" ? selected?.presentation : undefined }
   }
@@ -1165,6 +1169,7 @@ async function generate(
     text: remaining,
     finishReason: response.finishReason,
     usage,
+    model: response.model ?? model.id,
   })
   return { response, presentation: selected?.presentation }
 }

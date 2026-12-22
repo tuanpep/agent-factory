@@ -3,6 +3,7 @@ export * as Telemetry from "./telemetry"
 import { createHash } from "node:crypto"
 
 import type { Event } from "@xone/contracts/event"
+import type { Score } from "@xone/contracts/score"
 
 /**
  * Optional OTLP/HTTP (JSON) exporter for run events. A run is one trace, each model step is a `chat` child span and
@@ -15,6 +16,11 @@ export interface Source {
   subscribeAll(listener: (event: Event.Streamed) => void): () => void
   /** Optional run lookup so a run resumed without `run.started` can still name its agent and model. */
   store?: { get(runID: string): Promise<{ agent: string; model: string } | undefined> }
+}
+
+/** Where new scores arrive, so each one is exported onto the run's trace as an evaluation result. */
+export interface ScoreSource {
+  subscribe(listener: (score: Score.Info) => void): () => void
 }
 
 export interface Options {
@@ -61,7 +67,7 @@ export function fromEnv(env: Record<string, string | undefined>): Options | unde
   }
 }
 
-export function start(source: Source, options?: Options): Control {
+export function start(source: Source, options?: Options, sources: { scores?: ScoreSource } = {}): Control {
   const endpoint = options?.endpoint.trim()
   if (!options || !endpoint) return disabled()
 
@@ -71,6 +77,9 @@ export function start(source: Source, options?: Options): Control {
   const fetcher = options.fetch ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? 5_000
   const runs = new Map<string, RunState>()
+  /** Root span IDs of recently finished runs, so late scores can parent under the run's span. */
+  const finishedRoots = new Map<string, string>()
+  const MAX_FINISHED_ROOTS = 1000
   const inFlight = new Set<Promise<void>>()
 
   const deliver = async (payload: OtlpPayload) => {
@@ -107,6 +116,8 @@ export function start(source: Source, options?: Options): Control {
         return resumeRun(event)
       case "step.finished":
         return stepFinished(event)
+      case "model.switched":
+        return modelSwitched(event)
       case "tool.called":
         return toolCalled(event)
       case "tool.finished":
@@ -189,10 +200,17 @@ export function start(source: Source, options?: Options): Control {
     rememberRunInfo(state)
   }
 
+  const modelSwitched = (event: Event.Of<"model.switched">) => {
+    const state = ensureState(event)
+    state.model = event.to
+    setAttribute(state.root, "gen_ai.request.model", event.to)
+  }
+
   const stepFinished = (event: Event.Of<"step.finished">) => {
     const state = ensureState(event)
     const end = eventTime(event)
     const start = Math.min(state.stepStart, end)
+    const answered = event.model ?? state.model
     const span: Span = {
       traceId: state.traceId,
       spanId: newSpanId(),
@@ -207,7 +225,11 @@ export function start(source: Source, options?: Options): Control {
       ]),
       status: { code: STATUS_OK },
     }
-    if (state.model !== undefined) setAttribute(span, "gen_ai.request.model", state.model)
+    if (answered !== undefined) {
+      state.model = answered
+      setAttribute(state.root, "gen_ai.request.model", answered)
+      setAttribute(span, "gen_ai.request.model", answered)
+    }
     if (event.finishReason !== null) setAttribute(span, "gen_ai.response.finish_reasons", [event.finishReason])
     if (event.usage) {
       setAttribute(span, "gen_ai.usage.input_tokens", event.usage.input)
@@ -292,16 +314,61 @@ export function start(source: Source, options?: Options): Control {
     setAttribute(root, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.answer }]))
     root.status = runStatus(event.status, state.failed ?? event.answer)
     for (const span of state.spans) if (span.end === undefined) span.end = end
+    rememberRoot(event.runID, root.spanId)
     runs.delete(event.runID)
     const ready = state.info ?? Promise.resolve()
     track(
       ready
-        .then(() => deliver(buildPayload(state, serviceName, redact)))
+        .then(() => deliver(buildPayload(state.spans, serviceName, redact)))
         .catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause))),
     )
   }
 
+  const rememberRoot = (runID: string, spanID: string) => {
+    finishedRoots.set(runID, spanID)
+    if (finishedRoots.size > MAX_FINISHED_ROOTS) {
+      const oldest = finishedRoots.keys().next().value
+      if (oldest !== undefined) finishedRoots.delete(oldest)
+    }
+  }
+
+  const evaluationLabel = (score: Score.Info) =>
+    score.source === "user" ? (score.value >= 0.5 ? "thumbs_up" : "thumbs_down") : score.value >= 0.5 ? "pass" : "fail"
+
+  const scoreAttributes = (score: Score.Info): Map<string, AttributeValue> =>
+    new Map<string, AttributeValue>([
+      ["gen_ai.evaluation.name", score.scorerID],
+      ["gen_ai.evaluation.score.value", score.value],
+      ["gen_ai.evaluation.score.label", evaluationLabel(score)],
+      ["gen_ai.evaluation.explanation", score.reason],
+      ["xone.score.id", score.id],
+      ["xone.score.source", score.source],
+      ["xone.score.agent.version", score.agentVersion],
+    ])
+
+  const scoreListener = (score: Score.Info) => {
+    const traceId = traceIdFor(score.runID)
+    const parentSpanId = finishedRoots.get(score.runID) ?? runs.get(score.runID)?.root.spanId
+    const parsed = Date.parse(score.createdAt)
+    const at = Number.isFinite(parsed) ? parsed : Date.now()
+    const attributes = scoreAttributes(score)
+    const span: Span = {
+      traceId,
+      spanId: newSpanId(),
+      ...(parentSpanId ? { parentSpanId } : {}),
+      name: "gen_ai.evaluation.result",
+      kind: KIND_INTERNAL,
+      start: at,
+      end: at,
+      attributes,
+      events: [{ at, name: "gen_ai.evaluation.result", attributes }],
+      status: { code: STATUS_OK },
+    }
+    track(deliver(buildPayload([span], serviceName, redact)))
+  }
+
   const unsubscribe = source.subscribeAll(listener)
+  const unsubscribeScores = sources.scores?.subscribe(scoreListener)
 
   const flush = async () => {
     while (inFlight.size) await Promise.all([...inFlight])
@@ -312,7 +379,9 @@ export function start(source: Source, options?: Options): Control {
     flush,
     async close() {
       unsubscribe()
+      unsubscribeScores?.()
       runs.clear()
+      finishedRoots.clear()
       await flush()
     },
   }
@@ -321,6 +390,12 @@ export function start(source: Source, options?: Options): Control {
 type Redactor = (text: string) => string
 type AttributeValue = string | number | boolean | readonly AttributeValue[]
 type Status = { code: typeof STATUS_UNSET | typeof STATUS_OK | typeof STATUS_ERROR; message?: string }
+
+interface SpanEvent {
+  at: number
+  name: string
+  attributes: Map<string, AttributeValue>
+}
 
 interface Span {
   traceId: string
@@ -331,6 +406,7 @@ interface Span {
   start: number
   end?: number
   attributes: Map<string, AttributeValue>
+  events?: SpanEvent[]
   status: Status
 }
 
@@ -360,6 +436,12 @@ interface OtlpAttribute {
   value: OtlpValue
 }
 
+interface OtlpEvent {
+  timeUnixNano: string
+  name: string
+  attributes: OtlpAttribute[]
+}
+
 interface OtlpSpan {
   traceId: string
   spanId: string
@@ -369,6 +451,7 @@ interface OtlpSpan {
   startTimeUnixNano: string
   endTimeUnixNano: string
   attributes: OtlpAttribute[]
+  events?: OtlpEvent[]
   status?: { code: number; message?: string }
 }
 
@@ -396,7 +479,7 @@ function disabled(): Control {
   }
 }
 
-function buildPayload(state: RunState, serviceName: string, redact: Redactor): OtlpPayload {
+function buildPayload(spans: readonly Span[], serviceName: string, redact: Redactor): OtlpPayload {
   return {
     resourceSpans: [
       {
@@ -404,7 +487,7 @@ function buildPayload(state: RunState, serviceName: string, redact: Redactor): O
         scopeSpans: [
           {
             scope: { name: "@xone/server", version: "0.1.0" },
-            spans: state.spans.map((span) => otlpSpan(span, redact)),
+            spans: spans.map((span) => otlpSpan(span, redact)),
           },
         ],
       },
@@ -422,6 +505,15 @@ function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
     startTimeUnixNano: nano(span.start),
     endTimeUnixNano: nano(span.end ?? span.start),
     attributes: [...span.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+    ...(span.events?.length
+      ? {
+          events: span.events.map((event) => ({
+            timeUnixNano: nano(event.at),
+            name: redact(event.name),
+            attributes: [...event.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+          })),
+        }
+      : {}),
     status: {
       code: span.status.code,
       ...(span.status.message ? { message: truncate(redact(span.status.message), 1024) } : {}),
@@ -430,6 +522,9 @@ function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
 }
 
 function otlpAttribute(key: string, value: AttributeValue, redact: Redactor): OtlpAttribute {
+  if (key === "gen_ai.evaluation.score.value" && typeof value === "number") {
+    return { key, value: { doubleValue: value } }
+  }
   return { key, value: otlpValue(value, redact) }
 }
 

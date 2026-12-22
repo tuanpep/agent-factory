@@ -2,6 +2,7 @@ export * as Host from "./host"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider as ProviderContract } from "@xone/contracts/provider"
 import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { Model } from "./model"
 import type { Agent } from "./agent"
@@ -9,8 +10,28 @@ import type { Config } from "./config"
 import { Engine } from "./engine"
 import type { Guard } from "./guard"
 import type { Store } from "./store"
+import { AnthropicModel } from "./model/anthropic"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
+import { FallbackModel } from "./model/fallback"
+
+type Price = {
+  inputPerMTok: number
+  outputPerMTok: number
+  cachedPerMTok?: number
+  cacheWritePerMTok?: number
+}
+
+/** One model endpoint a run can call: what Studio stores for a provider, with its write-only key. */
+export interface ModelSettings {
+  /** Wire protocol; OpenAI-compatible when unset. */
+  kind?: ProviderContract.Kind
+  model: string
+  apiKey: string
+  baseURL?: string
+  /** Optional price for this model, in US dollars per million tokens. */
+  price?: Price
+}
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
@@ -25,22 +46,25 @@ export interface Settings {
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
   /** The Studio-managed provider selected by the agent, with its endpoint and write-only key. */
-  provider?: {
-    model: string
-    apiKey: string
-    baseURL?: string
-    /** Optional price for this model, in US dollars per million tokens. */
-    price?: { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
-  }
+  provider?: ModelSettings
+  /** Backup models tried in order when the selected one cannot answer, each with its own key and price. */
+  fallbacks?: ModelSettings[]
   /** Optional per-user and per-agent cost quotas, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
+}
+
+/** The model-selection fields a settings callback reads. An `Agent.Info` satisfies it. */
+export interface Choice {
+  provider?: string
+  model?: string
+  fallbacks?: { provider: string; model: string }[]
 }
 
 export interface Options {
   /** Where runs are kept. The caller opens it and closes it. */
   store: Store.Store
   /** Live persisted settings for an agent (unset for the default); new runs snapshot current values. */
-  settings: (agent?: Agent.Info) => Settings
+  settings: (agent?: Choice) => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
@@ -66,6 +90,8 @@ export interface Options {
 export interface Info {
   config: Config.Resolved
   engine: Engine.Engine
+  /** The model for a selection, optionally overriding the model name within its selected provider. */
+  modelFor(selection?: Choice, model?: string): Model.Info
 }
 
 /** A model for an agent with no provider: calls fail clearly instead of using an environment key. */
@@ -81,30 +107,42 @@ const unconfigured: Model.Info = {
 
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
+  const build = (settings: Settings, entry: ModelSettings) => {
+    const shared = {
+      apiKey: entry.apiKey,
+      baseURL: entry.baseURL,
+      model: entry.model,
+      maxTokens: settings.maxTokens,
+    }
+    const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
+    const priced = entry.price ? withPrice(base, entry.price) : base
+    return RetryModel.wrap(priced, settings.retry)
+  }
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model
     const provider = settings.provider
     if (!provider) return unconfigured
-    const key = JSON.stringify([
-      provider.model,
-      provider.apiKey,
-      provider.baseURL,
-      provider.price,
-      settings.maxTokens,
-      settings.retry,
-    ])
+    const key = JSON.stringify([provider, settings.fallbacks, settings.maxTokens, settings.retry])
     const cached = models.get(key)
     if (cached) return cached
-    const base = OpenAIModel.create({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseURL,
-      model: provider.model,
-      maxTokens: settings.maxTokens,
-    })
-    const priced = provider.price ? withPrice(base, provider.price) : base
-    const built = RetryModel.wrap(priced, settings.retry)
+    const primary = build(settings, provider)
+    const built = FallbackModel.wrap(
+      primary,
+      (settings.fallbacks ?? []).map((entry) => build(settings, entry)),
+    )
     models.set(key, built)
     return built
+  }
+  const modelFor = (selection?: Choice, override?: string) => {
+    if (options.model) return options.model
+    const settings = options.settings(
+      selection && override !== undefined ? { ...selection, model: override } : selection,
+    )
+    const provider = settings.provider
+    if (!provider) return unconfigured
+    const model = override ?? provider.model
+    if (model === provider.model) return currentModel(settings)
+    return currentModel({ ...settings, provider: { ...provider, model } })
   }
   const engine = Engine.create({
     settings: (agent?: Agent.Info) => {
@@ -134,10 +172,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })
-  return { config, engine }
+  return { config, engine, modelFor }
 }
-
-type Price = { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number }
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */
 function withPrice(model: Model.Info, price: Price): Model.Info {
@@ -152,9 +188,16 @@ function withPrice(model: Model.Info, price: Price): Model.Info {
   }
 }
 
-export function costOf(usage: { input: number; output: number; cached?: number }, price: Price): number {
+export function costOf(
+  usage: { input: number; output: number; cached?: number; cacheWrite?: number },
+  price: Price,
+): number {
   const cached = Math.min(Math.max(usage.cached ?? 0, 0), usage.input)
-  const uncached = usage.input - cached
-  const inputCost = uncached * price.inputPerMTok + cached * (price.cachedPerMTok ?? price.inputPerMTok)
+  const cacheWrite = Math.min(Math.max(usage.cacheWrite ?? 0, 0), usage.input - cached)
+  const uncached = usage.input - cached - cacheWrite
+  const inputCost =
+    uncached * price.inputPerMTok +
+    cached * (price.cachedPerMTok ?? price.inputPerMTok) +
+    cacheWrite * (price.cacheWritePerMTok ?? price.inputPerMTok)
   return (inputCost + usage.output * price.outputPerMTok) / 1_000_000
 }

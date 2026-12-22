@@ -1,6 +1,5 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Catalog } from "@xone/contracts/catalog";
-import type { McpReview } from "@xone/contracts/mcp-review";
 import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
@@ -43,7 +42,6 @@ const DRAFT_ID = "tbx_01900000-0000-7000-8000-000000000006";
 const BOB_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000012";
 const ADMIN_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000013";
 const REVIEW_ID = "tbr_01900000-0000-7000-8000-000000000007";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const STAMP = "2026-01-01T00:00:00.000Z";
 
 const contributor = {
@@ -108,38 +106,20 @@ function registryItem(id: string, name: string): Registry.Summary {
   });
 }
 
-function tool(
-  name: string,
-  source: Catalog.Source,
-  state: McpReview.State = "approved",
-): Catalog.Tool {
+function tool(name: string, source: Catalog.Source): Catalog.Tool {
   return Catalog.Tool.parse({
     name,
     description: "",
     parameters: {},
     strict: false,
     source,
-    version: source.type === "toolbox" ? 1 : null,
+    version: 1,
     risk: "read",
     category: "common",
     pin: { sourceID: "src", toolName: name, definitionHash: "hash" },
-    review: {
-      state,
-      baselineHash: null,
-      currentHash: "hash",
-      reviewedAt: null,
-    },
     permission: { default: "allow", patterns: [] },
   });
 }
-
-const mcpSource: Catalog.Source = {
-  type: "mcp",
-  mcpID: MCP_ID,
-  mcpName: "GitHub",
-  prefix: "gh",
-  remoteName: "search",
-};
 
 const toolboxSource: Catalog.Source = {
   type: "toolbox",
@@ -207,10 +187,7 @@ beforeEach(() => {
     ]);
   mocks.catalog
     .mockReset()
-    .mockResolvedValue([
-      tool("gh_changed", mcpSource, "changed"),
-      tool("orders_list", toolboxSource, "approved"),
-    ]);
+    .mockResolvedValue([tool("orders_list", toolboxSource)]);
   mocks.queue.mockReset().mockResolvedValue([review]);
 });
 
@@ -232,10 +209,6 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   expect(screen.getByRole("link", { name: "draft-toolbox" })).toHaveAttribute(
     "href",
     `/toolboxes/${DRAFT_ID}`,
-  );
-  expect(screen.getByRole("link", { name: "gh_changed" })).toHaveAttribute(
-    "href",
-    `/registry/${MCP_ID}`,
   );
   expect(screen.queryByRole("link", { name: "bob-pending" })).toBeNull();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
@@ -276,7 +249,7 @@ it("filters the attention queue without removing launch actions or unrelated pan
     screen.getByRole("heading", { name: "Recent runs" }),
   ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "New toolbox" })).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "All 4" }));
+  fireEvent.click(await screen.findByRole("button", { name: "All 3" }));
   expect(
     screen.getByRole("link", { name: "broken-agent" }),
   ).toBeInTheDocument();
@@ -321,7 +294,6 @@ it("keeps other modules working when one resource fails and retries it", async (
   expect(
     screen.getByRole("link", { name: "alice-pending" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "gh_changed" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 

@@ -48,7 +48,6 @@ const NEW_ID = "agt_01900000-0000-7000-8000-000000000021";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000010";
 const POLICY_ID = "pol_01900000-0000-7000-8000-000000000011";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000012";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000013";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000014";
 const PROVIDER_ID = "prv_01900000-0000-7000-8000-000000000015";
 
@@ -73,14 +72,6 @@ const items = [
     id: SKILL_ID,
     kind: "skill",
     name: "Search",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-  Registry.Summary.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
     category: "common",
     description: "",
     updatedAt: STAMP,

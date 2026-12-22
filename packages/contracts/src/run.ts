@@ -57,7 +57,7 @@ export const CreateInput = z
 export type CreateInput = z.infer<typeof CreateInput>
 
 /** Where a run was started from. Server-set; a client's `Run.CreateInput` cannot choose it. */
-export const OriginKind = z.enum(["chat", "api", "cron", "webhook", "agent_key"])
+export const OriginKind = z.enum(["chat", "api", "mcp", "cron", "webhook", "agent_key"])
 export type OriginKind = z.infer<typeof OriginKind>
 
 /**
@@ -67,6 +67,7 @@ export type OriginKind = z.infer<typeof OriginKind>
 export const Origin = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat") }),
   z.object({ kind: z.literal("api") }),
+  z.object({ kind: z.literal("mcp") }),
   z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("agent_key"), keyID: z.string().min(1) }),

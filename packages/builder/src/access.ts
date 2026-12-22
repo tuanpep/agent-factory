@@ -25,6 +25,14 @@ export function canManage(ownerID: string | null, actor: Auth.Actor): boolean {
   return isAdmin(actor) || isOwner(ownerID, actor)
 }
 
+/**
+ * Whether a caller may run an agent. An agent-scoped API key may run only its own agent; a signed-in caller may run
+ * every agent, since agents are org-wide here and have no per-agent visibility.
+ */
+export function canRunAgent(agentID: string, agentKey: { agentID: string } | undefined): boolean {
+  return agentKey === undefined || agentKey.agentID === agentID
+}
+
 export function isMaintainer(maintainers: readonly string[], actor: Auth.Actor): boolean {
   return maintainers.includes(actor.id)
 }

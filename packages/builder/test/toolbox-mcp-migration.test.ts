@@ -11,7 +11,6 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { Tool } from "@xone/agent/tool"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
-import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 
@@ -41,6 +40,34 @@ async function applyAll(sql: SQL) {
   ])
 }
 
+async function seedLegacyItem(
+  sql: SQL,
+  options: {
+    id: string
+    name: string
+    description: string
+    spec: Record<string, unknown>
+    category?: string
+    now?: string
+  },
+) {
+  const now = options.now ?? new Date().toISOString()
+  const category = options.category ?? "tools"
+  const item = {
+    id: options.id,
+    kind: "mcp",
+    name: options.name,
+    category,
+    description: options.description,
+    spec: options.spec,
+    createdAt: now,
+    updatedAt: now,
+  }
+  await sql`INSERT INTO registry_item (id, kind, name, category, item, created_at, updated_at)
+    VALUES (${options.id}, 'mcp', ${options.name}, ${category}, ${JSON.stringify(item)}::text::json,
+      ${now}::timestamptz, ${now}::timestamptz)`
+}
+
 function baseline(name: string, description: string, remoteName: string): Toolbox.Definition {
   return Toolbox.Definition.parse({
     name,
@@ -51,14 +78,35 @@ function baseline(name: string, description: string, remoteName: string): Toolbo
   })
 }
 
+async function seedLegacyReview(
+  sql: SQL,
+  options: {
+    serverID: string
+    serverName: string
+    serverDescription: string
+    definition: Toolbox.Definition
+    current?: Toolbox.Definition
+    state: "approved" | "changed" | "pending"
+  },
+) {
+  const current = options.current ?? options.definition
+  await sql`INSERT INTO mcp_tool_review
+    (server_id, tool_name, server_name, remote_name, baseline, current, baseline_hash, current_hash, state)
+    VALUES (${options.serverID}, ${options.definition.name}, ${options.serverName}, ${options.definition.remoteName!},
+      ${JSON.stringify(options.definition)}::text::json, ${JSON.stringify(current)}::text::json,
+      ${Tool.hash(options.definition)}, ${Tool.hash(current)}, ${options.state})`
+}
+
+async function tableExists(sql: SQL, table: string) {
+  const [row] = await sql`SELECT to_regclass(${table}) AS name`
+  return row?.name !== null && row?.name !== undefined
+}
+
 test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to published toolboxes", async () => {
   await using database = await tmpDatabase()
   const sql = new SQL(database.url)
   try {
     await applyLegacySchema(sql)
-    const registry = PostgresRegistryStore.connect(sql)
-    const toolboxes = PostgresToolboxStore.connect(sql)
-    const agents = PostgresAgentStore.connect(sql)
     const now = new Date().toISOString()
     const serverID = Id.create("mcp")
     const stdioID = Id.create("mcp")
@@ -69,48 +117,44 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
       url: "http://127.0.0.1:1/mcp",
       headers: { "x-key": "value", authorization: "Bearer ${env:TOKEN}" },
     }
-    const item = Registry.Item.parse({
+    await seedLegacyItem(sql, {
       id: serverID,
-      kind: "mcp",
       name: "echo",
-      category: "tools",
       description: "Echo server.",
       spec: { prefix: "echo", transport },
-      createdAt: now,
-      updatedAt: now,
+      now,
     })
-    const stdio = Registry.Item.parse({
+    await seedLegacyItem(sql, {
       id: stdioID,
-      kind: "mcp",
       name: "local",
-      category: "tools",
       description: "Legacy stdio.",
       spec: { prefix: "local", transport: { type: "stdio", command: "echo", args: ["hi"], env: {} } },
-      createdAt: now,
-      updatedAt: now,
+      now,
     })
-    await registry.create(item)
-    await registry.create(stdio)
     const ping = baseline("echo_ping", "[echo] Answer.", "ping")
     const dotted = baseline("echo_a_b", "[echo] Dotted.", "a.b")
     const hidden = baseline("echo_hidden", "[echo] Hidden.", "hidden")
-    const record = (definition: Toolbox.Definition, state: "approved" | "pending") => ({
+    await seedLegacyReview(sql, {
       serverID,
       serverName: "echo",
-      toolName: definition.name,
-      remoteName: definition.remoteName!,
-      baseline: definition,
-      current: definition,
-      baselineHash: Tool.hash(definition),
-      currentHash: Tool.hash(definition),
-      state,
-      changedAt: null,
-      reviewedAt: null,
-      note: null,
+      serverDescription: "Echo server.",
+      definition: ping,
+      state: "approved",
     })
-    await toolboxes.saveMcpDefinition(record(ping, "approved"))
-    await toolboxes.saveMcpDefinition(record(dotted, "approved"))
-    await toolboxes.saveMcpDefinition(record(hidden, "pending"))
+    await seedLegacyReview(sql, {
+      serverID,
+      serverName: "echo",
+      serverDescription: "Echo server.",
+      definition: dotted,
+      state: "approved",
+    })
+    await seedLegacyReview(sql, {
+      serverID,
+      serverName: "echo",
+      serverDescription: "Echo server.",
+      definition: hidden,
+      state: "pending",
+    })
     const agent = AgentSpec.Info.parse({
       id: Id.create("agent"),
       name: "assistant",
@@ -121,7 +165,7 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
         { toolbox: existingToolboxID, version: 3, tools: ["keep"], discover: true },
       ],
     })
-    await agents.create(agent)
+    await PostgresAgentStore.connect(sql).create(agent)
 
     await applyAll(sql)
 
@@ -167,7 +211,8 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
       { toolName: "echo_a_b", definition: dotted, hash: Tool.hash(dotted) },
       { toolName: "echo_ping", definition: ping, hash: Tool.hash(ping) },
     ])
-    expect((await PostgresRegistryStore.connect(sql).list()).map((entry) => entry.id)).toEqual([serverID, stdioID])
+    expect(await PostgresRegistryStore.connect(sql).list()).toEqual([])
+    expect(await tableExists(sql, "mcp_tool_review")).toBe(false)
 
     const migrated = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agent.id)
     expect(migrated).toEqual({
@@ -178,6 +223,13 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
       ],
     })
     expect(Object.keys(migrated!.permission.write_file as Record<string, unknown>)).toEqual(["report*.md", "*"])
+    const migratedVersions = await PostgresAgentStore.connect(sql).versions(agent.id)
+    expect(migratedVersions).toHaveLength(1)
+    expect(migratedVersions[0]!.spec.tools).toEqual([
+      { toolbox: toolboxID, version: 1, tools: ["ping", "a.b"] },
+      { toolbox: existingToolboxID, version: 3, tools: ["keep"], discover: true },
+    ])
+    expect(migratedVersions[0]!.hash).toBe(Hash.sha256(migratedVersions[0]!.spec))
   } finally {
     await sql.close()
   }
@@ -190,51 +242,29 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
   const sql = new SQL(database.url)
   try {
     await applyLegacySchema(sql)
-    const now = new Date().toISOString()
     const serverID = Id.create("mcp")
     const agentID = Id.create("agent")
-    await PostgresRegistryStore.connect(sql).create(
-      Registry.Item.parse({
-        id: serverID,
-        kind: "mcp",
-        name: "echo",
-        category: "tools",
-        description: "Echo.",
-        spec: { prefix: "echo", transport: { type: "http", url: remote.url } },
-        createdAt: now,
-        updatedAt: now,
-      }),
-    )
+    await seedLegacyItem(sql, {
+      id: serverID,
+      name: "echo",
+      description: "Echo.",
+      spec: { prefix: "echo", transport: { type: "http", url: remote.url } },
+    })
     const ping = baseline("echo_ping", "[echo] Answer.", "ping")
     const dotted = baseline("echo_a_b", "[echo] Answer.", "a.b")
-    const toolboxes = PostgresToolboxStore.connect(sql)
-    await toolboxes.saveMcpDefinition({
+    await seedLegacyReview(sql, {
       serverID,
       serverName: "echo",
-      toolName: ping.name,
-      remoteName: ping.remoteName!,
-      baseline: ping,
-      current: ping,
-      baselineHash: Tool.hash(ping),
-      currentHash: Tool.hash(ping),
+      serverDescription: "Echo.",
+      definition: ping,
       state: "approved",
-      changedAt: null,
-      reviewedAt: null,
-      note: null,
     })
-    await toolboxes.saveMcpDefinition({
+    await seedLegacyReview(sql, {
       serverID,
       serverName: "echo",
-      toolName: dotted.name,
-      remoteName: dotted.remoteName!,
-      baseline: dotted,
-      current: dotted,
-      baselineHash: Tool.hash(dotted),
-      currentHash: Tool.hash(dotted),
+      serverDescription: "Echo.",
+      definition: dotted,
       state: "approved",
-      changedAt: null,
-      reviewedAt: null,
-      note: null,
     })
     await PostgresAgentStore.connect(sql).create(
       AgentSpec.Info.parse({
@@ -249,6 +279,11 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
     const toolboxID = serverID.replace(/^mcp_/, "tbx_")
     const migrated = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agentID)
     expect(migrated!.tools).toEqual([{ toolbox: toolboxID, version: 1, tools: ["ping", "a.b"] }])
+    const versions = await PostgresAgentStore.connect(sql).versions(agentID)
+    expect(versions.map((version) => version.spec.tools)).toEqual([
+      [{ toolbox: toolboxID, version: 1, tools: ["ping", "a.b"] }],
+    ])
+    expect(versions[0]!.hash).toBe(Hash.sha256(versions[0]!.spec))
     const registry = PostgresRegistryStore.connect(sql)
     const registryState = await registry.state()
     await registry.setSettings(
@@ -292,21 +327,14 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
 })
 
 async function seedLegacyItemAndAgent(sql: SQL, url: string) {
-  const now = new Date().toISOString()
   const serverID = Id.create("mcp")
   const agentID = Id.create("agent")
-  await PostgresRegistryStore.connect(sql).create(
-    Registry.Item.parse({
-      id: serverID,
-      kind: "mcp",
-      name: "echo",
-      category: "tools",
-      description: "Echo.",
-      spec: { prefix: "echo", transport: { type: "http", url } },
-      createdAt: now,
-      updatedAt: now,
-    }),
-  )
+  await seedLegacyItem(sql, {
+    id: serverID,
+    name: "echo",
+    description: "Echo.",
+    spec: { prefix: "echo", transport: { type: "http", url } },
+  })
   await PostgresAgentStore.connect(sql).create(
     AgentSpec.Info.parse({
       id: agentID,
@@ -318,7 +346,7 @@ async function seedLegacyItemAndAgent(sql: SQL, url: string) {
   return { serverID, agentID }
 }
 
-async function expectLegacyAgentRuns(sql: SQL, directory: string, agentID: string) {
+async function expectRetiredAgentFails(sql: SQL, agentID: string) {
   const registry = PostgresRegistryStore.connect(sql)
   const registryState = await registry.state()
   await registry.setSettings(
@@ -329,8 +357,8 @@ async function expectLegacyAgentRuns(sql: SQL, directory: string, agentID: strin
     }),
     registryState.settings.revision,
   )
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-migration-"))
   const config = await Config.load({ directory })
-  const scripted = ScriptedModel.create([{ calls: [{ name: "echo_ping", arguments: {} }] }, { text: "Done." }])
   const builder = await Builder.create(config, {
     agents: PostgresAgentStore.connect(sql),
     registry,
@@ -338,121 +366,89 @@ async function expectLegacyAgentRuns(sql: SQL, directory: string, agentID: strin
     files: FileStore.memory(),
     native: { workspaceDir: path.join(directory, "workspace") },
     runs: Store.memory(),
-    model: scripted.model,
+    model: ScriptedModel.create([]).model,
   })
   try {
     const detail = builder.agents.get(agentID)!
-    expect(detail.errors).toEqual([])
-    expect(
-      builder.engine.agents
-        .get(agentID)!
-        .tools.map((tool) => tool.name)
-        .toSorted(),
-    ).toEqual(["echo_ping"])
-    const run = await builder.engine.run({ task: "ping", agentID })
-    expect(run.status).toBe("completed")
+    expect(detail.errors).toEqual([
+      expect.objectContaining({
+        path: ["tools", 0, "mcp"],
+        message: expect.stringContaining("no longer supported"),
+      }),
+    ])
   } finally {
     await builder.close()
+    await rm(directory, { recursive: true, force: true })
   }
 }
 
-test.skipIf(!url)("legacy HTTP MCP items without review rows keep their item and McpRefs and still run", async () => {
+test.skipIf(!url)(
+  "legacy HTTP MCP items without review rows are removed and McpRefs become compile errors",
+  async () => {
+    await using remote = httpMcp({ names: () => ["ping"] })
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    try {
+      await applyLegacySchema(sql)
+      const { serverID, agentID } = await seedLegacyItemAndAgent(sql, remote.url)
+
+      await applyAll(sql)
+
+      const toolboxID = serverID.replace(/^mcp_/, "tbx_")
+      expect((await PostgresToolboxStore.connect(sql).load()).heads.some((head) => head.id === toolboxID)).toBe(false)
+      const stored = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agentID)
+      expect(stored!.tools).toEqual([{ mcp: serverID, tools: ["ping"] }])
+      expect(await PostgresRegistryStore.connect(sql).list()).toEqual([])
+      expect(await tableExists(sql, "mcp_tool_review")).toBe(false)
+      await expectRetiredAgentFails(sql, agentID)
+      expect(remote.called).toEqual([])
+    } finally {
+      await sql.close()
+    }
+  },
+)
+
+test.skipIf(!url)("servers with changed MCP review rows keep McpRefs while clean servers migrate", async () => {
   await using remote = httpMcp({ names: () => ["ping"] })
   await using database = await tmpDatabase()
-  const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-migration-"))
-  const sql = new SQL(database.url)
-  try {
-    await applyLegacySchema(sql)
-    const { serverID, agentID } = await seedLegacyItemAndAgent(sql, remote.url)
-
-    await applyAll(sql)
-
-    const toolboxID = serverID.replace(/^mcp_/, "tbx_")
-    expect((await PostgresToolboxStore.connect(sql).load()).heads.some((head) => head.id === toolboxID)).toBe(false)
-    const stored = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agentID)
-    expect(stored!.tools).toEqual([{ mcp: serverID, tools: ["ping"] }])
-    await expectLegacyAgentRuns(sql, directory, agentID)
-    expect(remote.called).toEqual(["ping"])
-    const after = await PostgresToolboxStore.connect(sql).load()
-    expect(
-      after.mcpDefinitions
-        .filter((record) => record.serverID === serverID)
-        .map((record) => ({ toolName: record.toolName, state: record.state })),
-    ).toEqual([{ toolName: "echo_ping", state: "approved" }])
-  } finally {
-    await sql.close()
-    await rm(directory, { recursive: true, force: true })
-  }
-})
-
-test.skipIf(!url)("servers with changed MCP review rows stay legacy and keep their McpRefs", async () => {
-  await using remote = httpMcp({ names: () => ["ping"] })
-  await using database = await tmpDatabase()
-  const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-migration-"))
   const sql = new SQL(database.url)
   try {
     await applyLegacySchema(sql)
     const now = new Date().toISOString()
     const { serverID, agentID } = await seedLegacyItemAndAgent(sql, remote.url)
     const cleanID = Id.create("mcp")
-    await PostgresRegistryStore.connect(sql).create(
-      Registry.Item.parse({
-        id: cleanID,
-        kind: "mcp",
-        name: "clean",
-        category: "tools",
-        description: "Clean.",
-        spec: { prefix: "clean", transport: { type: "http", url: remote.url } },
-        createdAt: now,
-        updatedAt: now,
-      }),
-    )
-    const toolboxes = PostgresToolboxStore.connect(sql)
+    await seedLegacyItem(sql, {
+      id: cleanID,
+      name: "clean",
+      description: "Clean.",
+      spec: { prefix: "clean", transport: { type: "http", url: remote.url } },
+      now,
+    })
     const ping = baseline("echo_ping", "[echo] Answer.", "ping")
     const addBaseline = baseline("echo_add", "[echo] Old add.", "add")
     const addCurrent = baseline("echo_add", "[echo] Changed add.", "add")
-    await toolboxes.saveMcpDefinition({
+    await seedLegacyReview(sql, {
       serverID,
       serverName: "echo",
-      toolName: ping.name,
-      remoteName: ping.remoteName!,
-      baseline: ping,
-      current: ping,
-      baselineHash: Tool.hash(ping),
-      currentHash: Tool.hash(ping),
+      serverDescription: "Echo.",
+      definition: ping,
       state: "approved",
-      changedAt: null,
-      reviewedAt: null,
-      note: null,
     })
-    await toolboxes.saveMcpDefinition({
+    await seedLegacyReview(sql, {
       serverID,
       serverName: "echo",
-      toolName: addBaseline.name,
-      remoteName: addBaseline.remoteName!,
-      baseline: addBaseline,
+      serverDescription: "Echo.",
+      definition: addBaseline,
       current: addCurrent,
-      baselineHash: Tool.hash(addBaseline),
-      currentHash: Tool.hash(addCurrent),
       state: "changed",
-      changedAt: now,
-      reviewedAt: null,
-      note: null,
     })
     const cleanPing = baseline("clean_ping", "[clean] Answer.", "ping")
-    await toolboxes.saveMcpDefinition({
+    await seedLegacyReview(sql, {
       serverID: cleanID,
       serverName: "clean",
-      toolName: cleanPing.name,
-      remoteName: cleanPing.remoteName!,
-      baseline: cleanPing,
-      current: cleanPing,
-      baselineHash: Tool.hash(cleanPing),
-      currentHash: Tool.hash(cleanPing),
+      serverDescription: "Clean.",
+      definition: cleanPing,
       state: "approved",
-      changedAt: null,
-      reviewedAt: null,
-      note: null,
     })
 
     await applyAll(sql)
@@ -463,37 +459,38 @@ test.skipIf(!url)("servers with changed MCP review rows stay legacy and keep the
     expect(heads.some((head) => head.id === cleanID.replace(/^mcp_/, "tbx_"))).toBe(true)
     const stored = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agentID)
     expect(stored!.tools).toEqual([{ mcp: serverID, tools: ["ping"] }])
-    await expectLegacyAgentRuns(sql, directory, agentID)
-    expect(remote.called).toEqual(["ping"])
+    expect(await PostgresRegistryStore.connect(sql).list()).toEqual([])
+    await expectRetiredAgentFails(sql, agentID)
   } finally {
     await sql.close()
-    await rm(directory, { recursive: true, force: true })
   }
 })
 
-test.skipIf(!url)("direct upgrade before mcp_tool_review exists keeps legacy McpRefs and still runs", async () => {
-  await using remote = httpMcp({ names: () => ["ping"] })
-  await using database = await tmpDatabase()
-  const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-migration-"))
-  const sql = new SQL(database.url)
-  try {
-    await Migrations.applyAll(sql, [
-      { scope: PostgresAgentStore.migration.scope, steps: PostgresAgentStore.migration.steps.slice(0, 3) },
-      { scope: PostgresRegistryStore.migration.scope, steps: PostgresRegistryStore.migration.steps.slice(0, 4) },
-      { scope: PostgresToolboxStore.migration.scope, steps: PostgresToolboxStore.migration.steps.slice(0, 1) },
-    ])
-    const { serverID, agentID } = await seedLegacyItemAndAgent(sql, remote.url)
+test.skipIf(!url)(
+  "direct upgrade before mcp_tool_review exists retires the registry item and keeps McpRefs as errors",
+  async () => {
+    await using remote = httpMcp({ names: () => ["ping"] })
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    try {
+      await Migrations.applyAll(sql, [
+        { scope: PostgresAgentStore.migration.scope, steps: PostgresAgentStore.migration.steps.slice(0, 3) },
+        { scope: PostgresRegistryStore.migration.scope, steps: PostgresRegistryStore.migration.steps.slice(0, 4) },
+        { scope: PostgresToolboxStore.migration.scope, steps: PostgresToolboxStore.migration.steps.slice(0, 1) },
+      ])
+      const { serverID, agentID } = await seedLegacyItemAndAgent(sql, remote.url)
 
-    await applyAll(sql)
+      await applyAll(sql)
 
-    const toolboxID = serverID.replace(/^mcp_/, "tbx_")
-    expect((await PostgresToolboxStore.connect(sql).load()).heads.some((head) => head.id === toolboxID)).toBe(false)
-    const stored = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agentID)
-    expect(stored!.tools).toEqual([{ mcp: serverID, tools: ["ping"] }])
-    await expectLegacyAgentRuns(sql, directory, agentID)
-    expect(remote.called).toEqual(["ping"])
-  } finally {
-    await sql.close()
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+      const toolboxID = serverID.replace(/^mcp_/, "tbx_")
+      expect((await PostgresToolboxStore.connect(sql).load()).heads.some((head) => head.id === toolboxID)).toBe(false)
+      const stored = (await PostgresAgentStore.connect(sql).list()).find((entry) => entry.id === agentID)
+      expect(stored!.tools).toEqual([{ mcp: serverID, tools: ["ping"] }])
+      expect(await PostgresRegistryStore.connect(sql).list()).toEqual([])
+      expect(await tableExists(sql, "mcp_tool_review")).toBe(false)
+      await expectRetiredAgentFails(sql, agentID)
+    } finally {
+      await sql.close()
+    }
+  },
+)

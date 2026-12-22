@@ -261,7 +261,8 @@ contracts  <-  agent  <-  tools  <-  builder  <-  apps/server
 contracts  <-  apps/chat, apps/studio  ->  ui
 ```
 
-- Each provider SDK is imported by exactly one adapter file (`model/openai.ts`, `tool/mcp.ts`).
+- Each provider SDK is imported by exactly one adapter file (`model/openai.ts`, `tool/mcp.ts` on the client,
+  `apps/server/src/mcp/server.ts` for the MCP server).
 - Packages do not read the environment at import time and do not start servers. Apps do.
 
 ## Building an agent
@@ -1019,6 +1020,7 @@ field is the agent's name at the time, for display.
 | `GET /api/artifacts/:artifactID/download`                            | Public signed artifact download; requires a valid `?token=` from the links route.                                                                                                                                                        |
 | `GET /api/runs/:runID/events`                                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                                                |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
+| `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Xone session.          |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
@@ -1423,6 +1425,37 @@ are redacted from discovered definitions, snapshots, catalog entries and errors.
 
 Legacy registry MCP servers (`kind: "mcp"`) and stored agents with `{ "mcp": ... }` refs remain readable and
 read-only; see [Migrate registry MCP servers to toolbox MCP sources](#migrate-registry-mcp-servers-to-toolbox-mcp-sources).
+
+## Serving agents over MCP
+
+`POST/GET/DELETE /api/mcp` is a streamable HTTP MCP endpoint, so an MCP client can use stored agents as tools. It
+requires a bearer token (a personal access token, a bearer session token or an agent API key), never a browser
+cookie; an `Origin` header, when sent, must be an allowed host like every other call.
+
+`tools/list` answers one `ask_<agent name>` tool per agent the caller may run: an agent key sees only its own agent,
+while a signed-in caller sees every primary agent with a description that compiles. Agents in `subagent` mode and
+agents without a description are left out. Each tool takes `{ "task": "..." }` and starts one run: the answer is the
+run's text plus one `resource_link` per output artifact, and `structuredContent` carries the run's ID, status,
+answer, presentation and, for a mapped session, the session ID. A run that does not complete answers with `isError`.
+The task is labelled as untrusted input.
+
+By default each call starts a run with no Xone session, and a permission `ask`, question or connection request is
+refused at once because no person is present. Add `?session=true` (or `?session=1`) to the endpoint URL to opt in to
+mapping one MCP session to one Xone session: the first `ask_<agent>` call creates it, and later calls in the same MCP
+session continue that conversation (the same agent must be used). When the client declares form elicitation in its
+`initialize` capabilities, `permission.asked` and `input.requested` are sent as MCP `elicitation/create` form requests
+instead of refusals; the answers go through the same permission and input paths as HTTP, so the event log keeps its
+normal `permission.*` and `input.*` events. `tools/list` marks every tool with `execution.taskSupport: "optional"`:
+a `tools/call` request with `task` returns an MCP task immediately and runs the agent in the background, and the
+client polls `tasks/get`, reads `tasks/result`, cancels with `tasks/cancel`, or lists with `tasks/list`. Task IDs are
+the run IDs; tasks are kept in memory for one hour by default unless the request sets `ttl`. The Studio agent page
+includes a "Use from MCP clients" panel with the endpoint URL, pasteable client configuration, a link to create an
+agent key, and the `tools/list` definition the server shares from `@xone/contracts`.
+
+`?label=` selects an agent label and defaults to `production`; agent labels are not implemented here yet, so every
+label serves the same agents. With a progress token, the endpoint forwards `step.finished` and `tool.called` run
+events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
+settings (default on) turns the endpoint off.
 
 ## Network access
 

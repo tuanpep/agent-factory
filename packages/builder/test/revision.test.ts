@@ -140,21 +140,21 @@ describe("canonical content hashes", () => {
     )
   })
 
-  test("an agent hashes its spec as written", () => {
+  test("an agent hashes its spec as written, ignoring an empty scoring list", () => {
     const spec = agentSpec()
-    expect(Hash.agent(spec)).toBe(Hash.sha256(spec))
+    const { scoring, ...withoutScoring } = spec
+    expect(scoring).toEqual({ scorers: [] })
+    expect(Hash.agent(spec)).toBe(Hash.sha256(withoutScoring))
     expect(Hash.agent(agentSpec({ prompt: "Changed." }))).not.toBe(Hash.agent(spec))
-  })
-
-  test("MCP items are not hashed", () => {
-    const mcp = Registry.Item.parse({
-      kind: "mcp",
-      id: "mcp_00000000-0000-7000-8000-000000000001",
-      name: "remote",
-      spec: { prefix: "remote", transport: { type: "http", url: "https://example.com/mcp", headers: {} } },
-      ...stamps,
-    })
-    expect(() => Hash.item(mcp)).toThrow("MCP")
+    expect(
+      Hash.agent(
+        agentSpec({
+          scoring: {
+            scorers: [{ id: "valid", check: { type: "output_valid" }, sample: { rate: 1 } }],
+          },
+        }),
+      ),
+    ).not.toBe(Hash.agent(spec))
   })
 })
 
@@ -231,9 +231,5 @@ describe("version diffs", () => {
       { path: "permission.rules.*", before: "ask", after: "allow" },
       { path: "prompts[1]", before: undefined, after: "prm_00000000-0000-7000-8000-000000000002" },
     ])
-  })
-
-  test("MCP items are not diffed", () => {
-    expect(() => Revision.diffItem("mcp", { prefix: "a" }, { prefix: "b" })).toThrow("MCP")
   })
 })

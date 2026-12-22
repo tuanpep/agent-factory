@@ -10,6 +10,7 @@ import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
+import { Scoring } from "./scoring"
 import { Toolbox } from "./toolbox"
 
 /** How a tool resolves one auth scheme: the org connection, or the connection of the run's user. */
@@ -44,6 +45,13 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
+
+/** A backup model, tried in order when the selected model cannot answer. */
+export const FallbackModel = z.strictObject({
+  provider: Id.Provider,
+  model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters"),
+})
+export type FallbackModel = z.infer<typeof FallbackModel>
 
 /** A label name such as `production`, `staging` or `team-finance`. */
 export const Label = z
@@ -227,6 +235,10 @@ export const Info = z.object({
   provider: Id.Provider.optional(),
   /** A model from the selected provider; unset uses the provider's first model. */
   model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters").optional(),
+  /** Up to 3 backup models, tried in order after the selected model's retries run out. */
+  fallbacks: z.array(FallbackModel).max(3, "Add at most 3 fallback models").default([]),
+  /** Admission checks scored after a run finishes, on the background queue. */
+  scoring: Scoring.Settings.default({ scorers: [] }),
 })
 export type Info = z.infer<typeof Info>
 
