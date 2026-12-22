@@ -43,6 +43,7 @@ import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
 import type { Run } from "@xone/contracts/run"
 import { Secret } from "@xone/contracts/secret"
+import type { Session } from "@xone/contracts/session"
 import { Settings } from "@xone/contracts/settings"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -171,6 +172,8 @@ export interface Options {
   attachments?: Model.AttachmentSource
   /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
   lifecycleAudit?: AuditReport.LifecycleSink
+  /** Draws label routing splits for new sessions; defaults to Math.random. */
+  random?: () => number
 }
 
 type FieldError = AgentSpecContract.FieldError
@@ -764,12 +767,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
   const agentVersionRecords = new Map<string, AgentStore.VersionRecord[]>()
   const agentLabels = new Map<string, Record<string, number>>()
+  const agentRouting = new Map<string, Record<string, number>>()
+  const routingRandom = options.random ?? Math.random
   await Promise.all(
     agentEntries.map(async (entry) => {
       const id = entry.value.id
-      const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+      const [versions, labels, routing] = await Promise.all([
+        options.agents.versions(id),
+        options.agents.labels(id),
+        options.agents.routing(id),
+      ])
       agentVersionRecords.set(id, versions)
       agentLabels.set(id, labels)
+      agentRouting.set(id, routing)
     }),
   )
   const itemHistory = new Map(
@@ -1231,17 +1241,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const values = redactionValues()
       return options.runs.createSession(Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0])
     },
-    updateSession: (sessionID, input) => {
+    getSession: async (sessionID) => {
+      const session = await options.runs.getSession(sessionID)
+      return session && withSessionLabel(session)
+    },
+    listSessions: async (query) => {
+      const page = await options.runs.listSessions(query)
+      if (!page.items.length) return page
+      const labels = await options.agents.sessionLabels(page.items.map((session) => session.id))
+      return {
+        ...page,
+        items: page.items.map((session) =>
+          labels[session.id] === undefined ? session : { ...session, label: labels[session.id] },
+        ),
+      }
+    },
+    updateSession: async (sessionID, input) => {
       const values = redactionValues()
-      return options.runs.updateSession(
+      const updated = await options.runs.updateSession(
         sessionID,
         Redact.value(input, values) as Parameters<Store.Store["updateSession"]>[1],
       )
+      return updated && withSessionLabel(updated)
+    },
+    deleteSession: async (sessionID) => {
+      const deleted = await options.runs.deleteSession(sessionID)
+      if (deleted) await options.agents.deleteSessionLabel(sessionID)
+      return deleted
     },
     renameSession: (sessionID, from, to) => {
       const values = redactionValues()
       return options.runs.renameSession(sessionID, Redact.text(from, values), Redact.text(to, values))
     },
+  }
+  async function withSessionLabel(session: Store.SessionRecord): Promise<Store.SessionRecord> {
+    const label = await options.agents.sessionLabel(session.id)
+    return label === undefined ? session : { ...session, label }
   }
   const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
   const host = Host.create(config, registry, {
@@ -1343,6 +1378,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const blob = await options.files.get(SkillFiles.keys(file)[0])
       return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
     },
+  }
+
+  const baseCreateSession = host.engine.createSession
+  host.engine.createSession = async (input = {}, userID) => {
+    const route = pickSessionRoute(input)
+    if (!route) return baseCreateSession(input, userID)
+    const created = await baseCreateSession({ ...input, version: route.version }, userID)
+    await options.agents.recordSessionLabel(created.id, route.label)
+    return { ...created, label: route.label }
   }
 
   return {
@@ -1649,16 +1693,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const key = compileKey(id, "draft")
         const revision = specRevisions.get(id) ?? 1
         const result = compiled.get(key)
-        if (!result) return { spec, errors: broken.get(key) ?? [], revision }
+        if (!result) {
+          const routing = agentRouting.get(id) ?? {}
+          return {
+            spec,
+            errors: broken.get(key) ?? [],
+            revision,
+            ...(Object.keys(routing).length ? { routing: { ...routing } } : {}),
+          }
+        }
         const { agent, sources, ceilingSource, warnings } = result
         const errors = subagentCompiledErrors(spec)
         if (errors.length) return { spec, errors, revision, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
+        const routing = agentRouting.get(id) ?? {}
         return {
           spec,
           errors: [],
           revision,
           ...(warnings.length ? { warnings } : {}),
+          ...(Object.keys(routing).length ? { routing: { ...routing } } : {}),
           effective: {
             ...sources,
             model: host.engine.modelFor(agent).id,
@@ -1724,6 +1778,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           specRevisions.delete(id)
           agentVersionRecords.delete(id)
           agentLabels.delete(id)
+          agentRouting.delete(id)
           refresh()
           await recordConfig(
             "config.agent.removed",
@@ -3435,9 +3490,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   async function reloadAgentReleases(id: string) {
-    const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+    const [versions, labels, routing] = await Promise.all([
+      options.agents.versions(id),
+      options.agents.labels(id),
+      options.agents.routing(id),
+    ])
     agentVersionRecords.set(id, versions)
     agentLabels.set(id, labels)
+    agentRouting.set(id, routing)
   }
 
   async function publishVersionFor(
@@ -3517,6 +3577,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     specRevisions.set(entry.value.id, entry.revision)
     if (!agentVersionRecords.has(entry.value.id)) agentVersionRecords.set(entry.value.id, [])
     if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
+    if (!agentRouting.has(entry.value.id)) agentRouting.set(entry.value.id, {})
     let currentVersion = latestVersionOfAgent(entry.value.id)
     if (options_.publish !== false && willPublish) {
       const published = await publishVersionFor(entry.value, {
@@ -3604,6 +3665,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!specs.has(id)) return undefined
     if (!/^[a-z0-9][a-z0-9-]*$/.test(label) || label.length > 40)
       return { errors: [{ path: ["label"], message: "Use lowercase letters, digits and -" }] }
+    if (input.weight !== undefined && (!Number.isInteger(input.weight) || input.weight < 0))
+      return { errors: [{ path: ["weight"], message: "Use a whole-number routing weight of 0 or more" }] }
     const target = versionRecordOfAgent(id, input.version)
     if (!target)
       return {
@@ -3621,6 +3684,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       promoted = await options.agents.promote(id, label, input.version, {
         ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.weight === undefined ? {} : { weight: input.weight }),
       })
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) {
@@ -3638,6 +3702,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     }
     agentLabels.set(id, { ...(agentLabels.get(id) ?? {}), [promoted.label]: promoted.version })
+    if (input.weight !== undefined) {
+      const routing = { ...(agentRouting.get(id) ?? {}) }
+      if (input.weight === 0) delete routing[promoted.label]
+      else routing[promoted.label] = input.weight
+      agentRouting.set(id, routing)
+    }
     refresh()
     return promoted
   }
@@ -3675,6 +3745,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function agentDraftView(id: string): Promise<AgentSpecContract.Draft | undefined> {
     const record = await options.agents.draft(id)
     if (!record) return undefined
+    const routing = await options.agents.routing(id)
     return {
       agentID: record.agentID,
       revision: record.revision,
@@ -3682,6 +3753,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       spec: record.spec,
       errors: draftErrors(id),
       labels: { ...record.labels },
+      ...(Object.keys(routing).length ? { routing } : {}),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     }
@@ -3769,6 +3841,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       specRevisions.delete(id)
       agentVersionRecords.delete(id)
       agentLabels.delete(id)
+      agentRouting.delete(id)
     }
     refresh()
     return {
@@ -3791,6 +3864,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       specRevisions.delete(id)
       agentVersionRecords.delete(id)
       agentLabels.delete(id)
+      agentRouting.delete(id)
     }
     refresh()
     return {
@@ -4540,6 +4614,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ? []
         : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }]
     })
+  }
+
+  /**
+   * Picks the label routing split for a new session that did not name an explicit label or version, resolving the
+   * default (`production`) label. Returns the chosen label and its version, or undefined when routing does not apply.
+   */
+  function pickSessionRoute(input: Session.CreateInput): { label: string; version: number } | undefined {
+    if (input.label !== undefined || input.version !== undefined) return undefined
+    const agentID = input.agentID ?? registry.default()?.id
+    if (agentID === undefined) return undefined
+    if (agentLabels.get(agentID)?.production === undefined) return undefined
+    const weights = agentRouting.get(agentID)
+    if (!weights || !Object.keys(weights).length) return undefined
+    const versions = agentLabels.get(agentID) ?? {}
+    const candidates = Object.entries(weights)
+      .flatMap(([label, weight]) => {
+        if (weight <= 0) return []
+        const version = versions[label]
+        if (version === undefined) return []
+        if (!versionRecordOfAgent(agentID, version)) return []
+        if (!compiled.get(compileKey(agentID, version))) return []
+        return [{ label, weight, version }]
+      })
+      .toSorted((left, right) => left.label.localeCompare(right.label))
+    if (!candidates.length) return undefined
+    const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0)
+    let roll = routingRandom() * total
+    let chosen = candidates[candidates.length - 1]!
+    for (const candidate of candidates) {
+      if (roll < candidate.weight) {
+        chosen = candidate
+        break
+      }
+      roll -= candidate.weight
+    }
+    return { label: chosen.label, version: chosen.version }
   }
 
   function selectorTarget(id: string, selector?: AgentSelector): number | "draft" | undefined {
