@@ -20,6 +20,7 @@ import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
+import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
@@ -41,6 +42,7 @@ import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
 import type { Run } from "@xone/contracts/run"
+import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
 import { TokenUsage } from "@xone/contracts/token-usage"
@@ -54,9 +56,9 @@ import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
+import { AgentTestStore } from "./agent-test-store"
 import type { AgentStore } from "./agent-store"
 import type { Artifacts } from "./artifacts"
-import { AgentTestStore } from "./agent-test-store"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
@@ -76,6 +78,8 @@ import type { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
 import { Revision } from "./revision"
+import { ScoreStore } from "./score-store"
+import { Scoring } from "./scoring"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
@@ -123,6 +127,8 @@ export interface Options {
   providers?: ProviderStore.Store
   /** Cron and webhook triggers plus agent-scoped API keys. Defaults to memory. */
   triggers?: TriggerStore.Store
+  /** Scores for finished runs. Defaults to memory. */
+  scores?: ScoreStore.Store
   /** Per-trigger webhook request limiting. Defaults to memory; apps pass their persistent store. */
   rateLimit?: RateLimit.Store
   /** Saved agent test cases and their run records. Defaults to memory. */
@@ -717,6 +723,15 @@ export interface Info extends Host.Info {
   }
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
+  /** Scores recorded for finished runs, oldest first. */
+  scores: {
+    listByAgent(agentID: string): Promise<Score.Info[]>
+    listByRun(runID: string): Promise<Score.Info[]>
+    /** Records the owner's thumbs-up/down feedback on a finished run as a user score. Undefined when missing. */
+    feedback(runID: string, input: Score.FeedbackInput): Promise<Score.Info | undefined>
+    /** Calls `listener` with every new score. Returns an unsubscribe function. */
+    subscribe(listener: (score: Score.Info) => void): () => void
+  }
   /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
   usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
   /** Lifecycle audit entries recorded by this builder, oldest first. */
@@ -964,10 +979,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
+  const scoreStore = options.scores ?? ScoreStore.memory()
   const rateLimit = options.rateLimit ?? RateLimit.memory()
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
   /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
   let agentTestQueue: Promise<unknown> = Promise.resolve()
+  const scoreListeners = new Set<(score: Score.Info) => void>()
+  const scoringQueue = Queue.create()
+  const scoringScheduled = new Set<string>()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -1197,7 +1216,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
-      return options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
+      const event = await options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
+      if (event) scheduleScoring(runID)
+      return event
     },
     checkpoint: async (runID, snapshot) => {
       const values = await runSecretValues(runID)
@@ -1255,8 +1276,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...personal.map((entry) => ({ text: entry.text, pinned: entry.pinned })),
       ]
     },
-    settings: (agent?: Agent.Info): Host.Settings => {
+    settings: (agent?: Host.Choice): Host.Settings => {
       const base = state.settings
+      const fallbacks = (agent?.fallbacks ?? []).flatMap((fallback) => {
+        const record = providerRecords.get(fallback.provider)
+        const apiKey = providerKeys.get(fallback.provider)
+        if (!record || apiKey === undefined) return []
+        const price = record.info.pricing?.[fallback.model]
+        return [
+          {
+            kind: record.info.kind,
+            model: fallback.model,
+            apiKey,
+            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+            ...(price ? { price } : {}),
+          },
+        ]
+      })
       if (!agent?.provider) return base
       const record = providerRecords.get(agent.provider)
       const apiKey = providerKeys.get(agent.provider)
@@ -1266,11 +1302,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return {
         ...base,
         provider: {
+          kind: record.info.kind,
           model,
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
           ...(price ? { price } : {}),
         },
+        ...(fallbacks.length ? { fallbacks } : {}),
       }
     },
     ...(options.attachments ? { attachments: options.attachments } : {}),
@@ -1278,6 +1316,98 @@ export async function create(config: Config.Resolved, options: Options): Promise
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
+
+  let judgeSpend = { day: new Date().toISOString().slice(0, 10), cost: 0 }
+
+  function judgeBudgetRemaining() {
+    const day = new Date().toISOString().slice(0, 10)
+    if (judgeSpend.day !== day) judgeSpend = { day, cost: 0 }
+    return state.settings.scoring.budget - judgeSpend.cost
+  }
+
+  async function recordScore(score: Score.Info) {
+    const saved = await scoreStore.create(score)
+    for (const listener of scoreListeners) {
+      try {
+        listener(saved)
+      } catch (cause) {
+        console.error("A score listener failed:", cause)
+      }
+    }
+    return saved
+  }
+
+  function agentVersionFor(run: Run.Info) {
+    const pin = run.parts?.find((part) => part.kind === "agent" && part.id === run.agentID)
+    return pin?.version ?? latestVersionOfAgent(run.agentID)?.version ?? 0
+  }
+
+  function scheduleScoring(runID: string) {
+    if (scoringScheduled.has(runID)) return
+    scoringScheduled.add(runID)
+    void scoringQueue(runID, async () => {
+      try {
+        await scoreRun(runID)
+      } catch (cause) {
+        console.error(`Could not score run ${runID}:`, cause)
+      } finally {
+        scoringScheduled.delete(runID)
+      }
+    })
+  }
+
+  /** Scores a finished run on the background queue; failures never change the run. */
+  async function scoreRun(runID: string) {
+    const run = await options.runs.get(runID)
+    if (!run || run.status === "running") return
+    const pin = run.parts?.find((part) => part.kind === "agent" && part.id === run.agentID)
+    const version = pin?.version ?? latestVersionOfAgent(run.agentID)?.version
+    const record = version === undefined ? undefined : await options.agents.version(run.agentID, version)
+    const spec = record?.spec ?? specs.get(run.agentID)
+    const scorers = spec?.scoring?.scorers ?? []
+    if (!spec || !scorers.length) return
+    const agentVersion = agentVersionFor(run)
+    const events = await options.runs.events(runID)
+    const messages = await options.runs.messages(runID)
+    const existing = new Set(
+      (await scoreStore.listByRun(runID)).filter((score) => score.source === "scorer").map((score) => score.scorerID),
+    )
+    const secrets = await runSecretValues(runID)
+    for (const scorer of scorers) {
+      if (existing.has(scorer.id) || !Scoring.shouldSample(run, scorer)) continue
+      const check = scorer.check
+      let outcome: Scoring.Outcome
+      if (check.type === "judge") {
+        if (judgeBudgetRemaining() <= 0) continue
+        const model = host.modelFor(spec, check.model)
+        const prompt = Scoring.judgeMessages({ run, events, messages, rubric: check.rubric, secrets })
+        const response = await model.generate({ messages: prompt }).catch((cause: unknown) => {
+          console.error(`Judge scorer '${scorer.id}' failed for run ${runID}:`, cause)
+          return undefined
+        })
+        if (!response) continue
+        judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + (response.usage?.cost ?? 0) }
+        const verdict = Scoring.parseVerdict(response.message.content ?? "")
+        outcome = verdict ?? { value: 0, reason: "Judge returned an unreadable verdict" }
+      } else if (check.type === "output_valid") {
+        outcome = Scoring.outputValid(run)
+      } else {
+        outcome = Scoring.evaluateAssertion(check, run, events)
+      }
+      const score = Score.Info.parse({
+        id: Id.create("score"),
+        runID,
+        agentID: run.agentID,
+        agentVersion,
+        scorerID: scorer.id,
+        value: outcome.value,
+        reason: Scoring.redactReason(outcome.reason, secrets),
+        source: "scorer",
+        createdAt: new Date().toISOString(),
+      })
+      await recordScore(score)
+    }
+  }
 
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
     const parsed = Usage.Query.parse(query ?? {})
@@ -1323,6 +1453,79 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   return {
     ...host,
+    scores: {
+      listByAgent: (agentID) => scoreStore.listByAgent(agentID),
+      listByRun: (runID) => scoreStore.listByRun(runID),
+      feedback: async (runID, input) => {
+        const run = await options.runs.get(runID)
+        if (!run || run.status === "running") return undefined
+        const secrets = await runSecretValues(runID)
+        const reason = input.reason?.trim() || (input.rating === "up" ? "Thumbs up" : "Thumbs down")
+        return recordScore(
+          Score.Info.parse({
+            id: Id.create("score"),
+            runID,
+            agentID: run.agentID,
+            agentVersion: agentVersionFor(run),
+            scorerID: Score.FEEDBACK_SCORER_ID,
+            value: input.rating === "up" ? 1 : 0,
+            reason: Scoring.redactReason(reason, secrets),
+            source: "user",
+            createdAt: new Date().toISOString(),
+          }),
+        )
+      },
+      subscribe: (listener) => {
+        scoreListeners.add(listener)
+        return () => scoreListeners.delete(listener)
+      },
+    },
+    agentTests: {
+      list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
+      get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
+      create: (agentID, input) =>
+        serialize(async () => {
+          if (!specs.has(agentID)) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          const now = new Date().toISOString()
+          return agentTestStore.createCase(
+            AgentTest.Case.parse({
+              ...parsed.data,
+              id: Id.create("agentTest"),
+              agentID,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          )
+        }),
+      update: (agentID, caseID, input) =>
+        serialize(async () => {
+          const existing = await agentTestStore.getCase(agentID, caseID)
+          if (!existing) return undefined
+          const parsed = AgentTest.CaseInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          return agentTestStore.updateCase(
+            AgentTest.Case.parse({
+              ...existing,
+              ...parsed.data,
+              updatedAt: new Date().toISOString(),
+            }),
+          )
+        }),
+      remove: (agentID, caseID) => agentTestStore.removeCase(agentID, caseID),
+      run: (agentID, input) => {
+        const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
+        agentTestQueue = next.catch(() => undefined)
+        return next
+      },
+      runs: async (agentID, caseID) => {
+        if (!specs.has(agentID)) return undefined
+        if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
+        return agentTestStore.listRuns(agentID, caseID)
+      },
+      getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
+    },
     usage: usageReport,
     memory: {
       listOwned: (userID, options) => memoryStore.listOwned(userID, options),
@@ -1789,6 +1992,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id,
             name: data.name,
+            kind: data.kind ?? "openai-compatible",
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -1844,6 +2048,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
+            kind: data.kind ?? previous.info.kind,
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -1894,7 +2099,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const previous = providerRecords.get(id)
           if (!previous) return false
-          const users = [...specs.values()].filter((spec) => spec.provider === id)
+          const users = [...specs.values()].filter(
+            (spec) => spec.provider === id || spec.fallbacks.some((fallback) => fallback.provider === id),
+          )
           if (users.length) return inUse(["id"], "Used by agents", users)
           const guardrails = [...items.values()].filter(
             (item): item is Registry.Of<"guardrail"> =>
@@ -2223,52 +2430,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
         await triggerStore.touchKey(found.id, now.toISOString())
         return { keyID: found.id, agentID: found.agentID, userID: found.runAs }
       },
-    },
-    agentTests: {
-      list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
-      get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
-      create: (agentID, input) =>
-        serialize(async () => {
-          if (!specs.has(agentID)) return undefined
-          const parsed = AgentTest.CaseInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const now = new Date().toISOString()
-          return agentTestStore.createCase(
-            AgentTest.Case.parse({
-              ...parsed.data,
-              id: Id.create("agentTest"),
-              agentID,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          )
-        }),
-      update: (agentID, caseID, input) =>
-        serialize(async () => {
-          const existing = await agentTestStore.getCase(agentID, caseID)
-          if (!existing) return undefined
-          const parsed = AgentTest.CaseInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          return agentTestStore.updateCase(
-            AgentTest.Case.parse({
-              ...existing,
-              ...parsed.data,
-              updatedAt: new Date().toISOString(),
-            }),
-          )
-        }),
-      remove: (agentID, caseID) => agentTestStore.removeCase(agentID, caseID),
-      run: (agentID, input) => {
-        const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
-        agentTestQueue = next.catch(() => undefined)
-        return next
-      },
-      runs: async (agentID, caseID) => {
-        if (!specs.has(agentID)) return undefined
-        if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
-        return agentTestStore.listRuns(agentID, caseID)
-      },
-      getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
     },
     registry: {
       list: (query = {}) =>
@@ -3083,7 +3244,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const testHost = Host.create(config, testAgents, {
       store: testStore,
       ...(input.model === "scripted" ? { model: options.model ?? ScriptedModel.create([{ text: "" }]).model } : {}),
-      settings: (agent?: Agent.Info): Host.Settings => {
+      settings: (agent?: Host.Choice): Host.Settings => {
         const base = state.settings
         if (!agent?.provider) return base
         const record = providerRecords.get(agent.provider)
@@ -3094,6 +3255,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return {
           ...base,
           provider: {
+            kind: record.info.kind,
             model,
             apiKey,
             ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
@@ -4352,7 +4514,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
             return {
               error: providerKeyErrors.get(id) ?? `The API key for model provider '${record.info.name}' is unavailable`,
             }
-          return { name: record.info.name, models: record.info.models }
+          return {
+            name: record.info.name,
+            models: record.info.models,
+            ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
+          }
         },
       },
       {

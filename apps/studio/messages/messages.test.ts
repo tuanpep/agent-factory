@@ -54,6 +54,7 @@ it.each([
       current: "x",
       tool: "x",
       date: "x",
+      index: 1,
       action: "redact",
       allow: 1,
       ask: 1,

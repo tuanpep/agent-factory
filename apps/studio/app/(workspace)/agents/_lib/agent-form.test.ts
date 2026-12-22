@@ -89,6 +89,29 @@ it("round-trips per-scheme auth modes including the shared fallback form", () =>
   expect(toInput(draft)).toEqual({ input });
 });
 
+it("round-trips fallback models and reports an incomplete row", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "fallback",
+    provider: PROVIDER_ID,
+    model: "primary",
+    fallbacks: [{ provider: PROVIDER_ID, model: "backup" }],
+  });
+  expect(toDraft(spec).fallbacks).toEqual([
+    { provider: PROVIDER_ID, model: "backup" },
+  ]);
+  const { id: _, ...input } = spec;
+  expect(toInput(toDraft(spec))).toEqual({ input });
+  const incomplete = toInput({
+    ...emptyDraft(),
+    name: "a",
+    fallbacks: [{ provider: PROVIDER_ID }],
+  });
+  expect(
+    "issues" in incomplete && incomplete.issues["fallbacks.0.model"],
+  ).toBeTruthy();
+});
+
 it("fills in the default category and leaves unset limits out", () => {
   const result = toInput({ ...emptyDraft(), name: "a", category: "" });
   expect(result).toMatchObject({

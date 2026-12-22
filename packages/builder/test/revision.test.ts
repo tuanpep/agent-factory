@@ -140,10 +140,21 @@ describe("canonical content hashes", () => {
     )
   })
 
-  test("an agent hashes its spec as written", () => {
+  test("an agent hashes its spec as written, ignoring an empty scoring list", () => {
     const spec = agentSpec()
-    expect(Hash.agent(spec)).toBe(Hash.sha256(spec))
+    const { scoring, ...withoutScoring } = spec
+    expect(scoring).toEqual({ scorers: [] })
+    expect(Hash.agent(spec)).toBe(Hash.sha256(withoutScoring))
     expect(Hash.agent(agentSpec({ prompt: "Changed." }))).not.toBe(Hash.agent(spec))
+    expect(
+      Hash.agent(
+        agentSpec({
+          scoring: {
+            scorers: [{ id: "valid", check: { type: "output_valid" }, sample: { rate: 1 } }],
+          },
+        }),
+      ),
+    ).not.toBe(Hash.agent(spec))
   })
 })
 

@@ -16,6 +16,7 @@ import { Guardrail } from "./guardrail"
 import { Health } from "./health"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
+import { McpEndpoint } from "./mcp-endpoint"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
@@ -23,6 +24,7 @@ import { Preferences } from "./preferences"
 import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Run } from "./run"
+import { Score } from "./score"
 import { Search } from "./search"
 import { Secret } from "./secret"
 import { Session } from "./session"
@@ -409,6 +411,8 @@ export const routes = {
     remove: { method: "DELETE", path: "/api/agents/:agentID" },
     /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+    /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
+    scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
     /** Export an agent manifest; `version` omitted exports the current draft, and `lock=true` includes resolved pins. */
     export: {
       method: "GET",
@@ -913,6 +917,25 @@ export const routes = {
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
     /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
+    /** Scores recorded for this run, oldest first. */
+    scores: { method: "GET", path: "/api/runs/:runID/scores", response: z.array(Score.Info) },
+    /** The run's owner records thumbs-up or thumbs-down feedback as a user score. */
+    feedback: {
+      method: "POST",
+      path: "/api/runs/:runID/feedback",
+      body: Score.FeedbackInput,
+      response: Score.Info,
+    },
+  },
+  /**
+   * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end
+   * over DELETE. Bearer tokens only; the bodies are MCP messages, not the API's JSON shapes. `?session=true`
+   * maps the MCP session to one Xone session for follow-up calls.
+   */
+  mcp: {
+    post: { method: "POST", path: "/api/mcp", query: McpEndpoint.Query },
+    stream: { method: "GET", path: "/api/mcp" },
+    remove: { method: "DELETE", path: "/api/mcp" },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },

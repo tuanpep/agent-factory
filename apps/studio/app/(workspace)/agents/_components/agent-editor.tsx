@@ -78,6 +78,8 @@ import {
   ReferencesSection,
   ToolsSection,
 } from "./agent-sections";
+import { McpPanel } from "./mcp-panel";
+import { ScoresPanel } from "./scores-panel";
 import { AgentTestsPanel } from "./tests-panel";
 import { AgentTestPanel } from "./agent-test-panel";
 import { InputSection } from "./input-section";
@@ -537,6 +539,17 @@ export function AgentEditor({
           ) : null,
         },
         {
+          value: "scores",
+          label: t("tabs.scores"),
+          content: id ? (
+            <ScoresPanel
+              agentID={id}
+              spec={detail.spec}
+              readOnly={readOnly}
+            />
+          ) : null,
+        },
+        {
           value: "triggers",
           label: t("tabs.triggers"),
           content: id ? (
@@ -564,10 +577,13 @@ export function AgentEditor({
           value: "effective",
           label: t("tabs.effective"),
           content: (
-            <EffectiveConfiguration
-              effective={detail?.effective}
-              saved={Boolean(detail)}
-            />
+            <Stack gap="xl">
+              <EffectiveConfiguration
+                effective={detail?.effective}
+                saved={Boolean(detail)}
+              />
+              {id && detail && <McpPanel agentID={id} spec={detail.spec} />}
+            </Stack>
           ),
         },
       ]

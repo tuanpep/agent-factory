@@ -12,6 +12,7 @@ export const AGENT_EDITOR_TABS = [
   "tests",
   "test",
   "versions",
+  "scores",
   "triggers",
   "memory",
   "effective",

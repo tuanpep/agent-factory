@@ -132,6 +132,8 @@ function compileSetup(extra: { collide?: boolean } = {}) {
     memory: { scope: "user_agent", shared: { access: "none" } },
     limits: {},
     mode: "primary",
+    fallbacks: [],
+    scoring: { scorers: [] },
   }
   return {
     spec,

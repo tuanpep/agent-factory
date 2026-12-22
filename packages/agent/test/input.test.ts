@@ -102,6 +102,8 @@ describe("declared run input validation", () => {
         memory: { scope: "user_agent", shared: { access: "none" } },
         limits: {},
         mode: "primary",
+        fallbacks: [],
+        scoring: { scorers: [] },
         io: { input: { schema: { type: "string" } } },
       },
       {

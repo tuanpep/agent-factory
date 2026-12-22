@@ -1286,7 +1286,7 @@ describe("version history", () => {
     const updatedVersions = (await ctx.builder.agents.versions(worker.id))!
     expect(updatedVersions.map((entry) => entry.version)).toEqual([1, 2])
     expect(updatedVersions[1]).toMatchObject({
-      hash: Hash.sha256({ ...worker, prompt: "Second." }),
+      hash: Hash.agent({ ...worker, prompt: "Second." }),
       changelog: "Rewrite",
       author: persona.id,
     })
@@ -2008,7 +2008,7 @@ adapters.forEach(([name, skip, open]) => {
       expect(first).toMatchObject({
         agentID: id,
         version: 1,
-        hash: Hash.sha256(info),
+        hash: Hash.agent(info),
         changelog: "Initial",
         author: "usr_author",
       })
@@ -2025,7 +2025,7 @@ adapters.forEach(([name, skip, open]) => {
       expect(second).toMatchObject({
         agentID: id,
         version: 2,
-        hash: Hash.sha256({ ...info, prompt: "second" }),
+        hash: Hash.agent({ ...info, prompt: "second" }),
         changelog: null,
         author: "usr_other",
       })

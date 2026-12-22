@@ -50,7 +50,7 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.draft(id)).toMatchObject({
         agentID: id,
         revision: 1,
-        hash: Hash.sha256(first),
+        hash: Hash.agent(first),
         spec: first,
         labels: {},
       })

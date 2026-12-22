@@ -159,7 +159,7 @@ export function memory(): Store {
       return {
         agentID,
         revision: current.revision,
-        hash: Hash.sha256(current.value),
+        hash: Hash.agent(current.value),
         spec: structuredClone(current.value),
         labels: cloneLabels(agentID),
         createdAt: current.createdAt,
@@ -190,7 +190,7 @@ export function memory(): Store {
         agentID,
         version: Math.max(0, ...list.map((entry) => entry.version)) + 1,
         spec,
-        hash: Hash.sha256(spec),
+        hash: Hash.agent(spec),
         changelog: options.changelog ?? null,
         author: options.author,
         createdAt: new Date().toISOString(),

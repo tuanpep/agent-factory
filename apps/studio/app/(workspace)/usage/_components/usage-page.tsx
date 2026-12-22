@@ -18,6 +18,7 @@ const GROUPS: Usage.GroupBy[] = ["agent", "user", "model"];
 const ORIGINS: NonNullable<Usage.Query["origin"]>[] = [
   "chat",
   "api",
+  "mcp",
   "cron",
   "webhook",
   "agent_key",

@@ -402,7 +402,7 @@ export function connect(sql: SQL): AgentStore.Store {
       return {
         agentID,
         revision: row.revision,
-        hash: Hash.sha256(spec),
+        hash: Hash.agent(spec),
         spec,
         labels: readLabels(labelRows),
         createdAt: iso(row.created_at),
@@ -443,7 +443,7 @@ export function connect(sql: SQL): AgentStore.Store {
           agentID,
           version: (latest?.version ?? 0) + 1,
           spec: structuredClone(spec),
-          hash: Hash.sha256(spec),
+          hash: Hash.agent(spec),
           changelog: options.changelog ?? null,
           author: options.author,
           createdAt: new Date().toISOString(),

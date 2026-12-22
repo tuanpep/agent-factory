@@ -18,6 +18,7 @@ describe("Settings contracts", () => {
       guardrails: [],
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
+      mcpServer: { enabled: true },
       knowledge: {},
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,

@@ -51,7 +51,11 @@ export function item(item: Registry.Item): string {
   return item.kind === "skill" ? skill(item) : sha256(item.spec)
 }
 
-/** An agent's content hash, over its spec as written without resolving part references. */
+/**
+ * An agent's content hash, over its spec as written without resolving part references. An empty scoring list is
+ * omitted so specs stored before scoring existed keep their hash.
+ */
 export function agent(spec: AgentSpec.Info): string {
-  return sha256(spec)
+  const { scoring, ...rest } = spec
+  return sha256(scoring && scoring.scorers.length > 0 ? spec : rest)
 }

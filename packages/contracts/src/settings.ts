@@ -104,6 +104,12 @@ export const Info = z.object({
       approvedInternalHosts: z.array(z.string().trim().min(1)).default([]),
     })
     .prefault({}),
+  /** Serving stored agents as MCP tools at `/api/mcp`. */
+  mcpServer: z
+    .object({
+      enabled: z.boolean().default(true),
+    })
+    .prefault({}),
   /** Runs whose process died, found by an expired lease. */
   recovery: z
     .object({
@@ -140,6 +146,12 @@ export const Info = z.object({
     .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
+  /** Live scoring behavior. `budget` limits model-judge scorer cost per UTC day, in US dollars. */
+  scoring: z
+    .object({
+      budget: z.number().nonnegative().default(1),
+    })
+    .prefault({}),
   /** Background memory extraction defaults and per-namespace maintenance limits. */
   memory: z
     .object({

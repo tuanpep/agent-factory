@@ -31,11 +31,12 @@ export const prefixes = {
   knowledgeBase: "knb",
   knowledgeDocument: "knd",
   trigger: "trg",
+  score: "scr",
   agentKey: "aak",
-  pat: "pat",
-  authToken: "atk",
   agentTest: "ats",
   agentTestRun: "atr",
+  pat: "pat",
+  authToken: "atk",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -64,11 +65,12 @@ export const Memory = schema(prefixes.memory)
 export const KnowledgeBase = schema(prefixes.knowledgeBase)
 export const KnowledgeDocument = schema(prefixes.knowledgeDocument)
 export const Trigger = schema(prefixes.trigger)
+export const Score = schema(prefixes.score)
 export const AgentKey = schema(prefixes.agentKey)
-export const Token = schema(prefixes.pat)
-export const AuthToken = schema(prefixes.authToken)
 export const AgentTest = schema(prefixes.agentTest)
 export const AgentTestRun = schema(prefixes.agentTestRun)
+export const Token = schema(prefixes.pat)
+export const AuthToken = schema(prefixes.authToken)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

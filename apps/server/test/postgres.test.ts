@@ -22,6 +22,7 @@ import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { SecretBox } from "@xone/builder/secret-box"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
@@ -50,6 +51,7 @@ function makeStores(databaseUrl: string) {
     secretStore: PostgresSecretStore.connect(sql),
     providers: PostgresProviderStore.connect(sql),
     memoryStore: PostgresMemoryStore.connect(sql),
+    scores: PostgresScoreStore.connect(sql),
     agentTests: PostgresAgentTestStore.connect(sql),
   }
 }
@@ -70,6 +72,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     PostgresSecretStore.migration,
     PostgresProviderStore.migration,
     PostgresMemoryStore.migration,
+    PostgresScoreStore.migration,
     PostgresAgentTestStore.migration,
   ])
   await setupSql.close()
@@ -94,6 +97,8 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
       secretStore: stores.secretStore,
       providers: stores.providers,
       memoryStore: stores.memoryStore,
+      scores: stores.scores,
+      agentTests: stores.agentTests,
       files,
       artifacts,
       env: {},

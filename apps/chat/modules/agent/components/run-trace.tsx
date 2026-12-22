@@ -2,6 +2,7 @@
 
 import { Group, Stack, Text } from "@mantine/core";
 import {
+  IconArrowsExchange,
   IconArrowsMinimize,
   IconBrain,
   IconBulb,
@@ -49,6 +50,7 @@ const noteIcon: Record<Note["kind"], typeof IconBulb> = {
   compacted: IconArrowsMinimize,
   resumed: IconPlayerPlay,
   retried: IconRefresh,
+  switched: IconArrowsExchange,
   loop: IconRepeat,
   guard: IconShieldExclamation,
   memory: IconBrain,
@@ -57,6 +59,7 @@ const noteIcon: Record<Note["kind"], typeof IconBulb> = {
 
 const noteColor: Partial<Record<Note["kind"], string>> = {
   retried: "var(--mantine-color-orange-text)",
+  switched: "var(--mantine-color-orange-text)",
   loop: "var(--mantine-color-orange-text)",
   guard: "var(--mantine-color-red-text)",
   budget: "var(--mantine-color-red-text)",
@@ -95,6 +98,12 @@ export function TraceNote({ item }: { item: Note }) {
         return t("resumed", { step: item.step });
       case "retried":
         return t("retried", { reason: item.reason, attempt: item.attempt });
+      case "switched":
+        return t("switched", {
+          from: item.from,
+          to: item.to,
+          reason: item.reason,
+        });
       case "loop":
         return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
           repeats: item.repeats,
