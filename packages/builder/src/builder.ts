@@ -26,6 +26,7 @@ import type { Agent as AgentContract } from "@xone/contracts/agent"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
+import { Change } from "@xone/contracts/change"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog } from "@xone/contracts/catalog"
@@ -56,7 +57,7 @@ import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
-import type { AgentStore } from "./agent-store"
+import { AgentStore } from "./agent-store"
 import type { Artifacts } from "./artifacts"
 import { AgentTestStore } from "./agent-test-store"
 import { AuditReport } from "./audit"
@@ -74,7 +75,7 @@ import { ManifestImport } from "./manifest-import"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
 import { MemoryStore } from "./memory-store"
-import type { RegistryStore } from "./registry-store"
+import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
 import { Revision } from "./revision"
@@ -240,6 +241,17 @@ export type SavedChange =
   | { change: Toolbox.ChangeRequest }
   | { errors: Toolbox.FieldError[] }
   | { conflict: { fields: Toolbox.FieldError[]; current: Toolbox.ChangeRequest } }
+export type SavedRegistryChange =
+  | { change: Registry.ChangeRequest }
+  | { errors: FieldError[] }
+  | { conflict: { fields: FieldError[]; current: Registry.ChangeRequest } }
+export type SavedAgentChange =
+  | { change: AgentSpecContract.ChangeRequest }
+  | { errors: FieldError[] }
+  | { conflict: { fields: FieldError[]; current: AgentSpecContract.ChangeRequest } }
+export type SavedAgentDetail =
+  | { detail: AgentSpecContract.Detail }
+  | { errors: FieldError[] }
 export type SavedTrigger =
   { trigger: Trigger.Info; secret?: string } | { errors: Trigger.FieldError[] } | { conflict: Conflict<Trigger.Info> }
 /** Optional signed-mode proof from the HTTP request: timestamp header, signature header and exact raw JSON body. */
@@ -277,6 +289,7 @@ export interface Info extends Host.Info {
   agents: {
     get(
       id: string,
+      actor?: Auth.Actor,
     ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
     list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
@@ -310,16 +323,16 @@ export interface Info extends Host.Info {
     updatePin(agentID: string, itemID: string, version: number, actor?: Auth.Actor): Promise<Saved | undefined>
     remove(id: string, actor?: Auth.Actor): Promise<Removed>
     /** Published versions of an agent, oldest first. Undefined when there is no such agent. */
-    versions(id: string): Promise<AgentSpecContract.VersionSummary[] | undefined>
+    versions(id: string, actor?: Auth.Actor): Promise<AgentSpecContract.VersionSummary[] | undefined>
     /** One published version. Undefined when the agent or version does not exist. */
-    version(id: string, version: number): Promise<AgentSpecContract.Version | undefined>
+    version(id: string, version: number, actor?: Auth.Actor): Promise<AgentSpecContract.Version | undefined>
     /** Differences between two published versions. Undefined when the agent or either version does not exist. */
-    diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
+    diff(id: string, from: number, to: number, actor?: Auth.Actor): Promise<Registry.Diff | undefined>
     /**
      * Agent manifest and YAML file for the draft or one published version, with resolved lock pins when requested.
      * Undefined when the agent or version does not exist; errors when a reference cannot be expressed or resolved.
      */
-    export(id: string, query?: Manifest.AgentExportQuery): Promise<ExportedAgent>
+    export(id: string, query?: Manifest.AgentExportQuery, actor?: Auth.Actor): Promise<ExportedAgent>
     /**
      * Create a draft from an agent manifest or update the target draft by name or explicit ID; never publishes.
      * Undefined when an explicit target ID does not exist.
@@ -329,6 +342,54 @@ export interface Info extends Host.Info {
      * publish; warnings are informational.
      */
     checks(id: string): Registry.Check[] | undefined
+    /** Replace an agent's maintainers. Undefined when there is no such agent. */
+    maintainers(
+      id: string,
+      input: AgentSpecContract.MaintainersInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentDetail | undefined>
+    /** Change requests against published agent versions. Undefined when there is no such agent. */
+    changes(
+      id: string,
+      query?: AgentSpecContract.ChangeListQuery,
+      actor?: Auth.Actor,
+    ): AgentSpecContract.ChangeRequest[] | undefined
+    change(id: string, changeID: string, actor?: Auth.Actor): AgentSpecContract.ChangeRequest | undefined
+    openChange(
+      id: string,
+      input: AgentSpecContract.OpenChangeInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentChange | undefined>
+    updateChange(
+      id: string,
+      changeID: string,
+      input: AgentSpecContract.UpdateChangeInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentChange | undefined>
+    submitChange(
+      id: string,
+      changeID: string,
+      input: AgentSpecContract.ChangeSubmitInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentChange | undefined>
+    approveChange(
+      id: string,
+      changeID: string,
+      input: AgentSpecContract.ChangeDecideInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentChange | undefined>
+    rejectChange(
+      id: string,
+      changeID: string,
+      input: AgentSpecContract.ChangeDecideInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentChange | undefined>
+    rebaseChange(
+      id: string,
+      changeID: string,
+      input: AgentSpecContract.ChangeRebaseInput,
+      actor: Auth.Actor,
+    ): Promise<SavedAgentChange | undefined>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
   providers: {
@@ -483,7 +544,7 @@ export interface Info extends Host.Info {
     ): Promise<Registry.LabelGate | { errors: FieldError[] } | undefined>
     /** Release audit rows for label moves on this item, oldest first. Undefined when no such item. */
     releases(id: string): Promise<Audit.RegistryRelease[] | undefined>
-    remove(id: string): Promise<Removed>
+    remove(id: string, actor?: Auth.Actor): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
     /** Connects to an MCP server item and lists its tools. Undefined when there is no such MCP item. */
@@ -508,6 +569,46 @@ export interface Info extends Host.Info {
     fileText(id: string, fileID: string): Promise<string | undefined>
     /** False when the skill or file does not exist. */
     removeFile(id: string, fileID: string, actor?: Auth.Actor): Promise<boolean | { conflict: Conflict<Registry.Item> }>
+    /** Replace an item's maintainers. Undefined when there is no such item. */
+    maintainers(
+      id: string,
+      input: Registry.MaintainersInput,
+      actor: Auth.Actor,
+    ): Promise<SavedItem | undefined>
+    /** Change requests against published item versions. Undefined when there is no such item. */
+    changes(id: string, query?: Registry.ChangeListQuery, actor?: Auth.Actor): Registry.ChangeRequest[] | undefined
+    change(id: string, changeID: string, actor?: Auth.Actor): Registry.ChangeRequest | undefined
+    openChange(id: string, input: Registry.OpenChangeInput, actor: Auth.Actor): Promise<SavedRegistryChange | undefined>
+    updateChange(
+      id: string,
+      changeID: string,
+      input: Registry.UpdateChangeInput,
+      actor: Auth.Actor,
+    ): Promise<SavedRegistryChange | undefined>
+    submitChange(
+      id: string,
+      changeID: string,
+      input: Registry.ChangeSubmitInput,
+      actor: Auth.Actor,
+    ): Promise<SavedRegistryChange | undefined>
+    approveChange(
+      id: string,
+      changeID: string,
+      input: Registry.ChangeDecideInput,
+      actor: Auth.Actor,
+    ): Promise<SavedRegistryChange | undefined>
+    rejectChange(
+      id: string,
+      changeID: string,
+      input: Registry.ChangeDecideInput,
+      actor: Auth.Actor,
+    ): Promise<SavedRegistryChange | undefined>
+    rebaseChange(
+      id: string,
+      changeID: string,
+      input: Registry.ChangeRebaseInput,
+      actor: Auth.Actor,
+    ): Promise<SavedRegistryChange | undefined>
   }
   ceiling: {
     get(): Registry.CeilingDetail
@@ -766,16 +867,32 @@ export async function create(config: Config.Resolved, options: Options): Promise
     ({ ...item, revision }) as Registry.Item
   const items = new Map(itemEntries.map((entry) => [entry.value.id, withItemRevision(entry.value, entry.revision)]))
   const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
+  const agentMaintainers = new Map<string, string[]>()
+  const itemMaintainers = new Map<string, string[]>()
+  await Promise.all(
+    itemEntries.map(async (entry) => {
+      itemMaintainers.set(entry.value.id, await options.registry.maintainers(entry.value.id))
+    }),
+  )
   const agentVersionRecords = new Map<string, AgentStore.VersionRecord[]>()
   const agentLabels = new Map<string, Record<string, number>>()
   await Promise.all(
     agentEntries.map(async (entry) => {
       const id = entry.value.id
-      const [versions, labels] = await Promise.all([options.agents.versions(id), options.agents.labels(id)])
+      const [versions, labels, maintainers] = await Promise.all([
+        options.agents.versions(id),
+        options.agents.labels(id),
+        options.agents.maintainers(id),
+      ])
       agentVersionRecords.set(id, versions)
       agentLabels.set(id, labels)
+      agentMaintainers.set(id, maintainers)
     }),
   )
+  const registryChanges = new Map<string, RegistryStore.ChangeRequestRecord>()
+  for (const change of await options.registry.changeRequests()) registryChanges.set(change.id, change)
+  const agentChanges = new Map<string, AgentStore.ChangeRequestRecord>()
+  for (const change of await options.agents.changeRequests()) agentChanges.set(change.id, change)
   const itemHistory = new Map(
     (
       await Promise.all(
@@ -1746,21 +1863,25 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
     },
     agents: {
-      get(id) {
+      get(id, actor) {
         const spec = specs.get(id)
         if (!spec) return undefined
+        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+        const maintainers = agentMaintainerInfos(id)
         const key = compileKey(id, "draft")
         const revision = specRevisions.get(id) ?? 1
         const result = compiled.get(key)
-        if (!result) return { spec, errors: broken.get(key) ?? [], revision }
+        if (!result) return { spec, errors: broken.get(key) ?? [], revision, maintainers }
         const { agent, sources, ceilingSource, warnings } = result
         const errors = subagentCompiledErrors(spec)
-        if (errors.length) return { spec, errors, revision, ...(warnings.length ? { warnings } : {}) }
+        if (errors.length)
+          return { spec, errors, revision, maintainers, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         return {
           spec,
           errors: [],
           revision,
+          maintainers,
           ...(warnings.length ? { warnings } : {}),
           effective: {
             ...sources,
@@ -1783,6 +1904,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               spec,
               errors: broken.get(key) ?? [],
               revision: specRevisions.get(spec.id) ?? 1,
+              maintainers: agentMaintainerInfos(spec.id),
               ...(warnings.length ? { warnings } : {}),
             }
           })
@@ -1791,6 +1913,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       update: (id, input, actor) =>
         serialize(async () => {
           if (!specs.has(id)) return undefined
+          if (actor) requireAgentMaintainer(id, actor)
           const expectedRevision = input.revision ?? specRevisions.get(id) ?? 0
           return saveAgent(input, { id, expectedRevision }, actor)
         }),
@@ -1802,6 +1925,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const spec = specs.get(id)
           if (!spec) return undefined
+          if (actor) requireAgentMaintainer(id, actor)
           const result = withUpdatedPin(spec, itemID, version)
           if ("errors" in result) return result
           return saveAgent(result.input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor)
@@ -1810,6 +1934,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       remove: (id, actor) =>
         serialize(async () => {
           if (!specs.has(id)) return false
+          if (actor) requireAgentMaintainer(id, actor)
           const users = [...specs.values()].filter(
             (spec) =>
               spec.id !== id &&
@@ -1827,6 +1952,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           specRevisions.delete(id)
           agentVersionRecords.delete(id)
           agentLabels.delete(id)
+          agentMaintainers.delete(id)
+          for (const [changeID, change] of agentChanges) if (change.agentID === id) agentChanges.delete(changeID)
           refresh()
           await recordConfig(
             "config.agent.removed",
@@ -1837,12 +1964,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
           )
           return true
         }),
-      versions: async (id) =>
-        specs.has(id)
-          ? (agentVersionRecords.get(id) ?? (await options.agents.versions(id))).map(agentVersionSummary)
-          : undefined,
-      version: async (id, version) => {
+      versions: async (id, actor) => {
         if (!specs.has(id)) return undefined
+        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+        return (agentVersionRecords.get(id) ?? (await options.agents.versions(id))).map(agentVersionSummary)
+      },
+      version: async (id, version, actor) => {
+        if (!specs.has(id)) return undefined
+        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
         const record =
           agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
           (await options.agents.version(id, version))
@@ -1852,14 +1981,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const spec = specs.get(id)
         return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
       },
-      diff: async (id, from, to) => {
+      diff: async (id, from, to, actor) => {
         if (!specs.has(id)) return undefined
+        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
         const [before, after] = await Promise.all([options.agents.version(id, from), options.agents.version(id, to)])
         if (!before || !after) return undefined
         return Revision.diffAgent(before.spec, after.spec)
       },
-      export: (id, query) =>
-        ManifestExport.exportAgent(
+      export: (id, query, actor) => {
+        if (actor && specs.has(id)) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+        return ManifestExport.exportAgent(
           {
             agent: (agentID) => specs.get(agentID),
             versions: (agentID) => options.agents.versions(agentID),
@@ -1878,7 +2009,44 @@ export async function create(config: Config.Resolved, options: Options): Promise
           },
           id,
           query,
-        ),
+        )
+      },
+      maintainers: (id, input, actor) =>
+        serialize(async () => {
+          const spec = specs.get(id)
+          if (!spec) return undefined
+          requireAgentMaintainer(id, actor)
+          const parsed = AgentSpecContract.MaintainersInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          await saveAgentMaintainers(id, parsed.data.maintainers)
+          const detail = agentDetailOf(id)
+          return detail ? { detail } : undefined
+        }),
+      changes: (id, query = {}, actor) => {
+        if (!specs.has(id)) return undefined
+        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+        return agentChangesOf(id)
+          .filter((change) => !query.state || change.state === query.state)
+          .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+          .map(toAgentChange)
+      },
+      change: (id, changeID, actor) => {
+        if (!specs.has(id)) return undefined
+        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+        const change = agentChangeByID(id, changeID)
+        return change && toAgentChange(change)
+      },
+      openChange: (id, input, actor) => serialize(() => openAgentChange(id, input, actor)),
+      updateChange: (id, changeID, input, actor) =>
+        serialize(() => updateAgentChange(id, changeID, input, actor)),
+      submitChange: (id, changeID, input, actor) =>
+        serialize(() => submitAgentChange(id, changeID, input, actor)),
+      approveChange: (id, changeID, input, actor) =>
+        serialize(() => approveAgentChange(id, changeID, input, actor)),
+      rejectChange: (id, changeID, input, actor) =>
+        serialize(() => rejectAgentChange(id, changeID, input, actor)),
+      rebaseChange: (id, changeID, input, actor) =>
+        serialize(() => rebaseAgentChange(id, changeID, input, actor)),
     },
     providers: {
       list: () =>
@@ -2410,9 +2578,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name,
             category,
             description,
+            maintainers: itemMaintainerInfos(id),
             updatedAt,
           })),
-      get: (id) => items.get(id),
+      get: (id) => {
+        const item = items.get(id)
+        return item ? itemView(item) : undefined
+      },
       create: (input, actor) =>
         serialize(async () => {
           if (actor) Access.requireRegistryAdmin(actor)
@@ -2420,8 +2592,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
       update: (id, input, actor) =>
         serialize(async () => {
-          if (actor) Access.requireRegistryAdmin(actor)
-          return items.has(id) ? saveItem(input, items.get(id), actor) : undefined
+          const item = items.get(id)
+          if (!item) return undefined
+          if (actor) requireItemMaintainer(id, actor)
+          return saveItem(input, item, actor)
         }),
       versions: async (id) => {
         const item = items.get(id)
@@ -2454,7 +2628,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const raw: unknown = input
           const directActor = isActor(raw) ? raw : undefined
           const actualActor = actor ?? directActor
-          if (actualActor) Access.requireRegistryAdmin(actualActor)
+          if (actualActor) requireItemMaintainer(id, actualActor)
           const parsed = Registry.PublishInput.safeParse(directActor || raw === undefined ? {} : raw)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (
@@ -2488,7 +2662,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const raw: unknown = input
           const directActor = isActor(raw) ? raw : undefined
           const actualActor = actor ?? directActor
-          if (actualActor) Access.requireRegistryAdmin(actualActor)
+          if (actualActor) requireItemMaintainer(id, actualActor)
           const parsed = Registry.DeprecateInput.safeParse(directActor ? {} : (raw ?? {}))
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const existing = itemHistory.get(id)?.get(version)
@@ -2537,10 +2711,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           labelGates.set(gateKey(id, parsedLabel.label), parsed.data)
           return parsed.data
         }),
-      remove: (id) =>
+      remove: (id, actor) =>
         serialize(async () => {
           const item = items.get(id)
           if (!item) return false
+          if (actor) requireItemMaintainer(id, actor)
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
           if (state.settings.guardrails.includes(id))
             return { errors: [{ path: ["id"], message: "Used by the platform guardrails" }] }
@@ -2558,6 +2733,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           itemRevisions.delete(id)
           itemHistory.delete(id)
           itemVersions.delete(id)
+          itemMaintainers.delete(id)
+          for (const [changeID, change] of registryChanges) if (change.itemID === id) registryChanges.delete(changeID)
           for (const key of [...labelGates.keys()]) if (key.startsWith(`${id}\0`)) labelGates.delete(key)
           if (item.kind === "mcp") {
             await mcp.close(id)
@@ -2618,8 +2795,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       upload: (id, upload, actor) =>
         serialize(async () => {
-          if (actor) Access.requireRegistryAdmin(actor)
           const skill = items.get(id)
+          if (skill && actor) requireItemMaintainer(id, actor)
           if (skill?.kind !== "skill") return undefined
           if (skill.spec.files.some((file) => file.name.toLowerCase() === upload.name.toLowerCase()))
             return { errors: [{ path: ["name"], message: `The skill already has a file named '${upload.name}'` }] }
@@ -2656,8 +2833,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       removeFile: (id, fileID, actor) =>
         serialize(async () => {
-          if (actor) Access.requireRegistryAdmin(actor)
           const skill = items.get(id)
+          if (skill && actor) requireItemMaintainer(id, actor)
           const file = fileOf(id, fileID)
           if (skill?.kind !== "skill" || !file) return false
           const replaced = await replaceItem(
@@ -2670,6 +2847,65 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!replaced.ok) return "errors" in replaced ? false : { conflict: replaced.conflict }
           await releaseUnreferencedFiles([file])
           return true
+        }),
+      maintainers: (id, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          requireItemMaintainer(id, actor)
+          const parsed = Registry.MaintainersInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          await saveItemMaintainers(id, parsed.data.maintainers)
+          return { item: itemView(item) }
+        }),
+      changes: (id, query = {}) => {
+        const item = items.get(id)
+        if (!item) return undefined
+        return registryChangesOf(id)
+          .filter((change) => !query.state || change.state === query.state)
+          .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+          .map(toRegistryChange)
+      },
+      change: (id, changeID) => {
+        if (!items.has(id)) return undefined
+        const change = registryChangeByID(id, changeID)
+        return change && toRegistryChange(change)
+      },
+      openChange: (id, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          return openRegistryChange(item, input, actor)
+        }),
+      updateChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          return updateRegistryChange(item, changeID, input, actor)
+        }),
+      submitChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          return submitRegistryChange(item, changeID, input, actor)
+        }),
+      approveChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          return approveRegistryChange(item, changeID, input, actor)
+        }),
+      rejectChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          return rejectRegistryChange(item, changeID, input, actor)
+        }),
+      rebaseChange: (id, changeID, input, actor) =>
+        serialize(async () => {
+          const item = items.get(id)
+          if (!item) return undefined
+          return rebaseRegistryChange(item, changeID, input, actor)
         }),
     },
     ceiling: {
@@ -3340,6 +3576,936 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  function itemMaintainerInfos(itemID: string): Registry.Maintainer[] {
+    return (itemMaintainers.get(itemID) ?? []).map((id) => ({
+      id: id as Registry.Maintainer["id"],
+      name: options.userName?.(id) ?? id,
+    }))
+  }
+
+  function itemView(item: Registry.Item): Registry.Item {
+    return { ...item, maintainers: itemMaintainerInfos(item.id) } as Registry.Item
+  }
+
+  function requireItemMaintainer(itemID: string, actor: Auth.Actor): void {
+    Access.requireItemMaintainer(itemMaintainers.get(itemID) ?? [], actor)
+  }
+
+  async function saveItemMaintainers(itemID: string, maintainers: readonly string[]): Promise<void> {
+    const unique = [...new Set(maintainers)]
+    await options.registry.saveMaintainers(itemID, unique)
+    itemMaintainers.set(itemID, unique)
+  }
+
+  async function reloadRegistryChanges(): Promise<void> {
+    registryChanges.clear()
+    for (const change of await options.registry.changeRequests()) registryChanges.set(change.id, change)
+  }
+
+  function registryChangesOf(itemID: string): RegistryStore.ChangeRequestRecord[] {
+    return [...registryChanges.values()].filter((change) => change.itemID === itemID)
+  }
+
+  function registryChangeByID(itemID: string, changeID: string): RegistryStore.ChangeRequestRecord | undefined {
+    const change = registryChanges.get(changeID)
+    return change && change.itemID === itemID ? change : undefined
+  }
+
+  function toRegistryChange(record: RegistryStore.ChangeRequestRecord): Registry.ChangeRequest {
+    return {
+      id: record.id as Registry.ChangeRequest["id"],
+      itemID: record.itemID,
+      baseVersion: record.baseVersion,
+      revision: record.revision,
+      state: record.state,
+      title: record.title,
+      description: record.description,
+      spec: structuredClone(record.spec),
+      hash: record.hash,
+      authorID: record.authorID as Registry.ChangeRequest["authorID"],
+      authorName: record.authorName,
+      review: record.review ? structuredClone(record.review) : null,
+      ...(record.conflicts === undefined ? {} : { conflicts: structuredClone(record.conflicts) }),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+  }
+
+  function registryChangeConflict(
+    change: RegistryStore.ChangeRequestRecord,
+    expectedRevision: number,
+  ): SavedRegistryChange | undefined {
+    if (change.revision === expectedRevision) return undefined
+    return {
+      conflict: {
+        fields: [
+          {
+            path: ["expectedRevision"],
+            message: `Change request is at revision ${change.revision}; expected ${expectedRevision}`,
+          },
+        ],
+        current: toRegistryChange(change),
+      },
+    }
+  }
+
+  function registryChangeConflictAfterReload(
+    itemID: string,
+    changeID: string,
+    expectedRevision: number,
+  ): SavedRegistryChange {
+    const latest = registryChangeByID(itemID, changeID)
+    if (!latest) return { errors: [{ path: ["changeID"], message: `Unknown change request '${changeID}'` }] }
+    return {
+      conflict: {
+        fields: [
+          {
+            path: ["expectedRevision"],
+            message: `Change request is at revision ${latest.revision}; expected ${expectedRevision}`,
+          },
+        ],
+        current: toRegistryChange(latest),
+      },
+    }
+  }
+
+  async function persistRegistryChange(
+    record: RegistryStore.ChangeRequestRecord,
+    expectedRevision?: number,
+  ): Promise<RegistryStore.ChangeRequestRecord | undefined> {
+    try {
+      await options.registry.saveChangeRequest(record, expectedRevision)
+    } catch (cause) {
+      if (cause instanceof RegistryStore.ConflictError) {
+        await reloadRegistryChanges()
+        return undefined
+      }
+      throw cause
+    }
+    registryChanges.set(record.id, record)
+    return record
+  }
+
+  function registryInputAtVersion(
+    item: Registry.Item,
+    record: RegistryStore.VersionRecord,
+  ): Registry.Input | undefined {
+    if (item.kind === "mcp") return undefined
+    const raw = record.spec
+    if (item.kind === "skill") {
+      const body = typeof raw.body === "string" ? raw.body : ""
+      const description = typeof raw.description === "string" ? raw.description : item.description
+      const parsed = Registry.Input.safeParse({
+        kind: "skill",
+        name: item.name,
+        category: item.category,
+        description,
+        spec: { body },
+      })
+      return parsed.success ? parsed.data : undefined
+    }
+    const parsed = Registry.Input.safeParse({
+      kind: item.kind,
+      name: item.name,
+      category: item.category,
+      description: item.description,
+      spec: raw,
+    })
+    return parsed.success ? parsed.data : undefined
+  }
+
+  function itemFromChangeInput(base: Registry.Item, input: Registry.Input): Registry.Item {
+    const now = new Date().toISOString()
+    const common = {
+      id: base.id,
+      kind: input.kind,
+      name: input.name,
+      category: input.category,
+      description: input.description,
+      createdAt: base.createdAt,
+      updatedAt: now,
+      revision: base.revision,
+      ...(base.kind !== "mcp" && "labels" in base && base.labels ? { labels: { ...base.labels } } : {}),
+    }
+    if (input.kind === "skill") {
+      return {
+        ...common,
+        kind: "skill",
+        spec: { body: input.spec.body, files: base.kind === "skill" ? base.spec.files : [] },
+      } as Registry.Item
+    }
+    return { ...common, spec: input.spec } as Registry.Item
+  }
+
+  function registryChangeErrors(base: Registry.Item, input: Registry.Input): FieldError[] {
+    if (base.kind === "mcp" || input.kind === "mcp")
+      return [{ path: ["kind"], message: "MCP items are not versioned and cannot have change requests" }]
+    if (input.kind !== base.kind)
+      return [{ path: ["kind"], message: `Cannot change '${base.kind}' to '${input.kind}'` }]
+    const errors: FieldError[] = []
+    const others = [...items.values()].filter((entry) => entry.id !== base.id && entry.kind === input.kind)
+    if (others.some((entry) => entry.name.toLowerCase() === input.name.toLowerCase()))
+      errors.push({ path: ["name"], message: `A ${input.kind} named '${input.name}' already exists` })
+    if (input.kind === "guardrail") errors.push(...guardrailReferenceErrors(input.spec))
+    const candidate = itemFromChangeInput(base, input)
+    if (candidate.kind !== "mcp") {
+      for (const finding of itemStaticChecks(candidate)) {
+        if (finding.level === "error") errors.push({ path: finding.path, message: finding.message })
+      }
+    }
+    return errors
+  }
+
+  async function openRegistryChange(
+    item: Registry.Item,
+    rawInput: Registry.OpenChangeInput,
+    actor: Auth.Actor,
+  ): Promise<SavedRegistryChange> {
+    if (item.kind === "mcp")
+      return { errors: [{ path: ["kind"], message: "MCP items are not versioned and cannot have change requests" }] }
+    const parsed = Registry.OpenChangeInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const base = itemHistory.get(item.id)?.get(parsed.data.baseVersion)
+    if (!base)
+      return {
+        errors: [
+          { path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` },
+        ],
+      }
+    const spec = registryInputAtVersion(item, base)
+    if (!spec)
+      return { errors: [{ path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} cannot be rebuilt` }] }
+    const candidate = itemFromChangeInput(item, spec)
+    const now = new Date().toISOString()
+    const change: RegistryStore.ChangeRequestRecord = {
+      id: Id.create("changeRequest"),
+      itemID: item.id,
+      baseVersion: base.version,
+      revision: 1,
+      state: "open",
+      title: parsed.data.title ?? "",
+      description: parsed.data.description ?? "",
+      spec,
+      hash: Hash.item(candidate),
+      authorID: actor.id,
+      authorName: actor.name,
+      review: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const saved = await persistRegistryChange(change)
+    if (!saved) return { errors: [{ path: ["id"], message: "The change request could not be saved; retry." }] }
+    return { change: toRegistryChange(saved) }
+  }
+
+  async function updateRegistryChange(
+    item: Registry.Item,
+    changeID: string,
+    rawInput: Registry.UpdateChangeInput,
+    actor: Auth.Actor,
+  ): Promise<SavedRegistryChange | undefined> {
+    const change = registryChangeByID(item.id, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
+    const parsed = Registry.UpdateChangeInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = registryChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const { expectedRevision: _expected, title, description, ...fields } = parsed.data
+    const candidateInput = Registry.Input.safeParse({
+      ...fields,
+      description: description ?? change.spec.description,
+    })
+    if (!candidateInput.success) return { errors: zodErrors(candidateInput.error.issues) }
+    const errors = registryChangeErrors(item, candidateInput.data)
+    if (errors.length) return { errors }
+    const candidate = itemFromChangeInput(item, candidateInput.data)
+    const now = new Date().toISOString()
+    const next: RegistryStore.ChangeRequestRecord = {
+      ...change,
+      revision: change.revision + 1,
+      state: change.state === "rejected" ? "open" : change.state,
+      title: title === undefined ? change.title : title,
+      description: description === undefined ? change.description : description,
+      spec: candidateInput.data,
+      hash: Hash.item(candidate),
+      conflicts: undefined,
+      updatedAt: now,
+    }
+    delete next.conflicts
+    const saved = await persistRegistryChange(next, change.revision)
+    if (!saved) return registryChangeConflictAfterReload(item.id, changeID, change.revision)
+    return { change: toRegistryChange(saved) }
+  }
+
+  async function submitRegistryChange(
+    item: Registry.Item,
+    changeID: string,
+    rawInput: Registry.ChangeSubmitInput,
+    actor: Auth.Actor,
+  ): Promise<SavedRegistryChange | undefined> {
+    const change = registryChangeByID(item.id, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
+    const parsed = Registry.ChangeSubmitInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = registryChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const now = new Date().toISOString()
+    const review = Change.Review.parse({
+      id: Id.create("changeReview"),
+      changeID: change.id,
+      version: change.baseVersion,
+      hash: change.hash,
+      submitterID: actor.id,
+      submitterName: actor.name,
+      state: "pending",
+      note: parsed.data.note ?? null,
+      decisionNote: null,
+      reviewerID: null,
+      reviewerName: null,
+      publishedVersion: null,
+      revision: change.revision,
+      createdAt: now,
+      decidedAt: null,
+    })
+    const next: RegistryStore.ChangeRequestRecord = {
+      ...change,
+      state: "submitted",
+      review,
+      updatedAt: now,
+    }
+    const saved = await persistRegistryChange(next, change.revision)
+    if (!saved) return registryChangeConflictAfterReload(item.id, changeID, change.revision)
+    return { change: toRegistryChange(saved) }
+  }
+
+  async function approveRegistryChange(
+    item: Registry.Item,
+    changeID: string,
+    rawInput: Registry.ChangeDecideInput,
+    actor: Auth.Actor,
+  ): Promise<SavedRegistryChange | undefined> {
+    requireItemMaintainer(item.id, actor)
+    const change = registryChangeByID(item.id, changeID)
+    if (!change) return undefined
+    if (change.authorID === actor.id && !Access.isAdmin(actor))
+      throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
+    const parsed = Registry.ChangeDecideInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = registryChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state !== "submitted")
+      return {
+        errors: [
+          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be approved` },
+        ],
+      }
+    const review = change.review
+    if (!review || review.state !== "pending")
+      return { errors: [{ path: ["review"], message: "Submit the change request for review before approving" }] }
+    if (review.revision !== change.revision || review.hash !== change.hash)
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message:
+              "The change request changed since this review was submitted; submit the current revision for review",
+          },
+        ],
+      }
+    const versions = await options.registry.versions(item.id)
+    const latest = versions.at(-1)
+    if (!latest || change.baseVersion !== latest.version)
+      return {
+        errors: [
+          {
+            path: ["baseVersion"],
+            message: `The change request is based on version ${change.baseVersion}; rebase onto the published version first`,
+          },
+        ],
+      }
+    if (change.conflicts && change.conflicts.length)
+      return {
+        errors: [
+          { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
+        ],
+      }
+    const errors = registryChangeErrors(item, change.spec)
+    if (errors.length) return { errors }
+    const candidate = itemFromChangeInput(item, change.spec)
+    const decisionNote = parsed.data.note ?? null
+    const published = await persistItem(candidate, item, {
+      author: actor.id,
+      ...(decisionNote === null ? {} : { changelog: decisionNote }),
+      expectedRevision: itemRevisions.get(item.id),
+    })
+    if (!published.ok) return { errors: published.conflict.fields }
+    const afterVersions = await options.registry.versions(item.id)
+    const publishedVersion = afterVersions.at(-1)?.version ?? null
+    const now = new Date().toISOString()
+    const approvedReview = Change.Review.parse({
+      ...review,
+      state: "approved",
+      decisionNote,
+      reviewerID: actor.id,
+      reviewerName: actor.name,
+      publishedVersion,
+      decidedAt: now,
+    })
+    const next: RegistryStore.ChangeRequestRecord = {
+      ...change,
+      state: "approved",
+      review: approvedReview,
+      updatedAt: now,
+    }
+    const saved = await persistRegistryChange(next, change.revision)
+    if (!saved) return registryChangeConflictAfterReload(item.id, changeID, change.revision)
+    return { change: toRegistryChange(saved) }
+  }
+
+  async function rejectRegistryChange(
+    item: Registry.Item,
+    changeID: string,
+    rawInput: Registry.ChangeDecideInput,
+    actor: Auth.Actor,
+  ): Promise<SavedRegistryChange | undefined> {
+    requireItemMaintainer(item.id, actor)
+    const change = registryChangeByID(item.id, changeID)
+    if (!change) return undefined
+    const parsed = Registry.ChangeDecideInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = registryChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state !== "submitted")
+      return {
+        errors: [
+          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be rejected` },
+        ],
+      }
+    const review = change.review
+    if (!review || review.state !== "pending")
+      return { errors: [{ path: ["review"], message: "Submit the change request for review before rejecting" }] }
+    if (review.revision !== change.revision)
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message:
+              "The change request changed since this review was submitted; submit the current revision for review",
+          },
+        ],
+      }
+    const now = new Date().toISOString()
+    const rejected = Change.Review.parse({
+      ...review,
+      state: "rejected",
+      decisionNote: parsed.data.note ?? null,
+      reviewerID: actor.id,
+      reviewerName: actor.name,
+      decidedAt: now,
+    })
+    const next: RegistryStore.ChangeRequestRecord = {
+      ...change,
+      state: "rejected",
+      review: rejected,
+      updatedAt: now,
+    }
+    const saved = await persistRegistryChange(next, change.revision)
+    if (!saved) return registryChangeConflictAfterReload(item.id, changeID, change.revision)
+    return { change: toRegistryChange(saved) }
+  }
+
+  async function rebaseRegistryChange(
+    item: Registry.Item,
+    changeID: string,
+    rawInput: Registry.ChangeRebaseInput,
+    actor: Auth.Actor,
+  ): Promise<SavedRegistryChange | undefined> {
+    const change = registryChangeByID(item.id, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) requireItemMaintainer(item.id, actor)
+    const parsed = Registry.ChangeRebaseInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = registryChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const versions = await options.registry.versions(item.id)
+    const latest = versions.at(-1)
+    if (!latest)
+      return { errors: [{ path: ["baseVersion"], message: "The item has no published version to rebase onto" }] }
+    const baseRecord = itemHistory.get(item.id)?.get(change.baseVersion)
+    if (!baseRecord)
+      return { errors: [{ path: ["baseVersion"], message: `Base version ${change.baseVersion} does not exist` }] }
+    if (baseRecord.version === latest.version) return { change: toRegistryChange(change) }
+    const baseInput = registryInputAtVersion(item, baseRecord)
+    const latestInput = registryInputAtVersion(item, latest)
+    if (!baseInput || !latestInput)
+      return { errors: [{ path: ["baseVersion"], message: "The published version cannot be rebuilt" }] }
+    const merged = ToolboxChanges.merge(baseInput, change.spec, latestInput)
+    const candidate = itemFromChangeInput(item, merged.spec)
+    const now = new Date().toISOString()
+    const next: RegistryStore.ChangeRequestRecord = {
+      ...change,
+      baseVersion: latest.version,
+      revision: change.revision + 1,
+      spec: merged.spec,
+      hash: Hash.item(candidate),
+      conflicts: merged.conflicts,
+      updatedAt: now,
+    }
+    const saved = await persistRegistryChange(next, change.revision)
+    if (!saved) return registryChangeConflictAfterReload(item.id, changeID, change.revision)
+    return { change: toRegistryChange(saved) }
+  }
+
+  function agentMaintainerInfos(agentID: string): AgentSpecContract.Maintainer[] {
+    return (agentMaintainers.get(agentID) ?? []).map((id) => ({
+      id: id as AgentSpecContract.Maintainer["id"],
+      name: options.userName?.(id) ?? id,
+    }))
+  }
+
+  function requireAgentMaintainer(agentID: string, actor: Auth.Actor): void {
+    Access.requireAgentMaintainer(agentMaintainers.get(agentID) ?? [], actor)
+  }
+
+  function requireAgentRead(agentID: string, actor: Auth.Actor): void {
+    Access.requireAgentRead(agentMaintainers.get(agentID) ?? [], actor)
+  }
+
+  async function saveAgentMaintainers(agentID: string, maintainers: readonly string[]): Promise<void> {
+    const unique = [...new Set(maintainers)]
+    await options.agents.saveMaintainers(agentID, unique)
+    agentMaintainers.set(agentID, unique)
+  }
+
+  async function reloadAgentChanges(): Promise<void> {
+    agentChanges.clear()
+    for (const change of await options.agents.changeRequests()) agentChanges.set(change.id, change)
+  }
+
+  function agentChangesOf(agentID: string): AgentStore.ChangeRequestRecord[] {
+    return [...agentChanges.values()].filter((change) => change.agentID === agentID)
+  }
+
+  function agentChangeByID(agentID: string, changeID: string): AgentStore.ChangeRequestRecord | undefined {
+    const change = agentChanges.get(changeID)
+    return change && change.agentID === agentID ? change : undefined
+  }
+
+  function toAgentChange(record: AgentStore.ChangeRequestRecord): AgentSpecContract.ChangeRequest {
+    return {
+      id: record.id as AgentSpecContract.ChangeRequest["id"],
+      agentID: record.agentID as AgentSpecContract.ChangeRequest["agentID"],
+      baseVersion: record.baseVersion,
+      revision: record.revision,
+      state: record.state,
+      title: record.title,
+      description: record.description,
+      spec: structuredClone(record.spec),
+      hash: record.hash,
+      authorID: record.authorID as AgentSpecContract.ChangeRequest["authorID"],
+      authorName: record.authorName,
+      review: record.review ? structuredClone(record.review) : null,
+      ...(record.conflicts === undefined ? {} : { conflicts: structuredClone(record.conflicts) }),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    }
+  }
+
+  function agentChangeConflict(
+    change: AgentStore.ChangeRequestRecord,
+    expectedRevision: number,
+  ): SavedAgentChange | undefined {
+    if (change.revision === expectedRevision) return undefined
+    return {
+      conflict: {
+        fields: [
+          {
+            path: ["expectedRevision"],
+            message: `Change request is at revision ${change.revision}; expected ${expectedRevision}`,
+          },
+        ],
+        current: toAgentChange(change),
+      },
+    }
+  }
+
+  function agentChangeConflictAfterReload(
+    agentID: string,
+    changeID: string,
+    expectedRevision: number,
+  ): SavedAgentChange {
+    const latest = agentChangeByID(agentID, changeID)
+    if (!latest) return { errors: [{ path: ["changeID"], message: `Unknown change request '${changeID}'` }] }
+    return {
+      conflict: {
+        fields: [
+          {
+            path: ["expectedRevision"],
+            message: `Change request is at revision ${latest.revision}; expected ${expectedRevision}`,
+          },
+        ],
+        current: toAgentChange(latest),
+      },
+    }
+  }
+
+  async function persistAgentChange(
+    record: AgentStore.ChangeRequestRecord,
+    expectedRevision?: number,
+  ): Promise<AgentStore.ChangeRequestRecord | undefined> {
+    try {
+      await options.agents.saveChangeRequest(record, expectedRevision)
+    } catch (cause) {
+      if (cause instanceof AgentStore.ConflictError) {
+        await reloadAgentChanges()
+        return undefined
+      }
+      throw cause
+    }
+    agentChanges.set(record.id, record)
+    return record
+  }
+
+  function agentChangeErrors(spec: AgentSpecContract.Info): FieldError[] {
+    const errors: FieldError[] = [...AgentSpecContract.boundViolations(spec)]
+    const others = [...specs.values()].filter((other) => other.id !== spec.id)
+    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
+      errors.push({ path: ["name"], message: `An agent named '${spec.name}' already exists` })
+    errors.push(...mcpSelectionReviewErrors(spec))
+    const result = compile(spec)
+    if ("errors" in result) errors.push(...result.errors)
+    return errors
+  }
+
+  async function openAgentChange(
+    agentID: string,
+    rawInput: AgentSpecContract.OpenChangeInput,
+    actor: Auth.Actor,
+  ): Promise<SavedAgentChange | undefined> {
+    if (!specs.has(agentID)) return undefined
+    requireAgentRead(agentID, actor)
+    const parsed = AgentSpecContract.OpenChangeInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const base = versionRecordOfAgent(agentID, parsed.data.baseVersion)
+    if (!base)
+      return {
+        errors: [
+          { path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` },
+        ],
+      }
+    const now = new Date().toISOString()
+    const change: AgentStore.ChangeRequestRecord = {
+      id: Id.create("changeRequest"),
+      agentID,
+      baseVersion: base.version,
+      revision: 1,
+      state: "open",
+      title: parsed.data.title ?? "",
+      description: parsed.data.description ?? "",
+      spec: structuredClone(base.spec),
+      hash: base.hash,
+      authorID: actor.id,
+      authorName: actor.name,
+      review: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const saved = await persistAgentChange(change)
+    if (!saved) return { errors: [{ path: ["id"], message: "The change request could not be saved; retry." }] }
+    return { change: toAgentChange(saved) }
+  }
+
+  async function updateAgentChange(
+    agentID: string,
+    changeID: string,
+    rawInput: AgentSpecContract.UpdateChangeInput,
+    actor: Auth.Actor,
+  ): Promise<SavedAgentChange | undefined> {
+    const change = agentChangeByID(agentID, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
+    const parsed = AgentSpecContract.UpdateChangeInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const { expectedRevision: _expected, title, description, ...fields } = parsed.data
+    const candidateInput = AgentSpecContract.Info.safeParse({
+      ...fields,
+      description: description ?? change.spec.description,
+      id: agentID,
+    })
+    if (!candidateInput.success) return { errors: zodErrors(candidateInput.error.issues) }
+    const errors = agentChangeErrors(candidateInput.data)
+    if (errors.length) return { errors }
+    const now = new Date().toISOString()
+    const next: AgentStore.ChangeRequestRecord = {
+      ...change,
+      revision: change.revision + 1,
+      state: change.state === "rejected" ? "open" : change.state,
+      title: title === undefined ? change.title : title,
+      description: description === undefined ? change.description : description,
+      spec: candidateInput.data,
+      hash: Hash.agent(candidateInput.data),
+      updatedAt: now,
+    }
+    delete next.conflicts
+    const saved = await persistAgentChange(next, change.revision)
+    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    return { change: toAgentChange(saved) }
+  }
+
+  async function submitAgentChange(
+    agentID: string,
+    changeID: string,
+    rawInput: AgentSpecContract.ChangeSubmitInput,
+    actor: Auth.Actor,
+  ): Promise<SavedAgentChange | undefined> {
+    const change = agentChangeByID(agentID, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
+    const parsed = AgentSpecContract.ChangeSubmitInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const now = new Date().toISOString()
+    const review = Change.Review.parse({
+      id: Id.create("changeReview"),
+      changeID: change.id,
+      version: change.baseVersion,
+      hash: change.hash,
+      submitterID: actor.id,
+      submitterName: actor.name,
+      state: "pending",
+      note: parsed.data.note ?? null,
+      decisionNote: null,
+      reviewerID: null,
+      reviewerName: null,
+      publishedVersion: null,
+      revision: change.revision,
+      createdAt: now,
+      decidedAt: null,
+    })
+    const next: AgentStore.ChangeRequestRecord = { ...change, state: "submitted", review, updatedAt: now }
+    const saved = await persistAgentChange(next, change.revision)
+    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    return { change: toAgentChange(saved) }
+  }
+
+  async function approveAgentChange(
+    agentID: string,
+    changeID: string,
+    rawInput: AgentSpecContract.ChangeDecideInput,
+    actor: Auth.Actor,
+  ): Promise<SavedAgentChange | undefined> {
+    if (!specs.has(agentID)) return undefined
+    requireAgentMaintainer(agentID, actor)
+    const change = agentChangeByID(agentID, changeID)
+    if (!change) return undefined
+    if (change.authorID === actor.id && !Access.isAdmin(actor))
+      throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
+    const parsed = AgentSpecContract.ChangeDecideInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state !== "submitted")
+      return {
+        errors: [
+          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be approved` },
+        ],
+      }
+    const review = change.review
+    if (!review || review.state !== "pending")
+      return { errors: [{ path: ["review"], message: "Submit the change request for review before approving" }] }
+    if (review.revision !== change.revision || review.hash !== change.hash)
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message:
+              "The change request changed since this review was submitted; submit the current revision for review",
+          },
+        ],
+      }
+    const latest = latestVersionOfAgent(agentID)
+    if (!latest || change.baseVersion !== latest.version)
+      return {
+        errors: [
+          {
+            path: ["baseVersion"],
+            message: `The change request is based on version ${change.baseVersion}; rebase onto the published version first`,
+          },
+        ],
+      }
+    if (change.conflicts && change.conflicts.length)
+      return {
+        errors: [
+          { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
+        ],
+      }
+    const spec = structuredClone(change.spec)
+    if (spec.id !== agentID)
+      return { errors: [{ path: ["spec", "id"], message: "The change request targets another agent" }] }
+    const errors = agentChangeErrors(spec)
+    if (errors.length) return { errors }
+    const others = [...specs.values()].filter((other) => other.id !== agentID)
+    const failed = dependentFailure(agentID, spec, publishLabels())
+    if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
+    const dependents = others.filter((other) => other.subagents.includes(agentID))
+    const brokenDependent = dependents.find((other) => "errors" in compile(other, spec))
+    if (brokenDependent)
+      return {
+        errors: [{ path: ["mode"], message: `'${brokenDependent.name}' uses this agent as a subagent` }],
+      }
+    let entry: Revision.Entry<AgentSpecContract.Info>
+    try {
+      entry = await options.agents.saveDraft(agentID, spec, specRevisions.get(agentID))
+    } catch (cause) {
+      const conflict = await draftConflict(cause, agentID)
+      return { errors: conflict.conflict.fields }
+    }
+    specs.set(agentID, entry.value)
+    specRevisions.set(agentID, entry.revision)
+    const decisionNote = parsed.data.note ?? null
+    const published = await publishVersionFor(entry.value, {
+      changelog: decisionNote,
+      author: actor.id,
+      expectedRevision: entry.revision,
+      promote: autoPromote(),
+    })
+    if (!published.ok) {
+      if (published.cause instanceof Revision.ConflictError) {
+        const conflict = await draftConflict(published.cause, agentID)
+        return { errors: conflict.conflict.fields }
+      }
+      return { errors: [{ path: ["id"], message: message(published.cause) }] }
+    }
+    refresh()
+    const now = new Date().toISOString()
+    const approvedReview = Change.Review.parse({
+      ...review,
+      state: "approved",
+      decisionNote,
+      reviewerID: actor.id,
+      reviewerName: actor.name,
+      publishedVersion: published.record.version,
+      decidedAt: now,
+    })
+    const next: AgentStore.ChangeRequestRecord = {
+      ...change,
+      state: "approved",
+      review: approvedReview,
+      updatedAt: now,
+    }
+    const saved = await persistAgentChange(next, change.revision)
+    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    return { change: toAgentChange(saved) }
+  }
+
+  async function rejectAgentChange(
+    agentID: string,
+    changeID: string,
+    rawInput: AgentSpecContract.ChangeDecideInput,
+    actor: Auth.Actor,
+  ): Promise<SavedAgentChange | undefined> {
+    if (!specs.has(agentID)) return undefined
+    requireAgentMaintainer(agentID, actor)
+    const change = agentChangeByID(agentID, changeID)
+    if (!change) return undefined
+    const parsed = AgentSpecContract.ChangeDecideInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state !== "submitted")
+      return {
+        errors: [
+          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be rejected` },
+        ],
+      }
+    const review = change.review
+    if (!review || review.state !== "pending")
+      return { errors: [{ path: ["review"], message: "Submit the change request for review before rejecting" }] }
+    if (review.revision !== change.revision)
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message:
+              "The change request changed since this review was submitted; submit the current revision for review",
+          },
+        ],
+      }
+    const now = new Date().toISOString()
+    const rejected = Change.Review.parse({
+      ...review,
+      state: "rejected",
+      decisionNote: parsed.data.note ?? null,
+      reviewerID: actor.id,
+      reviewerName: actor.name,
+      decidedAt: now,
+    })
+    const next: AgentStore.ChangeRequestRecord = {
+      ...change,
+      state: "rejected",
+      review: rejected,
+      updatedAt: now,
+    }
+    const saved = await persistAgentChange(next, change.revision)
+    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    return { change: toAgentChange(saved) }
+  }
+
+  async function rebaseAgentChange(
+    agentID: string,
+    changeID: string,
+    rawInput: AgentSpecContract.ChangeRebaseInput,
+    actor: Auth.Actor,
+  ): Promise<SavedAgentChange | undefined> {
+    const change = agentChangeByID(agentID, changeID)
+    if (!change) return undefined
+    if (change.authorID !== actor.id) requireAgentMaintainer(agentID, actor)
+    const parsed = AgentSpecContract.ChangeRebaseInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
+    if (stale) return stale
+    if (change.state === "approved" || change.state === "superseded")
+      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
+    const latest = latestVersionOfAgent(agentID)
+    if (!latest)
+      return { errors: [{ path: ["baseVersion"], message: "The agent has no published version to rebase onto" }] }
+    const base = versionRecordOfAgent(agentID, change.baseVersion)
+    if (!base)
+      return {
+        errors: [{ path: ["baseVersion"], message: `Base version ${change.baseVersion} does not exist` }],
+      }
+    if (base.version === latest.version) return { change: toAgentChange(change) }
+    const merged = ToolboxChanges.merge(base.spec, change.spec, latest.spec)
+    const now = new Date().toISOString()
+    const next: AgentStore.ChangeRequestRecord = {
+      ...change,
+      baseVersion: latest.version,
+      revision: change.revision + 1,
+      spec: merged.spec,
+      hash: Hash.agent(merged.spec),
+      conflicts: merged.conflicts,
+      updatedAt: now,
+    }
+    const saved = await persistAgentChange(next, change.revision)
+    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    return { change: toAgentChange(saved) }
+  }
+
   function gateKey(itemID: string, label: string) {
     return `${itemID}\0${label}`
   }
@@ -3371,12 +4537,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!item) return undefined
     if (item.kind === "mcp")
       return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
-    if (actor) Access.requireAdmin(actor)
+    if (actor) requireItemMaintainer(id, actor)
     const parsedLabel = parseMovableLabel(label)
     if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
     const parsed = Registry.PromoteInput.safeParse(input)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     const target = parsed.data
+    if (target.override && (!actor || !Access.isAdmin(actor)))
+      throw new Access.ForbiddenError("Only an admin may override a failing label gate")
     const history = await options.registry.versions(id)
     if (!history.some((version) => version.version === target.version))
       return {
@@ -3463,7 +4631,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...(reason === undefined ? {} : { reason }),
       })
     }
-    return { item: promoted }
+    return { item: itemView(promoted) }
   }
 
   /**
@@ -3663,6 +4831,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
+    if (existing === undefined && actor) await saveAgentMaintainers(entry.value.id, [actor.id])
     if (!agentVersionRecords.has(entry.value.id)) agentVersionRecords.set(entry.value.id, [])
     if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
     let currentVersion = latestVersionOfAgent(entry.value.id)
@@ -3690,10 +4859,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function saveDraftAgent(
     id: string,
     input: AgentSpecContract.SaveDraftInput,
-    _actor?: Auth.Actor,
+    actor?: Auth.Actor,
   ): Promise<SavedDraft | undefined> {
     await refreshConnections()
     if (!specs.has(id)) return undefined
+    if (actor) requireAgentMaintainer(id, actor)
     const { expectedRevision, ...fields } = input
     const spec = { ...fields, id } as AgentSpecContract.Info
     const boundErrors = AgentSpecContract.boundViolations(spec)
@@ -3726,6 +4896,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     await refreshConnections()
     const spec = specs.get(id)
     if (!spec) return undefined
+    if (actor) requireAgentMaintainer(id, actor)
     const result = compile(spec)
     if ("errors" in result) return result
     const latest = latestVersionOfAgent(id)
@@ -3750,6 +4921,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     actor?: Auth.Actor,
   ): Promise<PromotedAgent | undefined> {
     if (!specs.has(id)) return undefined
+    if (actor) requireAgentMaintainer(id, actor)
     if (!/^[a-z0-9][a-z0-9-]*$/.test(label) || label.length > 40)
       return { errors: [{ path: ["label"], message: "Use lowercase letters, digits and -" }] }
     const target = versionRecordOfAgent(id, input.version)
@@ -3836,6 +5008,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return undefined
   }
 
+  function agentDetailOf(id: string): AgentSpecContract.Detail | undefined {
+    const spec = specs.get(id)
+    if (!spec) return undefined
+    const key = compileKey(id, "draft")
+    const warnings = compiled.get(key)?.warnings ?? []
+    return {
+      spec,
+      errors: broken.get(key) ?? [],
+      revision: specRevisions.get(id) ?? 1,
+      maintainers: agentMaintainerInfos(id),
+      ...(warnings.length ? { warnings } : {}),
+    }
+  }
+
   async function agentDraftView(id: string): Promise<AgentSpecContract.Draft | undefined> {
     const record = await options.agents.draft(id)
     if (!record) return undefined
@@ -3846,6 +5032,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       spec: record.spec,
       errors: draftErrors(id),
       labels: { ...record.labels },
+      maintainers: agentMaintainerInfos(id),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     }
@@ -3872,6 +5059,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ? specs.get(agentID)
         : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase())
     if (agentID !== undefined && !existing) return undefined
+    if (existing && actor) requireAgentMaintainer(existing.id, actor)
     if (expectedDraftRevision !== undefined) {
       if (!existing)
         return {
@@ -4059,7 +5247,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       author: actor?.id ?? "system",
       ...(requestedRevision === undefined ? {} : { expectedRevision: requestedRevision }),
     })
-    return saved.ok ? { item: saved.item } : { conflict: saved.conflict }
+    if (!saved.ok) return { conflict: saved.conflict }
+    if (previous === undefined && actor) await saveItemMaintainers(saved.item.id, [actor.id])
+    return { item: itemView(saved.item) }
   }
 
   function subagentRefID(ref: AgentSpecContract.SubagentRef): string {
@@ -4340,9 +5530,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (kind === "skill") await releaseUnreferencedFiles(files)
       return { conflict: saved.conflict }
     }
+    if (existing === undefined && actor) await saveItemMaintainers(saved.item.id, [actor.id])
     if (kind === "skill" && existing?.kind === "skill")
       await releaseUnreferencedFiles(existing.spec.files.filter((file) => !files.some((entry) => entry.id === file.id)))
-    return { item: saved.item }
+    return { item: itemView(saved.item) }
   }
 
   /** Resolves a classifier guardrail's Studio provider and model through the Model port. */

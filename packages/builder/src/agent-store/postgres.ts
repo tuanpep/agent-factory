@@ -3,6 +3,7 @@ export * as PostgresAgentStore from "./postgres"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Change } from "@xone/contracts/change"
 import { SQL } from "bun"
 
 import { AgentStore } from "../agent-store"
@@ -170,6 +171,32 @@ const STEPS = [
       PRIMARY KEY (agent_id, id)
     );
   CREATE INDEX agent_instruction_draft_agent ON agent_instruction_draft (agent_id, created_at);`,
+  // Maintainers and contributor change requests per agent.
+  `CREATE TABLE agent_maintainer (
+      agent_id  TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      user_id   TEXT NOT NULL,
+      ordinal   INTEGER NOT NULL,
+      PRIMARY KEY (agent_id, user_id)
+    );
+   CREATE INDEX agent_maintainer_user ON agent_maintainer (user_id);
+   CREATE TABLE agent_change_request (
+      id           TEXT PRIMARY KEY,
+      agent_id     TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      base_version INTEGER NOT NULL CHECK (base_version >= 1),
+      revision     INTEGER NOT NULL CHECK (revision >= 1),
+      state        TEXT NOT NULL,
+      title        TEXT NOT NULL DEFAULT '',
+      description  TEXT NOT NULL DEFAULT '',
+      spec         JSON NOT NULL,
+      hash         TEXT NOT NULL,
+      author_id    TEXT NOT NULL,
+      author_name  TEXT NOT NULL,
+      review       JSON,
+      conflicts    JSON,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+   CREATE INDEX agent_change_request_agent ON agent_change_request (agent_id, created_at, id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -212,6 +239,24 @@ interface DraftRow {
   updated_at: Date | string
 }
 
+interface ChangeRequestRow {
+  id: string
+  agent_id: string
+  base_version: number
+  revision: number
+  state: string
+  title: string
+  description: string
+  spec: string
+  hash: string
+  author_id: string
+  author_name: string
+  review: string | null
+  conflicts: string | null
+  created_at: Date | string
+  updated_at: Date | string
+}
+
 interface LabelRow {
   label: string
   version: number
@@ -235,6 +280,24 @@ const readDraft = (row: InstructionDraftRow): AgentStore.InstructionDraftRecord 
   text: row.text,
   evidenceRunIDs: JSON.parse(row.evidence_run_ids) as string[],
   status: row.status as AgentStore.InstructionDraftRecord["status"],
+  createdAt: iso(row.created_at),
+  updatedAt: iso(row.updated_at),
+})
+
+const readChangeRequest = (row: ChangeRequestRow): AgentStore.ChangeRequestRecord => ({
+  id: row.id,
+  agentID: row.agent_id,
+  baseVersion: row.base_version,
+  revision: row.revision,
+  state: row.state as Change.State,
+  title: row.title,
+  description: row.description,
+  spec: AgentSpec.Info.parse(JSON.parse(row.spec)),
+  hash: row.hash,
+  authorID: row.author_id,
+  authorName: row.author_name,
+  review: row.review === null ? null : (JSON.parse(row.review) as Change.Review),
+  ...(row.conflicts === null ? {} : { conflicts: JSON.parse(row.conflicts) as Change.FieldError[] }),
   createdAt: iso(row.created_at),
   updatedAt: iso(row.updated_at),
 })
@@ -429,6 +492,56 @@ export function connect(sql: SQL): AgentStore.Store {
           ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         return AgentSpec.LabelTarget.parse({ label, version })
       }) as Promise<AgentSpec.LabelTarget>,
+    async maintainers(agentID) {
+      const rows: { user_id: string }[] =
+        await sql`SELECT user_id FROM agent_maintainer WHERE agent_id = ${agentID} ORDER BY ordinal, user_id`
+      return rows.map((row) => row.user_id)
+    },
+    async saveMaintainers(agentID, maintainers) {
+      const unique = [...new Set(maintainers)]
+      await sql.begin(async (tx) => {
+        await tx`DELETE FROM agent_maintainer WHERE agent_id = ${agentID}`
+        for (const [ordinal, userID] of unique.entries()) {
+          await tx`INSERT INTO agent_maintainer (agent_id, user_id, ordinal)
+            VALUES (${agentID}, ${userID}, ${ordinal})`
+        }
+      })
+    },
+    async changeRequests() {
+      const rows: ChangeRequestRow[] =
+        await sql`SELECT id, agent_id, base_version::int AS base_version, revision::int AS revision, state, title,
+            description, spec::text AS spec, hash, author_id, author_name, review::text AS review,
+            conflicts::text AS conflicts, created_at, updated_at
+          FROM agent_change_request ORDER BY created_at, id`
+      return rows.map(readChangeRequest)
+    },
+    saveChangeRequest: async (record, expectedRevision) => {
+      const review = record.review === null ? null : JSON.stringify(record.review)
+      const conflicts = record.conflicts === undefined ? null : JSON.stringify(record.conflicts)
+      if (expectedRevision === undefined) {
+        await sql`INSERT INTO agent_change_request
+            (id, agent_id, base_version, revision, state, title, description, spec, hash, author_id, author_name,
+              review, conflicts, created_at, updated_at)
+          VALUES (${record.id}, ${record.agentID}, ${record.baseVersion}, ${record.revision}, ${record.state},
+            ${record.title}, ${record.description}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
+            ${record.authorID}, ${record.authorName}, ${review}::text::json, ${conflicts}::text::json,
+            ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)
+          ON CONFLICT (id) DO UPDATE SET
+            base_version = EXCLUDED.base_version, revision = EXCLUDED.revision, state = EXCLUDED.state,
+            title = EXCLUDED.title, description = EXCLUDED.description, spec = EXCLUDED.spec, hash = EXCLUDED.hash,
+            review = EXCLUDED.review, conflicts = EXCLUDED.conflicts, updated_at = EXCLUDED.updated_at`
+        return
+      }
+      const updated: { id: string }[] =
+        await sql`UPDATE agent_change_request SET
+            base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
+            title = ${record.title}, description = ${record.description},
+            spec = ${JSON.stringify(record.spec)}::text::json, hash = ${record.hash},
+            review = ${review}::text::json, conflicts = ${conflicts}::text::json,
+            updated_at = ${record.updatedAt}::timestamptz
+          WHERE id = ${record.id} AND revision = ${expectedRevision} RETURNING id`
+      if (!updated[0]) throw new AgentStore.ConflictError(`Change request ${record.id} changed while saving`)
+    },
     close: async () => {},
   }
 }

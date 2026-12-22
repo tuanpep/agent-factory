@@ -26,13 +26,17 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
 
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
+import { ChangeRequestsPanel, type ChangeRequestsApi } from "@/app/_components/change-requests-panel";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { MaintainersPanel } from "@/app/_components/maintainers-panel";
 import { DeleteButton } from "@/app/_components/delete-button";
 import {
   FieldIssueSummary,
@@ -116,11 +120,24 @@ export function AgentEditor({
   const t = useTranslations("Agents");
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
+  const user = useOptionalAuth()?.user ?? { id: "", role: "admin" as const };
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
   const id = detail?.spec.id ?? draftRecord?.agentID;
+  const changeApi = useMemo<ChangeRequestsApi>(
+    () => ({
+      list: () => client.agent.changes(id ?? ""),
+      open: (input) => client.agent.openChange(id ?? "", input),
+      update: (changeID, input) => client.agent.updateChange(id ?? "", changeID, input as never),
+      submit: (changeID, input) => client.agent.submitChange(id ?? "", changeID, input),
+      approve: (changeID, input) => client.agent.approveChange(id ?? "", changeID, input),
+      reject: (changeID, input) => client.agent.rejectChange(id ?? "", changeID, input),
+      rebase: (changeID, input) => client.agent.rebaseChange(id ?? "", changeID, input),
+    }),
+    [id],
+  );
   const versioned = detail !== undefined;
   const tab = parseAgentEditorTab(searchParams.get("tab"), versioned);
   const showTestAside =
@@ -536,6 +553,34 @@ export function AgentEditor({
               readOnly={readOnly}
               onDraftChange={applyRelease}
               name={detail?.spec.name}
+            />
+          ) : null,
+        },
+        {
+          value: "changes",
+          label: t("tabs.changes"),
+          content: id ? (
+            <ChangeRequestsPanel
+              cacheKey={`agent:${id}:changes`}
+              api={changeApi}
+              user={user}
+              maintainers={detail?.maintainers ?? []}
+              defaultBaseVersion={release.labels?.latest ?? release.labels?.production ?? 1}
+            />
+          ) : null,
+        },
+        {
+          value: "maintainers",
+          label: t("tabs.maintainers"),
+          content: id ? (
+            <MaintainersPanel
+              maintainers={detail?.maintainers ?? draftRecord?.maintainers ?? []}
+              user={user}
+              onSave={async (maintainers) => {
+                const saved = await client.agent.maintainers(id, { maintainers });
+                onReload?.();
+                return saved.maintainers ?? [];
+              }}
             />
           ) : null,
         },

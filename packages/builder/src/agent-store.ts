@@ -1,6 +1,7 @@
 export * as AgentStore from "./agent-store"
 
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
 
 import { Hash } from "./hash"
@@ -84,7 +85,45 @@ export interface Store {
   label(agentID: string, label: string): Promise<number | undefined>
   /** Moves or creates a label pointer to a published version. */
   promote(agentID: string, label: string, version: number, options?: PromoteOptions): Promise<AgentSpec.LabelTarget>
+  /** Stored maintainers for one agent, oldest first by list order. */
+  maintainers(agentID: string): Promise<string[]>
+  /** Replaces an agent's maintainers. */
+  saveMaintainers(agentID: string, maintainers: string[]): Promise<void>
+  /** Every agent change request, regardless of agent. */
+  changeRequests(): Promise<ChangeRequestRecord[]>
+  /** Saves a change request; with `expectedRevision`, the stored revision must still match. */
+  saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
   close(): Promise<void>
+}
+
+/** One user who maintains an agent, in the order the agent lists them. */
+export interface MaintainerRecord {
+  agentID: string
+  userID: string
+}
+
+/** A private draft proposed against a published agent version; approval publishes it. */
+export interface ChangeRequestRecord {
+  id: string
+  agentID: string
+  baseVersion: number
+  revision: number
+  state: Change.State
+  title: string
+  description: string
+  spec: AgentSpec.Info
+  hash: string
+  authorID: string
+  authorName: string
+  review: Change.Review | null
+  conflicts?: Change.FieldError[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** Thrown by the store when a change request write loses a revision race. */
+export class ConflictError extends Error {
+  override name = "AgentChangeConflict"
 }
 
 /** Stable draft id for one agent + normalized instruction text. */
@@ -102,6 +141,8 @@ export function memory(): Store {
   const history = new Map<string, VersionRecord[]>()
   const labels = new Map<string, Map<string, number>>()
   const drafts = new Map<string, InstructionDraftRecord[]>()
+  const maintainerRecords = new Map<string, string[]>()
+  const changeRecords = new Map<string, ChangeRequestRecord>()
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
@@ -171,6 +212,8 @@ export function memory(): Store {
       history.delete(id)
       drafts.delete(id)
       labels.delete(id)
+      maintainerRecords.delete(id)
+      for (const [changeID, change] of changeRecords) if (change.agentID === id) changeRecords.delete(changeID)
     },
     versions: async (agentID) =>
       (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
@@ -266,6 +309,19 @@ export function memory(): Store {
       }
       setLabel(agentID, label, version)
       return AgentSpec.LabelTarget.parse({ label, version })
+    },
+    maintainers: async (agentID) => [...(maintainerRecords.get(agentID) ?? [])],
+    async saveMaintainers(agentID, maintainers) {
+      maintainerRecords.set(agentID, [...new Set(maintainers)])
+    },
+    changeRequests: async () => [...changeRecords.values()].map((record) => structuredClone(record)),
+    async saveChangeRequest(record, expectedRevision) {
+      if (expectedRevision !== undefined) {
+        const existing = changeRecords.get(record.id)
+        if (!existing || existing.revision !== expectedRevision)
+          throw new ConflictError(`Change request ${record.id} changed while saving`)
+      }
+      changeRecords.set(record.id, structuredClone(record))
     },
     close: async () => {},
   }

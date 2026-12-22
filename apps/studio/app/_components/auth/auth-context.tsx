@@ -17,3 +17,7 @@ export function useAuth(): Session {
   if (!value) throw new Error("useAuth must be used inside AuthGate");
   return value;
 }
+
+export function useOptionalAuth(): Session | undefined {
+  return useContext(AuthContext);
+}

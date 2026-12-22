@@ -807,6 +807,8 @@
       "editor": "Trình biên tập",
       "tests": "Kiểm thử",
       "versions": "Phiên bản & nhãn",
+      "changes": "Thay đổi",
+      "maintainers": "Người duy trì",
       "triggers": "Kích hoạt",
       "test": "Kiểm thử",
       "memory": "Bộ nhớ",
@@ -2322,6 +2324,8 @@
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
       "labels": "Nhãn",
+      "changes": "Thay đổi",
+      "maintainers": "Người duy trì",
       "test": "Bàn thử nghiệm",
       "usage": "Mức sử dụng"
     },

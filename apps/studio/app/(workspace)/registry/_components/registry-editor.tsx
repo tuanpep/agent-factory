@@ -20,13 +20,17 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
 
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
+import { ChangeRequestsPanel, type ChangeRequestsApi } from "@/app/_components/change-requests-panel";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { MaintainersPanel } from "@/app/_components/maintainers-panel";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { EditorPage } from "@/app/_components/editor-page";
 import {
@@ -101,6 +105,7 @@ export function RegistryEditor({
   const t = useTranslations("Registry");
   const tCommon = useTranslations("Common");
   const tRules = useTranslations("Rules");
+  const user = useOptionalAuth()?.user ?? { id: "", role: "admin" as const };
   const router = useRouter();
   const providers = useResource("provider.list", () => {
     const provider = client.provider;
@@ -112,6 +117,18 @@ export function RegistryEditor({
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
   const id = detail?.id;
+  const changeApi = useMemo<ChangeRequestsApi>(
+    () => ({
+      list: () => client.registry.changes(id ?? ""),
+      open: (input) => client.registry.openChange(id ?? "", input),
+      update: (changeID, input) => client.registry.updateChange(id ?? "", changeID, input as never),
+      submit: (changeID, input) => client.registry.submitChange(id ?? "", changeID, input),
+      approve: (changeID, input) => client.registry.approveChange(id ?? "", changeID, input),
+      reject: (changeID, input) => client.registry.rejectChange(id ?? "", changeID, input),
+      rebase: (changeID, input) => client.registry.rebaseChange(id ?? "", changeID, input),
+    }),
+    [id],
+  );
   const legacy = isLegacyStdio(detail);
   const mcpReadOnly = kind === "mcp" || detail?.kind === "mcp";
   const locked = readOnly || mcpReadOnly;
@@ -544,6 +561,36 @@ export function RegistryEditor({
                 usage={usage}
                 readOnly={readOnly}
                 onChanged={onReload}
+              />
+            ) : null,
+        },
+        {
+          value: "changes",
+          label: t("tabs.changes"),
+          content:
+            id && detail ? (
+              <ChangeRequestsPanel
+                cacheKey={`registry:${id}:changes`}
+                api={changeApi}
+                user={user}
+                maintainers={detail.maintainers ?? []}
+                defaultBaseVersion={detail.labels?.latest ?? detail.labels?.production ?? 1}
+              />
+            ) : null,
+        },
+        {
+          value: "maintainers",
+          label: t("tabs.maintainers"),
+          content:
+            id && detail ? (
+              <MaintainersPanel
+                maintainers={detail.maintainers ?? []}
+                user={user}
+                onSave={async (maintainers) => {
+                  const saved = await client.registry.maintainers(id, { maintainers });
+                  onReload?.();
+                  return saved.maintainers ?? [];
+                }}
               />
             ) : null,
         },

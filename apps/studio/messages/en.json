@@ -804,6 +804,8 @@
       "editor": "Editor",
       "tests": "Tests",
       "versions": "Versions & labels",
+      "changes": "Changes",
+      "maintainers": "Maintainers",
       "triggers": "Triggers",
       "test": "Test",
       "memory": "Memory",
@@ -2319,6 +2321,8 @@
       "editor": "Editor",
       "versions": "Versions",
       "labels": "Labels",
+      "changes": "Changes",
+      "maintainers": "Maintainers",
       "test": "Test bench",
       "usage": "Usage"
     },

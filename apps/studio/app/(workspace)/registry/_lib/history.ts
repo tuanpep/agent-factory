@@ -9,6 +9,8 @@ export const REGISTRY_EDITOR_TABS = [
   "editor",
   "versions",
   "labels",
+  "changes",
+  "maintainers",
   "test",
   "usage",
 ] as const;
@@ -22,7 +24,11 @@ export function parseRegistryEditorTab(
 ): RegistryEditorTab {
   if (
     versioned &&
-    (value === "versions" || value === "labels" || value === "usage")
+    (value === "versions" ||
+      value === "labels" ||
+      value === "changes" ||
+      value === "maintainers" ||
+      value === "usage")
   )
     return value;
   if (guardrail && value === "test") return "test";

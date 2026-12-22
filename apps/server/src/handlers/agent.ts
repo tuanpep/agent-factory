@@ -1,11 +1,15 @@
 import { Api } from "@xone/contracts/api"
+import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Builder } from "@xone/builder/builder"
+import type { IdentityStore } from "@xone/builder/identity-store"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
-export function agentHandlers(app: Builder.Info) {
+export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store) {
+  const lookupNames = async () =>
+    identity ? new Map((await identity.listUsers()).map((account) => [account.id, account.name])) : new Map<string, string>()
   return (
     new Hono()
       .get(Api.routes.agent.list.path, () => Http.json(app.engine.summaries()))
@@ -14,9 +18,9 @@ export function agentHandlers(app: Builder.Info) {
         if ("response" in input) return input.response
         return respond(await app.agents.create(input.data, Middleware.actorOf(c)), 201)
       })
-      .get(Api.routes.agent.get.path, (c) => {
-        const found = app.agents.get(c.req.param("agentID"))
-        return found ? Http.json(found) : missing()
+      .get(Api.routes.agent.get.path, async (c) => {
+        const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
+        return found ? Http.json(namedDetail(found, await lookupNames())) : missing()
       })
       .put(Api.routes.agent.update.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.update.body)
@@ -26,13 +30,13 @@ export function agentHandlers(app: Builder.Info) {
       })
       .get(Api.routes.agent.draft.path, async (c) => {
         const draft = await app.agents.draft(c.req.param("agentID"))
-        return draft ? Http.json(draft) : missing()
+        return draft ? Http.json(namedDraft(draft, await lookupNames())) : missing()
       })
       .put(Api.routes.agent.saveDraft.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.saveDraft.body)
         if ("response" in input) return input.response
         const saved = await app.agents.saveDraft(c.req.param("agentID"), input.data, Middleware.actorOf(c))
-        return saved ? draftResult(saved) : missing()
+        return saved ? draftResult(saved, await lookupNames()) : missing()
       })
       .post(Api.routes.agent.publish.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.publish.body)
@@ -52,14 +56,14 @@ export function agentHandlers(app: Builder.Info) {
         return saved ? promotedResult(saved) : missing()
       })
       .get(Api.routes.agent.versions.path, async (c) => {
-        const versions = await app.agents.versions(c.req.param("agentID"))
+        const versions = await app.agents.versions(c.req.param("agentID"), Middleware.actorOf(c))
         return versions ? Http.json(versions) : missing()
       })
       .get(Api.routes.agent.version.path, async (c) => {
         const version = Number(c.req.param("version"))
         if (!Number.isInteger(version) || version < 1)
           return Http.error("bad_request", "Version must be a positive integer")
-        const found = await app.agents.version(c.req.param("agentID"), version)
+        const found = await app.agents.version(c.req.param("agentID"), version, Middleware.actorOf(c))
         return found ? Http.json(found) : missing()
       })
       .get(Api.routes.agent.diff.path, async (c) => {
@@ -67,7 +71,7 @@ export function agentHandlers(app: Builder.Info) {
         const to = Number(c.req.param("to"))
         if (!Number.isInteger(from) || from < 1 || !Number.isInteger(to) || to < 1)
           return Http.error("bad_request", "Versions must be positive integers")
-        const diff = await app.agents.diff(c.req.param("agentID"), from, to)
+        const diff = await app.agents.diff(c.req.param("agentID"), from, to, Middleware.actorOf(c))
         return diff ? Http.json(diff) : missing()
       })
       .delete(Api.routes.agent.remove.path, async (c) => {
@@ -75,7 +79,10 @@ export function agentHandlers(app: Builder.Info) {
         if (removed === false) return missing()
         return removed === true ? Http.empty() : Http.invalid(removed.errors)
       })
-      .get(Api.routes.agent.specs.path, () => Http.json(app.agents.list()))
+      .get(Api.routes.agent.specs.path, async () => {
+        const lookup = await lookupNames()
+        return Http.json(app.agents.list().map((detail) => namedDetail(detail, lookup)))
+      })
       // Saved agent test cases and runs (registry v2 phase 4). `tests/run` is registered before `:testID`.
       .get(Api.routes.agentTest.list.path, async (c) => {
         const cases = await app.agentTests.list(c.req.param("agentID"))
@@ -122,7 +129,7 @@ export function agentHandlers(app: Builder.Info) {
       .get(Api.routes.agent.export.path, async (c) => {
         const query = Http.query(c.req.raw, Api.routes.agent.export.query)
         if ("response" in query) return query.response
-        const exported = await app.agents.export(c.req.param("agentID"), query.data)
+        const exported = await app.agents.export(c.req.param("agentID"), query.data, Middleware.actorOf(c))
         if (!exported) return missing()
         if ("errors" in exported) return Http.invalid(exported.errors)
         return new Response(exported.content.slice().buffer, {
@@ -146,11 +153,117 @@ export function agentHandlers(app: Builder.Info) {
         if (!saved) return missing()
         return respond(saved, existing ? 200 : 201)
       })
+      .put(Api.routes.agent.maintainers.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.maintainers.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.maintainers(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        return saved ? agentDetailResult(saved, await lookupNames()) : missing()
+      })
+      .get(Api.routes.agent.changes.path, (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.changes.query)
+        if ("response" in query) return query.response
+        const changes = app.agents.changes(c.req.param("agentID"), query.data, Middleware.actorOf(c))
+        return changes ? Http.json(changes) : missing()
+      })
+      .post(Api.routes.agent.openChange.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.openChange.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.openChange(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        return saved ? agentSavedChange(saved, 201) : missing()
+      })
+      .get(Api.routes.agent.change.path, (c) => {
+        const change = app.agents.change(c.req.param("agentID"), c.req.param("changeID"), Middleware.actorOf(c))
+        return change ? Http.json(change) : missingAgentChange()
+      })
+      .put(Api.routes.agent.updateChange.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.updateChange.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.updateChange(
+          c.req.param("agentID"),
+          c.req.param("changeID"),
+          input.data,
+          Middleware.actorOf(c),
+        )
+        return saved ? agentSavedChange(saved) : missingAgentChange()
+      })
+      .post(Api.routes.agent.submitChange.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.submitChange.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.submitChange(
+          c.req.param("agentID"),
+          c.req.param("changeID"),
+          input.data,
+          Middleware.actorOf(c),
+        )
+        return saved ? agentSavedChange(saved) : missingAgentChange()
+      })
+      .post(Api.routes.agent.approveChange.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.approveChange.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.approveChange(
+          c.req.param("agentID"),
+          c.req.param("changeID"),
+          input.data,
+          Middleware.actorOf(c),
+        )
+        return saved ? agentSavedChange(saved) : missingAgentChange()
+      })
+      .post(Api.routes.agent.rejectChange.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.rejectChange.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.rejectChange(
+          c.req.param("agentID"),
+          c.req.param("changeID"),
+          input.data,
+          Middleware.actorOf(c),
+        )
+        return saved ? agentSavedChange(saved) : missingAgentChange()
+      })
+      .post(Api.routes.agent.rebaseChange.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.rebaseChange.body)
+        if ("response" in input) return input.response
+        const saved = await app.agents.rebaseChange(
+          c.req.param("agentID"),
+          c.req.param("changeID"),
+          input.data,
+          Middleware.actorOf(c),
+        )
+        return saved ? agentSavedChange(saved) : missingAgentChange()
+      })
   )
 }
 
 function missing() {
   return Http.error("not_found", "No agent with that ID")
+}
+
+function namedDetail<T extends { maintainers?: readonly { id: string; name: string }[] }>(
+  detail: T,
+  lookup: Map<string, string>,
+): T {
+  return detail.maintainers === undefined
+    ? detail
+    : {
+        ...detail,
+        maintainers: detail.maintainers.map((entry) => ({ ...entry, name: lookup.get(entry.id) ?? entry.name })),
+      }
+}
+
+function namedDraft(draft: AgentSpec.Draft, lookup: Map<string, string>): AgentSpec.Draft {
+  return namedDetail(draft, lookup)
+}
+
+function missingAgentChange() {
+  return Http.error("not_found", "No change request with that ID")
+}
+
+function agentSavedChange(saved: Builder.SavedAgentChange, status = 200) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.change, status)
+}
+
+function agentDetailResult(saved: Builder.SavedAgentDetail, lookup: Map<string, string> = new Map()) {
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(namedDetail(saved.detail, lookup))
 }
 
 function missingTest() {
@@ -162,9 +275,13 @@ function respond(saved: Builder.Saved, status = 200) {
   return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.spec, status)
 }
 
-function draftResult(saved: Builder.SavedDraft) {
-  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.draft)
+function draftResult(saved: Builder.SavedDraft, lookup: Map<string, string> = new Map()) {
+  if ("conflict" in saved)
+    return Http.conflict(
+      saved.conflict.fields,
+      saved.conflict.current ? namedDraft(saved.conflict.current, lookup) : undefined,
+    )
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(namedDraft(saved.draft, lookup))
 }
 
 function versionResult(saved: Builder.PublishedAgent) {

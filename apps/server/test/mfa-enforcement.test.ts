@@ -97,8 +97,6 @@ test("policy: recent and admin-recent cover the sensitive routes", () => {
 
 const BUILDING_WRITES = [
   "agent.create",
-  "agent.update",
-  "agent.remove",
   "agent.import",
   "trigger.create",
   "trigger.update",
@@ -111,14 +109,16 @@ const BUILDING_WRITES = [
   "toolbox.rollback",
   "toolbox.approve",
   "registry.create",
-  "registry.update",
   "registry.import",
 ]
 
 test("policy: agent-building writes require recent admin authentication", async () => {
   for (const key of BUILDING_WRITES) expect(Policy.MATRIX[key], key).toBe("admin-recent")
   expect(Policy.MATRIX["agent.list"]).toBe("authenticated")
-  expect(Policy.MATRIX["agent.get"]).toBe("admin")
+  expect(Policy.MATRIX["agent.get"]).toBe("authenticated")
+  expect(Policy.MATRIX["agent.update"]).toBe("authenticated")
+  expect(Policy.MATRIX["agent.remove"]).toBe("authenticated")
+  expect(Policy.MATRIX["registry.update"]).toBe("authenticated")
   expect(Policy.MATRIX["trigger.list"]).toBe("admin")
   expect(Policy.MATRIX["provider.list"]).toBe("authenticated")
   expect(Policy.MATRIX["registry.list"]).toBe("authenticated")

@@ -1,32 +1,51 @@
 import type { Builder } from "@xone/builder/builder"
+import type { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
+import type { Registry } from "@xone/contracts/registry"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
-export function registryHandlers(app: Builder.Info) {
+export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Store) {
   const registry = app.registry
+  const names = async () =>
+    identity
+      ? new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
+      : new Map<string, string>()
   return new Hono()
-    .get(Api.routes.registry.list.path, (c) => {
+    .get(Api.routes.registry.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.registry.list.query)
       if ("response" in query) return query.response
-      return Http.json(registry.list(query.data))
+      const lookup = await names()
+      return Http.json(
+        registry.list(query.data).map((summary) => ({
+          ...summary,
+          ...(summary.maintainers === undefined
+            ? {}
+            : {
+                maintainers: summary.maintainers.map((entry) => ({
+                  ...entry,
+                  name: lookup.get(entry.id) ?? entry.name,
+                })),
+              }),
+        })),
+      )
     })
     .post(Api.routes.registry.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.registry.create.body)
       if ("response" in input) return input.response
-      return savedItem(await registry.create(input.data), 201)
+      return savedItem(await registry.create(input.data, Middleware.actorOf(c)), await names(), 201)
     })
-    .get(Api.routes.registry.get.path, (c) => {
+    .get(Api.routes.registry.get.path, async (c) => {
       const item = registry.get(c.req.param("itemID"))
-      return item ? Http.json(item) : missing()
+      return item ? Http.json(namedItem(item, await names())) : missing()
     })
     .put(Api.routes.registry.update.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.registry.update.body)
       if ("response" in input) return input.response
-      const saved = await registry.update(c.req.param("itemID"), input.data)
-      return saved ? savedItem(saved) : missing()
+      const saved = await registry.update(c.req.param("itemID"), input.data, Middleware.actorOf(c))
+      return saved ? savedItem(saved, await names()) : missing()
     })
     .get(Api.routes.registry.versions.path, async (c) => {
       const versions = await registry.versions(c.req.param("itemID"))
@@ -54,7 +73,7 @@ export function registryHandlers(app: Builder.Info) {
         input.data,
         Middleware.actorOf(c),
       )
-      return saved ? savedItem(saved) : missing()
+      return saved ? savedItem(saved, await names()) : missing()
     })
     .post(Api.routes.registry.deprecate.path, async (c) => {
       const version = Number(c.req.param("version"))
@@ -98,7 +117,7 @@ export function registryHandlers(app: Builder.Info) {
       return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
     })
     .delete(Api.routes.registry.remove.path, async (c) => {
-      const removed = await registry.remove(c.req.param("itemID"))
+      const removed = await registry.remove(c.req.param("itemID"), Middleware.actorOf(c))
       if (removed === false) return missing()
       return removed === true ? Http.empty() : Http.invalid(removed.errors)
     })
@@ -141,7 +160,11 @@ export function registryHandlers(app: Builder.Info) {
         return Http.error("bad_request", "Send the file itself as the body, not a form")
       const bytes = new Uint8Array(await c.req.arrayBuffer())
       if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
-      const saved = await registry.upload(c.req.param("itemID"), { name, contentType, bytes })
+      const saved = await registry.upload(
+        c.req.param("itemID"),
+        { name, contentType, bytes },
+        Middleware.actorOf(c),
+      )
       if (!saved) return Http.error("not_found", "No skill with that ID")
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.file, 201)
@@ -161,7 +184,11 @@ export function registryHandlers(app: Builder.Info) {
       return text === undefined ? Http.error("not_found", "No file with that ID") : Http.json({ text })
     })
     .delete(Api.routes.registry.removeFile.path, async (c) => {
-      const removed = await registry.removeFile(c.req.param("itemID"), c.req.param("fileID"))
+      const removed = await registry.removeFile(
+        c.req.param("itemID"),
+        c.req.param("fileID"),
+        Middleware.actorOf(c),
+      )
       if (typeof removed === "object") return Http.conflict(removed.conflict.fields, removed.conflict.current)
       return removed ? Http.empty() : Http.error("not_found", "No file with that ID")
     })
@@ -188,7 +215,84 @@ export function registryHandlers(app: Builder.Info) {
           : registry.list({ kind }).find((item) => item.name.toLowerCase() === manifest.name.toLowerCase())
       const saved = await registry.import(input.data, Middleware.actorOf(c))
       if (!saved) return missing()
-      return savedItem(saved, existing ? 200 : 201)
+      return savedItem(saved, await names(), existing ? 200 : 201)
+    })
+    .put(Api.routes.registry.maintainers.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.maintainers.body)
+      if ("response" in input) return input.response
+      const saved = await registry.maintainers(c.req.param("itemID"), input.data, Middleware.actorOf(c))
+      return saved ? savedItem(saved, await names()) : missing()
+    })
+    .get(Api.routes.registry.changes.path, (c) => {
+      const query = Http.query(c.req.raw, Api.routes.registry.changes.query)
+      if ("response" in query) return query.response
+      const changes = registry.changes(c.req.param("itemID"), query.data, Middleware.actorOf(c))
+      return changes ? Http.json(changes) : missing()
+    })
+    .post(Api.routes.registry.openChange.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.openChange.body)
+      if ("response" in input) return input.response
+      const saved = await registry.openChange(c.req.param("itemID"), input.data, Middleware.actorOf(c))
+      return saved ? savedChange(saved, 201) : missing()
+    })
+    .get(Api.routes.registry.change.path, (c) => {
+      const change = registry.change(c.req.param("itemID"), c.req.param("changeID"), Middleware.actorOf(c))
+      return change ? Http.json(change) : missingChange()
+    })
+    .put(Api.routes.registry.updateChange.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.updateChange.body)
+      if ("response" in input) return input.response
+      const saved = await registry.updateChange(
+        c.req.param("itemID"),
+        c.req.param("changeID"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedChange(saved) : missingChange()
+    })
+    .post(Api.routes.registry.submitChange.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.submitChange.body)
+      if ("response" in input) return input.response
+      const saved = await registry.submitChange(
+        c.req.param("itemID"),
+        c.req.param("changeID"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedChange(saved) : missingChange()
+    })
+    .post(Api.routes.registry.approveChange.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.approveChange.body)
+      if ("response" in input) return input.response
+      const saved = await registry.approveChange(
+        c.req.param("itemID"),
+        c.req.param("changeID"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedChange(saved) : missingChange()
+    })
+    .post(Api.routes.registry.rejectChange.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.rejectChange.body)
+      if ("response" in input) return input.response
+      const saved = await registry.rejectChange(
+        c.req.param("itemID"),
+        c.req.param("changeID"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedChange(saved) : missingChange()
+    })
+    .post(Api.routes.registry.rebaseChange.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.registry.rebaseChange.body)
+      if ("response" in input) return input.response
+      const saved = await registry.rebaseChange(
+        c.req.param("itemID"),
+        c.req.param("changeID"),
+        input.data,
+        Middleware.actorOf(c),
+      )
+      return saved ? savedChange(saved) : missingChange()
     })
     .get(Api.routes.settings.ceiling.path, () => Http.json(app.ceiling.get()))
     .put(Api.routes.settings.setCeiling.path, async (c) => {
@@ -200,9 +304,22 @@ export function registryHandlers(app: Builder.Info) {
     })
 }
 
-function savedItem(saved: Builder.SavedItem, status = 200) {
-  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.item, status)
+function savedItem(saved: Builder.SavedItem, lookup: Map<string, string> = new Map(), status = 200) {
+  if ("conflict" in saved)
+    return Http.conflict(
+      saved.conflict.fields,
+      saved.conflict.current ? namedItem(saved.conflict.current, lookup) : undefined,
+    )
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(namedItem(saved.item, lookup), status)
+}
+
+function namedItem(item: Registry.Item, lookup: Map<string, string>): Registry.Item {
+  return {
+    ...item,
+    ...(item.maintainers === undefined
+      ? {}
+      : { maintainers: item.maintainers.map((entry) => ({ ...entry, name: lookup.get(entry.id) ?? entry.name })) }),
+  } as Registry.Item
 }
 
 function savedVersion(saved: Builder.SavedRegistryVersion, status = 200) {
@@ -218,6 +335,15 @@ function safeDecode(value: string) {
   }
 }
 
+function savedChange(saved: Builder.SavedRegistryChange, status = 200) {
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.change, status)
+}
+
 function missing() {
   return Http.error("not_found", "No registry item with that ID")
+}
+
+function missingChange() {
+  return Http.error("not_found", "No change request with that ID")
 }
