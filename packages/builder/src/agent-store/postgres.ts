@@ -170,6 +170,19 @@ const STEPS = [
       PRIMARY KEY (agent_id, id)
     );
   CREATE INDEX agent_instruction_draft_agent ON agent_instruction_draft (agent_id, created_at);`,
+  // Label routing weights for new sessions and the split each routed session was assigned.
+  `CREATE TABLE agent_label_routing (
+      agent_id  TEXT NOT NULL,
+      label     TEXT NOT NULL,
+      weight    INTEGER NOT NULL CHECK (weight > 0),
+      PRIMARY KEY (agent_id, label),
+      FOREIGN KEY (agent_id, label) REFERENCES agent_label (agent_id, label) ON DELETE CASCADE
+    );
+  CREATE TABLE agent_session_label (
+      session_id  TEXT COLLATE "C" PRIMARY KEY,
+      label       TEXT NOT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -408,8 +421,16 @@ export function connect(sql: SQL): AgentStore.Store {
         WHERE agent_id = ${agentID} AND label = ${label}`
       return rows[0]?.version
     },
+    async routing(agentID) {
+      const rows: { label: string; weight: number }[] =
+        await sql`SELECT label, weight::int AS weight FROM agent_label_routing
+          WHERE agent_id = ${agentID} ORDER BY label`
+      return Object.fromEntries(rows.map((row) => [row.label, row.weight]))
+    },
     promote: (agentID, label, version, options = {}) =>
       sql.begin(async (tx) => {
+        if (options.weight !== undefined && (!Number.isInteger(options.weight) || options.weight < 0))
+          throw new Error("Routing weight must be a non-negative integer")
         const agents: { id: string }[] = await tx`SELECT id FROM agent WHERE id = ${agentID} FOR UPDATE`
         if (!agents.length) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
         const target: unknown[] =
@@ -427,8 +448,32 @@ export function connect(sql: SQL): AgentStore.Store {
         }
         await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, ${label}, ${version})
           ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
+        if (options.weight === 0) {
+          await tx`DELETE FROM agent_label_routing WHERE agent_id = ${agentID} AND label = ${label}`
+        } else if (options.weight !== undefined) {
+          await tx`INSERT INTO agent_label_routing (agent_id, label, weight)
+            VALUES (${agentID}, ${label}, ${options.weight}::integer)
+            ON CONFLICT (agent_id, label) DO UPDATE SET weight = EXCLUDED.weight`
+        }
         return AgentSpec.LabelTarget.parse({ label, version })
       }) as Promise<AgentSpec.LabelTarget>,
+    async recordSessionLabel(sessionID, label) {
+      await sql`INSERT INTO agent_session_label (session_id, label) VALUES (${sessionID}, ${label})
+        ON CONFLICT (session_id) DO UPDATE SET label = EXCLUDED.label`
+    },
+    async sessionLabel(sessionID) {
+      const rows: { label: string }[] = await sql`SELECT label FROM agent_session_label WHERE session_id = ${sessionID}`
+      return rows[0]?.label
+    },
+    async sessionLabels(sessionIDs) {
+      if (!sessionIDs.length) return {}
+      const rows: { session_id: string; label: string }[] = await sql`SELECT session_id, label FROM agent_session_label
+          WHERE session_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(sessionIDs)}::text::jsonb))`
+      return Object.fromEntries(rows.map((row) => [row.session_id, row.label]))
+    },
+    async deleteSessionLabel(sessionID) {
+      await sql`DELETE FROM agent_session_label WHERE session_id = ${sessionID}`
+    },
     close: async () => {},
   }
 }
