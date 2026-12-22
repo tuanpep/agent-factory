@@ -156,6 +156,7 @@ test("effective configuration omits broken specs and separates the configured co
     spec: broken,
     errors: [{ path: ["tools", 0, "toolbox"], message: "Unknown toolbox 'tbx_00000000-0000-7000-8000-000000000099'" }],
     revision: 1,
+    maintainers: [],
   })
   const provider = await ctx.builder.providers.create({
     name: "ready-provider",

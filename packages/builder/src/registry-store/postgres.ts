@@ -8,7 +8,8 @@ import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
 import { SQL } from "bun"
 
-import type { RegistryStore } from "../registry-store"
+import { Change } from "@xone/contracts/change"
+import { RegistryStore } from "../registry-store"
 import { versionHash, versionSnapshot } from "../registry-store"
 import { Revision } from "../revision"
 
@@ -145,6 +146,32 @@ const STEPS = [
    CROSS JOIN (VALUES ('latest'), ('production')) AS pointer(label);`,
   // Registry v2 phase 4: a promotion that bypassed a failed label gate records that on the release audit.
   `ALTER TABLE registry_release ADD COLUMN override BOOLEAN NOT NULL DEFAULT false;`,
+  // Maintainers and contributor change requests per registry item.
+  `CREATE TABLE registry_maintainer (
+      item_id  TEXT NOT NULL REFERENCES registry_item (id) ON DELETE CASCADE,
+      user_id  TEXT NOT NULL,
+      ordinal  INTEGER NOT NULL,
+      PRIMARY KEY (item_id, user_id)
+    );
+   CREATE INDEX registry_maintainer_user ON registry_maintainer (user_id);
+   CREATE TABLE registry_change_request (
+      id           TEXT PRIMARY KEY,
+      item_id      TEXT NOT NULL REFERENCES registry_item (id) ON DELETE CASCADE,
+      base_version INTEGER NOT NULL CHECK (base_version >= 1),
+      revision     INTEGER NOT NULL CHECK (revision >= 1),
+      state        TEXT NOT NULL,
+      title        TEXT NOT NULL DEFAULT '',
+      description  TEXT NOT NULL DEFAULT '',
+      spec         JSON NOT NULL,
+      hash         TEXT NOT NULL,
+      author_id    TEXT NOT NULL,
+      author_name  TEXT NOT NULL,
+      review       JSON,
+      conflicts    JSON,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+   CREATE INDEX registry_change_request_item ON registry_change_request (item_id, created_at, id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -174,6 +201,24 @@ interface VersionRow {
   author: string
   created_at: Date | string
   deprecated_at: Date | string | null
+}
+
+interface ChangeRequestRow {
+  id: string
+  item_id: string
+  base_version: number
+  revision: number
+  state: string
+  title: string
+  description: string
+  spec: string
+  hash: string
+  author_id: string
+  author_name: string
+  review: string | null
+  conflicts: string | null
+  created_at: Date | string
+  updated_at: Date | string
 }
 
 interface ReleaseRow {
@@ -213,6 +258,24 @@ const readRelease = (row: ReleaseRow): Audit.RegistryRelease =>
     ...(row.reason === null ? {} : { reason: row.reason }),
     ...(row.override ? { override: true } : {}),
   })
+
+const readChangeRequest = (row: ChangeRequestRow): RegistryStore.ChangeRequestRecord => ({
+  id: row.id,
+  itemID: row.item_id,
+  baseVersion: row.base_version,
+  revision: row.revision,
+  state: row.state as Change.State,
+  title: row.title,
+  description: row.description,
+  spec: JSON.parse(row.spec) as Registry.Input,
+  hash: row.hash,
+  authorID: row.author_id,
+  authorName: row.author_name,
+  review: row.review === null ? null : (JSON.parse(row.review) as Change.Review),
+  ...(row.conflicts === null ? {} : { conflicts: JSON.parse(row.conflicts) as Change.FieldError[] }),
+  createdAt: iso(row.created_at),
+  updatedAt: iso(row.updated_at),
+})
 
 const withoutLabels = (item: Registry.Item): Record<string, unknown> => {
   const { labels: _labels, ...value } = item
@@ -492,6 +555,56 @@ export function connect(sql: SQL): RegistryStore.Store {
             to_version::int AS to_version, reason, override
           FROM registry_release WHERE item_id = ${itemID} ORDER BY seq`
       return rows.map(readRelease)
+    },
+    async maintainers(itemID) {
+      const rows: { user_id: string }[] =
+        await sql`SELECT user_id FROM registry_maintainer WHERE item_id = ${itemID} ORDER BY ordinal, user_id`
+      return rows.map((row) => row.user_id)
+    },
+    async saveMaintainers(itemID, maintainers) {
+      const unique = [...new Set(maintainers)]
+      await sql.begin(async (tx) => {
+        await tx`DELETE FROM registry_maintainer WHERE item_id = ${itemID}`
+        for (const [ordinal, userID] of unique.entries()) {
+          await tx`INSERT INTO registry_maintainer (item_id, user_id, ordinal)
+            VALUES (${itemID}, ${userID}, ${ordinal})`
+        }
+      })
+    },
+    async changeRequests() {
+      const rows: ChangeRequestRow[] =
+        await sql`SELECT id, item_id, base_version::int AS base_version, revision::int AS revision, state, title,
+            description, spec::text AS spec, hash, author_id, author_name, review::text AS review,
+            conflicts::text AS conflicts, created_at, updated_at
+          FROM registry_change_request ORDER BY created_at, id`
+      return rows.map(readChangeRequest)
+    },
+    saveChangeRequest: async (record, expectedRevision) => {
+      const review = record.review === null ? null : JSON.stringify(record.review)
+      const conflicts = record.conflicts === undefined ? null : JSON.stringify(record.conflicts)
+      if (expectedRevision === undefined) {
+        await sql`INSERT INTO registry_change_request
+            (id, item_id, base_version, revision, state, title, description, spec, hash, author_id, author_name,
+              review, conflicts, created_at, updated_at)
+          VALUES (${record.id}, ${record.itemID}, ${record.baseVersion}, ${record.revision}, ${record.state},
+            ${record.title}, ${record.description}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
+            ${record.authorID}, ${record.authorName}, ${review}::text::json, ${conflicts}::text::json,
+            ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)
+          ON CONFLICT (id) DO UPDATE SET
+            base_version = EXCLUDED.base_version, revision = EXCLUDED.revision, state = EXCLUDED.state,
+            title = EXCLUDED.title, description = EXCLUDED.description, spec = EXCLUDED.spec, hash = EXCLUDED.hash,
+            review = EXCLUDED.review, conflicts = EXCLUDED.conflicts, updated_at = EXCLUDED.updated_at`
+        return
+      }
+      const updated: { id: string }[] =
+        await sql`UPDATE registry_change_request SET
+            base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
+            title = ${record.title}, description = ${record.description},
+            spec = ${JSON.stringify(record.spec)}::text::json, hash = ${record.hash},
+            review = ${review}::text::json, conflicts = ${conflicts}::text::json,
+            updated_at = ${record.updatedAt}::timestamptz
+          WHERE id = ${record.id} AND revision = ${expectedRevision} RETURNING id`
+      if (!updated[0]) throw new RegistryStore.ConflictError(`Change request ${record.id} changed while saving`)
     },
     async ceiling() {
       const rows: { policy_id: string | null }[] =

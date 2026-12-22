@@ -103,6 +103,38 @@ adapters.forEach(([name, skip, open]) => {
       await store.remove(id)
       expect(await store.labels(id)).toEqual({})
     })
+
+    test("stores label routing weights and session splits", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const spec = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      await store.create(spec)
+      await store.publish(id, { author: "usr_author" })
+      await store.promote(id, "production", 1, { weight: 90 })
+      await store.promote(id, "canary", 1, { weight: 10 })
+      expect(await store.routing(id)).toEqual({ canary: 10, production: 90 })
+      // A later move without a weight keeps the label in routing.
+      await store.promote(id, "production", 1)
+      expect(await store.routing(id)).toEqual({ canary: 10, production: 90 })
+      // Weight 0 removes the label from routing without deleting the pointer.
+      await store.promote(id, "canary", 1, { weight: 0 })
+      expect(await store.routing(id)).toEqual({ production: 90 })
+      expect(await store.label(id, "canary")).toBe(1)
+
+      await store.recordSessionLabel("session_one", "canary")
+      await store.recordSessionLabel("session_two", "production")
+      expect(await store.sessionLabel("session_one")).toBe("canary")
+      expect(await store.sessionLabels(["session_one", "session_two", "session_missing"])).toEqual({
+        session_one: "canary",
+        session_two: "production",
+      })
+      await store.deleteSessionLabel("session_one")
+      expect(await store.sessionLabel("session_one")).toBeUndefined()
+      expect(await store.sessionLabel("session_two")).toBe("production")
+
+      await store.remove(id)
+      expect(await store.routing(id)).toEqual({})
+    })
   })
 })
 
@@ -119,8 +151,9 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
     await Migrations.applyAll(sql, [
       {
         scope: PostgresAgentStore.migration.scope,
-        // The label backfill and every later step ship after the version snapshots, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -3),
+        // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
+        // version table, so stop before them.
+        steps: PostgresAgentStore.migration.steps.slice(0, -5),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

@@ -6,6 +6,7 @@ import { Auth } from "./auth"
 import { Id } from "./id"
 import { Permission } from "./permission"
 import { Secret } from "./secret"
+import { Webhook } from "./webhook"
 
 /** One OIDC provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
 export const SsoProvider = z.object({
@@ -104,6 +105,12 @@ export const Info = z.object({
       approvedInternalHosts: z.array(z.string().trim().min(1)).default([]),
     })
     .prefault({}),
+  /**
+   * Admin-configured outbound webhook targets. Targets carry a secret reference, never a secret value; payloads
+   * are signed with the resolved secret and report publish and label-move facts for registry items and agents.
+   * An array is accepted as shorthand for `{ targets: [...] }`.
+   */
+  webhooks: z.preprocess((value) => (Array.isArray(value) ? { targets: value } : value), Webhook.Config),
   /** Serving stored agents as MCP tools at `/api/mcp`. */
   mcpServer: z
     .object({

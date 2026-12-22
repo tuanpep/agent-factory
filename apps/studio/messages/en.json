@@ -806,6 +806,8 @@
       "label": "Agent sections",
       "editor": "Editor",
       "versions": "Versions & labels",
+      "changes": "Changes",
+      "maintainers": "Maintainers",
       "triggers": "Triggers",
       "scores": "Scores",
       "tests": "Tests",
@@ -2360,6 +2362,8 @@
       "editor": "Editor",
       "versions": "Versions",
       "labels": "Labels",
+      "changes": "Changes",
+      "maintainers": "Maintainers",
       "test": "Test bench",
       "usage": "Usage"
     },

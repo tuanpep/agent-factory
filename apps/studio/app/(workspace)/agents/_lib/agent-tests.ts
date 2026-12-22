@@ -89,6 +89,8 @@ export function assertionSummary(assertion: AgentTest.Assertion): string {
         : "permission asked";
     case "finished_ok":
       return "finished ok";
+    case "judge":
+      return `judge scores at least ${assertion.threshold}: “${assertion.rubric}”`;
   }
 }
 

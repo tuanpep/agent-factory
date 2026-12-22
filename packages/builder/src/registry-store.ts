@@ -1,6 +1,7 @@
 export * as RegistryStore from "./registry-store"
 
 import type { Audit } from "@xone/contracts/audit"
+import type { Change } from "@xone/contracts/change"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
@@ -67,6 +68,36 @@ export function versionSnapshot(item: Registry.Item): Record<string, unknown> {
   return structuredClone(item.spec)
 }
 
+/** One user who maintains a registry item, in the order the item lists them. */
+export interface MaintainerRecord {
+  itemID: string
+  userID: string
+}
+
+/** A private draft proposed against a published registry item version; approval publishes it. */
+export interface ChangeRequestRecord {
+  id: string
+  itemID: string
+  baseVersion: number
+  revision: number
+  state: Change.State
+  title: string
+  description: string
+  spec: Registry.Input
+  hash: string
+  authorID: string
+  authorName: string
+  review: Change.Review | null
+  conflicts?: Change.FieldError[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** Thrown by the store when a change request write loses a revision race. */
+export class ConflictError extends Error {
+  override name = "RegistryChangeConflict"
+}
+
 /** A registry item's content hash. */
 export function versionHash(item: Registry.Item): string {
   if (item.kind === "skill")
@@ -104,6 +135,14 @@ export interface Store {
   deprecate(itemID: string, version: number, options?: DeprecateOptions): Promise<VersionRecord>
   /** Release audit rows for one item, oldest first. */
   releases(itemID: string): Promise<Audit.RegistryRelease[]>
+  /** Stored maintainers for one item, oldest first by list order. */
+  maintainers(itemID: string): Promise<string[]>
+  /** Replaces an item's maintainers. */
+  saveMaintainers(itemID: string, maintainers: string[]): Promise<void>
+  /** Every registry change request, regardless of item. */
+  changeRequests(): Promise<ChangeRequestRecord[]>
+  /** Saves a change request; with `expectedRevision`, the stored revision must still match. */
+  saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
   /** The policy item that caps every agent, or null for the platform settings `permission`. */
   ceiling(): Promise<string | null>
   setCeiling(policyID: string | null, expectedRevision: number): Promise<Revision.Entry<string | null>>
@@ -123,6 +162,8 @@ export function memory(): Store {
   const history = new Map<string, VersionRecord[]>()
   const pointers = new Map<string, Map<string, LabelRecord>>()
   const audit: Audit.RegistryRelease[] = []
+  const maintainerRecords = new Map<string, string[]>()
+  const changeRecords = new Map<string, ChangeRequestRecord>()
   const config = {
     ceiling: { value: null as string | null, revision: 0 },
     preferences: { value: { pinnedAgentIDs: [] } as Preferences.Info, revision: 0 },
@@ -186,6 +227,8 @@ export function memory(): Store {
       records.delete(id)
       history.delete(id)
       pointers.delete(id)
+      maintainerRecords.delete(id)
+      for (const [changeID, change] of changeRecords) if (change.itemID === id) changeRecords.delete(changeID)
     },
     versions: async (itemID) => (history.get(itemID) ?? []).map(clone).toSorted((a, b) => a.version - b.version),
     async version(itemID, version) {
@@ -294,6 +337,19 @@ export function memory(): Store {
       return clone(updated)
     },
     releases: async (itemID) => audit.filter((row) => row.itemID === itemID).map(clone),
+    maintainers: async (itemID) => [...(maintainerRecords.get(itemID) ?? [])],
+    async saveMaintainers(itemID, maintainers) {
+      maintainerRecords.set(itemID, [...new Set(maintainers)])
+    },
+    changeRequests: async () => [...changeRecords.values()].map(clone),
+    async saveChangeRequest(record, expectedRevision) {
+      if (expectedRevision !== undefined) {
+        const existing = changeRecords.get(record.id)
+        if (!existing || existing.revision !== expectedRevision)
+          throw new ConflictError(`Change request ${record.id} changed while saving`)
+      }
+      changeRecords.set(record.id, clone(record))
+    },
     ceiling: async () => config.ceiling.value,
     setCeiling: async (policyID, expectedRevision) =>
       writeSetting(config.ceiling, policyID, expectedRevision, "The policy ceiling"),

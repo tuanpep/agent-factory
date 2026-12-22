@@ -806,6 +806,8 @@
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
       "versions": "Phiên bản & nhãn",
+      "changes": "Thay đổi",
+      "maintainers": "Người duy trì",
       "triggers": "Kích hoạt",
       "scores": "Điểm số",
       "tests": "Kiểm thử",
@@ -2360,6 +2362,8 @@
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
       "labels": "Nhãn",
+      "changes": "Thay đổi",
+      "maintainers": "Người duy trì",
       "test": "Bàn thử nghiệm",
       "usage": "Mức sử dụng"
     },

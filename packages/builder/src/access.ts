@@ -100,10 +100,27 @@ export function requireLifecycleManager(ownerID: string | null, actor: Auth.Acto
 export function canDirectPublish(ownerID: string | null, actor: Auth.Actor): boolean {
   return isAdmin(actor) && (ownerID === null || ownerID === actor.id)
 }
-/**
- * Registry writes, publishing a version and moving a label (including the protected `production` label) belong to
- * admins until maintainers and change requests land.
- */
+/** Admins maintain every registry item and agent; other users maintain the items that list them. */
+export function canMaintainItem(maintainers: readonly string[], actor: Auth.Actor): boolean {
+  return canMaintain(maintainers, actor)
+}
+
+export function requireItemMaintainer(maintainers: readonly string[], actor: Auth.Actor): void {
+  if (!canMaintainItem(maintainers, actor))
+    throw new ForbiddenError("Admin role required or item maintainer role required to change this item")
+}
+
+export function requireAgentMaintainer(maintainers: readonly string[], actor: Auth.Actor): void {
+  if (!canMaintain(maintainers, actor)) throw new ForbiddenError("Admin role required or agent maintainer role required to change this agent")
+}
+
+export function requireAgentRead(maintainers: readonly string[], actor: Auth.Actor): void {
+  if (!canMaintain(maintainers, actor))
+    throw new ForbiddenError("Only the agent maintainers or an admin may read this agent")
+}
+
+/** Registry writes, publishing a version and moving a label (including the protected `production` label) belong to
+ * the item's maintainers or admins. */
 export function canManageRegistry(actor: Auth.Actor): boolean {
   return isAdmin(actor)
 }

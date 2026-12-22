@@ -1,6 +1,7 @@
 export * as AgentStore from "./agent-store"
 
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
 
 import { Hash } from "./hash"
@@ -49,6 +50,8 @@ export interface DraftRecord {
 export interface PromoteOptions {
   expectedVersion?: number | null
   reason?: string
+  /** Routing weight for new sessions; omitted keeps the current weight and `0` removes it. */
+  weight?: number
 }
 
 /** Where agent definitions live. Names are unique, ignoring case. */
@@ -82,9 +85,57 @@ export interface Store {
   labels(agentID: string): Promise<Record<string, number>>
   /** The version a label points to, or undefined when the label is absent. */
   label(agentID: string, label: string): Promise<number | undefined>
+  /** Positive label routing weights for new sessions, keyed by label; empty when routing is off. */
+  routing(agentID: string): Promise<Record<string, number>>
   /** Moves or creates a label pointer to a published version. */
   promote(agentID: string, label: string, version: number, options?: PromoteOptions): Promise<AgentSpec.LabelTarget>
+  /** Stored maintainers for one agent, oldest first by list order. */
+  maintainers(agentID: string): Promise<string[]>
+  /** Replaces an agent's maintainers. */
+  saveMaintainers(agentID: string, maintainers: string[]): Promise<void>
+  /** Every agent change request, regardless of agent. */
+  changeRequests(): Promise<ChangeRequestRecord[]>
+  /** Saves a change request; with `expectedRevision`, the stored revision must still match. */
+  saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
+  /** Records the label routing split a new session was assigned to. */
+  recordSessionLabel(sessionID: string, label: string): Promise<void>
+  /** The routing split recorded for a session, when any. */
+  sessionLabel(sessionID: string): Promise<string | undefined>
+  /** Routing splits for several sessions keyed by session ID. */
+  sessionLabels(sessionIDs: readonly string[]): Promise<Record<string, string>>
+  /** Removes a session's recorded routing split. */
+  deleteSessionLabel(sessionID: string): Promise<void>
   close(): Promise<void>
+}
+
+/** One user who maintains an agent, in the order the agent lists them. */
+export interface MaintainerRecord {
+  agentID: string
+  userID: string
+}
+
+/** A private draft proposed against a published agent version; approval publishes it. */
+export interface ChangeRequestRecord {
+  id: string
+  agentID: string
+  baseVersion: number
+  revision: number
+  state: Change.State
+  title: string
+  description: string
+  spec: AgentSpec.Info
+  hash: string
+  authorID: string
+  authorName: string
+  review: Change.Review | null
+  conflicts?: Change.FieldError[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** Thrown by the store when a change request write loses a revision race. */
+export class ConflictError extends Error {
+  override name = "AgentChangeConflict"
 }
 
 /** Stable draft id for one agent + normalized instruction text. */
@@ -101,7 +152,11 @@ export function memory(): Store {
   const records = new Map<string, { value: AgentSpec.Info; revision: number; createdAt: string; updatedAt: string }>()
   const history = new Map<string, VersionRecord[]>()
   const labels = new Map<string, Map<string, number>>()
+  const routing = new Map<string, Map<string, number>>()
+  const sessionLabelMap = new Map<string, string>()
   const drafts = new Map<string, InstructionDraftRecord[]>()
+  const maintainerRecords = new Map<string, string[]>()
+  const changeRecords = new Map<string, ChangeRequestRecord>()
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
@@ -110,10 +165,19 @@ export function memory(): Store {
   const cloneDraft = (record: InstructionDraftRecord): InstructionDraftRecord => structuredClone(record)
   const cloneLabels = (agentID: string): Record<string, number> =>
     Object.fromEntries([...(labels.get(agentID)?.entries() ?? [])].toSorted(([a], [b]) => a.localeCompare(b)))
+  const cloneRouting = (agentID: string): Record<string, number> =>
+    Object.fromEntries([...(routing.get(agentID)?.entries() ?? [])].toSorted(([a], [b]) => a.localeCompare(b)))
   const setLabel = (agentID: string, label: string, version: number) => {
     const pointers = labels.get(agentID) ?? new Map<string, number>()
     pointers.set(label, version)
     labels.set(agentID, pointers)
+  }
+  const setRouting = (agentID: string, label: string, weight: number) => {
+    const weights = routing.get(agentID) ?? new Map<string, number>()
+    if (weight === 0) weights.delete(label)
+    else weights.set(label, weight)
+    if (weights.size) routing.set(agentID, weights)
+    else routing.delete(agentID)
   }
   return {
     list: async () => [...records.values()].map((entry) => structuredClone(entry.value)),
@@ -171,6 +235,9 @@ export function memory(): Store {
       history.delete(id)
       drafts.delete(id)
       labels.delete(id)
+      maintainerRecords.delete(id)
+      for (const [changeID, change] of changeRecords) if (change.agentID === id) changeRecords.delete(changeID)
+      routing.delete(id)
     },
     versions: async (agentID) =>
       (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
@@ -251,10 +318,14 @@ export function memory(): Store {
     async label(agentID, label) {
       return labels.get(agentID)?.get(label)
     },
+    routing: async (agentID) => cloneRouting(agentID),
     async promote(agentID, label, version, options = {}) {
       if (!records.has(agentID)) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       if (!history.get(agentID)?.some((record) => record.version === version)) {
         throw new Error(`Agent ${agentID} has no published version ${version}`)
+      }
+      if (options.weight !== undefined && (!Number.isInteger(options.weight) || options.weight < 0)) {
+        throw new Error("Routing weight must be a non-negative integer")
       }
       const current = labels.get(agentID)?.get(label)
       const expected = options.expectedVersion
@@ -265,7 +336,38 @@ export function memory(): Store {
         )
       }
       setLabel(agentID, label, version)
+      if (options.weight !== undefined) setRouting(agentID, label, options.weight)
       return AgentSpec.LabelTarget.parse({ label, version })
+    },
+    maintainers: async (agentID) => [...(maintainerRecords.get(agentID) ?? [])],
+    async saveMaintainers(agentID, maintainers) {
+      maintainerRecords.set(agentID, [...new Set(maintainers)])
+    },
+    changeRequests: async () => [...changeRecords.values()].map((record) => structuredClone(record)),
+    async saveChangeRequest(record, expectedRevision) {
+      if (expectedRevision !== undefined) {
+        const existing = changeRecords.get(record.id)
+        if (!existing || existing.revision !== expectedRevision)
+          throw new ConflictError(`Change request ${record.id} changed while saving`)
+      }
+      changeRecords.set(record.id, structuredClone(record))
+    },
+    async recordSessionLabel(sessionID, label) {
+      sessionLabelMap.set(sessionID, label)
+    },
+    async sessionLabel(sessionID) {
+      return sessionLabelMap.get(sessionID)
+    },
+    async sessionLabels(sessionIDs) {
+      const found: Record<string, string> = {}
+      for (const id of sessionIDs) {
+        const label = sessionLabelMap.get(id)
+        if (label !== undefined) found[id] = label
+      }
+      return found
+    },
+    async deleteSessionLabel(sessionID) {
+      sessionLabelMap.delete(sessionID)
     },
     close: async () => {},
   }

@@ -4,8 +4,8 @@ import type { Toolbox } from "@xone/contracts/toolbox"
 
 type Path = Toolbox.FieldError["path"]
 
-export interface MergeResult {
-  spec: Toolbox.Spec
+export interface MergeResult<T> {
+  spec: T
   conflicts: Toolbox.FieldError[]
 }
 
@@ -14,9 +14,9 @@ export interface MergeResult {
  * request started from, `ours` is the change request and `theirs` is the latest published version. Non-conflicting
  * fields are merged; fields both sides changed become `FieldError`s at their path, keeping the change request's value.
  */
-export function merge(base: Toolbox.Spec, ours: Toolbox.Spec, theirs: Toolbox.Spec): MergeResult {
+export function merge<T>(base: T, ours: T, theirs: T): MergeResult<T> {
   const conflicts: Toolbox.FieldError[] = []
-  const spec = mergeValue(base, ours, theirs, [], conflicts) as Toolbox.Spec
+  const spec = mergeValue(base, ours, theirs, [], conflicts) as T
   return { spec, conflicts }
 }
 

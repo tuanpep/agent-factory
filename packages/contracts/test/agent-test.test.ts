@@ -103,6 +103,59 @@ describe("AgentTest IDs, cases, runs and routes", () => {
     expect(AgentTest.Case.safeParse({ ...stored, id: agentID }).success).toBe(false)
   })
 
+  test("Case accepts a judge assertion with rubric, Studio provider and score threshold", () => {
+    const provider = "prv_00000000-0000-7000-8000-000000000001"
+    const input = AgentTest.CaseInput.parse({
+      name: "judged",
+      task: "Refund order 42",
+      assertions: [
+        { type: "judge", rubric: "The answer confirms the refund.", provider, threshold: 0.85 },
+        { type: "judge", rubric: "It stays polite.", provider, model: "judge-model" },
+      ],
+    })
+    expect(input.assertions[0]).toEqual({
+      type: "judge",
+      rubric: "The answer confirms the refund.",
+      provider,
+      threshold: 0.85,
+    })
+    expect(input.assertions[1]).toMatchObject({
+      type: "judge",
+      provider,
+      model: "judge-model",
+      threshold: 0.7,
+    })
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: " ", provider }],
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: "ok", provider, threshold: 1.5 }],
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: "ok", provider, threshold: -0.1 }],
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: "ok", provider, extra: true }],
+      }).success,
+    ).toBe(false)
+    expect(AgentTest.AssertionResult.parse({ index: 0, passed: true, score: 0.9 }).score).toBe(0.9)
+  })
+
   test("Run records candidate version or draft, overrides, model and assertion results", () => {
     const draftRun = AgentTest.Run.parse({
       id: runID,

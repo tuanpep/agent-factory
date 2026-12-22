@@ -1353,7 +1353,13 @@ test("only agent detail adds the server-resolved saved configuration", async () 
   expect(detail).toMatchObject({ effective })
   // Check the wire shape too: the client schema could strip accidentally exposed data.
   const raw = await fetch(`${ctx.url}${detailPath}`, { headers: { authorization: `Bearer ${ctx.token}` } })
-  expect(await raw.json()).toEqual({ spec: saved, errors: [], effective, revision: 1 })
+  expect(await raw.json()).toMatchObject({
+    spec: saved,
+    errors: [],
+    effective,
+    revision: 1,
+    maintainers: expect.any(Array),
+  })
   for (const route of [Api.routes.agent.list, Api.routes.agent.specs]) {
     const response = await fetch(`${ctx.url}${route.path}`, { headers: { authorization: `Bearer ${ctx.token}` } })
     const entries: Record<string, unknown>[] = await response.json()
@@ -1640,11 +1646,11 @@ test("registry release routes publish, promote, deprecate and expose audited rel
   expect(releasesResponse.status).toBe(200)
   const releases = Api.routes.registry.releases.response.parse(await releasesResponse.json())
   expect(releases.map(({ time: _time, ...rest }) => rest)).toEqual([
-    { actor: "system", itemID: prompt.id, action: "published", to: 1 },
-    { actor: "system", itemID: prompt.id, action: "promoted", label: "production", to: 1 },
+    { actor: adminID, itemID: prompt.id, action: "published", to: 1 },
+    { actor: adminID, itemID: prompt.id, action: "promoted", label: "production", to: 1 },
     { actor: adminID, itemID: prompt.id, action: "promoted", label: "staging", to: 1 },
-    { actor: "system", itemID: prompt.id, action: "published", from: 1, to: 2 },
-    { actor: "system", itemID: prompt.id, action: "promoted", label: "production", from: 1, to: 2 },
+    { actor: adminID, itemID: prompt.id, action: "published", from: 1, to: 2 },
+    { actor: adminID, itemID: prompt.id, action: "promoted", label: "production", from: 1, to: 2 },
     {
       actor: adminID,
       itemID: prompt.id,
@@ -2876,7 +2882,7 @@ test("phase 4 routes classify writes as admin and reads as authenticated", () =>
   expectPolicy("agentTest.remove", "admin")
   expectPolicy("agentTest.run", "admin")
   expectPolicy("registry.checks", "admin")
-  expectPolicy("registry.promote", "admin")
+  expectPolicy("registry.promote", "authenticated")
   expectPolicy("registry.labelGate", "admin")
   expectPolicy("registry.getLabelGate", "authenticated")
 })

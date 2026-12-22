@@ -270,6 +270,88 @@ export function create(options: Options = {}) {
           await send(Api.routes.agent.update, { params: { agentID }, body: input }),
           Api.routes.agent.update.response,
         ),
+      draft: async (agentID: string) =>
+        read(await send(Api.routes.agent.draft, { params: { agentID } }), Api.routes.agent.draft.response),
+      saveDraft: async (agentID: string, input: z.input<typeof Api.routes.agent.saveDraft.body>) =>
+        read(
+          await send(Api.routes.agent.saveDraft, { params: { agentID }, body: input }),
+          Api.routes.agent.saveDraft.response,
+        ),
+      publish: async (agentID: string, input: z.input<typeof Api.routes.agent.publish.body> = {}) =>
+        read(
+          await send(Api.routes.agent.publish, { params: { agentID }, body: input }),
+          Api.routes.agent.publish.response,
+        ),
+      promote: async (agentID: string, label: string, input: z.input<typeof Api.routes.agent.promote.body>) =>
+        read(
+          await send(Api.routes.agent.promote, { params: { agentID, label }, body: input }),
+          Api.routes.agent.promote.response,
+        ),
+      maintainers: async (agentID: string, input: z.input<typeof Api.routes.agent.maintainers.body>) =>
+        read(
+          await send(Api.routes.agent.maintainers, { params: { agentID }, body: input }),
+          Api.routes.agent.maintainers.response,
+        ),
+      changes: async (agentID: string, query: z.input<typeof Api.routes.agent.changes.query> = {}) =>
+        read(
+          await send(Api.routes.agent.changes, { params: { agentID }, query: defined(query) }),
+          Api.routes.agent.changes.response,
+        ),
+      openChange: async (agentID: string, input: z.input<typeof Api.routes.agent.openChange.body>) =>
+        read(
+          await send(Api.routes.agent.openChange, { params: { agentID }, body: input }),
+          Api.routes.agent.openChange.response,
+        ),
+      change: async (agentID: string, changeID: string) =>
+        read(
+          await send(Api.routes.agent.change, { params: { agentID, changeID } }),
+          Api.routes.agent.change.response,
+        ),
+      updateChange: async (
+        agentID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.agent.updateChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.agent.updateChange, { params: { agentID, changeID }, body: input }),
+          Api.routes.agent.updateChange.response,
+        ),
+      submitChange: async (
+        agentID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.agent.submitChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.agent.submitChange, { params: { agentID, changeID }, body: input }),
+          Api.routes.agent.submitChange.response,
+        ),
+      approveChange: async (
+        agentID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.agent.approveChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.agent.approveChange, { params: { agentID, changeID }, body: input }),
+          Api.routes.agent.approveChange.response,
+        ),
+      rejectChange: async (
+        agentID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.agent.rejectChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.agent.rejectChange, { params: { agentID, changeID }, body: input }),
+          Api.routes.agent.rejectChange.response,
+        ),
+      rebaseChange: async (
+        agentID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.agent.rebaseChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.agent.rebaseChange, { params: { agentID, changeID }, body: input }),
+          Api.routes.agent.rebaseChange.response,
+        ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
@@ -573,6 +655,105 @@ export function create(options: Options = {}) {
         read(
           await send(Api.routes.registry.update, { params: { itemID }, body: input }),
           Api.routes.registry.update.response,
+        ),
+      publish: async (itemID: string, input: z.input<typeof Api.routes.registry.publish.body> = {}) =>
+        read(
+          await send(Api.routes.registry.publish, { params: { itemID }, body: input }),
+          Api.routes.registry.publish.response,
+        ),
+      deprecate: async (
+        itemID: string,
+        version: number,
+        input: z.input<typeof Api.routes.registry.deprecate.body> = {},
+      ) =>
+        read(
+          await send(Api.routes.registry.deprecate, { params: { itemID, version: String(version) }, body: input }),
+          Api.routes.registry.deprecate.response,
+        ),
+      checks: async (itemID: string) =>
+        read(
+          await send(Api.routes.registry.checks, { params: { itemID } }),
+          Api.routes.registry.checks.response,
+        ),
+      promote: async (itemID: string, label: string, input: z.input<typeof Api.routes.registry.promote.body>) =>
+        read(
+          await send(Api.routes.registry.promote, { params: { itemID, label }, body: input }),
+          Api.routes.registry.promote.response,
+        ),
+      getLabelGate: async (itemID: string, label: string) =>
+        read(
+          await send(Api.routes.registry.getLabelGate, { params: { itemID, label } }),
+          Api.routes.registry.getLabelGate.response,
+        ),
+      labelGate: async (itemID: string, label: string, input: z.input<typeof Api.routes.registry.labelGate.body>) =>
+        read(
+          await send(Api.routes.registry.labelGate, { params: { itemID, label }, body: input }),
+          Api.routes.registry.labelGate.response,
+        ),
+      maintainers: async (itemID: string, input: z.input<typeof Api.routes.registry.maintainers.body>) =>
+        read(
+          await send(Api.routes.registry.maintainers, { params: { itemID }, body: input }),
+          Api.routes.registry.maintainers.response,
+        ),
+      changes: async (itemID: string, query: z.input<typeof Api.routes.registry.changes.query> = {}) =>
+        read(
+          await send(Api.routes.registry.changes, { params: { itemID }, query: defined(query) }),
+          Api.routes.registry.changes.response,
+        ),
+      openChange: async (itemID: string, input: z.input<typeof Api.routes.registry.openChange.body>) =>
+        read(
+          await send(Api.routes.registry.openChange, { params: { itemID }, body: input }),
+          Api.routes.registry.openChange.response,
+        ),
+      change: async (itemID: string, changeID: string) =>
+        read(
+          await send(Api.routes.registry.change, { params: { itemID, changeID } }),
+          Api.routes.registry.change.response,
+        ),
+      updateChange: async (
+        itemID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.registry.updateChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.registry.updateChange, { params: { itemID, changeID }, body: input }),
+          Api.routes.registry.updateChange.response,
+        ),
+      submitChange: async (
+        itemID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.registry.submitChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.registry.submitChange, { params: { itemID, changeID }, body: input }),
+          Api.routes.registry.submitChange.response,
+        ),
+      approveChange: async (
+        itemID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.registry.approveChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.registry.approveChange, { params: { itemID, changeID }, body: input }),
+          Api.routes.registry.approveChange.response,
+        ),
+      rejectChange: async (
+        itemID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.registry.rejectChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.registry.rejectChange, { params: { itemID, changeID }, body: input }),
+          Api.routes.registry.rejectChange.response,
+        ),
+      rebaseChange: async (
+        itemID: string,
+        changeID: string,
+        input: z.input<typeof Api.routes.registry.rebaseChange.body>,
+      ) =>
+        read(
+          await send(Api.routes.registry.rebaseChange, { params: { itemID, changeID }, body: input }),
+          Api.routes.registry.rebaseChange.response,
         ),
       remove: async (itemID: string) => void (await send(Api.routes.registry.remove, { params: { itemID } })),
       versions: async (itemID: string) =>
