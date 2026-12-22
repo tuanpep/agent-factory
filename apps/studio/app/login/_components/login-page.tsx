@@ -4,14 +4,17 @@ import {
   Alert,
   Button,
   Center,
+  Divider,
   Group,
   Loader,
   PasswordInput,
   Stack,
   Text,
   TextInput,
+  ThemeIcon,
   Title,
 } from "@mantine/core";
+import { IconKey, IconTopologyStar3 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -27,6 +30,7 @@ import {
 import { errorMessage } from "@/app/_lib/errors";
 import * as WebAuthn from "@/app/_lib/webauthn";
 import { SsoProviders } from "./sso-providers";
+import classes from "./login-page.module.css";
 
 type Pending = "credentials" | "mfa" | "passkey" | null;
 
@@ -169,64 +173,67 @@ export function LoginPage() {
   }
 
   return (
-    <Center mih="100vh" px="md">
-      <Stack w="100%" maw={360} gap="md">
-        {challenge ? (
-          <form onSubmit={verifyMfa} noValidate>
-            <Stack gap="md">
-              <Title order={1} size="h3">
-                {t("mfa.title")}
-              </Title>
-              {failure && (
-                <Alert color="red" role="alert">
-                  {failure}
-                </Alert>
-              )}
-              <TextInput
-                label={t("mfa.code")}
-                autoComplete="one-time-code"
-                value={code}
-                onChange={(event) => {
-                  setCode(event.currentTarget.value);
-                  setCodeIssue(false);
-                }}
-                error={codeIssue ? t("required") : undefined}
-                required
-              />
-              <Button type="submit" loading={pending === "mfa"}>
-                {t("mfa.verify")}
-              </Button>
-              <Button
-                type="button"
-                variant="default"
-                loading={pending === "passkey"}
-                onClick={() => void passkeyMfa()}
-              >
-                {t("passkey.use")}
-              </Button>
-              <Group justify="center">
+    <main className={classes.layout}>
+      <Center className={classes.content}>
+        <Stack w="100%" maw={360} gap="xl" className={classes.form}>
+          <Group gap="sm">
+            <ThemeIcon size={28} variant="light" aria-hidden>
+              <IconTopologyStar3 size={18} />
+            </ThemeIcon>
+            <Text size="md" fw={600}>
+              {tApp("name")}
+            </Text>
+          </Group>
+          {challenge ? (
+            <form onSubmit={verifyMfa} noValidate>
+              <Stack gap="md">
+                <Title order={1} size="h3">
+                  {t("mfa.title")}
+                </Title>
+                {failure && (
+                  <Alert color="red" role="alert">
+                    {failure}
+                  </Alert>
+                )}
+                <TextInput
+                  label={t("mfa.code")}
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(event) => {
+                    setCode(event.currentTarget.value);
+                    setCodeIssue(false);
+                  }}
+                  error={codeIssue ? t("required") : undefined}
+                  required
+                />
+                <Button type="submit" loading={pending === "mfa"}>
+                  {t("mfa.verify")}
+                </Button>
                 <Button
                   type="button"
-                  variant="subtle"
-                  size="xs"
-                  disabled={pending !== null}
-                  onClick={backToCredentials}
+                  variant="default"
+                  loading={pending === "passkey"}
+                  onClick={() => void passkeyMfa()}
                 >
-                  {t("mfa.back")}
+                  {t("passkey.use")}
                 </Button>
-              </Group>
-            </Stack>
-          </form>
-        ) : (
-          <form onSubmit={submit} noValidate>
-            <Stack gap="md">
+                <Group justify="center">
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="xs"
+                    disabled={pending !== null}
+                    onClick={backToCredentials}
+                  >
+                    {t("mfa.back")}
+                  </Button>
+                </Group>
+              </Stack>
+            </form>
+          ) : (
+            <>
               <Stack gap={4}>
-                <Text size="sm" c="dimmed">
-                  {tApp("name")}
-                </Text>
-                <Title order={1} size="h3">
-                  {t("title")}
-                </Title>
+                <Title order={1}>{t("title")}</Title>
                 <Text size="sm" c="dimmed">
                   {t("subtitle")}
                 </Text>
@@ -236,39 +243,66 @@ export function LoginPage() {
                   {failure}
                 </Alert>
               )}
-              <TextInput
-                label={t("email")}
-                type="email"
-                autoComplete="username"
-                value={email}
-                onChange={(event) => setEmail(event.currentTarget.value)}
-                error={issues.email}
-                required
-              />
-              <PasswordInput
-                label={t("password")}
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.currentTarget.value)}
-                error={issues.password}
-                required
-              />
-              <Button type="submit" loading={pending === "credentials"}>
-                {t("submit")}
-              </Button>
-              <Button
-                type="button"
-                variant="default"
-                loading={pending === "passkey"}
-                onClick={() => void passkeySignIn()}
-              >
-                {t("passkey.signIn")}
-              </Button>
-            </Stack>
-          </form>
-        )}
-        {!challenge && <SsoProviders />}
-      </Stack>
-    </Center>
+              <Stack gap="sm">
+                <Button
+                  type="button"
+                  variant="default"
+                  size="md"
+                  leftSection={<IconKey size={16} aria-hidden />}
+                  loading={pending === "passkey"}
+                  onClick={() => void passkeySignIn()}
+                >
+                  {t("passkey.signIn")}
+                </Button>
+                <SsoProviders divider={false} />
+              </Stack>
+              <Divider label={t("emailDivider")} labelPosition="center" />
+              <form onSubmit={submit} noValidate>
+                <Stack gap="md">
+                  <TextInput
+                    label={t("email")}
+                    size="md"
+                    type="email"
+                    autoComplete="username"
+                    value={email}
+                    onChange={(event) => setEmail(event.currentTarget.value)}
+                    error={issues.email}
+                    required
+                  />
+                  <PasswordInput
+                    label={t("password")}
+                    size="md"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(event) => setPassword(event.currentTarget.value)}
+                    error={issues.password}
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="filled"
+                    size="md"
+                    loading={pending === "credentials"}
+                  >
+                    {t("submit")}
+                  </Button>
+                </Stack>
+              </form>
+              <Text c="dimmed" size="xs">
+                {t("help")}
+              </Text>
+            </>
+          )}
+        </Stack>
+      </Center>
+      <aside className={classes.aside}>
+        <Stack gap="lg" maw={460}>
+          <ThemeIcon size={48} variant="light" aria-hidden>
+            <IconTopologyStar3 size={28} />
+          </ThemeIcon>
+          <Title order={2}>{t("studioPrinciples")}</Title>
+        </Stack>
+      </aside>
+    </main>
   );
 }

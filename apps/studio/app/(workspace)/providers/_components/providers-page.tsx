@@ -214,6 +214,7 @@ export function ProvidersPage() {
             </Button>
           }
         />
+        <Text c="dimmed">{t("intro")}</Text>
         {notice && (
           <Alert color="green" role="status">
             {notice}

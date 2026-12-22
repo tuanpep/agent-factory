@@ -25,10 +25,9 @@ export class ConflictError extends Error {
 
 /**
  * Field-level differences between two snapshots of a versioned registry item. Skill snapshots report their files
- * separately by name and content hash and omit them from `fields`. MCP items are refused because they are not versioned.
+ * separately by name and content hash and omit them from `fields`.
  */
 export function diffItem(kind: Registry.Kind, before: unknown, after: unknown): Registry.Diff {
-  if (kind === "mcp") throw new Error("MCP items are not versioned or diffed")
   if (kind === "skill") {
     return {
       fields: diffFields(withoutFiles(before), withoutFiles(after)),

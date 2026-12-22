@@ -8,11 +8,12 @@ import { useRouter } from "next/navigation";
 export function AuditTabs({
   active,
 }: {
-  active: "toolbox" | "auth" | "config";
+  active: "toolbox" | "auth" | "config" | "runs";
 }) {
   const t = useTranslations("Audit.tabs");
   const router = useRouter();
   const paths = {
+    runs: "/audit/runs",
     toolbox: "/audit",
     auth: "/audit/auth",
     config: "/audit/config",
@@ -21,11 +22,17 @@ export function AuditTabs({
     <Tabs
       value={active}
       onChange={(value) => {
-        if (value === "toolbox" || value === "auth" || value === "config")
+        if (
+          value === "toolbox" ||
+          value === "auth" ||
+          value === "config" ||
+          value === "runs"
+        )
           router.push(paths[value]);
       }}
     >
       <Tabs.List>
+        <Tabs.Tab value="runs">{t("runs")}</Tabs.Tab>
         <Tabs.Tab value="toolbox">{t("toolbox")}</Tabs.Tab>
         <Tabs.Tab value="auth">{t("auth")}</Tabs.Tab>
         <Tabs.Tab value="config">{t("config")}</Tabs.Tab>

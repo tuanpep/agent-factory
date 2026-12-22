@@ -1,4 +1,6 @@
 import { Connection } from "@xone/contracts/connection";
+import { Id } from "@xone/contracts/id";
+import { Secret } from "@xone/contracts/secret";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { z } from "zod";
 
@@ -28,6 +30,33 @@ export const emptyCreateForm = (): ConnectionCreateForm => ({
   clientID: "",
   clientSecret: "",
 });
+
+export function tokenFormat(scheme: Toolbox.AuthScheme | undefined) {
+  if (scheme?.type === "bearer") return "raw";
+  if (
+    scheme?.type === "apiKey" &&
+    scheme.in === "header" &&
+    scheme.name.toLowerCase() === "authorization"
+  )
+    return "authorization";
+}
+
+export const newConnectionSecretName = () =>
+  `CONNECTION_${Id.create("connection").slice(4).replaceAll("-", "_").toUpperCase()}`;
+
+export function validateTokenSecret(
+  value: string,
+): { input: Secret.PutInput } | { issues: Issues } {
+  const parsed = Secret.PutInput.safeParse({
+    value,
+    // Beyond any updatable revision: an existing name cannot be overwritten.
+    revision: 2_147_483_647,
+  });
+  if (!parsed.success) {
+    return { issues: { token: parsed.error.issues[0].message } };
+  }
+  return { input: parsed.data };
+}
 
 /** Validates the create form against the chosen scheme and the contract input schema. */
 export function validateConnectionCreate(

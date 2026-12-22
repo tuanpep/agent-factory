@@ -19,6 +19,7 @@ import { useId, useState } from "react";
 import { summarizeArguments } from "../lib/format";
 import {
   currentPlan,
+  questionExchanges,
   toolState,
   type RunView,
   type ToolItem,
@@ -35,11 +36,15 @@ export function RunSteps({ run }: { run: RunView }) {
   const listID = useId();
   const [open, setOpen] = useState(false);
   const plan = currentPlan(run);
+  const questionSteps = new Set(
+    questionExchanges(run).map((exchange) => exchange.item.step),
+  );
   // The current plan shows in the reply; a call in progress in `RunProgress` or in its approval prompt.
   const steps = run.trace.filter((item) =>
     item.kind === "tool"
       ? !["running", "waiting"].includes(toolState(item))
-      : item !== plan,
+      : item !== plan &&
+        !(item.kind === "thought" && questionSteps.has(item.step)),
   );
   if (steps.length === 0) return null;
 

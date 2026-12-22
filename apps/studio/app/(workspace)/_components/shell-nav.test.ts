@@ -8,18 +8,20 @@ function hrefs(role: "admin" | "contributor") {
   );
 }
 
-it("groups navigation in overview, build, govern and account order", () => {
+it("groups navigation in overview, build, operate, admin and account order", () => {
   for (const role of ["contributor", "admin"] as const) {
     const groups = navigationGroups(role);
     expect(groups.map((group) => group.key)).toEqual([
       "overview",
       "build",
+      "operate",
       "govern",
       "account",
     ]);
     expect(groups.map((group) => group.labelKey)).toEqual([
       "overview",
       "build",
+      "operate",
       "govern",
       "account",
     ]);
@@ -32,33 +34,33 @@ it("shows shared and view-only links to contributors", () => {
     "/",
     "/agents",
     "/toolboxes",
-    "/registry",
     "/catalog",
-    "/ceiling",
+    "/registry",
     "/usage",
+    "/ceiling",
     "/security",
     "/secrets",
     "/connections",
     "/sessions",
     "/tokens",
   ]);
-  expect(groups.find((group) => group.key === "govern")?.items).toHaveLength(2);
+  expect(groups.find((group) => group.key === "govern")?.items).toHaveLength(1);
 });
 
-it("shows admin-only govern links to admins", () => {
+it("shows admin-only operate and govern links to admins", () => {
   expect(hrefs("admin")).toEqual([
     "/",
     "/agents",
     "/toolboxes",
-    "/registry",
     "/catalog",
-    "/ceiling",
-    "/providers",
-    "/reviews",
-    "/users",
-    "/audit",
-    "/settings",
+    "/registry",
+    "/audit/runs",
     "/usage",
+    "/reviews",
+    "/providers",
+    "/ceiling",
+    "/users",
+    "/settings",
     "/security",
     "/secrets",
     "/connections",

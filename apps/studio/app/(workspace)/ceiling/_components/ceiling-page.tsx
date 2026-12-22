@@ -118,7 +118,7 @@ export function CeilingPage() {
   }
 
   return (
-    <PageContainer variant="ceiling">
+    <PageContainer variant="form">
       <Stack gap="lg">
         <PageHeader title={t("title")} />
         {data === undefined ? (

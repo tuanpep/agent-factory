@@ -26,6 +26,7 @@ import { useTranslations } from "next-intl";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { OrderedList } from "@/app/_components/ordered-list";
+import { PromptEditor } from "@/app/_components/prompt-editor";
 import { RulesEditor } from "@/app/_components/rules-editor";
 import { choices, issueAt, type Issues } from "@/app/_lib/issues";
 import {
@@ -210,13 +211,12 @@ export function PromptSection({
           )}
         </Stack>
       </Box>
-      <Textarea
+      <PromptEditor
         id={fieldAnchorId("prompt")}
         label={t("prompt")}
         value={draft.prompt ?? ""}
-        onChange={(event) => onChange({ prompt: event.currentTarget.value })}
+        onChange={(prompt) => onChange({ prompt })}
         error={issues.prompt}
-        minRows={6}
         disabled={disabled}
       />
     </FormSection>
@@ -227,14 +227,12 @@ export function ToolsSection({
   draft,
   onChange,
   issues,
-  servers,
   toolboxes,
   disabled,
 }: {
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  servers: Registry.Summary[];
   toolboxes: Toolbox.Summary[];
   disabled?: boolean;
 }) {
@@ -244,7 +242,6 @@ export function ToolsSection({
       <ToolFields
         value={draft.tools}
         onChange={(tools) => onChange({ tools })}
-        servers={servers}
         toolboxes={toolboxes}
         issues={issues}
         disabled={disabled}

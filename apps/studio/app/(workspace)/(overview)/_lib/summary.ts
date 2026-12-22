@@ -1,7 +1,6 @@
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Auth } from "@xone/contracts/auth";
 import type { Catalog } from "@xone/contracts/catalog";
-import type { McpReview } from "@xone/contracts/mcp-review";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
@@ -37,14 +36,6 @@ export type PendingReviewItem = {
   submitterName?: string;
 };
 
-export type McpReviewItem = {
-  name: string;
-  server: string;
-  prefix: string;
-  mcpID: string;
-  reviewState: Exclude<McpReview.State, "approved">;
-};
-
 export type OverviewSummary = {
   counts: {
     agents: number;
@@ -55,7 +46,6 @@ export type OverviewSummary = {
   brokenAgents: BrokenAgent[];
   draftToolboxes: DraftToolbox[];
   pendingReviews: PendingReviewItem[];
-  mcpReviews: McpReviewItem[];
 };
 
 function pendingReviews({
@@ -102,21 +92,6 @@ export function summarizeOverview(input: OverviewInput): OverviewSummary {
   const draftToolboxes = input.toolboxes
     .filter((toolbox) => toolbox.publishedVersion === null)
     .map((toolbox) => ({ id: toolbox.id, name: toolbox.name }));
-  const mcpReviews = input.tools.flatMap((tool) => {
-    if (tool.source.type !== "mcp" || tool.review.state === "approved") {
-      return [];
-    }
-    return [
-      {
-        name: tool.name,
-        server: tool.source.mcpName,
-        prefix: tool.source.prefix,
-        mcpID: tool.source.mcpID,
-        reviewState: tool.review.state,
-      },
-    ];
-  });
-
   return {
     counts: {
       agents: input.agents.length,
@@ -127,6 +102,5 @@ export function summarizeOverview(input: OverviewInput): OverviewSummary {
     brokenAgents,
     draftToolboxes,
     pendingReviews: pendingReviews(input),
-    mcpReviews,
   };
 }

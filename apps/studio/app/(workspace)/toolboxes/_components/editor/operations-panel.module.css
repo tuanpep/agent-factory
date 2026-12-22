@@ -1,6 +1,12 @@
+.operation {
+  border-bottom: 1px solid var(--antd-color-border-secondary);
+  font-family: var(--mantine-font-family-monospace);
+  overflow-wrap: anywhere;
+}
+
 @media (width >= 75em) {
   .sidebar {
     position: sticky;
-    top: 1rem;
+    top: calc(var(--studio-header-height) + 16px);
   }
 }

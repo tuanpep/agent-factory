@@ -1,6 +1,6 @@
 "use client";
 
-import { Stack } from "@mantine/core";
+import { Stack, Text } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
 import type { ReactNode } from "react";
 
@@ -11,6 +11,7 @@ import { PageContainer } from "./page-container";
 /** Shared list chrome: header, load/empty states, and the result region. */
 export function ListPage({
   title,
+  description,
   actions,
   toolbar,
   loading,
@@ -20,6 +21,7 @@ export function ListPage({
   children,
 }: {
   title: string;
+  description?: string;
   actions?: ReactNode;
   toolbar?: ReactNode;
   loading: boolean;
@@ -37,7 +39,10 @@ export function ListPage({
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={title} actions={actions} />
+        <Stack gap="xs">
+          <PageHeader title={title} actions={actions} />
+          {description && <Text c="dimmed">{description}</Text>}
+        </Stack>
         {toolbar}
         {loading ? (
           <LoadState error={error} onRetry={onRetry} />

@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -12,6 +13,37 @@ import { ConfirmModal } from "./confirm-modal";
 import { DeleteButton } from "./delete-button";
 
 describe("ConfirmModal", () => {
+  it("restores focus after cancellation even when the caller unmounts the dialog", async () => {
+    function Fixture() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open
+          </button>
+          {open && (
+            <ConfirmModal
+              opened
+              title="Delete agent"
+              onConfirm={() => {}}
+              onClose={() => setOpen(false)}
+            />
+          )}
+        </>
+      );
+    }
+
+    render(<Fixture />);
+    const opener = screen.getByRole("button", { name: "Open" });
+    opener.focus();
+    fireEvent.click(opener);
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fireEvent.click(cancel);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
   it("has an accessible title, traps focus and closes on Escape", async () => {
     const onClose = vi.fn();
     render(
@@ -27,7 +59,9 @@ describe("ConfirmModal", () => {
     const dialog = screen.getByRole("dialog", { name: "Delete agent" });
     expect(dialog).toHaveTextContent("This cannot be undone.");
     await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
+      expect(
+        within(dialog).getByRole("button", { name: "Cancel" }),
+      ).toHaveFocus(),
     );
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -71,6 +105,22 @@ describe("ConfirmModal", () => {
     expect(onCloseAgain).not.toHaveBeenCalled();
   });
 
+  it("keeps focus inside when opened pending and after loading", async () => {
+    const props = {
+      opened: true,
+      title: "Update pin",
+      onClose: vi.fn(),
+      onConfirm: vi.fn(),
+    };
+    const { rerender } = render(<ConfirmModal {...props} pending />);
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    rerender(<ConfirmModal {...props} />);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
   it("blocks close while pending", async () => {
     const onClose = vi.fn();
     const onConfirm = vi.fn();
@@ -101,6 +151,36 @@ describe("ConfirmModal", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Roll back" }));
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it.each(["throws", "rejects"])(
+    "allows retry when confirmation %s",
+    async (failure) => {
+      const onClose = vi.fn();
+      const onConfirm = vi.fn<() => Promise<void>>();
+      onConfirm
+        .mockImplementationOnce(() => {
+          const error = new Error("Internal details");
+          if (failure === "throws") throw error;
+          return Promise.reject(error);
+        })
+        .mockResolvedValueOnce(undefined);
+      render(
+        <ConfirmModal
+          opened
+          title="Publish"
+          onClose={onClose}
+          onConfirm={onConfirm}
+        />,
+      );
+      const confirm = screen.getByRole("button", { name: "Confirm" });
+      fireEvent.click(confirm);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+      expect(confirm).toBeEnabled();
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    },
+  );
 
   it("blocks close while the confirm promise is running", async () => {
     const onClose = vi.fn();

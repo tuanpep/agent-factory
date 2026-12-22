@@ -7,7 +7,7 @@ import {
   IconFileSearch,
   IconGauge,
   IconKey,
-  IconLayoutDashboard,
+  IconHome,
   IconLibrary,
   IconLink,
   IconPlugConnected,
@@ -23,7 +23,8 @@ import {
 /** `label` is a key under `Shell.nav` in the app's messages. */
 export type NavigationItem = { href: string; label: string; icon: Icon };
 
-export type NavigationGroupKey = "overview" | "build" | "govern" | "account";
+export type NavigationGroupKey =
+  "overview" | "build" | "operate" | "govern" | "account";
 
 /** `labelKey` is a key under `Shell.groups` in the app's messages. */
 export type NavigationGroup = {
@@ -42,7 +43,7 @@ const NAVIGATION: {
   {
     key: "overview",
     labelKey: "overview",
-    items: [{ href: "/", label: "overview", icon: IconLayoutDashboard }],
+    items: [{ href: "/", label: "overview", icon: IconHome }],
   },
   {
     key: "build",
@@ -50,36 +51,47 @@ const NAVIGATION: {
     items: [
       { href: "/agents", label: "agents", icon: IconRobot },
       { href: "/toolboxes", label: "toolboxes", icon: IconTools },
-      { href: "/registry", label: "registry", icon: IconLibrary },
       { href: "/catalog", label: "catalog", icon: IconApps },
+      { href: "/registry", label: "registry", icon: IconLibrary },
     ],
   },
   {
-    key: "govern",
-    labelKey: "govern",
+    key: "operate",
+    labelKey: "operate",
     items: [
-      { href: "/ceiling", label: "ceiling", icon: IconGauge },
       {
-        href: "/providers",
-        label: "providers",
-        icon: IconPlugConnected,
+        href: "/audit/runs",
+        label: "audit",
+        icon: IconFileSearch,
         adminOnly: true,
       },
+      { href: "/usage", label: "usage", icon: IconChartBar },
       {
         href: "/reviews",
         label: "reviews",
         icon: IconClipboardCheck,
         adminOnly: true,
       },
+    ],
+  },
+  {
+    key: "govern",
+    labelKey: "govern",
+    items: [
+      {
+        href: "/providers",
+        label: "providers",
+        icon: IconPlugConnected,
+        adminOnly: true,
+      },
+      { href: "/ceiling", label: "ceiling", icon: IconGauge },
       { href: "/users", label: "users", icon: IconUsers, adminOnly: true },
-      { href: "/audit", label: "audit", icon: IconFileSearch, adminOnly: true },
       {
         href: "/settings",
         label: "settings",
         icon: IconSettings,
         adminOnly: true,
       },
-      { href: "/usage", label: "usage", icon: IconChartBar },
     ],
   },
   {

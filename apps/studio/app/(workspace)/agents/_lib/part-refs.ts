@@ -36,7 +36,7 @@ export const labelOf = (ref: AgentSpec.PartRef): string | undefined => {
 export const itemLabels = (
   item: Registry.Item | undefined,
 ): Registry.Labels => {
-  if (!item || item.kind === "mcp") return {};
+  if (!item) return {};
   return "labels" in item && item.labels ? item.labels : {};
 };
 

@@ -132,6 +132,19 @@ function clamp(offset: number, length: number) {
   return Math.min(length, Math.max(0, offset));
 }
 
+export function MarkdownDocument({ text }: { text: string }) {
+  return (
+    <Typography className={classes.answer}>
+      <AnswerBlock
+        text={text}
+        growing={false}
+        settled={text.length}
+        fresh={0}
+      />
+    </Typography>
+  );
+}
+
 const AnswerBlock = memo(function AnswerBlock({
   text,
   growing,

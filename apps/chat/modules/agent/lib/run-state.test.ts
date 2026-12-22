@@ -10,6 +10,7 @@ import {
   fromInfo,
   pendingApprovals,
   pendingConnections,
+  questionExchanges,
   toolState,
   type ToolItem,
 } from "./run-state";
@@ -890,11 +891,21 @@ describe("human input events", () => {
     )!;
     expect(done.input).toEqual({
       state: "answered",
+      request: question,
       requestID: question.id,
       answer: "a.md",
       timedOut: false,
     });
     expect(pendingApprovals(answered)).toBe(0);
+    expect(questionExchanges(answered)).toEqual([
+      {
+        item: done,
+        request: question,
+        state: "answered",
+        answer: "a.md",
+        timedOut: false,
+      },
+    ]);
   });
 
   it("marks a pending question unanswered when the run resumes or ends", () => {
@@ -1021,6 +1032,7 @@ describe("human input events", () => {
     )!;
     expect(askedTool.input).toEqual({
       state: "answered",
+      request: question,
       requestID: question.id,
       answer: null,
       timedOut: false,

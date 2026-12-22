@@ -35,7 +35,6 @@ import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import { Knowledge } from "@xone/contracts/knowledge"
 import type { Manifest } from "@xone/contracts/manifest"
-import type { McpReview } from "@xone/contracts/mcp-review"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
@@ -425,7 +424,7 @@ export interface Info extends Host.Info {
     runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
     getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
   }
-  /** Parts agents reuse: policies, skills, MCP servers and prompt blocks. */
+  /** Parts agents reuse: policies, guardrails, skills and prompt blocks. */
   registry: {
     list(query?: Registry.ListQuery): Registry.Summary[]
     get(id: string): Registry.Item | undefined
@@ -436,15 +435,15 @@ export interface Info extends Host.Info {
       input: Registry.Input & { revision?: number },
       actor?: Auth.Actor,
     ): Promise<SavedItem | undefined>
-    /** Published versions, oldest first; empty for MCP items. Undefined when there is no such item. */
+    /** Published versions, oldest first. Undefined when there is no such item. */
     versions(id: string): Promise<Registry.VersionSummary[] | undefined>
-    /** One published version. Undefined when the item or version does not exist, or the item is an MCP server. */
+    /** One published version. Undefined when the item or version does not exist. */
     version(id: string, version: number): Promise<Registry.Version | undefined>
     /** Differences between two published versions. Undefined when the item or either version does not exist. */
     diff(id: string, from: number, to: number): Promise<Registry.Diff | undefined>
     /**
      * Publishes the current draft as the next immutable version and moves `latest`. With `registry.autoPromote` on,
-     * `production` moves to it too. Undefined when there is no such item; MCP servers are refused.
+     * `production` moves to it too. Undefined when there is no such item.
      */
     publish(id: string, input?: Registry.PublishInput, actor?: Auth.Actor): Promise<SavedRegistryVersion | undefined>
     /** Marks a published version deprecated; it stays readable. Undefined when the item or version does not exist. */
@@ -456,7 +455,7 @@ export interface Info extends Host.Info {
     ): Promise<SavedRegistryVersion | undefined>
     /**
      * Manifest and encoded file for the current draft or one published version of a skill, prompt or policy.
-     * Undefined when the item or version does not exist; errors for MCP items and invalid content.
+     * Undefined when the item or version does not exist; errors for invalid content.
      */
     export(id: string, query?: Manifest.RegistryExportQuery): Promise<ExportedRegistry>
     /**
@@ -464,8 +463,8 @@ export interface Info extends Host.Info {
      * never publishes. Undefined when an explicit target ID does not exist.
      */
     import(input: unknown, actor?: Auth.Actor): Promise<SavedItem | undefined>
-    /** Static checks for a skill, prompt or policy (and empty for MCP). Undefined when there is no such item. Errors
-     * block publish; warnings are informational. Labels pointing at a deprecated version are reported when present.
+    /** Static checks for a skill, prompt, policy or guardrail. Undefined when there is no such item. Errors block
+     * publish; warnings are informational. Labels pointing at a deprecated version are reported when present.
      */
     checks(id: string): Registry.Check[] | undefined
     /**
@@ -488,8 +487,6 @@ export interface Info extends Host.Info {
     remove(id: string): Promise<Removed>
     /** Undefined when there is no such item. */
     usage(id: string): Registry.Usage | undefined
-    /** Connects to an MCP server item and lists its tools. Undefined when there is no such MCP item. */
-    test(id: string): Promise<Registry.McpTest | { error: string } | undefined>
     /** Evaluates a saved guardrail against sample content. Undefined when there is no such guardrail item. */
     testGuardrail(
       id: string,
@@ -743,20 +740,9 @@ export interface Info extends Host.Info {
   auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
   /** Admin configuration audit export from the append-only audit store. */
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
-  /** Operator review of discovered MCP tool definition changes. */
-  mcpReviews: {
-    /** Undefined when there is no such MCP server. */
-    list(serverID: string): McpReview.Record[] | undefined
-    /** Accepts the current discovered definition as the baseline for new selections. */
-    accept(
-      serverID: string,
-      toolName: string,
-      input: McpReview.AcceptInput,
-    ): Promise<{ record: McpReview.Record } | { errors: Toolbox.FieldError[] } | undefined>
-  }
   catalogTools(query?: Catalog.Query): Catalog.Tool[]
   catalogCategories(): Catalog.CategoryCount[]
-  /** Closes the MCP connections. */
+  /** Closes live MCP connections and stores. */
   close(): Promise<void>
 }
 
@@ -791,7 +777,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     (
       await Promise.all(
         itemEntries.map(async (entry) => {
-          if (entry.value.kind === "mcp") return undefined
           const versions = await options.registry.versions(entry.value.id)
           return [entry.value.id, new Map(versions.map((record) => [record.version, record]))] as const
         }),
@@ -808,7 +793,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const deprecatedVersions = new Map<string, true>()
   await Promise.all(
     itemEntries.map(async (entry) => {
-      if (entry.value.kind === "mcp") return
       for (const version of await options.registry.versions(entry.value.id)) {
         const record = version as { deprecated?: boolean; deprecatedAt?: string | null }
         if (record.deprecated || record.deprecatedAt)
@@ -838,8 +822,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
   const toolboxStore = options.toolboxes ?? ToolboxStore.memory()
   const toolboxState = await toolboxStore.load()
-  // A server with no stored review records predates definition review; seed its tools as the approved baseline.
-  const trackedMcpServers = new Set((toolboxState.mcpDefinitions ?? []).map((record) => record.serverID))
   const toolboxHeads = new Map(toolboxState.heads.map((head) => [head.id, head]))
   const toolboxMaintainers = new Map<string, string[]>()
   for (const record of toolboxState.maintainers ?? []) {
@@ -858,10 +840,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
   const toolboxChangeRequests = new Map<string, ToolboxStore.ChangeRequestRecord>()
   for (const change of toolboxState.changeRequests ?? []) toolboxChangeRequests.set(change.id, change)
-  const mcpDefinitions = new Map<string, ToolboxStore.McpDefinitionRecord>()
-  const mcpKey = (serverID: string, toolName: string) => `${serverID}:${toolName}`
-  for (const record of toolboxState.mcpDefinitions ?? [])
-    mcpDefinitions.set(mcpKey(record.serverID, record.toolName), record)
   const confirmationTtlMs = options.confirmationTtlMs ?? 5 * 60_000
   const confirmations = new Map<string, { binding: string; expiresAt: number }>()
   const lifecycleAudit: AuditReport.LifecycleEntry[] = []
@@ -1182,8 +1160,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     () => state.settings.registry.allowEnv,
     () => redactionValues(),
   )
-  await scrubMcpDefinitions()
-  await reconnectMcp((item) => !trackedMcpServers.has(item.id))
   await reconnectToolboxMcp()
   const compiled = new Map<string, CompiledInfo>()
   const pinnedCompiled = new Map<string, CompiledInfo | null>()
@@ -2484,18 +2460,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
       versions: async (id) => {
         const item = items.get(id)
         if (!item) return undefined
-        if (item.kind === "mcp") return []
         return (await options.registry.versions(id)).map(itemVersionSummary)
       },
       version: async (id, version) => {
         const item = items.get(id)
-        if (!item || item.kind === "mcp") return undefined
+        if (!item) return undefined
         const record = await options.registry.version(id, version)
         return record && itemVersion(record)
       },
       diff: async (id, from, to) => {
         const item = items.get(id)
-        if (!item || item.kind === "mcp") return undefined
+        if (!item) return undefined
         const [before, after] = await Promise.all([
           options.registry.version(id, from),
           options.registry.version(id, to),
@@ -2507,8 +2482,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const item = items.get(id)
           if (!item) return undefined
-          const rejected = versionedItemError(item)
-          if (rejected) return rejected
           const raw: unknown = input
           const directActor = isActor(raw) ? raw : undefined
           const actualActor = actor ?? directActor
@@ -2539,10 +2512,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const item = items.get(id)
           if (!item) return undefined
-          if (item.kind === "mcp")
-            return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
-          const rejected = versionedItemError(item)
-          if (rejected) return rejected
           const raw: unknown = input
           const directActor = isActor(raw) ? raw : undefined
           const actualActor = actor ?? directActor
@@ -2577,7 +2546,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       promote: (id, label, input, actor) => serialize(() => promoteLabel(id, label, input, actor)),
       getLabelGate: async (id, label) => {
         const item = items.get(id)
-        if (!item || item.kind === "mcp") return undefined
+        if (!item) return undefined
         const parsed = parseMovableLabel(label)
         if (!parsed.ok) return Registry.LabelGate.parse({})
         return labelGates.get(gateKey(id, parsed.label)) ?? Registry.LabelGate.parse({})
@@ -2586,7 +2555,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const item = items.get(id)
           if (!item) return undefined
-          if (item.kind === "mcp") return { errors: [{ path: ["id"], message: "MCP items are not labelled or gated" }] }
           if (actor) Access.requireAdmin(actor)
           const parsedLabel = parseMovableLabel(label)
           if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
@@ -2617,11 +2585,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           itemHistory.delete(id)
           itemVersions.delete(id)
           for (const key of [...labelGates.keys()]) if (key.startsWith(`${id}\0`)) labelGates.delete(key)
-          if (item.kind === "mcp") {
-            await mcp.close(id)
-            for (const key of [...mcpDefinitions.keys()]) if (key.startsWith(`${id}:`)) mcpDefinitions.delete(key)
-            await toolboxStore.removeMcpDefinitions(id)
-          }
           if (item.kind === "skill") await releaseUnreferencedFiles(skillFiles)
           refresh()
           return true
@@ -2629,7 +2592,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       usage(id) {
         const item = items.get(id)
         if (!item) return undefined
-        const labels = item.kind !== "mcp" ? (item.labels ?? {}) : {}
+        const labels = item.labels ?? {}
         const production = labels[Registry.DEFAULT_LABEL]
         return {
           agents: usersOf(id).map((spec) => {
@@ -2642,14 +2605,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ceiling: state.ceiling === id,
           ...(state.settings.guardrails.includes(id) ? { platform: true } : {}),
         }
-      },
-      async test(id) {
-        const item = items.get(id)
-        if (item?.kind !== "mcp") return undefined
-        return mcp
-          .test(item)
-          .then((tools) => ({ tools: tools.map((tool) => ({ name: tool.name, description: tool.description })) }))
-          .catch((cause: unknown) => ({ error: message(cause) }))
       },
       async testGuardrail(id, input) {
         const item = items.get(id)
@@ -2825,9 +2780,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }
           state.settings = entry.value
           state.settingsRevision = entry.revision
-          await scrubMcpDefinitions()
           if (!sameAllowEnv(previous.registry.allowEnv, entry.value.registry.allowEnv)) {
-            await reconnectMcp(() => false)
             await reconnectToolboxMcp()
           }
           refresh()
@@ -3139,45 +3092,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return redactData(checks, change.spec, head.ownerID, head.envFallback, scope)
         }),
     },
-    mcpReviews: {
-      list: (serverID) => {
-        const item = items.get(serverID)
-        if (item?.kind !== "mcp") return undefined
-        return [...mcpDefinitions.values()]
-          .filter((record) => record.serverID === serverID)
-          .map((record) => scrubbedMcpRecord(record))
-          .toSorted((a, b) => a.toolName.localeCompare(b.toolName))
-      },
-      accept: (serverID, toolName, input) =>
-        serialize(async () => {
-          const item = items.get(serverID)
-          if (item?.kind !== "mcp") return undefined
-          const key = mcpKey(serverID, toolName)
-          const found = mcpDefinitions.get(key)
-          if (!found)
-            return { errors: [{ path: ["toolName"], message: `No discovered definition for tool '${toolName}'` }] }
-          const record = scrubbedMcpRecord(found)
-          const accepted: ToolboxStore.McpDefinitionRecord = {
-            ...record,
-            baseline: record.current,
-            baselineHash: record.currentHash,
-            state: "approved",
-            changedAt: null,
-            reviewedAt: new Date().toISOString(),
-            note: input.note === undefined ? null : Redact.text(input.note, knownSecrets()),
-          }
-          await toolboxStore.saveMcpDefinition(accepted)
-          const storedKey = mcpKey(found.serverID, found.toolName)
-          const nextKey = mcpKey(accepted.serverID, accepted.toolName)
-          if (nextKey !== storedKey) {
-            mcpDefinitions.delete(storedKey)
-            await toolboxStore.removeMcpDefinition(found.serverID, found.toolName)
-          }
-          mcpDefinitions.set(nextKey, accepted)
-          refresh()
-          return { record: accepted }
-        }),
-    },
     catalogTools: (query = {}) => filterCatalogTools(buildCatalogTools(), query),
     catalogCategories: () => {
       const grouped = Map.groupBy(buildCatalogTools(), (tool) => tool.category)
@@ -3428,8 +3342,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
   ): Promise<SavedItem | undefined> {
     const item = items.get(id)
     if (!item) return undefined
-    if (item.kind === "mcp")
-      return { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
     if (actor) Access.requireAdmin(actor)
     const parsedLabel = parseMovableLabel(label)
     if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
@@ -3448,7 +3360,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
 
     const stored = items.get(id)
-    const labels = { ...(stored && stored.kind !== "mcp" ? stored.labels : {}) }
+    const labels = { ...(stored?.labels ?? {}) }
     const previous = labels[parsedLabel.label]
     if (target.expectedVersion !== undefined && previous !== target.expectedVersion) {
       return {
@@ -3513,7 +3425,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * version pinned. Returns human-readable failure lines (empty when all pass or no cases exist).
    */
   async function evaluatePromotionGate(item: Registry.Item, version: number, label: string): Promise<string[]> {
-    if (item.kind === "mcp" || item.kind === "guardrail") return []
+    if (item.kind === "guardrail") return []
     const kind = item.kind as "skill" | "prompt" | "policy"
     const failures: string[] = []
     for (const agent of usersOf(item.id)) {
@@ -3555,7 +3467,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     live: Registry.Item,
     record: RegistryStore.VersionRecord,
   ): { item: Registry.Item } | { error: string } {
-    if (live.kind === "mcp") return { error: "MCP items are not versioned" }
     if (live.kind === "skill") {
       const body = typeof record.spec.body === "string" ? record.spec.body : ""
       const description = typeof record.spec.description === "string" ? record.spec.description : live.description
@@ -3648,8 +3559,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
-    const reviewErrors = mcpSelectionReviewErrors(spec)
-    if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
     const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
@@ -3715,8 +3624,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const others = [...specs.values()].filter((other) => other.id !== id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
-    const reviewErrors = mcpSelectionReviewErrors(spec)
-    if (reviewErrors.length) return { errors: reviewErrors }
     const result = compile(spec)
     if ("errors" in result) return result
     let entry: Revision.Entry<AgentSpecContract.Info>
@@ -3995,8 +3902,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /**
-   * Creates an item, or replaces `previous`. An MCP server must connect before it is stored. Agents using the item are
-   * recompiled; one that no longer compiles reports why through `agents.get`.
+   * Creates an item, or replaces `previous`. Agents using the item are recompiled; one that no longer compiles reports
+   * why through `agents.get`.
    */
   async function saveItem(
     input: Registry.Input & { revision?: number },
@@ -4015,18 +3922,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const errors = guardrailReferenceErrors(fields.spec)
       if (errors.length) return { errors }
     }
-    if (fields.kind === "mcp") {
-      if (previous?.kind === "mcp" && previous.spec.prefix !== fields.spec.prefix)
-        return fail(["spec", "prefix"], "The prefix cannot change: policies name its tools by it")
-      if (others.some((item) => item.kind === "mcp" && item.spec.prefix === fields.spec.prefix))
-        return fail(["spec", "prefix"], `Another MCP server uses the prefix '${fields.spec.prefix}'`)
-      const [name] = McpServers.refused(fields.spec.transport, state.settings.registry.allowEnv)
-      if (name)
-        return fail(
-          ["spec", "transport", "headers"],
-          `Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`,
-        )
-    }
     const now = new Date().toISOString()
     // The input passed its schema at the boundary, and the ID is made for its kind, so this is an item.
     const item = {
@@ -4040,18 +3935,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       updatedAt: now,
       revision: previous?.revision ?? 1,
     } as Registry.Item
-    if (item.kind === "mcp") {
-      const failed = await mcp.replace(item).then(
-        () => undefined,
-        (cause: unknown) => message(cause),
-      )
-      if (failed) return fail(["spec", "transport"], `Cannot connect: ${failed}`)
-      const connection = mcp.get(item.id)
-      if (connection && "tools" in connection) await recordMcpDiscovery(item, connection.tools, { initial: !previous })
-    } else {
-      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(item))
-      if (checkErrors.length) return { errors: checkErrors }
-    }
+    const checkErrors = fieldErrorsFromFindings(itemStaticChecks(item))
+    if (checkErrors.length) return { errors: checkErrors }
     const saved = await persistItem(item, previous, {
       changelog,
       author: actor?.id ?? "system",
@@ -4461,11 +4346,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /**
-   * Cheap static checks for skill, prompt and policy items before publish. MCP is out of scope. Errors block publish;
-   * warnings are returned by `checks` and do not block.
+   * Cheap static checks for skill, prompt, policy and guardrail items before publish. Errors block publish; warnings
+   * are returned by `checks` and do not block.
    */
   function itemStaticChecks(item: Registry.Item): StaticFinding[] {
-    if (item.kind === "mcp") return []
     const findings: StaticFinding[] = []
     if (item.kind === "skill") {
       // Description is what the model uses to decide when to load the skill; missing is a warning so older
@@ -4533,7 +4417,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * optional `deprecated` / `deprecatedAt` flags.
    */
   function labelDeprecatedFindings(item: Registry.Item): StaticFinding[] {
-    const labels = item.kind === "mcp" ? undefined : item.labels
+    const labels = item.labels
     if (!labels || typeof labels !== "object") return []
     const findings: StaticFinding[] = []
     for (const [label, version] of Object.entries(labels)) {
@@ -4620,7 +4504,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const base = knowledgeRecords.get(id)
           return base && { id: base.id, name: base.name, description: base.description }
         },
-        mcp: (id) => mcpForCompile(id),
         toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
         toolboxVersions: (id) => toolboxVersionCatalog(id),
         readFile,
@@ -5571,69 +5454,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scope: RedactionScope = {},
   ): Toolbox.Spec {
     return redactData(spec, spec, ownerID, envFallback, scope)
-  }
-
-  function redactedMcpTool(tool: Tool.Info, values: readonly string[] = redactionValues()): Tool.Info {
-    if (!values.length) return tool
-    const next: Tool.Info = {
-      ...tool,
-      name: Redact.text(tool.name, values),
-      description: Redact.text(tool.description, values),
-      parameters: Redact.value(tool.parameters, values) as Record<string, unknown>,
-    }
-    if (tool.remoteName !== undefined) next.remoteName = Redact.text(tool.remoteName, values)
-    if (tool.outputSchema !== undefined)
-      next.outputSchema = Redact.value(tool.outputSchema, values) as Record<string, unknown>
-    if (tool.annotations !== undefined)
-      next.annotations = Redact.value(tool.annotations, values) as Record<string, unknown>
-    if (tool.resources !== undefined) {
-      const resources = tool.resources
-      next.resources = (input) => (resources(input) ?? []).map((resource) => Redact.text(resource, values))
-    }
-    if (tool.rebindRemote !== undefined) {
-      const rebind = tool.rebindRemote
-      next.rebindRemote = (remoteName: string) => redactedMcpTool(rebind(Redact.text(remoteName, values)), values)
-    }
-    return next
-  }
-
-  function scrubMcpRecord(record: ToolboxStore.McpDefinitionRecord): {
-    record: ToolboxStore.McpDefinitionRecord
-    changed: boolean
-  } {
-    const values = redactionValues()
-    const scrubbed = values.length ? (Redact.value(record, values) as ToolboxStore.McpDefinitionRecord) : record
-    const baselineHash = Hash.sha256(scrubbed.baseline)
-    const currentHash = Hash.sha256(scrubbed.current)
-    let state = scrubbed.state
-    let changedAt = scrubbed.changedAt
-    if (state !== "pending") {
-      if (baselineHash === currentHash) {
-        state = "approved"
-        changedAt = null
-      } else if (state === "approved") state = "changed"
-    }
-    const next: ToolboxStore.McpDefinitionRecord = { ...scrubbed, baselineHash, currentHash, state, changedAt }
-    return { record: next, changed: JSON.stringify(next) !== JSON.stringify(record) }
-  }
-
-  async function scrubMcpDefinitions() {
-    for (const record of [...mcpDefinitions.values()]) {
-      const { record: next, changed } = scrubMcpRecord(record)
-      if (!changed) continue
-      const oldKey = mcpKey(record.serverID, record.toolName)
-      const nextKey = mcpKey(next.serverID, next.toolName)
-      await toolboxStore.saveMcpDefinition(next)
-      if (nextKey !== oldKey) {
-        mcpDefinitions.delete(oldKey)
-        await toolboxStore.removeMcpDefinition(record.serverID, record.toolName)
-      }
-      mcpDefinitions.set(nextKey, next)
-    }
-  }
-
-  function scrubbedMcpRecord(record: ToolboxStore.McpDefinitionRecord) {
-    return scrubMcpRecord(record).record
   }
 
   function urlOrigin(value: string): string | null {
@@ -7113,7 +6933,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
       [...versionsOf(id), version].sort((a, b) => a.version - b.version),
     )
     await startToolboxMcpVersion(id, version.version, spec)
-    await scrubMcpDefinitions()
     refresh()
     return { detail: detailOf(head) }
   }
@@ -8801,12 +8620,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
           risk,
           category: tool.category ?? published.spec.category,
           pin,
-          review: {
-            state: "approved",
-            baselineHash: pin.definitionHash,
-            currentHash: pin.definitionHash,
-            reviewedAt: null,
-          },
           permission: {
             default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
@@ -8815,184 +8628,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         tools.push(entry)
       }
     }
-    for (const item of mcpItems()) {
-      const connection = mcp.get(item.id)
-      if (!connection || "error" in connection) continue
-      for (const raw of connection.tools) {
-        const tool = redactedMcpTool(raw)
-        const found = mcpDefinitions.get(mcpKey(item.id, tool.name))
-        if (!found) continue
-        const record = scrubbedMcpRecord(found)
-        if (record.state === "pending") continue
-        const hash = Tool.hash(tool)
-        const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
-        const remoteName = tool.remoteName ?? tool.name
-        tools.push({
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-          strict: tool.strict ?? false,
-          source: { type: "mcp", mcpID: item.id, mcpName: item.name, prefix: item.spec.prefix, remoteName },
-          version: null,
-          risk,
-          category: item.category,
-          pin: { sourceID: item.id, toolName: tool.name, definitionHash: hash },
-          review: {
-            state: record.state,
-            baselineHash: record.baselineHash,
-            currentHash: record.currentHash,
-            reviewedAt: record.reviewedAt,
-          },
-          permission: {
-            default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
-            patterns: permissionPatterns(ruleset, tool.name, remoteName),
-          },
-        })
-      }
-    }
     return tools.toSorted((a, b) => a.name.localeCompare(b.name))
-  }
-
-  async function recordMcpDiscovery(item: Registry.Of<"mcp">, rawTools: Tool.Info[], options: { initial: boolean }) {
-    const now = new Date().toISOString()
-    const values = redactionValues()
-    const tools = rawTools.map((tool) => redactedMcpTool(tool, values))
-    const counts = new Map<string, number>()
-    for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1)
-    for (const tool of tools) {
-      const current = JSON.parse(JSON.stringify(Tool.definition(tool))) as Toolbox.Definition
-      const currentHash = Tool.hash(tool)
-      const key = mcpKey(item.id, tool.name)
-      const existing = mcpDefinitions.get(key)
-      const remoteName = tool.remoteName ?? existing?.remoteName ?? tool.name
-      const collision = (counts.get(tool.name) ?? 0) > 1
-      const next: ToolboxStore.McpDefinitionRecord = !existing
-        ? {
-            serverID: item.id,
-            serverName: item.name,
-            toolName: tool.name,
-            remoteName,
-            baseline: current,
-            current,
-            baselineHash: currentHash,
-            currentHash,
-            state: options.initial && !collision ? "approved" : "pending",
-            changedAt: null,
-            reviewedAt: null,
-            note: null,
-          }
-        : existing.state === "pending" || collision
-          ? {
-              ...existing,
-              serverName: item.name,
-              remoteName,
-              current,
-              currentHash,
-              state: "pending",
-              changedAt: existing.currentHash === currentHash ? existing.changedAt : now,
-            }
-          : existing.baselineHash === currentHash
-            ? {
-                ...existing,
-                serverName: item.name,
-                remoteName,
-                current,
-                currentHash,
-                state: "approved",
-                changedAt: null,
-              }
-            : {
-                ...existing,
-                serverName: item.name,
-                remoteName,
-                current,
-                currentHash,
-                state: "changed",
-                changedAt:
-                  existing.state === "changed" && existing.currentHash === currentHash ? existing.changedAt : now,
-              }
-      if (
-        existing &&
-        existing.serverName === next.serverName &&
-        existing.remoteName === next.remoteName &&
-        existing.currentHash === next.currentHash &&
-        existing.baselineHash === next.baselineHash &&
-        existing.state === next.state &&
-        existing.changedAt === next.changedAt
-      )
-        continue
-      mcpDefinitions.set(key, next)
-      await toolboxStore.saveMcpDefinition(next)
-    }
-  }
-
-  /** Changed definitions keep compiling against their approved baseline; pending definitions stay unavailable until review. */
-  function mcpForCompile(id: string): { tools: Tool.Info[] } | { error: string } {
-    const connection = mcp.get(id)
-    if ("error" in connection) return connection
-    const tools: Tool.Info[] = []
-    for (const raw of connection.tools) {
-      const live = redactedMcpTool(raw)
-      const found = mcpDefinitions.get(mcpKey(id, live.name))
-      if (!found) continue
-      const record = scrubbedMcpRecord(found)
-      if (record.state === "pending") continue
-      if (record.state === "approved") {
-        tools.push(live)
-        continue
-      }
-      const baseline = record.baseline
-      const targetRemote = baseline.remoteName
-      const rebound =
-        targetRemote !== undefined && live.remoteName !== targetRemote ? live.rebindRemote?.(targetRemote) : undefined
-      if (targetRemote !== undefined && live.remoteName !== targetRemote && !rebound) continue
-      const baselineRead = baseline.annotations?.readOnlyHint === true
-      const copy: Tool.Info = {
-        ...(rebound ?? live),
-        name: baseline.name,
-        description: baseline.description,
-        parameters: baseline.parameters,
-        strict: baseline.strict,
-        readOnly: baselineRead,
-        effect: baselineRead ? "read" : "unsafe",
-      }
-      copy.resources = () => [baseline.remoteName ?? live.remoteName ?? live.name]
-      if (baseline.outputSchema === undefined) delete copy.outputSchema
-      else copy.outputSchema = baseline.outputSchema
-      if (baseline.annotations === undefined) delete copy.annotations
-      else copy.annotations = baseline.annotations
-      if (baseline.remoteName === undefined) delete copy.remoteName
-      else copy.remoteName = baseline.remoteName
-      tools.push(copy)
-    }
-    return { ...connection, tools }
-  }
-
-  function mcpSelectionReviewErrors(spec: AgentSpecContract.Info): FieldError[] {
-    const errors: FieldError[] = []
-    spec.tools.forEach((ref, index) => {
-      if (!("mcp" in ref)) return
-      const item = items.get(ref.mcp)
-      if (item?.kind !== "mcp") return
-      const connection = mcp.get(ref.mcp)
-      if (!connection || "error" in connection) return
-      const tools = connection.tools.map((tool) => redactedMcpTool(tool))
-      const wanted = ref.tools?.map((name) => `${item.spec.prefix}_${name}`)
-      const selected = wanted ? tools.filter((tool) => wanted.includes(tool.name)) : tools
-      for (const tool of selected) {
-        const found = mcpDefinitions.get(mcpKey(ref.mcp, tool.name))
-        const state = found ? scrubbedMcpRecord(found).state : "pending"
-        if (state === "approved") continue
-        errors.push({
-          path: ["tools", index, "mcp"],
-          message:
-            state === "changed"
-              ? `MCP tool '${tool.name}' changed and needs operator review before selection`
-              : `MCP tool '${tool.name}' needs operator review before selection`,
-        })
-      }
-    })
-    return errors
   }
 
   function permissionPatterns(ruleset: Permission.Ruleset, toolName: string, resource: string) {
@@ -9098,18 +8734,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
     actor?: Auth.Actor,
   ): Promise<{ ok: true } | { ok: false; conflict: Conflict<Registry.Item> } | { ok: false; errors: FieldError[] }> {
     const updated = { ...item, updatedAt: new Date().toISOString() }
-    if (updated.kind !== "mcp") {
-      const checkErrors = fieldErrorsFromFindings(itemStaticChecks(updated))
-      if (checkErrors.length) return { ok: false, errors: checkErrors }
-    }
+    const checkErrors = fieldErrorsFromFindings(itemStaticChecks(updated))
+    if (checkErrors.length) return { ok: false, errors: checkErrors }
     const saved = await persistItem(updated, items.get(updated.id), { author: actor?.id ?? "system" })
     return saved.ok ? { ok: true } : { ok: false, conflict: saved.conflict }
   }
 
   /**
    * Stores an item and publishes its immutable version through one path for body saves and file uploads/removals when
-   * the content hash differs from the latest one. MCP servers are never versioned. A publish conflict leaves the
-   * cached item at the store's latest state.
+   * the content hash differs from the latest one. A publish conflict leaves the cached item at the store's latest
+   * state.
    */
   async function persistItem(
     item: Registry.Item,
@@ -9129,10 +8763,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const stored = withItemRevision(entry.value, entry.revision)
     items.set(item.id, stored)
     itemRevisions.set(item.id, entry.revision)
-    if (stored.kind === "mcp") {
-      itemVersions.delete(stored.id)
-      itemHistory.delete(stored.id)
-    } else if (meta.publish === false) {
+    if (meta.publish === false) {
       const versions = await options.registry.versions(stored.id)
       itemHistory.set(stored.id, new Map(versions.map((record) => [record.version, record])))
       const latest = versions.at(-1)
@@ -9168,7 +8799,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     item: Registry.Item,
     meta: { author: string; changelog?: string | null; forcePromote?: boolean },
   ): Promise<PublishedCurrent> {
-    if (item.kind === "mcp") throw new Error("MCP items are not versioned or hashed")
     const latest = (await options.registry.versions(item.id)).at(-1)
     let record: RegistryStore.VersionRecord
     let published = false
@@ -9197,7 +8827,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       } catch (cause) {
         return itemConflict(cause, item.id)
       }
-    } else if (current.kind !== "mcp") {
+    } else {
       items.set(item.id, {
         ...current,
         labels: { ...(current.labels ?? {}), latest: record.version },
@@ -9217,7 +8847,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       items.delete(id)
       itemRevisions.delete(id)
     }
-    if (!currentItem || currentItem.kind === "mcp") {
+    if (!currentItem) {
       itemVersions.delete(id)
       itemHistory.delete(id)
     } else {
@@ -9311,8 +8941,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
   ): { input: AgentSpecContract.Info } | { errors: FieldError[] } {
     const item = items.get(itemID)
     if (!item) return { errors: [{ path: ["itemID"], message: `Unknown item '${itemID}'` }] }
-    if (item.kind === "mcp")
-      return { errors: [{ path: ["itemID"], message: `The item '${item.name}' has no version pins` }] }
     if (!itemHistory.get(itemID)?.has(version))
       return {
         errors: [
@@ -9372,8 +9000,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.policies.some((ref) => AgentSpec.partID(ref) === id) ||
-        spec.guardrails.includes(id) ||
-        spec.tools.some((ref) => "mcp" in ref && ref.mcp === id),
+        spec.guardrails.includes(id),
     )
   }
 
@@ -9434,21 +9061,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return found ? [mcp.close(mcpSourceKey(toolboxID, version.version, found.source.id))] : []
       }),
     )
-  }
-
-  async function reconnectMcp(initial: (item: Registry.Of<"mcp">) => boolean) {
-    await Promise.all(
-      mcpItems().map(async (item) => {
-        await mcp.start(item)
-        const connection = mcp.get(item.id)
-        if (connection && "tools" in connection)
-          await recordMcpDiscovery(item, connection.tools, { initial: initial(item) })
-      }),
-    )
-  }
-
-  function mcpItems() {
-    return [...items.values()].filter((item): item is Registry.Of<"mcp"> => item.kind === "mcp")
   }
 
   function serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -9580,12 +9192,6 @@ function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-function versionedItemError(item: Registry.Item): { errors: FieldError[] } | undefined {
-  return item.kind === "mcp"
-    ? { errors: [{ path: ["kind"], message: "MCP items are not versioned, labelled or hashed" }] }
-    : undefined
-}
-
 function isActor(value: unknown): value is Auth.Actor {
   return (
     typeof value === "object" &&
@@ -9617,8 +9223,7 @@ function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
     if (category && tool.category !== category) return false
     if (!tokens.length) return true
     const source = tool.source
-    const names =
-      source.type === "toolbox" ? [source.toolboxName, source.sourceID] : [source.mcpName, source.remoteName]
+    const names = [source.toolboxName, source.sourceID]
     const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   })

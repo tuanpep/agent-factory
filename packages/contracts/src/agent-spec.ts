@@ -152,11 +152,30 @@ export const OutputFile = z.strictObject({
 })
 export type OutputFile = z.infer<typeof OutputFile>
 
-/** The run's declared output contract: a machine result schema and/or expected workspace files. */
+const FilenameTemplate = z
+  .string()
+  .trim()
+  .max(255)
+  .regex(
+    /^(?:[\p{L}\p{M}\p{N}_-]|\{(?:name|runId|index)\})+$/u,
+    "Use letters, numbers, hyphens, underscores and the supported tokens. Leave out the extension.",
+  )
+  .refine((template) => template.includes("{runId}") && template.includes("{index}"), "Include {runId} and {index}.")
+  .refine((template) => {
+    const shortest = template
+      .replaceAll("{runId}", `${Id.prefixes.run}_00000000-0000-7000-8000-000000000000`)
+      .replaceAll("{index}", "1-1")
+      .replaceAll("{name}", "a")
+    return new TextEncoder().encode(shortest).length <= 255
+  }, "Shorten the template so its shortest generated filename fits in 255 UTF-8 bytes.")
+
+/** The run's declared output contract and naming rule for generated workspace files. */
 export const Output = z.strictObject({
   /** JSON Schema of the run's result, submitted with the built-in `submit_result` tool. */
   schema: JsonSchema.Info.optional(),
   files: z.array(OutputFile).optional(),
+  /** Basename template for native write_file calls. The original extension is appended automatically. */
+  filenameTemplate: FilenameTemplate.optional(),
 })
 export type Output = z.infer<typeof Output>
 
@@ -173,10 +192,16 @@ export const IO = z.strictObject({
 export type IO = z.infer<typeof IO>
 
 /** An agent as pure data: what the server stores and `compile` turns into an engine agent. Unknown keys are dropped. */
+export const Name = z
+  .string()
+  .normalize()
+  .trim()
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]*$/u, "Use letters, digits, spaces, - and _")
+
 export const Info = z.object({
   id: Id.Agent,
   /** Unique, and renaming breaks nothing because everything refers to the ID. */
-  name: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/i, "Use letters, digits, - and _"),
+  name: Name,
   description: z.string().default(""),
   category: Registry.Category,
   /** Prompt blocks from the registry, put before `prompt` in this order. */

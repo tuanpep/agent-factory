@@ -302,7 +302,7 @@ export function OperationsPanel({
             </Alert>
           )}
           <Grid gap="lg" align="flex-start">
-            <Grid.Col span={{ base: 12, lg: 4 }}>
+            <Grid.Col span={{ base: 12, lg: 5 }}>
               <Box className={classes.sidebar}>
                 <Stack gap="sm">
                   <Group gap="xs" wrap="wrap">
@@ -355,6 +355,16 @@ export function OperationsPanel({
                               }
                               aria-current={active ? "true" : undefined}
                               label={name}
+                              description={
+                                <span
+                                  id={`operation-path-${index}`}
+                                  aria-hidden
+                                >
+                                  {operation.path}
+                                </span>
+                              }
+                              aria-describedby={`operation-path-${index}`}
+                              className={`studio-touch ${classes.operation}`}
                               leftSection={
                                 <Badge
                                   variant="light"
@@ -397,7 +407,7 @@ export function OperationsPanel({
                 </Stack>
               </Box>
             </Grid.Col>
-            <Grid.Col span={{ base: 12, lg: 8 }}>
+            <Grid.Col span={{ base: 12, lg: 7 }}>
               {activeSource &&
               activeSourceIndex !== undefined &&
               selectedOperation &&

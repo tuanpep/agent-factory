@@ -148,6 +148,69 @@ describe("artifacts", () => {
     expect(await files.get(`sessions/${session}/${oldUpload.id}`)).toBeUndefined()
   })
 
+  test("sweep rotates past a full batch of failed session deletions", async () => {
+    const store = ArtifactStore.memory(() => 1000)
+    const files = FileStore.memory()
+    const session = Id.create("session")
+    const service = Artifacts.create({ store, files, writes: true })
+    for (let i = 0; i < ArtifactStore.BATCH; i++) {
+      await service.upload(session, { filename: `${i}.txt`, content: "old" })
+    }
+    const newer = await service.upload(session, { filename: "new.txt", content: "new" })
+    const key = `sessions/${session}/${newer.id}`
+    const cleanup = Artifacts.create({
+      store,
+      writes: true,
+      files: {
+        ...files,
+        async remove(keys) {
+          if (keys.some((item) => item !== key)) throw new Error("unavailable")
+          await files.remove(keys)
+        },
+      },
+    })
+    await cleanup.deleteSessions([session])
+    await cleanup.sweep()
+    await cleanup.sweep()
+    expect(await files.get(key)).toBeUndefined()
+  })
+
+  test("sweep retries failed session cleanup without retention and keeps live files", async () => {
+    const store = ArtifactStore.memory()
+    const files = FileStore.memory()
+    const [deletedSession, liveSession] = [Id.create("session"), Id.create("session")]
+    let fail = true
+    const service = Artifacts.create({
+      store,
+      writes: true,
+      files: {
+        ...files,
+        async remove(keys) {
+          if (fail) {
+            fail = false
+            throw new Error("temporary object storage failure")
+          }
+          await files.remove(keys)
+        },
+      },
+    })
+    const input = { filename: "notes.txt", content: "notes" }
+    const deleted = await service.upload(deletedSession, input)
+    const live = await service.upload(liveSession, input)
+    const deletedKey = `sessions/${deletedSession}/${deleted.id}`
+    const liveKey = `sessions/${liveSession}/${live.id}`
+
+    await service.deleteSessions([deletedSession])
+    expect(await files.get(deletedKey)).toBeDefined()
+
+    const restarted = Artifacts.create({ store, files, writes: true })
+    await restarted.sweep()
+    expect(await files.get(deletedKey)).toBeUndefined()
+    expect(await restarted.sessionInfo(deletedSession, deleted.id)).toBeUndefined()
+    expect(await restarted.sessionInfo(liveSession, live.id)).toEqual(live)
+    expect(await (await files.get(liveKey))?.text()).toBe(input.content)
+  })
+
   test("signed links verify artifact id, signature and expiry", async () => {
     const f = fixture(ArtifactStore.memory(), FileStore.memory())
     const service = Artifacts.create({ ...f, writes: true, linkSecret: "test-link-secret" })

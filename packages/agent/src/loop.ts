@@ -137,6 +137,8 @@ export interface Checkpoint {
   submissionNudged?: boolean
   /** The model was already told a required declared output file is missing. */
   outputFilesNudged?: boolean
+  /** Successful templated writes, so declared outputs still match the originally requested names. */
+  outputFiles?: NonNullable<Tool.Prepared["outputFile"]>[]
 }
 
 type Submission = { valid: true; value: unknown } | { valid: false; error: string }
@@ -279,6 +281,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       lastSubmissionError,
       submissionNudged,
       outputFilesNudged,
+      outputFiles,
       ...record
     } = state
     void result
@@ -286,6 +289,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     void lastSubmissionError
     void submissionNudged
     void outputFilesNudged
+    void outputFiles
     return {
       status,
       answer,
@@ -365,7 +369,7 @@ async function checkCompletion(
       ...(state.result === undefined ? {} : { output: state.result.value }),
     }
   const files = (await options.workspaceFiles?.().catch(() => [])) ?? []
-  const missing = required.filter((file) => !satisfied(file, files))
+  const missing = required.filter((file) => !satisfied(file, files, state.outputFiles ?? []))
   if (!missing.length)
     return {
       kind: "done",
@@ -390,11 +394,17 @@ async function checkCompletion(
   }
 }
 
-function satisfied(file: DeclaredFile, files: readonly { filename: string; mediaType?: string }[]) {
-  const found = files.find((candidate) => candidate.filename === file.name)
-  if (!found) return false
-  if (!file.mediaType) return true
-  return mediaTypeBase(found.mediaType ?? "") === mediaTypeBase(file.mediaType)
+function satisfied(
+  file: DeclaredFile,
+  files: readonly { filename: string; mediaType?: string }[],
+  generated: NonNullable<Checkpoint["outputFiles"]>,
+) {
+  return files.some(
+    (candidate) =>
+      (!file.mediaType || mediaTypeBase(candidate.mediaType ?? "") === mediaTypeBase(file.mediaType)) &&
+      (candidate.filename === file.name ||
+        generated.some(({ name, filename }) => name === file.name && filename === candidate.filename)),
+  )
 }
 
 function mediaTypeBase(value: string) {
@@ -550,7 +560,8 @@ async function retryUnsafe(
   step: number,
   call: Model.ToolCall,
 ): Promise<{ retried: boolean; blocked?: string }> {
-  const initial = options.tools.prepare(call.name, call.arguments)
+  const context = prepareContext(options, state, call)
+  const initial = options.tools.prepare(call.name, call.arguments, context)
   if ("error" in initial) return { retried: false }
   const refused = (outcome: Tool.Outcome, audit: Audit): Running => ({
     call,
@@ -559,26 +570,30 @@ async function retryUnsafe(
     parallel: false,
     audit,
   })
-  const input = await check(options, "tool.input", call.arguments, { callID: call.id, tool: call.name })
-  await announce(options, input, call.id)
-  if (stopped(input.action)) {
-    const trip = input.action === "trip" ? blockedMessage(input) : undefined
-    await finish(options, state, refused(Tool.failure(blockedMessage(input)), lookedUpAudit(options, call, false)))
-    return trip === undefined ? { retried: true } : { retried: true, blocked: trip }
+  const input = await checkToolInput(options, call, call.arguments)
+  if ("error" in input) {
+    await finish(options, state, refused(Tool.failure(input.error), lookedUpAudit(options, call, false)))
+    return { retried: true, ...(input.blocked ? { blocked: input.blocked } : {}) }
   }
-  const guarded = input.content
-  const parsed = guarded === call.arguments ? initial : options.tools.prepare(call.name, guarded)
-  if ("error" in parsed) {
+  const guarded = input.arguments
+  const prepared = guarded === call.arguments ? initial : options.tools.prepare(call.name, guarded, context)
+  if ("error" in prepared) {
     await finish(
       options,
       state,
       refused(
-        Tool.failure(`Invalid arguments after guardrail redaction: ${parsed.error}`),
+        Tool.failure(`Invalid arguments after guardrail redaction: ${prepared.error}`),
         lookedUpAudit(options, call, false),
       ),
     )
     return { retried: true }
   }
+  const effective = await guardPrepared(options, call, prepared, guarded)
+  if ("error" in effective) {
+    await finish(options, state, refused(Tool.failure(effective.error), lookedUpAudit(options, call, false)))
+    return { retried: true, ...(effective.blocked ? { blocked: effective.blocked } : {}) }
+  }
+  const { prepared: parsed, arguments: permissionArguments } = effective
   // A reconfirming gate asks even when the policy allows, keeps any deny in the governing ruleset, and ignores
   // saved, remembered and `always` approvals.
   const gate = options.permission.reconfirm(parsed.tool.name)
@@ -588,7 +603,7 @@ async function retryUnsafe(
       callID: call.id,
       tool: parsed.tool.name,
       resources: parsed.resources,
-      arguments: guarded,
+      arguments: permissionArguments,
       tainted: state.tainted,
       effect: options.effectOf?.(parsed) ?? Tool.effectOf(parsed.tool),
     },
@@ -623,14 +638,14 @@ async function retryUnsafe(
     )
     return { retried: true }
   }
-  const edited = withEdit(options, parsed, decision)
+  const edited = await withEdit(options, call, parsed, decision, context)
   if ("error" in edited) {
     await finish(
       options,
       state,
       refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" }),
     )
-    return { retried: true }
+    return { retried: true, ...(edited.blocked ? { blocked: edited.blocked } : {}) }
   }
   let tool = edited
   if (tool.tool.name === TOOL_NAMES.save) {
@@ -672,6 +687,7 @@ async function retryUnsafe(
     guardOutput: true,
     effect: options.effectOf?.(tool) ?? Tool.effectOf(tool.tool),
     audit: { pin: tool.tool.pin, resources: tool.resources, approval: "allowed" },
+    ...(tool.outputFile ? { outputFile: tool.outputFile } : {}),
     outcome: options.tools.execute(tool, {
       runID: options.runID,
       callID: call.id,
@@ -684,14 +700,72 @@ async function retryUnsafe(
   return blocked === undefined ? { retried: true } : { retried: true, blocked }
 }
 
-/** Re-parses a call when the person edited its arguments before allowing it. */
-function withEdit(
+/** Guard the effective arguments without applying the filename template again after redaction. */
+async function guardPrepared(
   options: Options,
+  call: Model.ToolCall,
+  prepared: Tool.Prepared,
+  raw: string,
+): Promise<{ prepared: Tool.Prepared; arguments: string } | { error: string; blocked?: string }> {
+  if (!prepared.outputFile) return { prepared, arguments: raw }
+  const serialized = JSON.stringify(prepared.input)
+  const input = await checkToolInput(options, call, serialized)
+  if ("error" in input) return input
+  if (input.arguments === serialized) return { prepared, arguments: serialized }
+  const redacted = options.tools.prepare(call.name, input.arguments)
+  if ("error" in redacted) return { error: `Invalid arguments after guardrail redaction: ${redacted.error}` }
+  // The file tool declares its effective filename as its single resource.
+  const [filename] = redacted.resources
+  if (filename === undefined) return { error: "The generated filename is missing after guardrail redaction." }
+  return { prepared: { ...redacted, outputFile: { ...prepared.outputFile, filename } }, arguments: input.arguments }
+}
+
+async function checkToolInput(
+  options: Options,
+  call: Model.ToolCall,
+  raw: string,
+): Promise<{ arguments: string } | { error: string; blocked?: string }> {
+  const input = await check(options, "tool.input", raw, { callID: call.id, tool: call.name })
+  await announce(options, input, call.id)
+  if (!stopped(input.action)) return { arguments: input.content }
+  const error = blockedMessage(input)
+  return { error, ...(input.action === "trip" ? { blocked: error } : {}) }
+}
+
+/** Re-parses edits and makes sure a templated write still targets the approved filename. */
+async function withEdit(
+  options: Options,
+  call: Model.ToolCall,
   prepared: Tool.Prepared,
   decision: { allowed: true; arguments?: string },
-): Tool.Prepared | { error: string } {
-  if (decision.arguments === undefined) return prepared
-  return options.tools.prepare(prepared.tool.name, decision.arguments)
+  context: Tool.PrepareContext | undefined,
+): Promise<Tool.Prepared | { error: string; blocked?: string }> {
+  const raw = decision.arguments
+  if (raw === undefined) return prepared
+  const parsed = options.tools.prepare(call.name, raw)
+  if ("error" in parsed || !prepared.outputFile) return parsed
+  // An editor may send the proposed effective arguments or the original, pre-template arguments.
+  const isEffective = parsed.resources[0] === prepared.outputFile.filename
+  const input = isEffective ? { arguments: raw } : await checkToolInput(options, call, raw)
+  if ("error" in input) return input
+  const edited = isEffective
+    ? { ...parsed, outputFile: prepared.outputFile }
+    : options.tools.prepare(call.name, input.arguments, context)
+  if ("error" in edited) return edited
+  const effective = await guardPrepared(options, call, edited, input.arguments)
+  if ("error" in effective) return effective
+  if (prepared.outputFile.filename !== effective.prepared.outputFile?.filename)
+    return { error: "The edit changes the approved generated filename. Request a new write to change it." }
+  return { ...effective.prepared, outputFile: prepared.outputFile }
+}
+
+function prepareContext(options: Options, state: State, call: Model.ToolCall): Tool.PrepareContext | undefined {
+  const filenameTemplate = options.output?.filenameTemplate
+  if (filenameTemplate === undefined || !options.tools.lookup(call.name)?.prepareInput) return undefined
+  // Use the original reply, not the remaining unanswered calls, so this index survives a restart mid-reply.
+  const reply = state.messages.findLast((message) => message.role === "assistant")
+  const position = reply?.toolCalls?.findIndex(({ id }) => id === call.id) ?? -1
+  return { runID: options.runID, index: `${state.steps}-${position + 1}`, filenameTemplate }
 }
 
 function isStarted(state: State, step: number, callID: string): boolean {
@@ -1137,16 +1211,16 @@ async function answerCalls(
     const approved = await begin(options, state, call)
     if (approved.blocked !== undefined && blocked === undefined) blocked = approved.blocked
     if (approved.parallel && approved.blocked === undefined) {
-      batch.push(start(approved))
+      batch.push(start(approved, options.signal))
       continue
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
-    if (approved.effect === "unsafe" && approved.blocked === undefined) {
+    if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted) {
       state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
       await options.checkpoint?.(snapshot(state))
     }
-    const running = start(approved)
+    const running = start(approved, options.signal)
     const trip = await finish(options, state, running)
     if (trip !== undefined && blocked === undefined) blocked = trip
     record(running)
@@ -1173,6 +1247,7 @@ type Running = {
   /** Set when a trip ended the run; the call is still answered so history stays matched. */
   blocked?: string
   audit: Audit
+  outputFile?: Tool.Prepared["outputFile"]
   /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
   submission?: Submission
 }
@@ -1180,7 +1255,9 @@ type Running = {
 /** A call that passed parsing and permission (or was refused), not yet started. */
 type Approved = Omit<Running, "outcome" | "started"> & { run: () => Promise<Tool.Outcome> }
 
-function start(approved: Approved): Running {
+function start(approved: Approved, signal?: AbortSignal): Running {
+  // Permission, earlier reads or the unsafe checkpoint may have yielded since the batch checked cancellation.
+  if (signal?.aborted && approved.effect !== undefined) return cancelledResult(approved.call, approved.audit)
   const { run, ...rest } = approved
   return { ...rest, started: performance.now(), outcome: run() }
 }
@@ -1211,13 +1288,10 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
     ...(blocked === undefined ? {} : { blocked }),
   })
   const guardInput = async (raw: string): Promise<string | Approved> => {
-    const input = await check(options, "tool.input", raw, { callID: call.id, tool: call.name })
-    await announce(options, input, call.id)
-    if (stopped(input.action)) {
-      const trip = input.action === "trip" ? blockedMessage(input) : undefined
-      return refused(Tool.failure(blockedMessage(input)), lookedUpAudit(options, call, false), trip)
-    }
-    return input.content
+    const input = await checkToolInput(options, call, raw)
+    return "error" in input
+      ? refused(Tool.failure(input.error), lookedUpAudit(options, call, false), input.blocked)
+      : input.arguments
   }
   if (call.name === ASK_USER) {
     const guarded = await guardInput(call.arguments)
@@ -1240,16 +1314,21 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
       submission,
     }
   }
-  const prepared = options.tools.prepare(call.name, call.arguments)
+  const context = prepareContext(options, state, call)
+  const prepared = options.tools.prepare(call.name, call.arguments, context)
   if ("error" in prepared) return refused(Tool.failure(prepared.error), lookedUpAudit(options, call, false))
   const guarded = await guardInput(call.arguments)
   if (typeof guarded !== "string") return guarded
-  const parsed = guarded === call.arguments ? prepared : options.tools.prepare(call.name, guarded)
-  if ("error" in parsed)
+  const guardedPrepared = guarded === call.arguments ? prepared : options.tools.prepare(call.name, guarded, context)
+  if ("error" in guardedPrepared)
     return refused(
-      Tool.failure(`Invalid arguments after guardrail redaction: ${parsed.error}`),
+      Tool.failure(`Invalid arguments after guardrail redaction: ${guardedPrepared.error}`),
       lookedUpAudit(options, call, false),
     )
+  const effective = await guardPrepared(options, call, guardedPrepared, guarded)
+  if ("error" in effective)
+    return refused(Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
+  const { prepared: parsed, arguments: permissionArguments } = effective
   const audit = { pin: parsed.tool.pin, resources: parsed.resources, approval: "none" as Approval }
   const decision = await options.permission.ask(
     {
@@ -1257,7 +1336,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
       callID: call.id,
       tool: parsed.tool.name,
       resources: parsed.resources,
-      arguments: guarded,
+      arguments: permissionArguments,
       tainted: state.tainted,
       effect: options.effectOf?.(parsed) ?? Tool.effectOf(parsed.tool),
     },
@@ -1280,9 +1359,13 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
       { ...audit, approval: "rejected" },
     )
   }
-  let edited = withEdit(options, parsed, decision)
+  let edited = await withEdit(options, call, parsed, decision, context)
   if ("error" in edited)
-    return refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" })
+    return refused(
+      Tool.failure(`Edited arguments are invalid: ${edited.error}`),
+      { ...audit, approval: "allowed" },
+      edited.blocked,
+    )
   if (edited.tool.name === TOOL_NAMES.save) {
     const input = edited.input as { text?: unknown }
     if (typeof input.text === "string") {
@@ -1329,7 +1412,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
                   runID: options.runID,
                   callID: call.id,
                   tool: edited.tool.name,
-                  arguments: guarded,
+                  arguments: permissionArguments,
                   ...need,
                 },
                 signal ?? options.signal,
@@ -1345,6 +1428,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
     effect,
     guardOutput: true,
     audit: { ...audit, resources: edited.resources, approval: "allowed" },
+    ...(edited.outputFile ? { outputFile: edited.outputFile } : {}),
   }
 }
 
@@ -1454,12 +1538,16 @@ async function cancelled(options: Options, step: number, call: Model.ToolCall): 
     tool: call.name,
     arguments: call.arguments,
   })
+  return cancelledResult(call, lookedUpAudit(options, call, true))
+}
+
+function cancelledResult(call: Model.ToolCall, audit: Audit): Running {
   return {
     call,
     started: performance.now(),
     outcome: Promise.resolve({ output: CANCELLED, isError: false }),
     parallel: false,
-    audit: lookedUpAudit(options, call, true),
+    audit,
   }
 }
 
@@ -1533,6 +1621,7 @@ async function finish(options: Options, state: State, running: Running): Promise
     ...(citations?.length ? { citations } : {}),
   })
   state.toolCalls++
+  if (!settled.isError && running.outputFile) (state.outputFiles ??= []).push(running.outputFile)
   if (outcome.isError) state.toolErrors++
   if (running.submission) {
     if (running.submission.valid) state.result = { value: running.submission.value }

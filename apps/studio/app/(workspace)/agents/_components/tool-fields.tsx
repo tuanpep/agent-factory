@@ -13,7 +13,6 @@ import {
   TagsInput,
   Text,
 } from "@mantine/core";
-import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -163,18 +162,16 @@ function ToolboxAuthModes({
   );
 }
 
-/** The MCP servers and published toolbox versions an agent takes its tools from. */
+/** The published toolbox versions an agent takes its tools from, plus legacy MCP refs for removal. */
 export function ToolFields({
   value,
   onChange,
-  servers,
   toolboxes,
   issues,
   disabled,
 }: {
   value: ToolDraft[];
   onChange: (value: ToolDraft[]) => void;
-  servers: Registry.Summary[];
   toolboxes: Toolbox.Summary[];
   issues?: Issues;
   disabled?: boolean;
@@ -189,9 +186,6 @@ export function ToolFields({
       value.map((tool, at) => (at === index ? { ...tool, ...change } : tool)),
     );
 
-  const mcpOptions = servers
-    .filter((server) => !taken("mcp", server.id))
-    .map((server) => ({ value: `mcp:${server.id}`, label: server.name }));
   const toolboxOptions = toolboxes
     .filter(
       (toolbox) =>
@@ -202,31 +196,21 @@ export function ToolFields({
       label: `${toolbox.name} ${formatSelector(toolbox.semver ?? toolbox.publishedVersion ?? 0)}`,
     }));
 
-  const pickerData = [
-    ...(mcpOptions.length > 0
-      ? [{ group: t("mcpServers"), items: mcpOptions }]
-      : []),
-    ...(toolboxOptions.length > 0
+  const pickerData =
+    toolboxOptions.length > 0
       ? [{ group: t("toolboxes"), items: toolboxOptions }]
-      : []),
-  ];
+      : [];
 
   function add(key: string | null) {
     if (!key) return;
     const [source, ref] = key.split(":");
     if (!ref) return;
-    if (source === "toolbox") {
-      const toolbox = toolboxes.find((item) => item.id === ref);
-      const version = toolbox?.semver ?? toolbox?.publishedVersion ?? undefined;
-      if (version === undefined) return;
-      if (taken("toolbox", ref)) return;
-      onChange([...value, { source: "toolbox", ref, version, tools: [] }]);
-      return;
-    }
-    if (source === "mcp") {
-      if (taken("mcp", ref)) return;
-      onChange([...value, { source: "mcp", ref, tools: [] }]);
-    }
+    if (source !== "toolbox") return;
+    const toolbox = toolboxes.find((item) => item.id === ref);
+    const version = toolbox?.semver ?? toolbox?.publishedVersion ?? undefined;
+    if (version === undefined) return;
+    if (taken("toolbox", ref)) return;
+    onChange([...value, { source: "toolbox", ref, version, tools: [] }]);
   }
 
   return (
@@ -253,14 +237,10 @@ export function ToolFields({
               tool.source === "toolbox"
                 ? toolboxes.find((item) => item.id === tool.ref)
                 : undefined;
-            const server =
-              tool.source === "mcp"
-                ? servers.find((item) => item.id === tool.ref)
-                : undefined;
             const name =
               tool.source === "toolbox"
                 ? `${toolbox?.name ?? tool.ref} ${formatSelector(tool.version ?? "")}`
-                : (server?.name ?? tool.ref);
+                : tool.ref;
             const coverage =
               tool.tools.length === 0
                 ? t("allTools")

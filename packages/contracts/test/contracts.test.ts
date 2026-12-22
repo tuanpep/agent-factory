@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from "bun:test"
 import { z } from "zod"
 
 import { Api } from "../src/api"
+import { Client } from "../src/client"
 import { Event } from "../src/event"
 import { Identifier } from "../src/identifier"
 import { Run } from "../src/run"
@@ -185,6 +186,34 @@ test("Sse.parser joins events split across chunks and skips comments", () => {
   const push = Sse.parser()
   expect(push(Sse.heartbeat + 'id: 1\nevent: e\ndata: {"a"')).toEqual([])
   expect(push(":1}\n\n" + Sse.encode("e", 2, 2))).toEqual(['{"a":1}', "2"])
+})
+
+test("Client.run.events cancels and unlocks an open stream when its callback throws", async () => {
+  const sentinel = new Error("callback failed")
+  const event = { runID: "run_1", seq: 1, time: "2026-12-14T00:00:00.000Z", type: "run.failed", message: "x" }
+  let canceled = false
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(Sse.encode(Api.STREAM_EVENT, event, event.seq)))
+    },
+    cancel() {
+      canceled = true
+      // A slow source must not delay rejection or keep the body locked.
+      return new Promise<void>(() => {})
+    },
+  })
+  const response = new Response(body)
+  const client = Client.create({ fetch: Object.assign(async () => response, { preconnect: fetch.preconnect }) })
+
+  await expect(
+    client.run.events(event.runID, {
+      onEvent() {
+        throw sentinel
+      },
+    }),
+  ).rejects.toBe(sentinel)
+  expect(canceled).toBe(true)
+  expect(body.locked).toBe(false)
 })
 
 test("identifiers sort by creation order", () => {

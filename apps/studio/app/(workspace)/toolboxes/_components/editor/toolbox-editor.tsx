@@ -30,7 +30,10 @@ import { EditorPage } from "@/app/_components/editor-page";
 import { FieldIssueSummary } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import { SectionTabs } from "@/app/_components/section-tabs";
+import {
+  SectionPanels,
+  type SectionTabItem,
+} from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
@@ -495,8 +498,158 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       ? tEditor("meta.unpublished")
       : `v${conflict.current.publishedVersion}`;
 
+  const tabItems: SectionTabItem[] = [
+    {
+      value: "general",
+      label: tTabs("general"),
+      badge: badge(tabCounts.general),
+      content: (
+        <GeneralPanel
+          draft={draft}
+          issues={issues}
+          readOnly={!canManage}
+          prefixEditable={isNew && canManage}
+          onChange={(patch) => applyDraft({ ...draft, ...patch })}
+        />
+      ),
+    },
+    {
+      value: "auth",
+      label: tTabs("auth"),
+      badge: badge(tabCounts.auth),
+      content: (
+        <AuthSchemesPanel
+          schemes={draft.auth}
+          issues={issues}
+          readOnly={!canManage}
+          onChange={changeAuth}
+        />
+      ),
+    },
+    {
+      value: "sources",
+      label: tTabs("sources"),
+      badge: badge(tabCounts.sources),
+      content: (
+        <SourcesPanel
+          sources={draft.sources}
+          issues={issues}
+          readOnly={!canManage}
+          secretNames={secretNames}
+          toolboxID={loaded?.id}
+          expectedDraftVersion={expected.draftVersion}
+          dirty={guard.dirty}
+          onChange={changeSources}
+          onSynced={applyImportedDetail}
+          onConflict={showConflict}
+        />
+      ),
+    },
+    {
+      value: "operations",
+      label: tTabs("operations"),
+      badge: badge(tabCounts.operations),
+      content: (
+        <OperationsPanel
+          sources={draft.sources}
+          issues={issues}
+          validation={validation}
+          labels={labels}
+          readOnly={!canManage}
+          selected={searchParams.get("op") ?? undefined}
+          toolboxID={loaded?.id}
+          expectedDraftVersion={expected.draftVersion}
+          revision={`${
+            loaded
+              ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
+              : "new"
+          }:${editorRevision}`}
+          dirty={guard.dirty}
+          onSelect={changeOperationSelection}
+          onChange={changeSources}
+          onImported={applyImportedDetail}
+          onConflict={showConflict}
+        />
+      ),
+    },
+    {
+      value: "test",
+      label: tTabs("test"),
+      badge: badge(tabCounts.test),
+      content: (
+        <TestPanel
+          toolboxID={loaded?.id}
+          draft={draft}
+          lastTest={loaded?.lastTest ?? null}
+          canManage={canManage}
+          dirty={guard.dirty}
+          issues={issues}
+          onTestsChange={(tests) => applyDraft({ ...draft, tests })}
+        />
+      ),
+    },
+    {
+      value: "versions",
+      label: tTabs("versions"),
+      badge: badge(tabCounts.versions),
+      content: (
+        <VersionsPanel
+          detail={loaded}
+          user={user}
+          expected={expected}
+          dirty={guard.dirty}
+          busy={pending || deleteAction.pending}
+          onDetailChange={applyReviewDetail}
+          onReviewChange={applyReviewRecord}
+          onConflict={showConflict}
+          onNavigate={guard.onNavigate}
+        />
+      ),
+    },
+    {
+      value: "changes",
+      label: tTabs("changes"),
+      content: loaded ? (
+        <ChangesPanel
+          detail={loaded}
+          user={user}
+          onDetailChange={applyReviewDetail}
+        />
+      ) : (
+        <FormSection id="changes" title={tTabs("changes")}>
+          <Text size="sm" c="dimmed">
+            {t("changes.saveFirst")}
+          </Text>
+        </FormSection>
+      ),
+    },
+    {
+      value: "settings",
+      label: tTabs("settings"),
+      content: loaded ? (
+        <SettingsPanel
+          detail={loaded}
+          user={user}
+          onDetailChange={applyReviewDetail}
+        />
+      ) : (
+        <FormSection id="settings" title={tTabs("settings")}>
+          <Text size="sm" c="dimmed">
+            {t("settings.saveFirst")}
+          </Text>
+        </FormSection>
+      ),
+    },
+  ];
+
   return (
     <EditorPage
+      tabs={{
+        items: tabItems,
+        value: tab,
+        onChange: changeTab,
+        ariaLabel: tTabs("label"),
+      }}
       width="toolbox"
       title={
         draft.name.trim() ||
@@ -581,154 +734,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
           {validation && (
             <ValidationAlert validation={validation} labels={labels} />
           )}
-          <SectionTabs
-            ariaLabel={tTabs("label")}
-            value={tab}
-            onChange={changeTab}
-            items={[
-              {
-                value: "general",
-                label: tTabs("general"),
-                badge: badge(tabCounts.general),
-                content: (
-                  <GeneralPanel
-                    draft={draft}
-                    issues={issues}
-                    readOnly={!canManage}
-                    prefixEditable={isNew && canManage}
-                    onChange={(patch) => applyDraft({ ...draft, ...patch })}
-                  />
-                ),
-              },
-              {
-                value: "auth",
-                label: tTabs("auth"),
-                badge: badge(tabCounts.auth),
-                content: (
-                  <AuthSchemesPanel
-                    schemes={draft.auth}
-                    issues={issues}
-                    readOnly={!canManage}
-                    onChange={changeAuth}
-                  />
-                ),
-              },
-              {
-                value: "sources",
-                label: tTabs("sources"),
-                badge: badge(tabCounts.sources),
-                content: (
-                  <SourcesPanel
-                    sources={draft.sources}
-                    issues={issues}
-                    readOnly={!canManage}
-                    secretNames={secretNames}
-                    toolboxID={loaded?.id}
-                    expectedDraftVersion={expected.draftVersion}
-                    dirty={guard.dirty}
-                    onChange={changeSources}
-                    onSynced={applyImportedDetail}
-                    onConflict={showConflict}
-                  />
-                ),
-              },
-              {
-                value: "operations",
-                label: tTabs("operations"),
-                badge: badge(tabCounts.operations),
-                content: (
-                  <OperationsPanel
-                    sources={draft.sources}
-                    issues={issues}
-                    validation={validation}
-                    labels={labels}
-                    readOnly={!canManage}
-                    selected={searchParams.get("op") ?? undefined}
-                    toolboxID={loaded?.id}
-                    expectedDraftVersion={expected.draftVersion}
-                    revision={`${
-                      loaded
-                        ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
-                        : "new"
-                    }:${editorRevision}`}
-                    dirty={guard.dirty}
-                    onSelect={changeOperationSelection}
-                    onChange={changeSources}
-                    onImported={applyImportedDetail}
-                    onConflict={showConflict}
-                  />
-                ),
-              },
-              {
-                value: "test",
-                label: tTabs("test"),
-                badge: badge(tabCounts.test),
-                content: (
-                  <TestPanel
-                    toolboxID={loaded?.id}
-                    draft={draft}
-                    lastTest={loaded?.lastTest ?? null}
-                    canManage={canManage}
-                    dirty={guard.dirty}
-                    issues={issues}
-                    onTestsChange={(tests) => applyDraft({ ...draft, tests })}
-                  />
-                ),
-              },
-              {
-                value: "versions",
-                label: tTabs("versions"),
-                badge: badge(tabCounts.versions),
-                content: (
-                  <VersionsPanel
-                    detail={loaded}
-                    user={user}
-                    expected={expected}
-                    dirty={guard.dirty}
-                    busy={pending || deleteAction.pending}
-                    onDetailChange={applyReviewDetail}
-                    onReviewChange={applyReviewRecord}
-                    onConflict={showConflict}
-                    onNavigate={guard.onNavigate}
-                  />
-                ),
-              },
-              {
-                value: "changes",
-                label: tTabs("changes"),
-                content: loaded ? (
-                  <ChangesPanel
-                    detail={loaded}
-                    user={user}
-                    onDetailChange={applyReviewDetail}
-                  />
-                ) : (
-                  <FormSection id="changes" title={tTabs("changes")}>
-                    <Text size="sm" c="dimmed">
-                      {t("changes.saveFirst")}
-                    </Text>
-                  </FormSection>
-                ),
-              },
-              {
-                value: "settings",
-                label: tTabs("settings"),
-                content: loaded ? (
-                  <SettingsPanel
-                    detail={loaded}
-                    user={user}
-                    onDetailChange={applyReviewDetail}
-                  />
-                ) : (
-                  <FormSection id="settings" title={tTabs("settings")}>
-                    <Text size="sm" c="dimmed">
-                      {t("settings.saveFirst")}
-                    </Text>
-                  </FormSection>
-                ),
-              },
-            ]}
-          />
+          <SectionPanels items={tabItems} />
           <StickyActionBar>
             <SaveStatus state={saveState} error={failure} />
             <Group gap="sm" wrap="wrap">

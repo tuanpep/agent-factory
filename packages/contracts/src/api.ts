@@ -17,7 +17,6 @@ import { Health } from "./health"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
 import { McpEndpoint } from "./mcp-endpoint"
-import { McpReview } from "./mcp-review"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
 import { Permission } from "./permission"
@@ -824,27 +823,12 @@ export const routes = {
     /** Refused while an agent uses the item or it is the ceiling. */
     remove: { method: "DELETE", path: "/api/registry/:itemID" },
     usage: { method: "GET", path: "/api/registry/:itemID/usage", response: Registry.Usage },
-    /** MCP servers only: connect with the stored settings and list the tools, without changing anything. */
-    test: { method: "POST", path: "/api/registry/:itemID/test", response: Registry.McpTest },
     /** Guardrails only: evaluate the saved guardrail against sample content without changing anything. */
     testGuardrail: {
       method: "POST",
       path: "/api/registry/:itemID/guardrail/test",
       body: Guardrail.TestInput,
       response: Guardrail.TestResult,
-    },
-    /** MCP servers only: discovered tool definitions with their approved baseline and review state. */
-    reviews: {
-      method: "GET",
-      path: "/api/registry/:itemID/reviews",
-      response: z.array(McpReview.Record),
-    },
-    /** Operator accepts the current discovered definition as the new baseline for selection. */
-    acceptReview: {
-      method: "POST",
-      path: "/api/registry/:itemID/reviews/:toolName/accept",
-      body: McpReview.AcceptInput,
-      response: McpReview.Record,
     },
     categories: { method: "GET", path: "/api/categories", response: z.array(Registry.CategoryCount) },
     /**
@@ -857,14 +841,14 @@ export const routes = {
     download: { method: "GET", path: "/api/registry/:itemID/files/:fileID" },
     fileText: { method: "GET", path: "/api/registry/:itemID/files/:fileID/text", response: Registry.FileText },
     removeFile: { method: "DELETE", path: "/api/registry/:itemID/files/:fileID" },
-    /** Export a skill, prompt or policy manifest; omitted `version` exports the current draft. `mcp` is refused. */
+    /** Export a skill, prompt or policy manifest; omitted `version` exports the current draft. */
     export: {
       method: "GET",
       path: "/api/registry/:itemID/export",
       query: Manifest.RegistryExportQuery,
       response: Manifest.RegistryManifest,
     },
-    /** Import a skill, prompt or policy manifest as a draft; never publishes or moves a label. `mcp` is refused. */
+    /** Import a skill, prompt or policy manifest as a draft; never publishes or moves a label. */
     import: {
       method: "POST",
       path: "/api/registry/import",

@@ -3,6 +3,7 @@
 import {
   Alert,
   Anchor,
+  Avatar,
   Button,
   Group,
   Select,
@@ -103,21 +104,34 @@ export function AgentsListPage() {
       key: "name",
       header: t("columns.name"),
       render: ({ spec }) => (
-        <Stack gap={0}>
-          <Anchor
-            component={Link}
-            href={`/agents/${spec.id}`}
-            size="sm"
-            fw={600}
-          >
-            {spec.name}
-          </Anchor>
-          {spec.description && (
-            <Text size="xs" c="dimmed" lineClamp={1}>
-              {spec.description}
-            </Text>
-          )}
-        </Stack>
+        <Group wrap="nowrap" gap="sm">
+          <Avatar name={spec.name} color="initials" size={28} aria-hidden />
+          <Stack gap={0} miw={0}>
+            <Anchor
+              component={Link}
+              href={`/agents/${spec.id}`}
+              size="sm"
+              fw={600}
+            >
+              {spec.name}
+            </Anchor>
+            {spec.description && (
+              <Text size="xs" c="dimmed" lineClamp={1}>
+                {spec.description}
+              </Text>
+            )}
+          </Stack>
+        </Group>
+      ),
+    },
+    {
+      key: "status",
+      header: t("columns.status"),
+      render: ({ errors }) => (
+        <StatusBadge
+          kind="readiness"
+          value={errors.length > 0 ? "broken" : "ready"}
+        />
       ),
     },
     {
@@ -129,8 +143,13 @@ export function AgentsListPage() {
       key: "model",
       header: t("columns.model"),
       render: ({ spec }) =>
-        spec.model ??
-        (spec.provider ? t("providerDefault") : t("platformDefault")),
+        spec.model ? (
+          <Text ff="monospace">{spec.model}</Text>
+        ) : spec.provider ? (
+          t("providerDefault")
+        ) : (
+          t("platformDefault")
+        ),
     },
     {
       key: "tools",
@@ -141,16 +160,6 @@ export function AgentsListPage() {
       key: "category",
       header: t("columns.category"),
       render: ({ spec }) => spec.category,
-    },
-    {
-      key: "status",
-      header: t("columns.status"),
-      render: ({ errors }) => (
-        <StatusBadge
-          kind="readiness"
-          value={errors.length > 0 ? "broken" : "ready"}
-        />
-      ),
     },
     ...(admin
       ? [
@@ -203,6 +212,32 @@ export function AgentsListPage() {
   const toolbar =
     resource.data !== undefined ? (
       <Stack gap="sm">
+        <Group
+          gap={4}
+          className="studio-segments"
+          role="group"
+          aria-label={t("status")}
+        >
+          {STATUSES.map((status) => (
+            <Button
+              key={status}
+              type="button"
+              variant={query.status === status ? "filled" : "subtle"}
+              className="studio-touch"
+              aria-pressed={query.status === status}
+              onClick={() => replaceQuery({ status })}
+            >
+              {t(`statusFilter.${status}`)}{" "}
+              {status === "all"
+                ? agents.length
+                : agents.filter(({ errors }) =>
+                    status === "broken"
+                      ? errors.length > 0
+                      : errors.length === 0,
+                  ).length}
+            </Button>
+          ))}
+        </Group>
         <ListToolbar
           searchLabel={t("searchLabel")}
           searchPlaceholder={t("searchPlaceholder")}
@@ -212,23 +247,6 @@ export function AgentsListPage() {
           onClear={clearFilters}
           filters={
             <>
-              <Select
-                aria-label={t("status")}
-                data={STATUSES.map((value) => ({
-                  value,
-                  label: t(`statusFilter.${value}`),
-                }))}
-                value={query.status}
-                onChange={(value) =>
-                  replaceQuery({
-                    status:
-                      value === "ready" || value === "broken" ? value : "all",
-                  })
-                }
-                allowDeselect={false}
-                size="sm"
-                w={160}
-              />
               <Select
                 aria-label={t("category")}
                 placeholder={t("allCategories")}
@@ -280,6 +298,7 @@ export function AgentsListPage() {
     <>
       <ListPage
         title={t("title")}
+        description={t("intro")}
         actions={
           admin ? (
             <Group gap="sm">

@@ -36,12 +36,10 @@ export interface ToolboxVersions {
 export interface Catalog {
   /** Another stored agent, for `subagents`. */
   agent(id: string): { name: string; mode: AgentSpecContract.Info["mode"] } | undefined
-  /** A registry item, for `prompts`, `skills`, `policies` and MCP tool refs. */
+  /** A registry item, for `prompts`, `skills` and `policies`. */
   item(id: string): Registry.Item | undefined
   /** A knowledge base, for `knowledgeBases`; its name and description help the model choose where to search. */
   knowledge?(id: string): { id: string; name: string; description: string } | undefined
-  /** The tools of a registry MCP server, or why it has none. */
-  mcp(id: string): { tools: Tool.Info[] } | { error: string }
   /**
    * Every tool of one published toolbox version, with its pin metadata, and a map from tool name to operation name
    * so a ref can select operations by name.
@@ -241,18 +239,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       errors.push({ path: ["tools", index, ...path], message })
       return []
     }
-    if ("mcp" in ref) {
-      const [server] = resolve("mcp", ref.mcp, ["tools", index, "mcp"])
-      if (!server) return []
-      const connected = catalog.mcp(ref.mcp)
-      if ("error" in connected) return fail(`MCP server '${server.name}' is not connected: ${connected.error}`, "mcp")
-      // Refs name tools without the prefix, so a server keeps its refs if its tools are prefixed differently later.
-      const wanted = ref.tools?.map((name) => `${server.spec.prefix}_${name}`)
-      const missing = (wanted ?? []).filter((name) => !connected.tools.some((tool) => tool.name === name))
-      if (missing.length) return fail(`MCP server '${server.name}' has no tool ${missing.join(", ")}`, "tools")
-      const offered = wanted ? connected.tools.filter((tool) => wanted.includes(tool.name)) : connected.tools
-      return offered.map((tool) => pinTool(tool, { sourceID: ref.mcp }))
-    }
+    if ("mcp" in ref) return fail("MCP server references are no longer supported; use a toolbox reference", "mcp")
     if ("toolbox" in ref) {
       let version: number
       if (catalog.toolboxVersions) {

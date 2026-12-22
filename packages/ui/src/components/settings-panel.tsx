@@ -15,7 +15,7 @@ import {
   useMantineColorScheme,
   type MantineColorScheme,
 } from "@mantine/core";
-import { useMediaQuery, useMounted } from "@mantine/hooks";
+import { useMounted } from "@mantine/hooks";
 import { IconAdjustments, IconUser } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useState, type ReactNode } from "react";
@@ -150,7 +150,7 @@ function SettingRow({
   );
 }
 
-/** The settings dialog body: sections listed in a sidebar, one shown at a time. */
+/** The settings dialog body: sections as header tabs, one shown at a time. */
 export function SettingsPanel({
   account,
 }: {
@@ -159,22 +159,12 @@ export function SettingsPanel({
   const t = useTranslations("PersonalSettings");
   const tApp = useTranslations("App");
   const mounted = useMounted();
-  const narrow = useMediaQuery("(max-width: 36em)");
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const language = useSetLocale();
 
   return (
-    <Tabs
-      defaultValue="general"
-      variant="pills"
-      orientation={narrow ? "horizontal" : "vertical"}
-      mih={384}
-    >
-      <Tabs.List
-        aria-label={t("title")}
-        w={narrow ? undefined : 200}
-        pe={narrow ? 0 : "lg"}
-      >
+    <Tabs defaultValue="general" mih={384}>
+      <Tabs.List aria-label={t("title")}>
         <Tabs.Tab
           value="general"
           leftSection={<IconAdjustments size={18} aria-hidden />}
@@ -191,12 +181,7 @@ export function SettingsPanel({
         )}
       </Tabs.List>
 
-      <Tabs.Panel
-        value="general"
-        miw={0}
-        ps={narrow ? 0 : "xl"}
-        pt={narrow ? "md" : 0}
-      >
+      <Tabs.Panel value="general" miw={0} pt="md">
         <Title order={3}>{t("general.title")}</Title>
         <Stack gap={0} mt="sm">
           <SettingRow label={t("appearance.title")}>
@@ -245,12 +230,7 @@ export function SettingsPanel({
         </Stack>
       </Tabs.Panel>
       {account && (
-        <Tabs.Panel
-          value="account"
-          miw={0}
-          ps={narrow ? 0 : "xl"}
-          pt={narrow ? "md" : 0}
-        >
+        <Tabs.Panel value="account" miw={0} pt="md">
           <Title order={3}>{t("account.title")}</Title>
           <Stack mt="sm">
             <AccountSection account={account} />

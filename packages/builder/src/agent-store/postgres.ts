@@ -170,6 +170,107 @@ const STEPS = [
       PRIMARY KEY (agent_id, id)
     );
   CREATE INDEX agent_instruction_draft_agent ON agent_instruction_draft (agent_id, created_at);`,
+  // Version snapshots were backfilled before the draft McpRef rewrite, so they still hold legacy refs that the
+  // builder can no longer compile. Rewrite them the same way and refresh their hashes so default runs, which resolve
+  // production, keep working for migrated agents.
+  `CREATE OR REPLACE FUNCTION xone_agent_canonical(value jsonb) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $fn$
+  DECLARE
+    result text;
+  BEGIN
+    IF value IS NULL THEN
+      RETURN 'null';
+    END IF;
+    CASE jsonb_typeof(value)
+      WHEN 'array' THEN
+        SELECT '[' || COALESCE(string_agg(xone_agent_canonical(entry), ',' ORDER BY idx), '') || ']'
+        INTO result
+        FROM jsonb_array_elements(value) WITH ORDINALITY AS items(entry, idx);
+        RETURN result;
+      WHEN 'object' THEN
+        SELECT '{' || COALESCE(string_agg(
+          to_json(fields.key)::text || ':' || xone_agent_canonical(fields.item),
+          ',' ORDER BY fields.key COLLATE "C"), '') || '}'
+        INTO result
+        FROM jsonb_each(value) AS fields(key, item);
+        RETURN result;
+      ELSE
+        RETURN value::text;
+    END CASE;
+  END
+  $fn$;
+  DO $migration$
+  DECLARE
+    version_row RECORD;
+    tool_row RECORD;
+    entry RECORD;
+    tool JSON;
+    rewritten TEXT;
+    tools_text TEXT;
+    mapped_tools TEXT;
+    spec_text TEXT;
+    changed BOOLEAN;
+  BEGIN
+    IF to_regclass('mcp_tool_review') IS NULL THEN
+      RETURN;
+    END IF;
+    FOR version_row IN SELECT agent_id, version, spec FROM agent_version LOOP
+      IF version_row.spec->'tools' IS NULL THEN
+        CONTINUE;
+      END IF;
+      changed := false;
+      tools_text := '[';
+      FOR tool_row IN SELECT value FROM json_array_elements(version_row.spec->'tools') LOOP
+        tool := tool_row.value;
+        IF tool->'mcp' IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM mcp_tool_review review
+            WHERE review.server_id = tool->>'mcp' AND review.state = 'approved'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM mcp_tool_review review
+            WHERE review.server_id = tool->>'mcp' AND review.state = 'changed'
+          ) THEN
+          changed := true;
+          rewritten := '{"toolbox":' || to_json('tbx_' || substr(tool->>'mcp', 5))::text || ',"version":1';
+          IF tool->'tools' IS NOT NULL THEN
+            SELECT '[' || coalesce(string_agg(to_json(coalesce(
+                (SELECT coalesce(review.baseline->>'remoteName', review.remote_name)
+                  FROM mcp_tool_review review
+                  WHERE review.server_id = tool->>'mcp'
+                    AND review.state = 'approved'
+                    AND substr(review.tool_name, strpos(review.tool_name, '_') + 1) = allowed.value
+                  ORDER BY review.tool_name
+                  LIMIT 1),
+                allowed.value))::text, ',' ORDER BY allowed.ordinality), '') || ']'
+              INTO mapped_tools
+              FROM json_array_elements_text(tool->'tools') WITH ORDINALITY AS allowed(value, ordinality);
+            rewritten := rewritten || ',"tools":' || mapped_tools;
+          END IF;
+          rewritten := rewritten || '}';
+        ELSE
+          rewritten := tool::text;
+        END IF;
+        tools_text := tools_text || CASE WHEN tools_text = '[' THEN '' ELSE ',' END || rewritten;
+      END LOOP;
+      tools_text := tools_text || ']';
+      IF NOT changed THEN
+        CONTINUE;
+      END IF;
+      spec_text := '{';
+      FOR entry IN SELECT key, value FROM json_each(version_row.spec) LOOP
+        spec_text := spec_text || CASE WHEN spec_text = '{' THEN '' ELSE ',' END ||
+          to_json(entry.key)::text || ':' ||
+          CASE WHEN entry.key = 'tools' THEN tools_text ELSE entry.value::text END;
+      END LOOP;
+      spec_text := spec_text || '}';
+      UPDATE agent_version
+      SET spec = spec_text::json,
+          hash = encode(sha256(convert_to(xone_agent_canonical(spec_text::jsonb), 'UTF8')), 'hex')
+      WHERE agent_id = version_row.agent_id AND version = version_row.version;
+    END LOOP;
+  END
+  $migration$;
+  DROP FUNCTION xone_agent_canonical(jsonb);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }

@@ -269,7 +269,7 @@ it("keeps ordered rules, reports rule issues and preserves rule row order", () =
 });
 
 it("reports a bad name and category", () => {
-  expect(toInput({ ...emptyDraft(), name: "has space" })).toHaveProperty(
+  expect(toInput({ ...emptyDraft(), name: "bad/name" })).toHaveProperty(
     "issues.name",
   );
   expect(
@@ -691,7 +691,6 @@ it("maps indexed agent paths to readable labels", () => {
     policies: [{ id: POLICY_ID, name: "Safety" }],
     skills: [{ id: SKILL_ID, name: "Search" }],
     subagents: [{ id: SUBAGENT_ID, name: "Helper" }],
-    servers: [{ id: MCP_ID, name: "GitHub" }],
     toolboxes: [{ id: TOOLBOX_ID, name: "Orders" }],
   });
   expect(fieldLabel("tools.1.version", labels)).toBe(

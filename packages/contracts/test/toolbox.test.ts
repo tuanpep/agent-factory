@@ -360,7 +360,7 @@ describe("Toolbox contracts", () => {
     expect(Toolbox.Spec.safeParse({ name: "orders", prefix: "orders", category: "Bad Cat" }).success).toBe(false)
   })
 
-  test("catalog tool carries definition, source, version, risk, pin, review and matching permission patterns", () => {
+  test("catalog tool carries definition, source, version, risk, pin and matching permission patterns", () => {
     const tool = Catalog.Tool.parse({
       name: "orders_get_order",
       description: "Look up one order.",
@@ -383,7 +383,6 @@ describe("Toolbox contracts", () => {
         toolName: "orders_get_order",
         definitionHash: "a".repeat(64),
       },
-      review: { state: "approved", baselineHash: "a".repeat(64), currentHash: "a".repeat(64), reviewedAt: null },
       permission: {
         default: "ask",
         patterns: [{ tool: "orders_get_order", pattern: "*", action: "ask" }],
@@ -399,7 +398,7 @@ describe("Toolbox contracts", () => {
       }).success,
     ).toBe(false)
     expect(
-      Catalog.Tool.parse({
+      Catalog.Tool.safeParse({
         ...tool,
         source: {
           type: "mcp",
@@ -409,9 +408,8 @@ describe("Toolbox contracts", () => {
           remoteName: "ping",
         },
         version: null,
-        review: { state: "changed", baselineHash: "a".repeat(64), currentHash: "b".repeat(64), reviewedAt: null },
-      }).review.state,
-    ).toBe("changed")
+      }).success,
+    ).toBe(false)
   })
 
   test("toolbox updates, publishes and rollbacks accept optional expected versions and conflict state", () => {
@@ -651,14 +649,9 @@ describe("Toolbox contracts", () => {
       category: "travel",
     })
     expect(Catalog.CategoryCount.parse({ name: "travel", count: 2 }).count).toBe(2)
-    expect(Api.routes.registry.reviews).toMatchObject({
-      method: "GET",
-      path: "/api/registry/:itemID/reviews",
-    })
-    expect(Api.routes.registry.acceptReview).toMatchObject({
-      method: "POST",
-      path: "/api/registry/:itemID/reviews/:toolName/accept",
-    })
+    expect(Api.routes.registry).not.toHaveProperty("test")
+    expect(Api.routes.registry).not.toHaveProperty("reviews")
+    expect(Api.routes.registry).not.toHaveProperty("acceptReview")
   })
 
   test("auth schemes cover apiKey, bearer, basic and oauth2 with exact host bindings", () => {
