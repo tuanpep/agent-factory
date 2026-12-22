@@ -3,8 +3,10 @@
 import {
   Alert,
   Anchor,
+  Badge,
   Breadcrumbs,
   Button,
+  Group,
   List,
   Stack,
   Text,
@@ -15,10 +17,12 @@ import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
+import { IconDownload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -44,7 +48,7 @@ import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import { fieldLabel, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { invalidate, useAction } from "@/app/_lib/use-request";
+import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
   emptyDraft,
@@ -52,7 +56,15 @@ import {
   toInput,
   type AgentDraft,
 } from "../_lib/agent-form";
-import { parseAgentEditorTab } from "../_lib/history";
+import {
+  fetchAgentDraft,
+  fetchAgentVersions,
+  hasUnpublishedChanges,
+  parseAgentEditorTab,
+  saveAgentDraft,
+} from "../_lib/history";
+import { manifestApi } from "../_lib/manifest-api";
+import { downloadManifest } from "../_lib/manifest";
 import {
   BasicsSection,
   ModelSection,
@@ -63,7 +75,12 @@ import {
 } from "./agent-sections";
 import { McpPanel } from "./mcp-panel";
 import { ScoresPanel } from "./scores-panel";
+import { AgentTestsPanel } from "./tests-panel";
+import { AgentTestPanel } from "./agent-test-panel";
+import { InputSection } from "./input-section";
 import { TriggersPanel } from "./triggers-panel";
+import { AgentMemoryPanel } from "./agent-memory-panel";
+import { MemorySettingsSection } from "./memory-section";
 import { AgentVersionsPanel } from "./versions-panel";
 
 export type AgentDetail = AgentSpec.Detail & {
@@ -72,6 +89,7 @@ export type AgentDetail = AgentSpec.Detail & {
 
 export type AgentEditorProps = {
   detail?: AgentDetail;
+  draftRecord?: AgentSpec.Draft;
   items: Registry.Summary[];
   agents: AgentSpec.Detail[];
   toolboxes: Toolbox.Summary[];
@@ -83,6 +101,7 @@ export type AgentEditorProps = {
 /** Controlled P3 agent editor with ordered references, tools, rules and saved effective config. */
 export function AgentEditor({
   detail,
+  draftRecord,
   items,
   agents,
   toolboxes,
@@ -97,30 +116,94 @@ export function AgentEditor({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
-  const id = detail?.spec.id;
+  const id = detail?.spec.id ?? draftRecord?.agentID;
   const versioned = detail !== undefined;
   const tab = parseAgentEditorTab(searchParams.get("tab"), versioned);
+  const initialSpec = draftRecord?.spec ?? detail?.spec;
   const [draft, setDraft] = useState<AgentDraft>(() =>
-    detail ? toDraft(detail.spec) : emptyDraft(),
+    initialSpec ? toDraft(initialSpec) : emptyDraft(),
   );
   const [baseline, setBaseline] = useState<AgentDraft>(() =>
-    detail ? toDraft(detail.spec) : emptyDraft(),
+    initialSpec ? toDraft(initialSpec) : emptyDraft(),
+  );
+  const [release, setRelease] = useState<{
+    revision?: number;
+    hash?: string;
+    labels?: Record<string, number>;
+  }>(() =>
+    draftRecord
+      ? {
+          revision: draftRecord.revision,
+          hash: draftRecord.hash,
+          labels: draftRecord.labels ?? {},
+        }
+      : {},
+  );
+  const [serverErrors, setServerErrors] = useState<AgentSpec.FieldError[]>(
+    () => draftRecord?.errors ?? detail?.errors ?? [],
   );
   const [changelog, setChangelog] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [saveError, setSaveError] = useState<string>();
   const [conflict, setConflict] = useState<{
     message: string;
-    current?: AgentSpec.Info;
+    current?: AgentSpec.Draft;
   }>();
   const [reloadOpen, setReloadOpen] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
   const { pending, runDetailed } = useAction();
+  const partIDsKey = items
+    .filter((item) => item.kind !== "mcp")
+    .map((item) => item.id)
+    .toSorted()
+    .join(",");
+  const loadPartItems = useCallback(async () => {
+    const ids = partIDsKey ? partIDsKey.split(",") : [];
+    if (ids.length === 0) return [] as Registry.Item[];
+    const registry = client.registry as
+      { get?: (itemID: string) => Promise<Registry.Item> } | undefined;
+    if (!registry || typeof registry.get !== "function") {
+      return [] as Registry.Item[];
+    }
+    const getItem = registry.get;
+    const loaded = await Promise.all(
+      ids.map(async (itemID) => {
+        try {
+          return await getItem(itemID);
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    return loaded.filter((item): item is Registry.Item => item !== undefined);
+  }, [partIDsKey]);
+  const partItems = useResource(`registry.items:${partIDsKey}`, loadPartItems);
+  const partDetails = partItems.data ?? [];
+  const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
     { draft: baseline, changelog: "" },
     { disabled: readOnly },
+  );
+  const hasRelease = release.hash !== undefined;
+  const loadVersions = useCallback(
+    () =>
+      id && hasRelease
+        ? fetchAgentVersions(id)
+        : Promise.resolve<AgentSpec.VersionSummary[] | undefined>(undefined),
+    [id, hasRelease],
+  );
+  const versionsKey =
+    id && hasRelease
+      ? `agent:${id}:versions`
+      : `agent:pending:${id ?? "new"}:versions`;
+  const versions = useResource(versionsKey, loadVersions);
+  const unpublishedChanges = hasUnpublishedChanges(
+    release.hash,
+    versions.data,
+    release.labels,
   );
 
   useEffect(() => {
@@ -152,9 +235,18 @@ export function AgentEditor({
     duplicate: tRules("issues.duplicate"),
   };
 
+  function applyRelease(record: AgentSpec.Draft) {
+    setRelease({
+      revision: record.revision,
+      hash: record.hash,
+      labels: record.labels ?? {},
+    });
+    setServerErrors(record.errors ?? []);
+  }
+
   async function submit() {
     if (readOnly || pending || conflict) return;
-    const found = toInput(draft, ruleMessages, changelog);
+    const found = toInput(draft, ruleMessages, versioned ? "" : changelog);
     if ("issues" in found) {
       focusRequest.current = true;
       setIssues(found.issues);
@@ -163,21 +255,43 @@ export function AgentEditor({
     }
     setIssues({});
     setSaveError(undefined);
-    const result = await runDetailed(() =>
-      id
-        ? client.agent.update(id, found.input)
-        : client.agent.create(found.input),
-    );
-    if ("failure" in result) {
-      const foundConflict = conflictOf(result.failure);
-      if (foundConflict) {
-        const parsed = AgentSpec.Info.safeParse(foundConflict.current);
-        setConflict({
-          message: errorMessage(result.failure),
-          ...(parsed.success ? { current: parsed.data } : {}),
-        });
+    if (id) {
+      const result = await runDetailed(() =>
+        saveAgentDraft(id, found.input, release.revision),
+      );
+      if ("failure" in result) {
+        const foundConflict = conflictOf(result.failure);
+        if (foundConflict) {
+          const parsed = AgentSpec.Draft.safeParse(foundConflict.current);
+          setConflict({
+            message: errorMessage(result.failure),
+            ...(parsed.success ? { current: parsed.data } : {}),
+          });
+          return;
+        }
+        const mapped = mapError(result.failure);
+        setSaveError(mapped.message);
+        if (Object.keys(mapped.issues).length > 0) {
+          focusRequest.current = true;
+          setIssues(mapped.issues);
+        }
         return;
       }
+      const savedDraft = result.value;
+      const next = toDraft(savedDraft.spec);
+      setDraft(next);
+      setBaseline(next);
+      applyRelease(savedDraft);
+      setChangelog("");
+      setSaved(true);
+      setConflict(undefined);
+      setSaveError(undefined);
+      invalidate("agent");
+      onReload?.();
+      return;
+    }
+    const result = await runDetailed(() => client.agent.create(found.input));
+    if ("failure" in result) {
       const mapped = mapError(result.failure);
       setSaveError(mapped.message);
       if (Object.keys(mapped.issues).length > 0) {
@@ -186,21 +300,9 @@ export function AgentEditor({
       }
       return;
     }
-    const savedInfo = result.value;
-    if (id) {
-      const next = toDraft(savedInfo);
-      setDraft(next);
-      setBaseline(next);
-      setChangelog("");
-      setSaved(true);
-      setConflict(undefined);
-      setSaveError(undefined);
-      invalidate("agent");
-      return;
-    }
     setChangelog("");
     invalidate("agent");
-    router.push(`/agents/${savedInfo.id}`);
+    router.push(`/agents/${result.value.id}`);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -213,6 +315,19 @@ export function AgentEditor({
       event.preventDefault();
       if (!conflict) void submit();
     }
+  }
+
+  async function exportManifest() {
+    if (!id || !detail || exportAction.pending) return;
+    setExportError(undefined);
+    const result = await exportAction.runDetailed(() =>
+      manifestApi.export(id, undefined, `${detail.spec.name}.yaml`),
+    );
+    if ("failure" in result) {
+      setExportError(errorMessage(result.failure));
+      return;
+    }
+    downloadManifest(result.value.blob, result.value.filename);
   }
 
   async function remove() {
@@ -231,17 +346,17 @@ export function AgentEditor({
     let current = conflict?.current;
     if (!current && id) {
       try {
-        const fresh = await client.agent.get(id);
-        current = fresh.spec;
+        current = await fetchAgentDraft(id);
       } catch (cause) {
         setSaveError(errorMessage(cause));
         return false;
       }
     }
     if (current) {
-      const next = toDraft(current);
+      const next = toDraft(current.spec);
       setDraft(next);
       setBaseline(next);
+      applyRelease(current);
     }
     setConflict(undefined);
     setIssues({});
@@ -257,6 +372,7 @@ export function AgentEditor({
   const labels = agentPathLabels(draft, {
     prompts: ofKind("prompt"),
     policies: ofKind("policy"),
+    guardrails: ofKind("guardrail"),
     skills: ofKind("skill"),
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,
@@ -286,6 +402,13 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         prompts={ofKind("prompt")}
+        partItems={partDetails}
+        disabled={fieldDisabled}
+      />
+      <InputSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
         disabled={fieldDisabled}
       />
       <ToolsSection
@@ -301,6 +424,7 @@ export function AgentEditor({
         onChange={update}
         issues={issues}
         items={items}
+        partItems={partDetails}
         agents={agents}
         selfID={id}
         disabled={fieldDisabled}
@@ -318,7 +442,15 @@ export function AgentEditor({
         providers={providers}
         disabled={fieldDisabled}
       />
-      {!readOnly && (
+      {!versioned && (
+        <MemorySettingsSection
+          draft={draft}
+          onChange={update}
+          issues={issues}
+          disabled={fieldDisabled}
+        />
+      )}
+      {!readOnly && !versioned && (
         <FormSection
           id="changelog"
           title={t("changelog.title")}
@@ -359,19 +491,40 @@ export function AgentEditor({
         }
         meta={
           detail ? (
-            <StatusBadge
-              kind="readiness"
-              value={detail.errors.length > 0 ? "broken" : "ready"}
-            />
+            <Group gap="xs">
+              <StatusBadge
+                kind="readiness"
+                value={serverErrors.length > 0 ? "broken" : "ready"}
+              />
+              {unpublishedChanges && (
+                <Badge variant="light" color="yellow">
+                  {t("unpublishedChanges")}
+                </Badge>
+              )}
+            </Group>
           ) : undefined
         }
         actions={
-          id && !readOnly && detail ? (
-            <DeleteButton
-              name={detail.spec.name}
-              pending={pending}
-              onConfirm={remove}
-            />
+          id && detail ? (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconDownload size={16} aria-hidden />}
+                loading={exportAction.pending}
+                disabled={pending}
+                onClick={() => void exportManifest()}
+              >
+                {t("manifest.export")}
+              </Button>
+              {!readOnly && (
+                <DeleteButton
+                  name={detail.spec.name}
+                  pending={pending}
+                  onConfirm={remove}
+                />
+              )}
+            </Group>
           ) : undefined
         }
       >
@@ -381,6 +534,15 @@ export function AgentEditor({
               {readOnly && (
                 <Alert color="blue" title={t("readOnlyTitle")}>
                   {t("readOnlyHint")}
+                </Alert>
+              )}
+              {exportError && (
+                <Alert
+                  color="red"
+                  title={t("manifest.exportFailed")}
+                  role="alert"
+                >
+                  <Text size="sm">{exportError}</Text>
                 </Alert>
               )}
               {conflict && (
@@ -412,9 +574,31 @@ export function AgentEditor({
                       content: <Stack gap="xl">{editorFields}</Stack>,
                     },
                     {
+                      value: "tests",
+                      label: t("tabs.tests"),
+                      content: id ? (
+                        <AgentTestsPanel agentID={id} readOnly={readOnly} />
+                      ) : null,
+                    },
+                    {
+                      value: "test",
+                      label: t("tabs.test"),
+                      content: id ? <AgentTestPanel agentID={id} /> : null,
+                    },
+                    {
                       value: "versions",
                       label: t("tabs.versions"),
-                      content: id ? <AgentVersionsPanel agentID={id} /> : null,
+                      content: id ? (
+                        <AgentVersionsPanel
+                          agentID={id}
+                          labels={release.labels}
+                          revision={release.revision}
+                          dirty={guard.dirty}
+                          readOnly={readOnly}
+                          onDraftChange={applyRelease}
+                          name={detail?.spec.name}
+                        />
+                      ) : null,
                     },
                     {
                       value: "scores",
@@ -434,6 +618,26 @@ export function AgentEditor({
                         <TriggersPanel agentID={id} readOnly={readOnly} />
                       ) : null,
                     },
+                    {
+                      value: "memory",
+                      label: t("tabs.memory"),
+                      content: (
+                        <Stack gap="xl">
+                          <MemorySettingsSection
+                            draft={draft}
+                            onChange={update}
+                            issues={issues}
+                            disabled={fieldDisabled}
+                          />
+                          {id ? (
+                            <AgentMemoryPanel
+                              agentID={id}
+                              readOnly={readOnly}
+                            />
+                          ) : null}
+                        </Stack>
+                      ),
+                    },
                   ]}
                 />
               ) : (
@@ -443,10 +647,10 @@ export function AgentEditor({
           }
           aside={
             <Stack gap="xl">
-              {detail && detail.errors.length > 0 && (
+              {serverErrors.length > 0 && (
                 <Alert color="red" title={t("cannotRun")} role="alert">
                   <List size="sm">
-                    {detail.errors.map((error, index) => (
+                    {serverErrors.map((error, index) => (
                       <List.Item key={index}>
                         {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
                         {error.message}
@@ -463,7 +667,7 @@ export function AgentEditor({
             </Stack>
           }
         />
-        {!readOnly && tab === "editor" && (
+        {!readOnly && (tab === "editor" || tab === "memory") && (
           <StickyActionBar>
             <SaveStatus
               state={saveState}
@@ -516,7 +720,14 @@ function EffectiveConfiguration({
     );
   }
 
-  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling } = effective;
+  const { maxSteps, runTokenBudget, completionTokenLimit, ceiling, riskSummary } =
+    effective;
+  const riskCount = (
+    risk: "read" | "write" | "destructive",
+    action: "allow" | "ask" | "deny",
+  ) => riskSummary?.[risk][action] ?? 0;
+  const riskTotal = (risk: "read" | "write" | "destructive") =>
+    riskCount(risk, "allow") + riskCount(risk, "ask") + riskCount(risk, "deny");
   // The compiler preserves repeated references; count occurrences per block, not positions in the list.
   const occurrences = new Map<string, number>();
   const promptComponents = effective.promptComponents.map((part) => {
@@ -586,6 +797,37 @@ function EffectiveConfiguration({
             name: ceiling.source === "registry" ? ceiling.name : t("server"),
           })}
         </Text>
+        {riskSummary && (
+          <>
+            <Text size="sm" fw={500}>
+              {t("riskSummaryTitle")}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryRead", {
+                count: riskTotal("read"),
+                allow: riskCount("read", "allow"),
+                ask: riskCount("read", "ask"),
+                deny: riskCount("read", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryWrite", {
+                count: riskTotal("write"),
+                allow: riskCount("write", "allow"),
+                ask: riskCount("write", "ask"),
+                deny: riskCount("write", "deny"),
+              })}
+            </Text>
+            <Text size="sm">
+              {t("riskSummaryDestructive", {
+                count: riskTotal("destructive"),
+                allow: riskCount("destructive", "allow"),
+                ask: riskCount("destructive", "ask"),
+                deny: riskCount("destructive", "deny"),
+              })}
+            </Text>
+          </>
+        )}
         <Text size="sm" c="dimmed">
           {t("permissionNote")}
         </Text>

@@ -11,12 +11,15 @@ export interface TriggerRecord {
   secretHash: string | null
   /** When a cron trigger is next due, as an ISO time. Null for webhook triggers or disabled ones. */
   nextRunAt: string | null
+  /** When this cron trigger last started a run, for the `lastRunAt` computed input. */
+  lastRunAt?: string | null
 }
 
 /** A cron trigger due at `now`, with the cursor it was read at for compare-and-swap. */
 export interface DueTrigger {
   trigger: Trigger.Info
   dueAt: string
+  lastRunAt?: string | null
 }
 
 /** Triggers and agent-scoped API keys. Both live with their agent and are managed through the builder. */
@@ -104,16 +107,20 @@ export function memory(): Store {
             Date.parse(a.value.nextRunAt!) - Date.parse(b.value.nextRunAt!) ||
             a.value.trigger.id.localeCompare(b.value.trigger.id),
         )
-        .map((entry) => ({ trigger: clone(entry.value.trigger), dueAt: entry.value.nextRunAt! }))
+        .map((entry) => ({
+          trigger: clone(entry.value.trigger),
+          dueAt: entry.value.nextRunAt!,
+          lastRunAt: entry.value.lastRunAt ?? null,
+        }))
     },
-    claim: async (triggerID, dueAt, nextRunAt) => {
+    claim: async (triggerID, dueAt, nextRunAt, at) => {
       const entry = triggers.get(triggerID)
       if (!entry) return false
       const { trigger } = entry.value
       const current = entry.value.nextRunAt
       if (trigger.kind !== "cron" || !trigger.enabled || current === null) return false
       if (Date.parse(current) !== Date.parse(dueAt)) return false
-      entry.value = { ...entry.value, nextRunAt }
+      entry.value = { ...entry.value, nextRunAt, lastRunAt: at }
       return true
     },
     removeForAgent: async (agentID) => {

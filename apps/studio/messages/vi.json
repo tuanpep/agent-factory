@@ -442,7 +442,9 @@
       "toPlaceholder": "2026-01-02T00:00:00Z",
       "toolboxIDPlaceholder": "tbx_...",
       "runIDPlaceholder": "run_...",
-      "limitPlaceholder": "1000"
+      "limitPlaceholder": "1000",
+      "origin": "Nguồn",
+      "originPlaceholder": "chat, api, mcp, cron, webhook, agent_key"
     },
     "generate": "Tạo bản xuất",
     "generating": "Đang tạo…",
@@ -507,7 +509,8 @@
     },
     "tabs": {
       "toolbox": "Lần gọi hộp công cụ",
-      "auth": "Sự kiện xác thực"
+      "auth": "Sự kiện xác thực",
+      "config": "Cấu hình"
     },
     "auth": {
       "title": "Kiểm toán xác thực",
@@ -576,6 +579,83 @@
         "token": {
           "created": "Tạo token",
           "revoked": "Thu hồi token"
+        }
+      }
+    },
+    "config": {
+      "title": "Kiểm toán cấu hình",
+      "hint": "Các thay đổi trợ lý, bộ kích hoạt, khóa, nhà cung cấp, cài đặt, giới hạn và bí mật, không gồm giá trị bí mật.",
+      "none": "—",
+      "filters": {
+        "title": "Bộ lọc",
+        "actor": "ID người thực hiện",
+        "actorPlaceholder": "usr_...",
+        "target": "Đích",
+        "targetPlaceholder": "agt_..., trg_..., settings",
+        "type": "Loại sự kiện",
+        "allTypes": "Tất cả loại sự kiện",
+        "from": "Từ (thời gian ISO)",
+        "to": "Đến (thời gian ISO)",
+        "limit": "Giới hạn (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Tạo bản xuất",
+      "generating": "Đang tạo…",
+      "failed": "Không tạo được bản xuất kiểm toán cấu hình",
+      "download": "Tải JSON",
+      "summary": {
+        "title": "Bản xuất đã sẵn sàng",
+        "items": "{count} thay đổi",
+        "generated": "Đã tạo {value}"
+      },
+      "truncated": "Bản xuất đã đạt giới hạn; các thay đổi cũ hơn bị bỏ qua.",
+      "empty": {
+        "title": "Chưa ghi nhận thay đổi cấu hình nào",
+        "description": "Không có thay đổi cấu hình nào khớp bộ lọc, hoặc chưa có gì được ghi nhận."
+      },
+      "table": {
+        "caption": "Các sự kiện kiểm toán cấu hình"
+      },
+      "columns": {
+        "time": "Thời gian",
+        "type": "Sự kiện",
+        "actor": "Người thực hiện",
+        "target": "Đích",
+        "version": "Phiên bản",
+        "hash": "Mã băm"
+      },
+      "types": {
+        "agent": {
+          "created": "Tạo trợ lý",
+          "updated": "Cập nhật trợ lý",
+          "removed": "Xóa trợ lý"
+        },
+        "trigger": {
+          "created": "Tạo bộ kích hoạt",
+          "updated": "Cập nhật bộ kích hoạt",
+          "removed": "Xóa bộ kích hoạt",
+          "secret_rotated": "Xoay bí mật webhook"
+        },
+        "key": {
+          "created": "Tạo khóa trợ lý",
+          "revoked": "Thu hồi khóa trợ lý"
+        },
+        "provider": {
+          "created": "Tạo nhà cung cấp",
+          "updated": "Cập nhật nhà cung cấp",
+          "removed": "Xóa nhà cung cấp"
+        },
+        "settings": {
+          "updated": "Cập nhật cài đặt"
+        },
+        "ceiling": {
+          "updated": "Cập nhật giới hạn"
+        },
+        "secret": {
+          "set": "Lưu bí mật",
+          "removed": "Xóa bí mật"
         }
       }
     }
@@ -658,14 +738,17 @@
     "tabs": {
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
-      "versions": "Phiên bản",
+      "versions": "Phiên bản & nhãn",
       "triggers": "Kích hoạt",
-      "scores": "Điểm số"
+      "scores": "Điểm số",
+      "tests": "Kiểm thử",
+      "test": "Kiểm thử",
+      "memory": "Bộ nhớ"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
       "label": "Nhật ký thay đổi (tùy chọn)",
-      "hint": "Ghi chú tùy chọn được lưu cùng phiên bản mà lần lưu này xuất bản. Tối đa 500 ký tự."
+      "hint": "Ghi chú tùy chọn được lưu cùng phiên bản đã xuất bản. Tối đa 500 ký tự."
     },
     "versions": {
       "title": "Lịch sử phiên bản",
@@ -679,7 +762,8 @@
         "hash": "Mã băm",
         "changelog": "Nhật ký thay đổi",
         "author": "Tác giả",
-        "createdAt": "Tạo lúc"
+        "createdAt": "Tạo lúc",
+        "actions": "Hành động"
       },
       "diff": {
         "title": "So sánh phiên bản",
@@ -692,7 +776,31 @@
         "after": "Phiên bản {version}",
         "missing": "Chưa đặt",
         "noChanges": "Không có khác biệt giữa các phiên bản đã chọn."
-      }
+      },
+      "publish": {
+        "title": "Xuất bản bản nháp",
+        "description": "Xuất bản bản nháp đã lưu thành một phiên bản bất biến mới.",
+        "button": "Xuất bản",
+        "success": "Đã xuất bản v{version}.",
+        "dirty": "Lưu bản nháp trước khi xuất bản."
+      },
+      "labels": {
+        "title": "Nhãn",
+        "description": "Mỗi nhãn trỏ đến một phiên bản đã xuất bản. Thăng cấp chuyển nhãn sang phiên bản đã chọn; hoàn tác chuyển về phiên bản trước đó.",
+        "empty": "Chưa có nhãn nào.",
+        "promoteTitle": "Thăng cấp một phiên bản",
+        "label": "Nhãn",
+        "labelPlaceholder": "production",
+        "version": "Phiên bản",
+        "reason": "Lý do (tùy chọn)",
+        "promote": "Thăng cấp",
+        "rollback": "Hoàn tác",
+        "rollbackLabel": "Hoàn tác {name} về v{version}",
+        "rollbackReason": "Hoàn tác về v{version}",
+        "moved": "{name} giờ trỏ đến v{version}."
+      },
+      "export": "Xuất",
+      "exportVersion": "Xuất phiên bản {version}"
     },
     "sections": {
       "basics": "Thông tin cơ bản",
@@ -781,14 +889,19 @@
       "promptPart": {
         "agent": "Lời nhắc của trợ lý",
         "skills": "Tóm tắt kỹ năng khả dụng",
-        "tools": "Định nghĩa công cụ"
+        "tools": "Định nghĩa công cụ",
+        "knowledge": "Tóm tắt cơ sở tri thức khả dụng"
       },
       "block": "Khối lời nhắc: {name}",
       "policies": "Nguồn chính sách, theo thứ tự: {names}",
       "ownRules": "Quy tắc riêng của trợ lý",
       "ceiling": "Giới hạn quyền: {name}",
-      "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không.",
-      "none": "Không có"
+      "permissionNote": "Các nguồn này không dự đoán liệu một lần gọi công cụ cụ thể có được phép hay không; mẫu tài nguyên có thể hỏi, cho phép hoặc từ chối theo từng lần gọi.",
+      "none": "Không có",
+      "riskSummaryTitle": "Tóm tắt rủi ro hiệu lực",
+      "riskSummaryRead": "Công cụ đọc: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "riskSummaryWrite": "Công cụ ghi: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)",
+      "riskSummaryDestructive": "Công cụ phá hủy: {count} ({allow} cho phép, {ask} hỏi, {deny} từ chối)"
     },
     "triggers": {
       "title": "Kích hoạt",
@@ -823,7 +936,13 @@
         "revoke": "Thu hồi",
         "revoked": "Đã thu hồi",
         "active": "Đang hoạt động"
-      }
+      },
+      "previewTitle": "Xem trước nhiệm vụ",
+      "previewHint": "Nhiệm vụ đã kết xuất giữ nguyên mẫu của bạn và truyền các trường webhook được đặt tên trong một khối dữ liệu có hàng rào, được đánh dấu là dữ liệu không đáng tin cậy, không phải chỉ dẫn.",
+      "inputMap": "Ánh xạ đầu vào webhook",
+      "inputMapHint": "Đối tượng JSON ánh xạ tên đầu vào tới JSON Pointer trong thân webhook, ví dụ /order/from.",
+      "inputs": "Đầu vào kích hoạt",
+      "inputsHint": "Giá trị JSON truyền làm đầu vào chạy. Dùng computed now, today hoặc lastRunAt cho giá trị theo lịch."
     },
     "mcp": {
       "title": "Dùng từ ứng dụng khách MCP",
@@ -873,6 +992,253 @@
       "addTestCase": "Thêm làm ca kiểm thử",
       "added": "Đã thêm",
       "addedHint": "Đã sao chép nhiệm vụ và kiểm tra thất bại vào một ca kiểm thử."
+    },
+    "tests": {
+      "title": "Các trường hợp kiểm thử",
+      "description": "Các tác vụ và khẳng định đã lưu. Chạy chúng với bản nháp hiện tại hoặc một phiên bản đã xuất bản mà không xuất bản.",
+      "empty": "Chưa có trường hợp kiểm thử nào.",
+      "add": "Thêm trường hợp",
+      "newTitle": "Trường hợp kiểm thử mới",
+      "create": "Tạo",
+      "edit": "Sửa",
+      "save": "Lưu",
+      "cancelEdit": "Hủy",
+      "remove": "Xóa",
+      "run": "Chạy",
+      "name": "Tên",
+      "task": "Tác vụ",
+      "taskHint": "Lời nhắc trợ lý nhận cho trường hợp này.",
+      "assertions": "Khẳng định (JSON)",
+      "assertionsHint": "Mảng các kiểm tra '{'type, …'}': answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok.",
+      "assertionsCount": "{count, plural, one {# khẳng định} other {# khẳng định}}",
+      "candidate": {
+        "label": "Chạy với",
+        "draft": "Bản nháp hiện tại",
+        "version": "Phiên bản {version}"
+      },
+      "model": {
+        "label": "Mô hình",
+        "scripted": "Scripted (xác định)",
+        "agent": "Mô hình của trợ lý"
+      },
+      "status": {
+        "pending": "Đang chờ",
+        "running": "Đang chạy",
+        "passed": "Đạt",
+        "failed": "Thất bại",
+        "error": "Lỗi"
+      },
+      "passed": "Đạt",
+      "failed": "Thất bại",
+      "assertionIndex": "Khẳng định {count}",
+      "issues": {
+        "nameRequired": "Nhập tên.",
+        "taskRequired": "Nhập tác vụ.",
+        "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ."
+      }
+    },
+    "memory": {
+      "title": "Bộ nhớ",
+      "description": "Phạm vi bộ nhớ dài hạn, truy hồi và trích xuất nền cho trợ lý này.",
+      "scope": "Phạm vi",
+      "scopeHint": "Trợ lý này đọc và ghi những bộ nhớ nào.",
+      "scopes": {
+        "user": "Mọi trợ lý của một người dùng",
+        "user_agent": "Một người dùng và trợ lý này",
+        "none": "Tắt"
+      },
+      "sharedAccess": "Bộ nhớ dùng chung",
+      "sharedAccessHint": "Quyền truy cập bộ nhớ dùng chung của trợ lý được quản lý trong tab này.",
+      "sharedAccessValues": {
+        "none": "Tắt",
+        "read": "Đọc",
+        "read_write": "Đọc và đề xuất"
+      },
+      "readOnly": "Chỉ đọc",
+      "readOnlyHint": "Giữ bộ nhớ hiện có đọc được; tắt công cụ lưu, cập nhật và xóa.",
+      "recall": {
+        "title": "Truy hồi",
+        "budget": "Ngân sách ký tự",
+        "budgetHint": "Số ký tự tối đa của văn bản bộ nhớ được chèn vào lời nhắc lượt chạy.",
+        "defaultBudget": "Mặc định",
+        "mode": "Chế độ truy hồi",
+        "modes": {
+          "relevant": "Liên quan đến nhiệm vụ",
+          "recent": "Mục mới nhất"
+        }
+      },
+      "extraction": {
+        "title": "Trích xuất nền",
+        "enabled": "Trích xuất bộ nhớ sau lượt chạy",
+        "enabledHint": "Xem lại các lượt chạy đã kết thúc trong nền theo các chủ đề bên dưới.",
+        "consolidate": "Hợp nhất mục",
+        "consolidateHint": "Cập nhật hoặc vô hiệu hóa mục trùng khớp thay vì chỉ thêm mới."
+      },
+      "topics": {
+        "title": "Chủ đề",
+        "add": "Thêm chủ đề",
+        "item": "Chủ đề #{count}",
+        "remove": "Xóa {name}",
+        "empty": "Chưa có chủ đề trích xuất nào.",
+        "label": "Nhãn",
+        "kind": "Loại",
+        "instructions": "Hướng dẫn",
+        "examples": "Ví dụ",
+        "examplesHint": "Ví dụ bộ nhớ để hướng dẫn trích xuất, mỗi mục một ví dụ."
+      },
+      "kinds": {
+        "fact": "Sự thật",
+        "preference": "Sở thích",
+        "episode": "Tình huống",
+        "instruction": "Chỉ dẫn"
+      },
+      "statuses": {
+        "active": "Đang dùng",
+        "pending": "Chờ duyệt",
+        "invalid": "Không hợp lệ"
+      },
+      "shared": {
+        "title": "Bộ nhớ dùng chung",
+        "description": "Các mục dùng chung cho trợ lý được chèn vào lượt chạy có quyền truy cập dùng chung.",
+        "adminOnly": "Chỉ quản trị viên mới quản lý được bộ nhớ dùng chung.",
+        "newText": "Bộ nhớ dùng chung mới",
+        "kind": "Loại",
+        "add": "Thêm",
+        "empty": "Chưa có bộ nhớ dùng chung nào.",
+        "approve": "Duyệt",
+        "edit": "Sửa bộ nhớ dùng chung",
+        "delete": "Xóa bộ nhớ dùng chung",
+        "text": "Nội dung",
+        "pin": "Luôn chèn",
+        "cancel": "Hủy",
+        "save": "Lưu"
+      },
+      "stats": {
+        "shared": "Mức dùng chung",
+        "personal": "Mức cá nhân",
+        "private": "Chỉ số đếm; không bao giờ hiển thị văn bản bộ nhớ riêng tư.",
+        "entries": "Mục",
+        "active": "Đang dùng",
+        "pending": "Chờ duyệt",
+        "revisions": "Phiên bản",
+        "characters": "Ký tự"
+      },
+      "pin": "Ghim bộ nhớ dùng chung",
+      "unpin": "Bỏ ghim bộ nhớ dùng chung",
+      "pinned": "Đã ghim",
+      "revision": "Phiên bản {count}"
+    },
+    "unpublishedChanges": "Thay đổi chưa xuất bản",
+    "addSkill": "Thêm kỹ năng",
+    "selectSkill": "Chọn một kỹ năng",
+    "noSkills": "Chưa chọn kỹ năng nào.",
+    "removeSkill": "Xóa kỹ năng {name}",
+    "addSubagent": "Thêm trợ lý phụ",
+    "selectSubagent": "Chọn một trợ lý phụ",
+    "noSubagents": "Chưa chọn trợ lý phụ nào.",
+    "removeSubagent": "Xóa trợ lý phụ {name}",
+    "subagentModeFor": "Tham chiếu cho {name}",
+    "subagentModes": {
+      "label": "Theo nhãn",
+      "version": "Ghim phiên bản"
+    },
+    "subagentLabelFor": "Nhãn cho {name}",
+    "subagentVersionFor": "Phiên bản cho {name}",
+    "guardrails": "Guardrail",
+    "guardrailsHint": "Guardrail trong kho đăng ký được kiểm tra sau bộ nền tảng. Trợ lý không thể bỏ guardrail nền tảng.",
+    "partRef": {
+      "follows": "theo dõi {name} → v{version}",
+      "followsUnresolved": "theo dõi {name} → chưa có phiên bản xuất bản",
+      "followsOnly": "theo dõi {name}",
+      "pinned": "ghim v{version}",
+      "pinnedAvailable": "ghim v{version} · có v{target}",
+      "pinTo": "Ghim v{version}",
+      "pinToAria": "Ghim {name} vào phiên bản {version}",
+      "pinUnavailable": "Không có phiên bản để ghim",
+      "followProduction": "Theo production",
+      "followProductionAria": "Cho {name} theo production",
+      "updatePin": "Cập nhật ghim",
+      "updatePinAria": "Cập nhật ghim cho {name}",
+      "update": {
+        "title": "Cập nhật ghim cho {name}",
+        "hint": "Xem nhật ký thay đổi và khác biệt từ v{baseline} đến v{target} trước khi sửa bản nháp trợ lý. Trợ lý chưa được lưu hay xuất bản.",
+        "confirm": "Cập nhật ghim",
+        "loading": "Đang tải nhật ký thay đổi và khác biệt…",
+        "changelogTitle": "Nhật ký thay đổi",
+        "changelogEmpty": "Không có nhật ký thay đổi cho các phiên bản này.",
+        "changelogEntry": "v{version}: {value}",
+        "changelogNoEntry": "v{version}: không có nhật ký thay đổi",
+        "diffTitle": "Thay đổi",
+        "diffCaption": "Khác biệt cập nhật ghim cho {name}",
+        "filesTitle": "Thay đổi tệp kỹ năng",
+        "filesCaption": "Thay đổi tệp kỹ năng cập nhật ghim cho {name}",
+        "fileName": "Tệp",
+        "path": "Trường",
+        "before": "Phiên bản {version}",
+        "after": "Phiên bản {version}",
+        "missing": "Chưa đặt",
+        "noChanges": "Không có khác biệt giữa các phiên bản này."
+      }
+    },
+    "test": {
+      "title": "Kiểm thử bản nháp",
+      "description": "Chạy bản nháp đã lưu mà không thay đổi bản xuất bản.",
+      "task": "Nhiệm vụ",
+      "taskPlaceholder": "Hỏi trợ lý bản nháp điều gì đó",
+      "run": "Kiểm thử",
+      "failed": "Không thể chạy bản nháp",
+      "status": "Trạng thái",
+      "answer": "Trả lời"
+    },
+    "manifest": {
+      "open": "Nhập manifest",
+      "export": "Xuất manifest",
+      "exportFailed": "Không thể xuất manifest",
+      "importTitle": "Nhập manifest tác tử",
+      "importHint": "Dán manifest YAML hoặc JSON của tác tử hoặc chọn tệp của nó. Nhập sẽ tạo hoặc cập nhật bản nháp và không bao giờ xuất bản.",
+      "manifestLabel": "Manifest YAML hoặc JSON",
+      "manifestDescription": "Dùng định dạng manifest xone.dev/agent/v1.",
+      "chooseFile": "Chọn tệp YAML hoặc JSON",
+      "import": "Nhập",
+      "cancel": "Hủy",
+      "failed": "Không thể nhập manifest",
+      "errors": {
+        "empty": "Hãy dán manifest hoặc chọn tệp trước.",
+        "invalidJson": "Nhập JSON hợp lệ.",
+        "invalidYaml": "Nhập YAML hợp lệ.",
+        "readFile": "Không thể đọc tệp đã chọn."
+      }
+    },
+    "inputs": {
+      "title": "Đầu vào chạy",
+      "description": "Khai báo các trường và tệp mà một lần chạy trợ lý này chấp nhận.",
+      "fields": "Trường đầu vào",
+      "addField": "Thêm trường",
+      "noFields": "Chưa có trường đầu vào.",
+      "field": "Trường {name}",
+      "removeField": "Xóa trường {name}",
+      "name": "Tên trường",
+      "type": "Loại",
+      "types": {
+        "string": "Văn bản",
+        "date": "Ngày",
+        "number": "Số",
+        "integer": "Số nguyên",
+        "boolean": "Đúng hoặc sai",
+        "enum": "Lựa chọn"
+      },
+      "fieldDescription": "Mô tả",
+      "enumValues": "Lựa chọn",
+      "enumValuesHint": "Các tùy chọn cách nhau bằng dấu phẩy.",
+      "required": "Bắt buộc",
+      "files": "Tệp chấp nhận",
+      "accept": "Loại tệp chấp nhận",
+      "acceptHint": "Các loại media hoặc phần mở rộng cách nhau bằng dấu phẩy, ví dụ text/csv, .pdf.",
+      "minFiles": "Số tệp tối thiểu",
+      "maxFiles": "Số tệp tối đa",
+      "filesDescription": "Hướng dẫn tệp",
+      "preview": "Xem trước biểu mẫu",
+      "previewEmpty": "Thêm một trường để xem trước biểu mẫu cho người gọi."
     }
   },
   "Toolboxes": {
@@ -1052,7 +1418,10 @@
       "get_current_time": "Lấy thời gian hiện tại",
       "http_fetch": "Gọi một URL HTTP",
       "save_note": "Lưu ghi chú",
-      "read_notes": "Đọc ghi chú đã lưu"
+      "read_notes": "Đọc ghi chú đã lưu",
+      "memory_update": "Cập nhật bộ nhớ đã lưu",
+      "knowledge_search": "Tìm kiếm trong cơ sở tri thức",
+      "knowledge_read": "Đọc tài liệu tri thức"
     },
     "limits": {
       "title": "Giới hạn & thử lại",
@@ -1900,18 +2269,22 @@
       "policy": "Chính sách",
       "skill": "Kỹ năng",
       "mcp": "Máy chủ MCP",
-      "prompt": "Khối gợi ý"
+      "prompt": "Khối gợi ý",
+      "guardrail": "Guardrail"
     },
     "kindSingular": {
       "policy": "Chính sách",
       "skill": "Kỹ năng",
       "mcp": "Máy chủ MCP",
-      "prompt": "Khối gợi ý"
+      "prompt": "Khối gợi ý",
+      "guardrail": "Guardrail"
     },
     "tabs": {
       "label": "Các phần của mục kho đăng ký",
       "editor": "Trình biên tập",
-      "versions": "Phiên bản"
+      "versions": "Phiên bản",
+      "labels": "Nhãn",
+      "test": "Bàn thử nghiệm"
     },
     "changelog": {
       "title": "Nhật ký phiên bản",
@@ -1930,7 +2303,9 @@
         "hash": "Mã băm",
         "changelog": "Nhật ký thay đổi",
         "author": "Tác giả",
-        "createdAt": "Tạo lúc"
+        "createdAt": "Tạo lúc",
+        "status": "Trạng thái",
+        "actions": "Thao tác"
       },
       "diff": {
         "title": "So sánh phiên bản",
@@ -1946,7 +2321,17 @@
         "filesTitle": "Thay đổi tệp kỹ năng",
         "filesCaption": "Thay đổi tệp kỹ năng giữa các phiên bản",
         "fileName": "Tệp"
-      }
+      },
+      "deprecated": "Ngừng dùng",
+      "active": "Đang dùng",
+      "deprecate": "Ngừng dùng",
+      "deprecateVersion": "Ngừng dùng phiên bản {version}",
+      "deprecateTitle": "Ngừng dùng phiên bản {version}",
+      "deprecateBody": "Phiên bản ngừng dùng vẫn đọc được nhưng sẽ cảnh báo khi được tham chiếu.",
+      "deprecateReason": "Lý do (tùy chọn)",
+      "deprecateConfirm": "Ngừng dùng",
+      "export": "Xuất",
+      "exportVersion": "Xuất phiên bản {version}"
     },
     "searchLabel": "Tìm trong kho đăng ký",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",
@@ -1981,7 +2366,13 @@
       "unused": "Không trợ lý nào dùng mục này và mục không phải giới hạn chính sách.",
       "blockedTitle": "Không thể xóa",
       "ceilingHint": "Chính sách này là giới hạn quyền. Hãy chọn giới hạn khác trước khi xóa.",
-      "agentsHint": "{count, plural, one {# trợ lý đang dùng mục này.} other {# trợ lý đang dùng mục này.}} Không thể xóa khi mục còn được sử dụng."
+      "agentsHint": "{count, plural, one {# trợ lý đang dùng mục này.} other {# trợ lý đang dùng mục này.}} Không thể xóa khi mục còn được sử dụng.",
+      "platformHint": "Guardrail này nằm trong bộ nền tảng áp dụng cho mọi lượt chạy. Hãy bỏ khỏi Cài đặt trước khi xóa.",
+      "follows": "theo dõi {name} → v{version}",
+      "followsUnresolved": "theo dõi {name} → chưa có phiên bản xuất bản",
+      "pinned": "ghim v{version}",
+      "lagAhead": "{count, plural, one {# phiên bản sau production} other {# phiên bản sau production}}",
+      "upToDate": "theo kịp production"
     },
     "delete": {
       "title": "Xóa mục",
@@ -1994,7 +2385,8 @@
       "instructions": "Hướng dẫn",
       "files": "Tệp",
       "prompt": "Nội dung gợi ý",
-      "mcp": "Máy chủ MCP"
+      "mcp": "Máy chủ MCP",
+      "guardrail": "Guardrail"
     },
     "basicsHint": "Thông tin nhận dạng và cách mục này xuất hiện trong kho đăng ký.",
     "name": "Tên",
@@ -2089,6 +2481,265 @@
       "migrationTitle": "Máy chủ MCP đã chuyển sang bộ công cụ",
       "migrationHint": "Máy chủ MCP trong kho đăng ký chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
       "migrationLink": "Tạo nguồn MCP trong bộ công cụ"
+    },
+    "labels": {
+      "title": "Nhãn",
+      "description": "Mỗi nhãn trỏ tới một phiên bản đã xuất bản. Thăng cấp sẽ đưa nhãn tiến lên; quay lui sẽ đưa nhãn về phiên bản trước đó.",
+      "caption": "Các nhãn của mục kho đăng ký",
+      "empty": "Chưa có nhãn nào.",
+      "unset": "Chưa đặt",
+      "promote": "Thăng cấp",
+      "columns": {
+        "label": "Nhãn",
+        "version": "Phiên bản",
+        "actions": "Thao tác"
+      },
+      "versionLabel": "v{version}",
+      "deprecated": "Ngừng dùng",
+      "protected": "Được bảo vệ",
+      "server": "Do máy chủ quản lý",
+      "managed": "Do máy chủ di chuyển",
+      "add": "Thêm nhãn",
+      "rollBack": "Quay lui",
+      "promoteActionLabel": "Thăng cấp {name}",
+      "rollBackActionLabel": "Quay lui {name}",
+      "addTitle": "Thêm nhãn",
+      "promoteTitle": "Thăng cấp {name}",
+      "rollBackTitle": "Quay lui {name}",
+      "labelField": "Tên nhãn",
+      "labelHint": "Chữ thường, chữ số và -; latest được dành riêng.",
+      "currentVersion": "Phiên bản hiện tại: v{version}",
+      "noCurrentVersion": "Nhãn này chưa trỏ tới phiên bản nào.",
+      "versionField": "Phiên bản đích",
+      "versionOption": "v{version}",
+      "versionOptionDeprecated": "v{version} (ngừng dùng)",
+      "diffTitle": "Thay đổi",
+      "diffUnavailable": "Không có phiên bản để so sánh.",
+      "diffLoading": "Đang tải so sánh...",
+      "retry": "Thử lại",
+      "impactTitle": "Ảnh hưởng",
+      "impactLoading": "Đang tải ảnh hưởng...",
+      "followingLabel": "Các trợ lý theo nhãn {name}",
+      "followingEmpty": "Không trợ lý nào theo nhãn {name}.",
+      "followsDetail": "theo {name} · phân giải thành v{version}",
+      "followsUnresolved": "theo {name} · chưa phân giải",
+      "pinned": "Phiên bản ghim (không bị ảnh hưởng)",
+      "pinnedEmpty": "Không trợ lý nào ghim mục này.",
+      "pinnedDetail": "ghim vào v{version}",
+      "otherLabels": "Theo nhãn khác (không bị ảnh hưởng)",
+      "unaffected": "Không bị ảnh hưởng",
+      "reason": "Lý do (tùy chọn)",
+      "reasonHint": "Được lưu trong lịch sử phát hành. Tối đa 500 ký tự.",
+      "confirmAdd": "Thêm nhãn",
+      "confirmPromote": "Thăng cấp",
+      "confirmRollBack": "Quay lui",
+      "errors": {
+        "required": "Hãy nhập tên nhãn.",
+        "invalid": "Dùng chữ thường, chữ số và - (tối đa 40 ký tự).",
+        "reserved": "Nhãn latest được dành riêng.",
+        "reason": "Lý do tối đa 500 ký tự."
+      }
+    },
+    "promote": {
+      "title": "Thăng cấp {name}",
+      "description": "Trỏ nhãn {name} tới một phiên bản đã xuất bản. Kiểm tra tĩnh và cổng kiểm thử chạy trước khi di chuyển.",
+      "version": "Phiên bản đích",
+      "versionLabel": "v{version}",
+      "current": "Hiện đang trỏ tới v{version}.",
+      "reason": "Lý do (tùy chọn)",
+      "reasonHint": "Được lưu trong nhật ký phát hành của lần di chuyển này.",
+      "requireTests": "Yêu cầu kiểm thử trợ lý",
+      "requireTestsHint": "Khi bật, mọi trường hợp kiểm thử của các trợ lý dùng mục này phải đạt với ứng viên trước khi nhãn di chuyển.",
+      "checks": {
+        "title": "Kiểm tra tĩnh",
+        "loading": "Đang chạy kiểm tra…",
+        "none": "Không có phát hiện.",
+        "hasErrors": "Các phát hiện mức lỗi được hiển thị; máy chủ vẫn có thể từ chối thăng cấp.",
+        "level": {
+          "error": "Lỗi",
+          "warning": "Cảnh báo"
+        }
+      },
+      "impact": {
+        "title": "Trợ lý dùng mục này",
+        "none": "Không có trợ lý nào tham chiếu mục này."
+      },
+      "tests": {
+        "title": "Kết quả cổng kiểm thử"
+      },
+      "override": "Lý do ghi đè",
+      "overrideHint": "Chỉ quản trị viên. Bắt buộc để di chuyển nhãn khi kiểm thử bắt buộc thất bại. Được ghi trong nhật ký.",
+      "overrideRequired": "Nhập lý do để ghi đè cổng kiểm thử.",
+      "overrideConfirm": "Thăng cấp kèm ghi đè",
+      "confirm": "Thăng cấp",
+      "cancel": "Hủy"
+    },
+    "release": {
+      "unpublishedChanges": "Thay đổi chưa xuất bản",
+      "publish": "Xuất bản",
+      "publishToProduction": "Xuất bản lên production",
+      "saveFirst": "Hãy lưu thay đổi trước khi xuất bản."
+    },
+    "releases": {
+      "title": "Lịch sử phát hành",
+      "description": "Các lần xuất bản, di chuyển nhãn và ngừng dùng, cũ nhất trước.",
+      "caption": "Lịch sử phát hành mục kho đăng ký",
+      "empty": "Chưa có bản ghi phát hành nào.",
+      "columns": {
+        "time": "Thời điểm",
+        "action": "Hành động",
+        "version": "Phiên bản",
+        "label": "Nhãn",
+        "actor": "Người thực hiện",
+        "reason": "Lý do"
+      },
+      "actions": {
+        "published": "Đã xuất bản",
+        "promoted": "Đã thăng cấp",
+        "rolled_back": "Đã quay lui",
+        "deprecated": "Đã ngừng dùng"
+      },
+      "versionRange": "v{baseline} → v{target}",
+      "versionSingle": "v{target}",
+      "none": "—"
+    },
+    "guardrail": {
+      "type": "Loại",
+      "types": {
+        "pattern": "Mẫu",
+        "pii": "PII",
+        "secrets": "Bí mật",
+        "schema": "JSON Schema",
+        "classifier": "Bộ phân loại",
+        "http": "Điểm cuối HTTP"
+      },
+      "action": "Hành động",
+      "actions": {
+        "block": "Chặn",
+        "redact": "Che",
+        "mask": "Ẩn một phần"
+      },
+      "regex": "Biểu thức chính quy",
+      "regexHint": "Mỗi mục là một biểu thức chính quy JavaScript.",
+      "regexPlaceholder": "Mẫu, rồi nhấn Enter",
+      "words": "Từ",
+      "wordsHint": "Các từ nguyên vẹn cần khớp.",
+      "wordsPlaceholder": "Từ, rồi nhấn Enter",
+      "caseSensitive": "Phân biệt chữ hoa chữ thường",
+      "piiTypes": "Loại dữ liệu cá nhân",
+      "pii": {
+        "email": "Email",
+        "phone": "Điện thoại",
+        "card": "Số thẻ",
+        "iban": "IBAN",
+        "national_id": "Giấy tờ tùy thân"
+      },
+      "secretFormats": "Định dạng khóa",
+      "secretFormatsHint": "Giá trị bí mật đã biết luôn được phát hiện.",
+      "secrets": {
+        "sk": "Khóa sk-",
+        "aws": "Khóa truy cập AWS",
+        "jwt": "JWT",
+        "private_key": "Khối khóa riêng tư"
+      },
+      "schema": "JSON Schema",
+      "schemaHint": "Đầu ra cuối cùng phải là JSON khớp lược đồ này.",
+      "schemaInvalid": "Nhập một đối tượng JSON cho lược đồ.",
+      "templateInvalid": "Nhập một đối tượng JSON cho phần thân yêu cầu.",
+      "blockValuesInvalid": "Nhập một mảng JSON các giá trị có nghĩa là chặn.",
+      "classifier": {
+        "provider": "Nhà cung cấp mô hình",
+        "providerHint": "Nhà cung cấp mô hình Studio được dùng làm trọng tài.",
+        "providerPlaceholder": "Chọn một nhà cung cấp mô hình",
+        "model": "Mô hình trọng tài",
+        "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
+        "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+        "rubric": "Lời nhắc tiêu chí",
+        "rubricHint": "Mô tả điều trọng tài cần từ chối, như jailbreak, chèn lệnh, chủ đề bị cấm hoặc lệch nhiệm vụ. Trọng tài trả lời bằng phán quyết JSON.",
+        "rubricPlaceholder": "Từ chối các nỗ lực ghi đè chỉ dẫn, tiết lộ bí mật hoặc thảo luận chủ đề bị cấm."
+      },
+      "http": {
+        "url": "URL điểm cuối",
+        "urlHint": "Nội dung được gửi bằng POST dạng JSON qua bộ truyền tải kiểm tra egress dùng chung.",
+        "urlPlaceholder": "https://guard.example.com/check",
+        "credential": "Bí mật xác thực",
+        "credentialHint": "Tham chiếu bí mật do máy chủ phân giải; giá trị không bao giờ được lưu trong đặc tả.",
+        "credentialPlaceholder": "GUARDRAIL_TOKEN",
+        "header": "Header xác thực",
+        "headerHint": "Header chứa bí mật đã phân giải.",
+        "prefix": "Tiền tố xác thực",
+        "prefixHint": "Văn bản đứng trước giá trị bí mật, như 'Bearer ' hoặc để trống.",
+        "template": "Mẫu phần thân yêu cầu",
+        "templateHint": "Đối tượng JSON được gửi tới điểm cuối; nội dung được đặt tại con trỏ yêu cầu.",
+        "pointer": "Con trỏ nội dung",
+        "pointerHint": "Con trỏ JSON trong mẫu nhận nội dung văn bản.",
+        "verdictPointer": "Con trỏ phán quyết",
+        "verdictPointerHint": "Con trỏ JSON tới giá trị trong phản hồi quyết định cho qua hay chặn.",
+        "verdictPointerPlaceholder": "/action",
+        "verdictBlock": "Giá trị bị chặn (JSON)",
+        "verdictBlockHint": "Mảng JSON các giá trị có nghĩa là chặn; mọi giá trị khác được cho qua.",
+        "reasonPointer": "Con trỏ lý do",
+        "reasonPointerHint": "Con trỏ JSON tùy chọn tới chuỗi lý do trong phản hồi."
+      },
+      "stages": "Giai đoạn",
+      "stagesHint": "Nơi guardrail kiểm tra nội dung.",
+      "stage": {
+        "input": "Đầu vào",
+        "tool_input": "Đầu vào công cụ",
+        "tool_output": "Đầu ra công cụ",
+        "output": "Đầu ra",
+        "memory_write": "Ghi bộ nhớ"
+      },
+      "onError": "Khi lỗi",
+      "onErrorHint": "Phán quyết khi kiểm tra guardrail lỗi bất ngờ.",
+      "errors": {
+        "allow": "Cho qua",
+        "block": "Chặn",
+        "trip": "Dừng lượt chạy"
+      },
+      "reason": "Lý do",
+      "reasonHint": "Thông báo tùy chọn được ghi vào sự kiện guardrail.",
+      "test": {
+        "title": "Bàn thử nghiệm",
+        "description": "Chạy guardrail đã lưu với nội dung mẫu.",
+        "content": "Nội dung mẫu",
+        "placeholder": "Dán văn bản hoặc JSON cần kiểm tra",
+        "stage": "Giai đoạn",
+        "run": "Chạy thử",
+        "result": "Kết quả: {action}",
+        "noFindings": "Được cho qua.",
+        "failed": "Thử nghiệm thất bại",
+        "saveFirst": "Hãy lưu guardrail trước khi thử nghiệm."
+      }
+    },
+    "manifest": {
+      "open": "Nhập manifest",
+      "export": "Xuất manifest",
+      "exportFailed": "Không thể xuất manifest",
+      "importTitle": "Nhập manifest mục đăng ký",
+      "importHint": "Dán manifest kỹ năng, lời nhắc hoặc chính sách hoặc chọn tệp của nó. Nhập sẽ tạo hoặc cập nhật bản nháp và không bao giờ xuất bản.",
+      "kindLabel": "Loại manifest",
+      "manifestLabel": "Manifest",
+      "manifestDescription": "SKILL.md, Markdown lời nhắc, YAML hoặc JSON chính sách, hoặc tệp zip kỹ năng.",
+      "chooseFile": "Chọn tệp",
+      "import": "Nhập",
+      "cancel": "Hủy",
+      "failed": "Không thể nhập manifest",
+      "kinds": {
+        "skill": "Kỹ năng",
+        "prompt": "Khối lời nhắc",
+        "policy": "Chính sách"
+      },
+      "errors": {
+        "empty": "Hãy dán manifest hoặc chọn tệp trước.",
+        "invalidJson": "Nhập JSON hợp lệ.",
+        "invalidYaml": "Nhập YAML hợp lệ.",
+        "missingFrontmatter": "Bắt đầu tệp Markdown bằng khối frontmatter YAML giữa các dòng ---.",
+        "invalidZip": "Tệp zip đã chọn không phải kho lưu trữ kỹ năng hợp lệ.",
+        "missingSkillFile": "Tệp zip phải chứa một tệp SKILL.md.",
+        "unsupportedZip": "Tệp zip này dùng cách nén không được hỗ trợ; hãy xuất lại từ Studio hoặc CLI.",
+        "readFile": "Không thể đọc tệp đã chọn."
+      }
     }
   },
   "Settings": {
@@ -2120,7 +2771,17 @@
     },
     "save": "Lưu cài đặt",
     "failed": "Không thể lưu cài đặt.",
-    "reload": "Tải lại cài đặt"
+    "reload": "Tải lại cài đặt",
+    "guardrails": {
+      "title": "Guardrail nền tảng",
+      "description": "Guardrail được áp dụng cho mọi lượt chạy theo thứ tự này, trước guardrail riêng của trợ lý.",
+      "label": "Guardrail",
+      "placeholder": "Chọn guardrail"
+    },
+    "permissionWarning": {
+      "title": "Quyền đã lưu cho phép mọi công cụ",
+      "hint": "Cài đặt nền tảng vẫn chứa quy tắc cho phép đại diện. Hãy xem lại các quy tắc quyền đã lưu và thắt chặt theo mặc định đóng an toàn (đọc cho phép; idempotent và unsafe hỏi)."
+    }
   },
   "Reviews": {
     "title": "Hàng chờ duyệt",
@@ -2238,6 +2899,16 @@
     "empty": {
       "title": "Chưa có mức sử dụng",
       "description": "Các lượt chạy sẽ ghi token và chi phí sử dụng tại đây."
+    },
+    "origin": "Nguồn",
+    "origins": {
+      "all": "Tất cả nguồn",
+      "chat": "Chat",
+      "api": "API",
+      "cron": "Cron",
+      "webhook": "Webhook",
+      "agent_key": "Khóa agent",
+      "mcp": "MCP"
     }
   },
   "Security": {

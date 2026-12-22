@@ -48,6 +48,7 @@ export function createProviderInput(
 /** Validates an update; a blank API key is omitted so the stored key is kept. */
 export function updateProviderInput(
   form: ProviderForm,
+  revision: number,
 ): { input: Provider.UpdateInput } | { issues: Issues } {
   const baseUrl = form.baseUrl.trim();
   const apiKey = form.apiKey.trim() ? form.apiKey : undefined;
@@ -60,6 +61,7 @@ export function updateProviderInput(
     ...(baseUrl ? { baseUrl } : {}),
     ...(pricing.value === undefined ? {} : { pricing: pricing.value }),
     ...(apiKey === undefined ? {} : { apiKey }),
+    revision,
   });
   return parsed.success
     ? { input: parsed.data }

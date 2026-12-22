@@ -1,6 +1,7 @@
 import type { Artifact } from "@xone/contracts/artifact";
 import type { Connection } from "@xone/contracts/connection";
 import type { Event } from "@xone/contracts/event";
+import type { Knowledge } from "@xone/contracts/knowledge";
 import type { Permission } from "@xone/contracts/permission";
 import type { Presentation } from "@xone/contracts/presentation";
 import type { Run } from "@xone/contracts/run";
@@ -26,6 +27,8 @@ export type TraceItem =
         | {
             state: Permission.Reply;
             timedOut: boolean;
+            /** The run was unattended, so the ask was rejected without waiting for a person. */
+            unattended?: true;
             message?: string;
             remembered?: true;
             edit?: { original: string; edited: string };
@@ -49,6 +52,8 @@ export type TraceItem =
             requestID: string;
             answer: string | null;
             timedOut: boolean;
+            /** The run was unattended, so the question ended without waiting for a person. */
+            unattended?: true;
           }
         | { state: "unanswered"; request: Permission.Question };
       output?: string;
@@ -89,8 +94,17 @@ export type TraceItem =
       action: "nudged" | "stopped";
     }
   | {
+      kind: "guard";
+      stage: "input" | "tool.input" | "tool.output" | "output" | "memory.write";
+      guardrailID: string;
+      version: number;
+      action: "redact" | "block" | "trip";
+      reason: string;
+      callID?: string;
+    }
+  | {
       kind: "memory";
-      action: "saved" | "forgotten";
+      action: "saved" | "updated" | "forgotten";
       id: string;
       namespace: string;
       text?: string;
@@ -118,6 +132,8 @@ export interface RunView {
   trace: TraceItem[];
   artifacts?: Artifact.Info[];
   artifactListFailed?: boolean;
+  /** Source passages the run's knowledge tools returned, shown with the answer. */
+  citations?: Knowledge.Citation[];
   answer: string | null;
   presentation?: Presentation.Info;
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
@@ -167,6 +183,7 @@ export function updateRunInfo(run: RunView, info: Run.Info): RunView {
     toolCalls: info.toolCalls,
     toolErrors: info.toolErrors,
     usage: info.usage,
+    ...(info.citations ? { citations: info.citations } : {}),
     typing: null,
   };
 }
@@ -392,6 +409,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             permission: {
               state: event.reply,
               timedOut: event.timedOut,
+              ...(event.unattended ? { unattended: true } : {}),
               ...(event.message ? { message: event.message } : {}),
               ...(event.remembered ? { remembered: true } : {}),
               ...(event.edit ? { edit: event.edit } : {}),
@@ -425,6 +443,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
               requestID: event.requestID,
               answer: event.answer,
               timedOut: event.timedOut,
+              ...(event.unattended ? { unattended: true } : {}),
             },
           }),
         ),
@@ -487,6 +506,20 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           {
             kind: "memory",
             action: "saved",
+            id: event.id,
+            namespace: event.namespace,
+            text: event.text,
+          },
+        ],
+      };
+    case "memory.updated":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "memory",
+            action: "updated",
             id: event.id,
             namespace: event.namespace,
             text: event.text,
@@ -556,6 +589,22 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             step: event.step,
             repeats: event.repeats,
             action: event.action,
+          },
+        ],
+      };
+    case "guardrail.tripped":
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "guard",
+            stage: event.stage,
+            guardrailID: event.guardrailID,
+            version: event.version,
+            action: event.action,
+            reason: event.reason,
+            ...(event.callID ? { callID: event.callID } : {}),
           },
         ],
       };
@@ -637,6 +686,11 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
             : event.answer,
         presentation:
           event.status === "completed" ? event.presentation : undefined,
+        ...(event.citations
+          ? { citations: event.citations }
+          : next.citations
+            ? { citations: next.citations }
+            : {}),
         steps: event.steps,
         toolCalls: event.toolCalls,
         toolErrors: event.toolErrors,

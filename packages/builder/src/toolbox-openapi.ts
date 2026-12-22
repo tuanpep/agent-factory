@@ -714,12 +714,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
-const CURATION_KEYS = new Set(["x-xone-include", "x-xone-name", "x-xone-risk", "x-xone-select"])
+const CURATION_KEYS = new Set(["x-xone-include", "x-xone-name", "x-xone-risk", "x-xone-trust", "x-xone-select"])
 
 interface Curation {
   include?: boolean
   name?: string
   risk?: Toolbox.Risk
+  trust?: Toolbox.Trust
   select?: string[]
 }
 
@@ -853,7 +854,7 @@ export function applyOverlay(
       if (key.startsWith("x-xone-") && !CURATION_KEYS.has(key))
         errors.push({
           path: [...at, "update", key],
-          message: `Unknown overlay key '${key}'; use x-xone-include, x-xone-name, x-xone-risk or x-xone-select.`,
+          message: `Unknown overlay key '${key}'; use x-xone-include, x-xone-name, x-xone-risk, x-xone-trust or x-xone-select.`,
         })
     }
     const nodes = resolveTargets(document, action.target)
@@ -910,6 +911,7 @@ function curationOf(operation: Record<string, unknown>): { curation: Curation } 
     ...(data["x-xone-include"] === undefined ? {} : { include: data["x-xone-include"] }),
     ...(data["x-xone-name"] === undefined ? {} : { name: data["x-xone-name"] }),
     ...(data["x-xone-risk"] === undefined ? {} : { risk: data["x-xone-risk"] }),
+    ...(data["x-xone-trust"] === undefined ? {} : { trust: data["x-xone-trust"] }),
     ...(data["x-xone-select"] === undefined ? {} : { select: data["x-xone-select"] }),
   }
   return { curation }
@@ -922,6 +924,7 @@ function curatedOperation(
   const draft: Record<string, unknown> = { ...base }
   if (curation.name !== undefined) draft.name = curation.name
   if (curation.risk !== undefined) draft.risk = curation.risk
+  if (curation.trust !== undefined) draft.trust = curation.trust
   if (curation.select !== undefined) draft.response = { ...base.response, select: curation.select }
   const parsed = Toolbox.HttpOperation.safeParse(draft)
   if (!parsed.success)

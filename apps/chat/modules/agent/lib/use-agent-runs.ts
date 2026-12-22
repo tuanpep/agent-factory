@@ -53,8 +53,9 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     null,
   );
   const [rules, setRules] = useState<Permission.SavedRule[]>([]);
-  const [preferences, setPreferences] = useState<Preferences.Info>({
+  const [preferences, setPreferences] = useState<Preferences.Detail>({
     pinnedAgentIDs: [],
+    revision: 0,
   });
   const [loading, setLoading] = useState(true);
   const [sessionsLoading, setSessionsLoading] = useState(true);
@@ -330,7 +331,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     [refreshSessions],
   );
   const updatePreferences = useCallback(
-    async (input: Preferences.UpdateInput) => {
+    async (input: Omit<Preferences.UpdateInput, "revision">) => {
       const version = ++preferenceVersion.current;
       const previous = preferences.pinnedAgentIDs;
       if (input.pinnedAgentIDs)
@@ -339,7 +340,10 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           pinnedAgentIDs: input.pinnedAgentIDs ?? current.pinnedAgentIDs,
         }));
       try {
-        const updated = await client.settings.updatePreferences(input);
+        const updated = await client.settings.updatePreferences({
+          ...input,
+          revision: preferences.revision,
+        });
         if (mounted.current && version === preferenceVersion.current)
           setPreferences(updated);
       } catch (cause) {
@@ -351,7 +355,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         setError(errorMessage(cause));
       }
     },
-    [preferences.pinnedAgentIDs],
+    [preferences.pinnedAgentIDs, preferences.revision],
   );
 
   const follow = useCallback(
@@ -625,6 +629,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       agentID: string | null,
       onSessionCreated: (id: string) => void,
       files: File[] = [],
+      inputs?: Record<string, unknown>,
     ) => {
       const session =
         sessionID ??
@@ -656,7 +661,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           attachments.push(uploaded.id);
         }
         const info = await client.run.create({
-          task,
+          ...(task ? { task } : {}),
+          ...(inputs === undefined ? {} : { inputs }),
           sessionID: session,
           ...(attachments.length ? { attachments } : {}),
         });

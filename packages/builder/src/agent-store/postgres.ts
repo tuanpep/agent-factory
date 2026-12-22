@@ -5,7 +5,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { SQL } from "bun"
 
-import type { AgentStore } from "../agent-store"
+import { AgentStore } from "../agent-store"
 import { Hash } from "../hash"
 import { Revision } from "../revision"
 
@@ -144,6 +144,32 @@ const STEPS = [
     END LOOP;
   END
   $migration$;`,
+  // Label pointers live next to the draft row; every existing agent keeps its latest version in production.
+  `CREATE TABLE agent_label (
+      agent_id    TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      label       TEXT NOT NULL,
+      version     INTEGER NOT NULL CHECK (version >= 1),
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (agent_id, label),
+      FOREIGN KEY (agent_id, version) REFERENCES agent_version (agent_id, version) ON DELETE CASCADE
+    );
+  INSERT INTO agent_label (agent_id, label, version)
+  SELECT agent_id, 'production', MAX(version)
+  FROM agent_version
+  GROUP BY agent_id;`,
+  // Human-gated instruction drafts from procedural memory extraction (M6); never mutates agent head or versions.
+  `CREATE TABLE agent_instruction_draft (
+      agent_id          TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      id                TEXT NOT NULL,
+      text              TEXT NOT NULL,
+      evidence_run_ids  JSON NOT NULL,
+      status            TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'accepted', 'rejected')),
+      created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (agent_id, id)
+    );
+  CREATE INDEX agent_instruction_draft_agent ON agent_instruction_draft (agent_id, created_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -168,6 +194,29 @@ interface VersionRow {
   created_at: Date | string
 }
 
+interface InstructionDraftRow {
+  agent_id: string
+  id: string
+  text: string
+  evidence_run_ids: string
+  status: string
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+interface DraftRow {
+  id: string
+  spec: string
+  revision: number
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+interface LabelRow {
+  label: string
+  version: number
+}
+
 const iso = (value: Date | string): string => new Date(value).toISOString()
 
 const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
@@ -179,6 +228,19 @@ const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
   author: row.author,
   createdAt: iso(row.created_at),
 })
+
+const readDraft = (row: InstructionDraftRow): AgentStore.InstructionDraftRecord => ({
+  id: row.id,
+  agentID: row.agent_id,
+  text: row.text,
+  evidenceRunIDs: JSON.parse(row.evidence_run_ids) as string[],
+  status: row.status as AgentStore.InstructionDraftRecord["status"],
+  createdAt: iso(row.created_at),
+  updatedAt: iso(row.updated_at),
+})
+
+const readLabels = (rows: LabelRow[]): Record<string, number> =>
+  Object.fromEntries(rows.map((row) => [row.label, row.version]))
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): AgentStore.Store {
@@ -210,6 +272,41 @@ export function connect(sql: SQL): AgentStore.Store {
         WHERE id = ${spec.id} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
       if (rows[0]) return { value: spec, revision: rows[0].revision }
       throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, await current(spec.id))
+    },
+    async saveDraft(agentID, spec, expectedRevision) {
+      const stored = { ...spec, id: agentID }
+      const rows: { revision: number }[] =
+        expectedRevision === undefined
+          ? await sql`UPDATE agent
+              SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
+                revision = revision + 1
+              WHERE id = ${agentID} RETURNING revision::int AS revision`
+          : await sql`UPDATE agent
+              SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
+                revision = revision + 1
+              WHERE id = ${agentID} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
+      if (rows[0]) return { value: stored, revision: rows[0].revision }
+      const latest = await current(agentID)
+      if (!latest) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, latest)
+    },
+    async draft(agentID) {
+      const rows: DraftRow[] = await sql`SELECT id, spec::text AS spec, revision::int AS revision, created_at,
+        updated_at FROM agent WHERE id = ${agentID}`
+      const row = rows[0]
+      if (!row) return undefined
+      const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
+      const labelRows: LabelRow[] =
+        await sql`SELECT label, version::int AS version FROM agent_label WHERE agent_id = ${agentID} ORDER BY label`
+      return {
+        agentID,
+        revision: row.revision,
+        hash: Hash.agent(spec),
+        spec,
+        labels: readLabels(labelRows),
+        createdAt: iso(row.created_at),
+        updatedAt: iso(row.updated_at),
+      }
     },
     async remove(id) {
       await sql`DELETE FROM agent WHERE id = ${id}`
@@ -253,8 +350,85 @@ export function connect(sql: SQL): AgentStore.Store {
         await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at)
           VALUES (${record.agentID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
             ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
+        await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, 'latest', ${record.version})
+          ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         return record
       }) as Promise<AgentStore.VersionRecord>,
+    async proposeInstruction(agentID, input) {
+      const text = AgentStore.normalizeInstruction(input.text).slice(0, 500)
+      if (!text) throw new Error("Instruction draft text is empty")
+      const runIDs = [...new Set(input.evidenceRunIDs.map((id) => id.trim()).filter(Boolean))]
+      if (!runIDs.length) throw new Error("Instruction draft needs at least one evidence run")
+      const id = AgentStore.instructionDraftId(agentID, text)
+      const now = (input.now ?? new Date()).toISOString()
+      return sql.begin(async (tx) => {
+        const existing: InstructionDraftRow[] =
+          await tx`SELECT agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at
+            FROM agent_instruction_draft WHERE agent_id = ${agentID} AND id = ${id} FOR UPDATE`
+        const row = existing[0]
+        if (row) {
+          const evidenceRunIDs = JSON.parse(row.evidence_run_ids) as string[]
+          for (const runID of runIDs) {
+            if (!evidenceRunIDs.includes(runID)) evidenceRunIDs.push(runID)
+          }
+          const updated: InstructionDraftRow[] = await tx`UPDATE agent_instruction_draft
+              SET text = ${text}, evidence_run_ids = ${JSON.stringify(evidenceRunIDs)}::text::json,
+                  updated_at = ${now}::timestamptz
+              WHERE agent_id = ${agentID} AND id = ${id}
+              RETURNING agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at`
+          return readDraft(updated[0]!)
+        }
+        const created: InstructionDraftRow[] =
+          await tx`INSERT INTO agent_instruction_draft (agent_id, id, text, evidence_run_ids, status, created_at, updated_at)
+            VALUES (${agentID}, ${id}, ${text}, ${JSON.stringify(runIDs)}::text::json, 'pending',
+              ${now}::timestamptz, ${now}::timestamptz)
+            RETURNING agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at`
+        return readDraft(created[0]!)
+      }) as Promise<AgentStore.InstructionDraftRecord>
+    },
+    async instructionDrafts(agentID) {
+      const rows: InstructionDraftRow[] =
+        await sql`SELECT agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at
+          FROM agent_instruction_draft WHERE agent_id = ${agentID} ORDER BY created_at, id`
+      return rows.map(readDraft)
+    },
+    async instructionDraft(agentID, id) {
+      const rows: InstructionDraftRow[] =
+        await sql`SELECT agent_id, id, text, evidence_run_ids::text AS evidence_run_ids, status, created_at, updated_at
+          FROM agent_instruction_draft WHERE agent_id = ${agentID} AND id = ${id}`
+      return rows[0] ? readDraft(rows[0]) : undefined
+    },
+    async labels(agentID) {
+      const rows: LabelRow[] =
+        await sql`SELECT label, version::int AS version FROM agent_label WHERE agent_id = ${agentID} ORDER BY label`
+      return readLabels(rows)
+    },
+    async label(agentID, label) {
+      const rows: LabelRow[] = await sql`SELECT label, version::int AS version FROM agent_label
+        WHERE agent_id = ${agentID} AND label = ${label}`
+      return rows[0]?.version
+    },
+    promote: (agentID, label, version, options = {}) =>
+      sql.begin(async (tx) => {
+        const agents: { id: string }[] = await tx`SELECT id FROM agent WHERE id = ${agentID} FOR UPDATE`
+        if (!agents.length) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+        const target: unknown[] =
+          await tx`SELECT 1 FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
+        if (!target.length) throw new Error(`Agent ${agentID} has no published version ${version}`)
+        const existing: LabelRow[] = await tx`SELECT label, version::int AS version FROM agent_label
+          WHERE agent_id = ${agentID} AND label = ${label}`
+        const current = existing[0]?.version
+        const expected = options.expectedVersion
+        if (expected !== undefined && (expected === null ? current !== undefined : current !== expected)) {
+          throw new Revision.ConflictError(
+            `Label ${label} on agent ${agentID} changed while saving`,
+            current === undefined ? undefined : { value: { label, version: current }, revision: current },
+          )
+        }
+        await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, ${label}, ${version})
+          ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
+        return AgentSpec.LabelTarget.parse({ label, version })
+      }) as Promise<AgentSpec.LabelTarget>,
     close: async () => {},
   }
 }

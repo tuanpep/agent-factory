@@ -328,7 +328,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     }
     const account = await identity.userByEmail(email)
     const valid = await Password.verify(password, account?.passwordHash)
-    if (!account || account.disabled || !valid) {
+    if (!account || account.disabled || account.service || !valid) {
       await throttle.fail(subject)
       await audit.append({
         type: "auth.sign_in_failed",
@@ -393,9 +393,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!account) return ssoRefused()
     if (hasMfa(account)) {
       const challenge = issueMfaChallenge(account.id, "sso")
-      return redirectWithHeaders(
-        `${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`,
-      )
+      return redirectWithHeaders(`${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`)
     }
     const cookies = await browserSession(c, account)
     return redirectWithHeaders(`${transaction.origin}/`, cookies)
@@ -454,7 +452,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   /** Runs off the forgot-password request path: lookup, token issuance and mail latency never reveal whether email exists. */
   async function deliverResetLink(email: string, baseUrl: string, meta: AuditStore.RequestMeta) {
     const account = await identity.userByEmail(email)
-    if (!account || account.disabled) return
+    if (!account || account.disabled || account.service) return
     if (options.mailer) {
       const issued = await issueLink(identity, {
         userID: account.id,
@@ -1077,7 +1075,7 @@ async function linkAccount(
   const email = Account.normalizeEmail(claims.email)
   const existing = await identity.userByEmail(email)
   if (existing) {
-    if (existing.disabled) return undefined
+    if (existing.disabled || existing.service) return undefined
     await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: existing.id })
     return existing
   }

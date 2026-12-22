@@ -28,6 +28,7 @@ export function tools(options: Options = {}) {
     Tool.define({
       name: "http_fetch",
       readOnly: true,
+      trust: "untrusted",
       timeoutMs: TIMEOUT_MS,
       description:
         "Fetch a web page or API response with a GET request and return its text. " +

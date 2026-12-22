@@ -117,36 +117,50 @@ it("requires an API key on create and validates the base URL", () => {
 
 it("builds an update input and omits a blank API key to keep the stored key", () => {
   expect(
-    updateProviderInput({
+    updateProviderInput(
+      {
+        name: "Renamed",
+        models: ["gpt-4.1", "gpt-4.1-mini"],
+        baseUrl: "",
+        apiKey: "",
+      },
+      3,
+    ),
+  ).toEqual({
+    input: {
       name: "Renamed",
       models: ["gpt-4.1", "gpt-4.1-mini"],
-      baseUrl: "",
-      apiKey: "",
-    }),
-  ).toEqual({
-    input: { name: "Renamed", models: ["gpt-4.1", "gpt-4.1-mini"] },
+      revision: 3,
+    },
   });
   expect(
-    updateProviderInput({
-      name: "Renamed",
-      models: ["gpt-4.1"],
-      baseUrl: "   ",
-      apiKey: "   ",
-    }),
-  ).toEqual({ input: { name: "Renamed", models: ["gpt-4.1"] } });
+    updateProviderInput(
+      {
+        name: "Renamed",
+        models: ["gpt-4.1"],
+        baseUrl: "   ",
+        apiKey: "   ",
+      },
+      3,
+    ),
+  ).toEqual({ input: { name: "Renamed", models: ["gpt-4.1"], revision: 3 } });
   expect(
-    updateProviderInput({
-      name: "Renamed",
-      models: ["gpt-4.1", "gpt-4.1-mini"],
-      baseUrl: "https://api.openai.com/v1",
-      apiKey: "sk-new-secret",
-    }),
+    updateProviderInput(
+      {
+        name: "Renamed",
+        models: ["gpt-4.1", "gpt-4.1-mini"],
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-new-secret",
+      },
+      3,
+    ),
   ).toEqual({
     input: {
       name: "Renamed",
       models: ["gpt-4.1", "gpt-4.1-mini"],
       baseUrl: "https://api.openai.com/v1",
       apiKey: "sk-new-secret",
+      revision: 3,
     },
   });
 });
@@ -169,15 +183,23 @@ it("passes the provider kind through on create and update", () => {
     },
   });
   expect(
-    updateProviderInput({
+    updateProviderInput(
+      {
+        name: "Claude",
+        kind: "anthropic",
+        models: ["claude-sonnet-5"],
+        baseUrl: "",
+        apiKey: "",
+      },
+      1,
+    ),
+  ).toEqual({
+    input: {
       name: "Claude",
       kind: "anthropic",
       models: ["claude-sonnet-5"],
-      baseUrl: "",
-      apiKey: "",
-    }),
-  ).toEqual({
-    input: { name: "Claude", kind: "anthropic", models: ["claude-sonnet-5"] },
+      revision: 1,
+    },
   });
 });
 
@@ -199,23 +221,29 @@ it("parses optional per-model prices and rejects invalid JSON", () => {
     },
   });
   expect(
-    updateProviderInput({
-      name: "OpenAI",
-      models: ["gpt-4.1-mini"],
-      baseUrl: "",
-      apiKey: "",
-      pricing: "{bad",
-    }),
+    updateProviderInput(
+      {
+        name: "OpenAI",
+        models: ["gpt-4.1-mini"],
+        baseUrl: "",
+        apiKey: "",
+        pricing: "{bad",
+      },
+      1,
+    ),
   ).toEqual({ issues: { pricing: "Enter valid JSON." } });
 });
 
 it("validates an update's provided API key", () => {
-  const shortKey = updateProviderInput({
-    name: "Renamed",
-    models: ["gpt-4.1"],
-    baseUrl: "",
-    apiKey: "short",
-  });
+  const shortKey = updateProviderInput(
+    {
+      name: "Renamed",
+      models: ["gpt-4.1"],
+      baseUrl: "",
+      apiKey: "short",
+    },
+    1,
+  );
   expect(shortKey).toHaveProperty("issues");
   if ("issues" in shortKey) {
     expect(shortKey.issues.apiKey).toBe(

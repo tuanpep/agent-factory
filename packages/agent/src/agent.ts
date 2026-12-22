@@ -1,11 +1,14 @@
 export * as Agent from "./agent"
 
 import type { Agent as AgentContract } from "@xone/contracts/agent"
+import type { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Inputs } from "@xone/contracts/inputs"
 import type { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Run } from "@xone/contracts/run"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
+import type { Guard } from "./guard"
 import type { Tool } from "./tool"
 
 /** Limits for one run of the agent. A run that passes one ends as `budget_exceeded`. */
@@ -34,6 +37,8 @@ export interface Info {
   noRemember?: string[]
   /** Long-term memory scope and read-only switch for the agent. */
   memory?: Memory.Settings
+  /** Knowledge base IDs the agent's knowledge tools may search. */
+  knowledgeBases?: string[]
   maxSteps: number
   mode: AgentContract.Mode
   /** The Studio-managed model provider this agent selects; unset uses the platform default model. */
@@ -45,8 +50,14 @@ export interface Info {
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
-  /** The agent, prompt, skill and policy versions compiled into this agent, recorded on its runs. */
+  /** Declared input contract: a field schema and/or accepted files. */
+  input?: Inputs.Spec
+  /** Declared output contract: a machine result schema and/or expected workspace files. */
+  output?: AgentSpec.Output
+  /** The agent, prompt, skill, policy and guardrail versions compiled into this agent, recorded on its runs. */
   parts?: Run.PartPin[]
+  /** Resolved content guardrails applied to this agent's runs, in evaluation order. */
+  guards?: readonly Guard.Guard[]
 }
 
 export type Input = Omit<Info, "id" | "maxSteps" | "mode"> & Partial<Pick<Info, "id" | "maxSteps" | "mode">>

@@ -360,6 +360,8 @@ test("an ask raised by a delegated subagent is rejected at once too", async () =
     }),
   )
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  const current = await ctx.admin.client.settings.get()
+  await ctx.admin.client.settings.update({ ...current, permission: { "*": "allow", write_file: "ask" } })
   const session = await connect(ctx, ctx.token)
   const result = await call(ctx, ctx.token, session, "ask_lead", { task: "write a report" })
   expect(result.isError).toBeUndefined()
@@ -400,7 +402,7 @@ test("output artifacts come back as resource links", async () => {
     { text: "Wrote it." },
   ])
   const current = await ctx.admin.client.settings.get()
-  await ctx.admin.client.settings.update({ ...current, permission: { "*": "allow" } })
+  await ctx.admin.client.settings.update({ ...current, permission: { write_file: "allow" } })
   const session = await connect(ctx, ctx.token)
   const result = await call(ctx, ctx.token, session, "ask_runner", { task: "write a report" })
   const link = result.content.find((part) => part.type === "resource_link")
@@ -518,7 +520,7 @@ test("a progressToken receives step.finished and tool.called as notifications/pr
     { text: "Wrote it." },
   ])
   const current = await ctx.admin.client.settings.get()
-  await ctx.admin.client.settings.update({ ...current, permission: { "*": "allow" } })
+  await ctx.admin.client.settings.update({ ...current, permission: { write_file: "allow" } })
   const session = await connect(ctx, ctx.token)
   const response = await post(
     ctx,

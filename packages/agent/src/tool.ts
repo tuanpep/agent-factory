@@ -3,6 +3,7 @@ export * as Tool from "./tool"
 import type { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Memory } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Toolbox } from "@xone/contracts/toolbox"
@@ -16,6 +17,9 @@ import { Parameters } from "./tool/parameters"
  * but running it again has the same effect; `unsafe` may already have had its side effect after a crash.
  */
 export type Effect = "read" | "idempotent" | "unsafe"
+
+/** Whether a tool reads from inside the run or takes in untrusted content from outside it. */
+export type Trust = Toolbox.Trust
 
 /** What the engine passes to every call. Product state (folders, clients) is closed over when the tool is made. */
 export interface Context {
@@ -31,6 +35,13 @@ export interface Context {
   agentID?: string
   /** Effective long-term memory settings for this run. */
   memory?: Memory.Settings
+  /**
+   * True once this run has read untrusted outside content (toolbox/MCP output, web fetch or an uploaded file).
+   * Memory writes after that point are stored as pending for a person to review.
+   */
+  tainted?: boolean
+  /** Knowledge base IDs the running agent's knowledge tools may search, when it has any. */
+  knowledgeBases?: readonly string[]
   /** Stores an event on this run and resolves once it is recorded. */
   publish?: (input: Event.Input) => unknown
   signal?: AbortSignal
@@ -54,6 +65,11 @@ export interface Info<Input = unknown> {
   execute: (input: Input, context: Context) => Promise<Result>
   /** Drives parallel scheduling, retry safety and whether a resumed call needs permission. */
   effect: Effect
+  /**
+   * Trust label for the tool's output: `untrusted` output taints the run and reaches the model spotlighted as data.
+   * Code-defined tools default to `trusted`; tools built from data-driven sources mark themselves `untrusted`.
+   */
+  trust: Trust
   /**
    * @deprecated Use `effect: "read"`. Kept while older tool definitions migrate; `Tool.define` derives it from
    * `effect`, and `Tool.effectOf` still understands a `readOnly` set on a copied tool.
@@ -85,7 +101,8 @@ export class Error extends globalThis.Error {
 }
 
 /** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
-export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect"> & { effect?: Effect } & (
+export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect" | "trust"> &
+  { effect?: Effect; trust?: Trust } & (
     { parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false }
   )
 
@@ -93,7 +110,8 @@ export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "eff
 export function define<Input>(definition: Definition<Input>): Info {
   const parameters = definition.parameters ?? Parameters.strict(definition.name, definition.input)
   const effect = definition.effect ?? (definition.readOnly === true ? "read" : "unsafe")
-  return { ...definition, effect, readOnly: effect === "read", parameters } as Info
+  const trust = definition.trust ?? "trusted"
+  return { ...definition, effect, trust, readOnly: effect === "read", parameters } as Info
 }
 
 /** The tool's effect, including `readOnly` on tools copied after `define` before effects existed. */
@@ -105,8 +123,9 @@ export function effectOf(tool: Pick<Info, "effect" | "readOnly">): Effect {
 export type Prepared = { tool: Info; input: unknown; resources: string[] }
 /** Only local tools can attach a visual answer, always with nonempty, copyable fallback text. */
 export type Visual = { presentation: Presentation.Info; fallback: string }
-export type Result = string | ({ output: string } & (Visual | { presentation?: undefined }))
-export type Outcome = { output: string; isError: boolean; visual?: Visual }
+export type Result =
+  string | ({ output: string; citations?: Knowledge.Citation[] } & (Visual | { presentation?: undefined }))
+export type Outcome = { output: string; isError: boolean; visual?: Visual; citations?: Knowledge.Citation[] }
 
 /** The tools an agent may call: their definitions for the model, and parse-then-run for the loop. */
 export interface Registry {
@@ -184,7 +203,12 @@ export function registry(tools: Info[]): Registry {
           const presentation = Presentation.Optional.parse(result.presentation)
           const fallback = result.presentation ? result.fallback.trim() : ""
           const visual = presentation && fallback ? { presentation, fallback } : undefined
-          return { output: result.output, isError: false, ...(visual && { visual }) }
+          return {
+            output: result.output,
+            isError: false,
+            ...(visual && { visual }),
+            ...(result.citations?.length ? { citations: result.citations } : {}),
+          }
         },
         (cause: unknown): Outcome => {
           if (cause instanceof Error) return failure(cause.message)

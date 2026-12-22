@@ -62,12 +62,15 @@ function ProviderForm({
   editing,
   onReload,
 }: {
-  editing?: Provider.Info;
+  editing?: Provider.Detail;
   onReload?: () => void;
 }) {
   const t = useTranslations("Providers");
   const tCommon = useTranslations("Common");
   const router = useRouter();
+  const [revision, setRevision] = useState<number | undefined>(
+    editing?.revision,
+  );
   const [name, setName] = useState(editing?.name ?? "");
   const [kind, setKind] = useState<Provider.Kind>(
     editing?.kind ?? "openai-compatible",
@@ -105,7 +108,7 @@ function ProviderForm({
     setError(undefined);
     const form = { name, kind, models, baseUrl, apiKey, pricing };
     if (editing) {
-      const found = updateProviderInput(form);
+      const found = updateProviderInput(form, revision ?? editing.revision);
       if ("issues" in found) {
         reject(found.issues);
         return;
@@ -119,6 +122,7 @@ function ProviderForm({
         fail(result.failure);
         return;
       }
+      setRevision(result.value.revision);
       setApiKey("");
       invalidate("provider.list");
       setSaveState("saved");

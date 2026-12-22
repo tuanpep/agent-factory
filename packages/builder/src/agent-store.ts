@@ -1,6 +1,7 @@
 export * as AgentStore from "./agent-store"
 
-import type { AgentSpec } from "@xone/contracts/agent-spec"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Memory } from "@xone/contracts/memory"
 
 import { Hash } from "./hash"
 import { Revision } from "./revision"
@@ -23,6 +24,33 @@ export interface PublishOptions {
   expectedRevision?: number
 }
 
+/** A proposed instruction change opened by memory extraction; never mutates the agent head or published versions. */
+export type InstructionDraftRecord = Memory.InstructionDraft
+
+/** Evidence for opening or merging an instruction draft proposal. */
+export interface ProposeInstructionInput {
+  text: string
+  evidenceRunIDs: readonly string[]
+  now?: Date
+}
+
+/** The editable draft row of an agent, separate from its immutable versions. */
+export interface DraftRecord {
+  agentID: string
+  revision: number
+  hash: string
+  spec: AgentSpec.Info
+  labels: Record<string, number>
+  createdAt: string
+  updatedAt: string
+}
+
+/** Compare-and-swap the label's current target: a version, or null when it must not exist yet. */
+export interface PromoteOptions {
+  expectedVersion?: number | null
+  reason?: string
+}
+
 /** Where agent definitions live. Names are unique, ignoring case. */
 export interface Store {
   /** Oldest first: the first primary agent is the default. */
@@ -32,29 +60,67 @@ export interface Store {
   create(spec: AgentSpec.Info): Promise<Revision.Entry<AgentSpec.Info>>
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
   update(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Saves the draft spec without publishing a version. Compare-and-swap when `expectedRevision` is given. */
+  saveDraft(agentID: string, spec: AgentSpec.Info, expectedRevision?: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** The draft row with its labels, or undefined when the agent does not exist. */
+  draft(agentID: string): Promise<DraftRecord | undefined>
   remove(id: string): Promise<void>
   /** Oldest first. */
   versions(agentID: string): Promise<VersionRecord[]>
   version(agentID: string, version: number): Promise<VersionRecord | undefined>
-  /** Appends an immutable snapshot of the agent's current spec. */
+  /** Appends an immutable snapshot of the agent's current draft spec and moves `latest` to it. */
   publish(agentID: string, options: PublishOptions): Promise<VersionRecord>
+  /**
+   * Opens or merges a pending draft proposal that would append `text` to the agent's instructions.
+   * Same normalized text on one agent merges evidence runs; the agent head and published versions are never changed.
+   */
+  proposeInstruction(agentID: string, input: ProposeInstructionInput): Promise<InstructionDraftRecord>
+  /** Pending and decided instruction drafts for one agent, oldest first. */
+  instructionDrafts(agentID: string): Promise<InstructionDraftRecord[]>
+  instructionDraft(agentID: string, id: string): Promise<InstructionDraftRecord | undefined>
+  /** Label to version pointers, empty when none. */
+  labels(agentID: string): Promise<Record<string, number>>
+  /** The version a label points to, or undefined when the label is absent. */
+  label(agentID: string, label: string): Promise<number | undefined>
+  /** Moves or creates a label pointer to a published version. */
+  promote(agentID: string, label: string, version: number, options?: PromoteOptions): Promise<AgentSpec.LabelTarget>
   close(): Promise<void>
+}
+
+/** Stable draft id for one agent + normalized instruction text. */
+export function instructionDraftId(agentID: string, text: string) {
+  return Hash.sha256({ agentID, text: normalizeInstruction(text) }).slice(0, 32)
+}
+
+export function normalizeInstruction(text: string) {
+  return text.replace(/\s+/g, " ").trim()
 }
 
 /** In-memory adapter: tests, when nothing should be kept. */
 export function memory(): Store {
-  const records = new Map<string, Revision.Entry<AgentSpec.Info>>()
+  const records = new Map<string, { value: AgentSpec.Info; revision: number; createdAt: string; updatedAt: string }>()
   const history = new Map<string, VersionRecord[]>()
-  const clone = (entry: Revision.Entry<AgentSpec.Info>): Revision.Entry<AgentSpec.Info> => ({
+  const labels = new Map<string, Map<string, number>>()
+  const drafts = new Map<string, InstructionDraftRecord[]>()
+  const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
   })
   const cloneVersion = (record: VersionRecord): VersionRecord => structuredClone(record)
+  const cloneDraft = (record: InstructionDraftRecord): InstructionDraftRecord => structuredClone(record)
+  const cloneLabels = (agentID: string): Record<string, number> =>
+    Object.fromEntries([...(labels.get(agentID)?.entries() ?? [])].toSorted(([a], [b]) => a.localeCompare(b)))
+  const setLabel = (agentID: string, label: string, version: number) => {
+    const pointers = labels.get(agentID) ?? new Map<string, number>()
+    pointers.set(label, version)
+    labels.set(agentID, pointers)
+  }
   return {
     list: async () => [...records.values()].map((entry) => structuredClone(entry.value)),
     entries: async () => [...records.values()].map(clone),
     async create(spec) {
-      const entry = { value: structuredClone(spec), revision: 1 }
+      const now = new Date().toISOString()
+      const entry = { value: structuredClone(spec), revision: 1, createdAt: now, updatedAt: now }
       records.set(spec.id, entry)
       return clone(entry)
     },
@@ -63,13 +129,48 @@ export function memory(): Store {
       if (!current || current.revision !== expectedRevision) {
         throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, current ? clone(current) : undefined)
       }
-      const next = { value: structuredClone(spec), revision: current.revision + 1 }
+      const next = {
+        value: structuredClone(spec),
+        revision: current.revision + 1,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
       records.set(spec.id, next)
       return clone(next)
+    },
+    async saveDraft(agentID, spec, expectedRevision) {
+      const current = records.get(agentID)
+      if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+        throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))
+      }
+      const next = {
+        value: structuredClone({ ...spec, id: agentID }),
+        revision: current.revision + 1,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
+      records.set(agentID, next)
+      return clone(next)
+    },
+    async draft(agentID) {
+      const current = records.get(agentID)
+      if (!current) return undefined
+      return {
+        agentID,
+        revision: current.revision,
+        hash: Hash.agent(current.value),
+        spec: structuredClone(current.value),
+        labels: cloneLabels(agentID),
+        createdAt: current.createdAt,
+        updatedAt: current.updatedAt,
+      }
     },
     async remove(id) {
       records.delete(id)
       history.delete(id)
+      drafts.delete(id)
+      labels.delete(id)
     },
     versions: async (agentID) =>
       (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
@@ -96,7 +197,75 @@ export function memory(): Store {
       }
       list.push(record)
       history.set(agentID, list)
+      setLabel(agentID, "latest", record.version)
       return cloneVersion(record)
+    },
+    async proposeInstruction(agentID, input) {
+      const text = normalizeInstruction(input.text).slice(0, 500)
+      if (!text) throw new Error("Instruction draft text is empty")
+      const runIDs = [...new Set(input.evidenceRunIDs.map((id) => id.trim()).filter(Boolean))]
+      if (!runIDs.length) throw new Error("Instruction draft needs at least one evidence run")
+      const id = instructionDraftId(agentID, text)
+      const now = (input.now ?? new Date()).toISOString()
+      const list = drafts.get(agentID) ?? []
+      const existing = list.find((entry) => entry.id === id)
+      if (existing) {
+        const evidenceRunIDs = [...existing.evidenceRunIDs]
+        for (const runID of runIDs) {
+          if (!evidenceRunIDs.includes(runID)) evidenceRunIDs.push(runID)
+        }
+        const next: InstructionDraftRecord = {
+          ...existing,
+          text,
+          evidenceRunIDs,
+          updatedAt: now,
+        }
+        drafts.set(
+          agentID,
+          list.map((entry) => (entry.id === id ? next : entry)),
+        )
+        return cloneDraft(next)
+      }
+      const created: InstructionDraftRecord = {
+        id,
+        agentID,
+        text,
+        evidenceRunIDs: runIDs,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      }
+      list.push(created)
+      drafts.set(agentID, list)
+      return cloneDraft(created)
+    },
+    instructionDrafts: async (agentID) =>
+      (drafts.get(agentID) ?? [])
+        .map(cloneDraft)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    async instructionDraft(agentID, id) {
+      const found = drafts.get(agentID)?.find((entry) => entry.id === id)
+      return found && cloneDraft(found)
+    },
+    labels: async (agentID) => cloneLabels(agentID),
+    async label(agentID, label) {
+      return labels.get(agentID)?.get(label)
+    },
+    async promote(agentID, label, version, options = {}) {
+      if (!records.has(agentID)) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      if (!history.get(agentID)?.some((record) => record.version === version)) {
+        throw new Error(`Agent ${agentID} has no published version ${version}`)
+      }
+      const current = labels.get(agentID)?.get(label)
+      const expected = options.expectedVersion
+      if (expected !== undefined && (expected === null ? current !== undefined : current !== expected)) {
+        throw new Revision.ConflictError(
+          `Label ${label} on agent ${agentID} changed while saving`,
+          current === undefined ? undefined : { value: { label, version: current }, revision: current },
+        )
+      }
+      setLabel(agentID, label, version)
+      return AgentSpec.LabelTarget.parse({ label, version })
     },
     close: async () => {},
   }

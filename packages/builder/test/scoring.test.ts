@@ -96,7 +96,7 @@ describe("live scoring", () => {
       agent: "a",
       model: "m",
       owner: "proc_1",
-      origin: "api",
+      origin: { kind: "api" },
     })
     const scorer = (id: string, rate: number, origins?: string[]): ScoringContract.Scorer => ({
       id,
@@ -135,7 +135,7 @@ describe("live scoring", () => {
         ],
       },
     })
-    const outcome = await ctx.builder.engine.run({ task: "go", agentID: agent.id, origin: "api" })
+    const outcome = await ctx.builder.engine.run({ task: "go", agentID: agent.id, origin: { kind: "api" } })
     expect(outcome.status).toBe("completed")
     const scores = await waitForScores(ctx.builder, outcome.runID, 4)
     const byID = new Map(scores.map((score) => [score.scorerID, score]))
@@ -261,6 +261,7 @@ describe("live scoring", () => {
       ...memory,
       versions: async (agentID) => (agentID === id ? [legacyRecord] : []),
       version: async (agentID, version) => (agentID === id && version === 1 ? legacyRecord : undefined),
+      labels: async (agentID): Promise<Record<string, number>> => (agentID === id ? { latest: 1, production: 1 } : {}),
     }
     await using ctx = await setup({ agents, script: [{ text: "Started." }, { text: "Resumed." }] })
     const parts = ctx.builder.engine.agents.get(id)!.parts!

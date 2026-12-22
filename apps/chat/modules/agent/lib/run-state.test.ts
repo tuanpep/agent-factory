@@ -465,6 +465,47 @@ describe("new events", () => {
     expect(run.answer).toBe("The run failed: connection lost");
   });
 
+  it("folds guardrail.tripped into the trace and keeps the blocked status", () => {
+    const events: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "guardrail.tripped",
+        stage: "tool.input",
+        guardrailID: "dlp",
+        version: 2,
+        action: "trip",
+        reason: "secret detected",
+        callID: "c1",
+      },
+      {
+        ...base,
+        seq: 2,
+        type: "run.finished",
+        status: "blocked",
+        answer: "Blocked by guardrail: secret detected",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+      },
+    ];
+    const run = events.reduce(applyEvent, start);
+    expect(run.trace).toEqual([
+      {
+        kind: "guard",
+        stage: "tool.input",
+        guardrailID: "dlp",
+        version: 2,
+        action: "trip",
+        reason: "secret detected",
+        callID: "c1",
+      },
+    ]);
+    expect(run.status).toBe("blocked");
+    expect(run.answer).toBe("Blocked by guardrail: secret detected");
+  });
+
   it("records budget.exceeded with the budget_exceeded status", () => {
     const events = [
       {
@@ -777,6 +818,29 @@ describe("memory events", () => {
       },
     ]);
   });
+
+  it("folds an updated memory into the trace", () => {
+    const updated = applyEvent(start, {
+      ...base,
+      seq: 1,
+      type: "memory.updated",
+      id: "mem_00000000-0000-7000-8000-000000000001",
+      namespace: "user:usr_alice/agent:agt_assistant",
+      text: "Prefers aisle seats",
+      kind: "preference",
+      status: "active",
+      revision: 2,
+    });
+    expect(updated.trace).toEqual([
+      {
+        kind: "memory",
+        action: "updated",
+        id: "mem_00000000-0000-7000-8000-000000000001",
+        namespace: "user:usr_alice/agent:agt_assistant",
+        text: "Prefers aisle seats",
+      },
+    ]);
+  });
 });
 
 describe("human input events", () => {
@@ -899,6 +963,70 @@ describe("human input events", () => {
       },
     });
   });
+
+  it("keeps the unattended flag on automatic permission and question rejections", () => {
+    const asked = asking.reduce(applyEvent, start);
+    const replied = applyEvent(asked, {
+      ...base,
+      seq: 5,
+      type: "permission.replied",
+      requestID: "per_1",
+      callID: "c1",
+      reply: "reject",
+      timedOut: false,
+      unattended: true,
+      message: "This run is unattended.",
+    });
+    const tool = replied.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(tool.permission).toEqual({
+      state: "reject",
+      timedOut: false,
+      unattended: true,
+      message: "This run is unattended.",
+    });
+
+    const question = {
+      id: "inp_1",
+      runID,
+      callID: "c2",
+      question: "Proceed?",
+    };
+    const calls: Event.Info[] = [
+      {
+        ...base,
+        seq: 1,
+        type: "tool.called",
+        step: 1,
+        callID: "c2",
+        tool: "ask_user",
+        arguments: "{}",
+      },
+      { ...base, seq: 2, type: "input.requested", request: question },
+      {
+        ...base,
+        seq: 3,
+        type: "input.replied",
+        requestID: question.id,
+        callID: "c2",
+        answer: null,
+        timedOut: false,
+        unattended: true,
+      },
+    ];
+    const answered = calls.reduce(applyEvent, start);
+    const askedTool = answered.trace.find(
+      (item): item is ToolItem => item.kind === "tool",
+    )!;
+    expect(askedTool.input).toEqual({
+      state: "answered",
+      requestID: question.id,
+      answer: null,
+      timedOut: false,
+      unattended: true,
+    });
+  });
 });
 
 describe("currentPlan", () => {
@@ -913,5 +1041,55 @@ describe("currentPlan", () => {
     });
     expect(currentPlan(next)).toBeUndefined();
     expect(currentPlan(finishing.reduce(applyEvent, asked))).toBeUndefined();
+  });
+});
+
+describe("citations", () => {
+  const citations = [
+    {
+      knowledgeBaseID: "knb_1",
+      knowledgeBaseName: "Travel",
+      documentID: "knd_1",
+      documentName: "policy.txt",
+      chunkIndex: 0,
+      text: "Economy under six hours.",
+    },
+  ];
+
+  it("folds sources from the finished event and stored run info", () => {
+    const asked = asking.reduce(applyEvent, start);
+    const finished = applyEvent(asked, {
+      ...base,
+      seq: 5,
+      type: "run.finished",
+      status: "completed",
+      answer: "Economy is required.",
+      citations,
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+    });
+    expect(finished.citations).toEqual(citations);
+
+    const stored = fromInfo({
+      id: runID,
+      task: "task",
+      agentID: "agt_assistant",
+      agent: "assistant",
+      model: "m",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: time,
+      finishedAt: time,
+      answer: "Economy is required.",
+      citations,
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+    });
+    expect(stored.citations).toEqual(citations);
   });
 });
