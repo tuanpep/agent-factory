@@ -7,6 +7,7 @@ import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
 
@@ -113,6 +114,24 @@ describe("promotion gate on labels", () => {
         }),
       ]),
     })
+    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels?.production).toBe(v1)
+    expect(await ctx.builder.registry.releases(skill.id)).toEqual(beforeBlocked)
+
+    const maintainer: Auth.Actor = {
+      id: "usr_00000000-0000-7000-8000-000000000002",
+      email: "maintainer@test.local",
+      name: "Maintainer",
+      role: "contributor",
+    }
+    await ctx.builder.registry.maintainers(skill.id, { maintainers: [maintainer.id] }, adminActor)
+    await expect(
+      ctx.builder.registry.promote(
+        skill.id,
+        "production",
+        { version: v2, override: { reason: "Self-approve the failing gate" } },
+        maintainer,
+      ),
+    ).rejects.toThrow("Only an admin may override a failing label gate")
     expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels?.production).toBe(v1)
     expect(await ctx.builder.registry.releases(skill.id)).toEqual(beforeBlocked)
 

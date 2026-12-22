@@ -2,6 +2,7 @@ export * as Registry from "./registry"
 
 import { z } from "zod"
 
+import { Change } from "./change"
 import { Guardrail } from "./guardrail"
 import { Id } from "./id"
 import { Permission } from "./permission"
@@ -167,15 +168,28 @@ export const UpdateInput = z.discriminatedUnion("kind", [
 ])
 export type UpdateInput = z.infer<typeof UpdateInput>
 
+export const Maintainer = z.object({
+  id: Id.User,
+  name: z.string(),
+})
+export type Maintainer = z.infer<typeof Maintainer>
+
+/** Replace an item's maintainers. */
+export const MaintainersInput = z.object({
+  maintainers: z.array(Id.User).min(1),
+})
+export type MaintainersInput = z.infer<typeof MaintainersInput>
+
 const itemLabels = { labels: Labels.default({}) }
 const itemRevision = { revision: z.number().int().positive().default(1) }
+const itemMaintainers = { maintainers: z.array(Maintainer).optional() }
 
 export const Item = z.discriminatedUnion("kind", [
-  inputs.policy.extend({ id: Id.Policy, ...stamps, ...itemLabels, ...itemRevision }),
-  inputs.guardrail.extend({ id: Id.Guardrail, ...stamps, ...itemLabels, ...itemRevision }),
-  inputs.skill.extend({ id: Id.Skill, ...stamps, ...itemLabels, spec: SkillSpec, ...itemRevision }),
-  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec, ...itemRevision }),
-  inputs.prompt.extend({ id: Id.Prompt, ...stamps, ...itemLabels, ...itemRevision }),
+  inputs.policy.extend({ id: Id.Policy, ...stamps, ...itemLabels, ...itemRevision, ...itemMaintainers }),
+  inputs.guardrail.extend({ id: Id.Guardrail, ...stamps, ...itemLabels, ...itemRevision, ...itemMaintainers }),
+  inputs.skill.extend({ id: Id.Skill, ...stamps, ...itemLabels, spec: SkillSpec, ...itemRevision, ...itemMaintainers }),
+  inputs.mcp.extend({ id: Id.McpServer, ...stamps, spec: McpSpec, ...itemRevision, ...itemMaintainers }),
+  inputs.prompt.extend({ id: Id.Prompt, ...stamps, ...itemLabels, ...itemRevision, ...itemMaintainers }),
 ])
 export type Item = z.infer<typeof Item>
 export type Of<K extends Kind> = Extract<Item, { kind: K }>
@@ -187,6 +201,7 @@ export const Summary = z.object({
   name: z.string(),
   category: z.string(),
   description: z.string(),
+  maintainers: z.array(Maintainer).optional(),
   updatedAt: z.string(),
 })
 export type Summary = z.infer<typeof Summary>
@@ -346,3 +361,63 @@ export const PromoteInput = z.object({
   override: PromoteOverride.optional(),
 })
 export type PromoteInput = z.infer<typeof PromoteInput>
+
+/** Lifecycle state of a proposed change against a published version. */
+export const ChangeState = Change.State
+export type ChangeState = z.infer<typeof ChangeState>
+
+export const ChangeReview = Change.Review
+export type ChangeReview = z.infer<typeof ChangeReview>
+
+export const OpenChangeInput = Change.OpenInput
+export type OpenChangeInput = z.infer<typeof OpenChangeInput>
+
+export const ChangeListQuery = Change.ListQuery
+export type ChangeListQuery = z.infer<typeof ChangeListQuery>
+
+export const ChangeSubmitInput = Change.SubmitInput
+export type ChangeSubmitInput = z.infer<typeof ChangeSubmitInput>
+
+export const ChangeDecideInput = Change.DecideInput
+export type ChangeDecideInput = z.infer<typeof ChangeDecideInput>
+
+export const ChangeRebaseInput = Change.RebaseInput
+export type ChangeRebaseInput = z.infer<typeof ChangeRebaseInput>
+
+/** A private draft proposed against a published item version; approval publishes it. */
+export const ChangeRequest = z.object({
+  id: Id.ChangeRequest,
+  itemID: z.string(),
+  baseVersion: z.number().int().positive(),
+  revision: z.number().int().positive(),
+  state: Change.State,
+  title: z.string().default(""),
+  description: z.string().default(""),
+  spec: Input,
+  hash: z.string(),
+  authorID: Id.User,
+  authorName: z.string(),
+  /** Latest review, bound to `revision`; a newer revision means changed since review. */
+  review: Change.Review.nullable().optional(),
+  /** Conflicting fields found when rebasing onto the current published version. */
+  conflicts: z.array(Change.FieldError).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type ChangeRequest = z.infer<typeof ChangeRequest>
+
+const changeFields = {
+  expectedRevision: z.number().int().positive(),
+  title: z.string().trim().max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+}
+
+/** Edit a change request draft with optimistic compare-and-set on the change request revision. */
+export const UpdateChangeInput = z.discriminatedUnion("kind", [
+  inputs.policy.extend(changeFields),
+  inputs.guardrail.extend(changeFields),
+  inputs.skill.extend(changeFields),
+  inputs.mcp.extend(changeFields),
+  inputs.prompt.extend(changeFields),
+])
+export type UpdateChangeInput = z.infer<typeof UpdateChangeInput>

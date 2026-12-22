@@ -133,7 +133,7 @@ it("reports syntax errors and schema issues without throwing", () => {
     error: "invalidYaml",
   });
   const invalid = parseAgentManifest(`apiVersion: wrong
-name: "Bad Name"
+name: "Bad.Name"
 category: Common Category
 secret: nope
 `);

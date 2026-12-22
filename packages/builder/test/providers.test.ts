@@ -254,6 +254,7 @@ describe("managed model providers", () => {
       spec,
       errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
       revision: 1,
+      maintainers: [],
     })
   })
 

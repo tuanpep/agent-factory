@@ -3,6 +3,7 @@ export * as AgentSpec from "./agent-spec"
 import { z } from "zod"
 
 import { Agent } from "./agent"
+import { Change } from "./change"
 import { Id } from "./id"
 import { Inputs } from "./inputs"
 import { JsonSchema } from "./json-schema"
@@ -317,12 +318,21 @@ export const FieldError = z.object({
 export type FieldError = z.infer<typeof FieldError>
 
 /** A stored agent with its optimistic revision and what keeps it from running, if anything. */
+export const Maintainer = Registry.Maintainer
+export type Maintainer = z.infer<typeof Maintainer>
+
+export const MaintainersInput = z.object({
+  maintainers: z.array(Id.User).min(1),
+})
+export type MaintainersInput = z.infer<typeof MaintainersInput>
+
 export const Detail = z.object({
   spec: Info,
   errors: z.array(FieldError),
   revision: z.number().int().positive(),
   /** Non-blocking compile findings, such as clamped limits or oversized stored fields. */
   warnings: z.array(FieldError).optional(),
+  maintainers: z.array(Registry.Maintainer).optional(),
   /** Label routing weights for new sessions, when any are set. */
   routing: LabelRouting.optional(),
 })
@@ -336,6 +346,7 @@ export const Draft = z.object({
   spec: Info,
   errors: z.array(FieldError).default([]),
   labels: z.record(Label, z.number().int().positive()).optional(),
+  maintainers: z.array(Registry.Maintainer).optional(),
   /** Label routing weights for new sessions, when any are set. */
   routing: LabelRouting.optional(),
   createdAt: z.string(),
@@ -397,3 +408,61 @@ export function boundViolations(
   violations.push(...tooMany(patterns, Bounds.permissionPatterns, ["permission"], "permission patterns"))
   return violations
 }
+
+/** Lifecycle state of a proposed agent change against a published version. */
+export const ChangeState = Change.State
+export type ChangeState = z.infer<typeof ChangeState>
+
+export const ChangeReview = Change.Review
+export type ChangeReview = z.infer<typeof ChangeReview>
+
+export const OpenChangeInput = Change.OpenInput
+export type OpenChangeInput = z.infer<typeof OpenChangeInput>
+
+export const ChangeListQuery = Change.ListQuery
+export type ChangeListQuery = z.infer<typeof ChangeListQuery>
+
+export const ChangeSubmitInput = Change.SubmitInput
+export type ChangeSubmitInput = z.infer<typeof ChangeSubmitInput>
+
+export const ChangeDecideInput = Change.DecideInput
+export type ChangeDecideInput = z.infer<typeof ChangeDecideInput>
+
+export const ChangeRebaseInput = Change.RebaseInput
+export type ChangeRebaseInput = z.infer<typeof ChangeRebaseInput>
+
+/** A private draft proposed against a published agent version; approval publishes it. */
+export const ChangeRequest = z.object({
+  id: Id.ChangeRequest,
+  agentID: Id.Agent,
+  baseVersion: z.number().int().positive(),
+  revision: z.number().int().positive(),
+  state: Change.State,
+  title: z.string().default(""),
+  description: z.string().default(""),
+  spec: Info,
+  hash: z.string(),
+  authorID: Id.User,
+  authorName: z.string(),
+  review: Change.Review.nullable().optional(),
+  conflicts: z.array(Change.FieldError).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type ChangeRequest = z.infer<typeof ChangeRequest>
+
+const changeFields = {
+  expectedRevision: z.number().int().positive(),
+  title: z.string().trim().max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+}
+
+/** Edit an agent change request with optimistic compare-and-set on the change request revision. */
+export const UpdateChangeInput = inputFields
+  .extend({ ...changeFields, changelog: z.string().trim().max(500).optional() })
+  .superRefine((input, ctx) => {
+    refuseMcpRefs(input, ctx)
+    for (const issue of boundViolations({ ...input, description: input.description ?? "" }))
+      ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+  })
+export type UpdateChangeInput = z.infer<typeof UpdateChangeInput>

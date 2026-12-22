@@ -246,7 +246,7 @@ it("keeps ordered rules, reports rule issues and preserves rule row order", () =
 });
 
 it("reports a bad name and category", () => {
-  expect(toInput({ ...emptyDraft(), name: "has space" })).toHaveProperty(
+  expect(toInput({ ...emptyDraft(), name: "bad.name" })).toHaveProperty(
     "issues.name",
   );
   expect(
