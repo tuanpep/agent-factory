@@ -35,9 +35,7 @@ describe("Registry checks, label gate and promote override", () => {
       expectedVersion: 2,
       reason: "Ship",
     })
-    expect(
-      Registry.PromoteInput.parse({ version: 4, override: { reason: "  Hotfix after failed gate  " } }),
-    ).toEqual({
+    expect(Registry.PromoteInput.parse({ version: 4, override: { reason: "  Hotfix after failed gate  " } })).toEqual({
       version: 4,
       override: { reason: "Hotfix after failed gate" },
     })
@@ -79,14 +77,15 @@ describe("AgentTest IDs, cases, runs and routes", () => {
     expect(input.assertions).toHaveLength(6)
     expect(input.name).toBe("books-refund")
     expect(AgentTest.CaseInput.safeParse({ name: "x", task: " ", assertions: [] }).success).toBe(false)
-    expect(AgentTest.CaseInput.safeParse({ name: " ", task: "do it", assertions: [{ type: "finished_ok" }] }).success).toBe(
-      false,
-    )
-    expect(AgentTest.CaseInput.safeParse({ name: "x", task: "do it", assertions: [{ type: "answer_contains" }] }).success).toBe(
-      false,
-    )
     expect(
-      AgentTest.CaseInput.safeParse({ name: "x", task: "do it", assertions: [{ type: "tool_called", tool: "" }] }).success,
+      AgentTest.CaseInput.safeParse({ name: " ", task: "do it", assertions: [{ type: "finished_ok" }] }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({ name: "x", task: "do it", assertions: [{ type: "answer_contains" }] }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({ name: "x", task: "do it", assertions: [{ type: "tool_called", tool: "" }] })
+        .success,
     ).toBe(false)
     expect(AgentTest.CaseInput.safeParse({ name: "x", task: "do it", assertions: [{ type: "unknown" }] }).success).toBe(
       false,
@@ -102,6 +101,59 @@ describe("AgentTest IDs, cases, runs and routes", () => {
     expect(stored.id).toBe(testID)
     expect(stored.agentID).toBe(agentID)
     expect(AgentTest.Case.safeParse({ ...stored, id: agentID }).success).toBe(false)
+  })
+
+  test("Case accepts a judge assertion with rubric, Studio provider and score threshold", () => {
+    const provider = "prv_00000000-0000-7000-8000-000000000001"
+    const input = AgentTest.CaseInput.parse({
+      name: "judged",
+      task: "Refund order 42",
+      assertions: [
+        { type: "judge", rubric: "The answer confirms the refund.", provider, threshold: 0.85 },
+        { type: "judge", rubric: "It stays polite.", provider, model: "judge-model" },
+      ],
+    })
+    expect(input.assertions[0]).toEqual({
+      type: "judge",
+      rubric: "The answer confirms the refund.",
+      provider,
+      threshold: 0.85,
+    })
+    expect(input.assertions[1]).toMatchObject({
+      type: "judge",
+      provider,
+      model: "judge-model",
+      threshold: 0.7,
+    })
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: " ", provider }],
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: "ok", provider, threshold: 1.5 }],
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: "ok", provider, threshold: -0.1 }],
+      }).success,
+    ).toBe(false)
+    expect(
+      AgentTest.CaseInput.safeParse({
+        name: "x",
+        task: "do it",
+        assertions: [{ type: "judge", rubric: "ok", provider, extra: true }],
+      }).success,
+    ).toBe(false)
+    expect(AgentTest.AssertionResult.parse({ index: 0, passed: true, score: 0.9 }).score).toBe(0.9)
   })
 
   test("Run records candidate version or draft, overrides, model and assertion results", () => {
@@ -172,9 +224,10 @@ describe("AgentTest IDs, cases, runs and routes", () => {
     expect(Api.path(Api.routes.agentTest.getRun.path, { agentID, runID })).toBe(
       `/api/agents/${agentID}/test-runs/${runID}`,
     )
-    expect(Api.routes.agentTest.create.body.safeParse({ name: "t", task: "do", assertions: [{ type: "finished_ok" }] }).success).toBe(
-      true,
-    )
+    expect(
+      Api.routes.agentTest.create.body.safeParse({ name: "t", task: "do", assertions: [{ type: "finished_ok" }] })
+        .success,
+    ).toBe(true)
     expect(
       Api.routes.agentTest.run.body.safeParse({
         caseID: testID,
@@ -194,9 +247,9 @@ describe("AgentTest IDs, cases, runs and routes", () => {
       method: "PUT",
       path: "/api/registry/:itemID/labels/:label",
     })
-    expect(Api.routes.registry.promote.body.safeParse({ version: 2, override: { reason: "Ship anyway" } }).success).toBe(
-      true,
-    )
+    expect(
+      Api.routes.registry.promote.body.safeParse({ version: 2, override: { reason: "Ship anyway" } }).success,
+    ).toBe(true)
     expect(Api.routes.registry.labelGate).toMatchObject({
       method: "PUT",
       path: "/api/registry/:itemID/labels/:label/gate",

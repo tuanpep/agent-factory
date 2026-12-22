@@ -8,6 +8,7 @@ import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { AgentTest } from "@xone/contracts/agent-test"
+import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -160,7 +161,9 @@ describe("agent test runs against a candidate", () => {
     // Candidate evaluation must not publish a new agent or skill version or move any label.
     expect((await ctx.builder.agents.versions(agent.spec.id))!.map((entry) => entry.version)).toEqual(beforeVersions)
     expect((await ctx.builder.registry.versions(skill.id))!.map((entry) => entry.version)).toEqual(beforeSkillVersions)
-    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels ?? {}).toEqual(beforeSkillLabels)
+    expect((ctx.builder.registry.get(skill.id) as { labels?: Record<string, number> }).labels ?? {}).toEqual(
+      beforeSkillLabels,
+    )
   })
 
   test("part overrides compile a skill at a pinned version without changing the live draft", async () => {
@@ -183,7 +186,9 @@ describe("agent test runs against a candidate", () => {
     )
     if (!updated || !("item" in updated)) throw new Error(JSON.stringify(updated))
     expect((await ctx.builder.registry.versions(skill.id))!.map((entry) => entry.version)).toEqual([v1, v1 + 1])
-    expect(ctx.builder.registry.get(skill.id)).toMatchObject({ spec: { body: "Version two body — never load this for the test." } })
+    expect(ctx.builder.registry.get(skill.id)).toMatchObject({
+      spec: { body: "Version two body — never load this for the test." },
+    })
 
     const agent = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "guide-agent", prompt: "Use the guide.", skills: [skill.id] }),
@@ -334,9 +339,7 @@ describe("agent test runs against a candidate", () => {
 
   test("runs a published agent version candidate and reports assertion failure messages", async () => {
     await using ctx = await setup([{ text: "First publish answer." }, { text: "Draft only answer." }])
-    const agent = await ctx.builder.agents.create(
-      AgentSpec.Input.parse({ name: "versioned", prompt: "First." }),
-    )
+    const agent = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "versioned", prompt: "First." }))
     if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
     const v1 = (await ctx.builder.agents.versions(agent.spec.id))![0]!.version
     const updated = await ctx.builder.agents.update(
@@ -369,6 +372,176 @@ describe("agent test runs against a candidate", () => {
     if (!draft || "errors" in draft) throw new Error(JSON.stringify(draft))
     expect(draft.status).toBe("failed")
     expect(draft.results.some((result) => result.passed === false && result.message)).toBe(true)
+  })
+
+  test("judge assertions score the run through a Studio provider and compare against the threshold", async () => {
+    const apiKey = "sk-judge-provider-secret"
+    const seen: { model?: string; authorization: string | null; system: string; user: string }[] = []
+    let score = 0.9
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const body = (await request.json()) as {
+          model?: string
+          stream?: boolean
+          messages?: { role: string; content: string }[]
+        }
+        const system = body.messages?.find((entry) => entry.role === "system")?.content ?? ""
+        const user = body.messages?.at(-1)?.content ?? ""
+        seen.push({ model: body.model, authorization: request.headers.get("authorization"), system, user })
+        const content = JSON.stringify({ score, reason: score >= 0.8 ? "meets rubric" : "misses rubric" })
+        const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
+        const model = body.model ?? "agent-model"
+        if (body.stream) {
+          const chunk = {
+            id: "chatcmpl-1",
+            object: "chat.completion.chunk",
+            created: 0,
+            model,
+            choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+            usage,
+          }
+          return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+            headers: { "content-type": "text/event-stream" },
+          })
+        }
+        return Response.json({
+          id: "chatcmpl-1",
+          object: "chat.completion",
+          created: 0,
+          model,
+          choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+          usage,
+        })
+      },
+    })
+    try {
+      await using ctx = await setup([
+        { text: "Order 42 was refunded." },
+        { text: "Order 42 was refunded." },
+        { text: "Order 42 was refunded." },
+      ])
+      const created = await ctx.builder.providers.create(
+        Provider.CreateInput.parse({
+          name: "Judge provider",
+          models: ["default-judge", "explicit-judge"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      if (!("provider" in created)) throw new Error(JSON.stringify(created))
+      const provider = created.provider
+      const agent = await ctx.builder.agents.create(
+        AgentSpec.Input.parse({ name: "judged", prompt: "Help with orders." }),
+      )
+      if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+
+      const testCase = await ctx.builder.agentTests.create(agent.spec.id, {
+        name: "judged-refund",
+        task: "Refund order 42",
+        assertions: [
+          { type: "finished_ok" },
+          {
+            type: "judge",
+            rubric: "The answer confirms the refund.",
+            provider: provider.id,
+            model: "explicit-judge",
+            threshold: 0.8,
+          },
+        ],
+      })
+      if (!testCase || "errors" in testCase) throw new Error(JSON.stringify(testCase))
+
+      const passed = await ctx.builder.agentTests.run(agent.spec.id, {
+        caseID: testCase.id,
+        candidate: { agent: { draft: true } },
+        model: "scripted",
+      })
+      if (!passed || "errors" in passed) throw new Error(JSON.stringify(passed))
+      expect(passed.status).toBe("passed")
+      expect(passed.results[1]).toMatchObject({ index: 1, passed: true, score: 0.9 })
+      expect(seen[0]).toMatchObject({
+        model: "explicit-judge",
+        authorization: `Bearer ${apiKey}`,
+      })
+      expect(seen[0]!.system).toContain("evaluation judge")
+      expect(seen[0]!.user).toContain("The answer confirms the refund.")
+      expect(seen[0]!.user).toContain("Refund order 42")
+      expect(seen[0]!.user).toContain("Order 42 was refunded.")
+      expect(JSON.stringify(passed)).not.toContain(apiKey)
+
+      score = 0.4
+      const failed = await ctx.builder.agentTests.run(agent.spec.id, {
+        caseID: testCase.id,
+        candidate: { agent: { draft: true } },
+        model: "scripted",
+      })
+      if (!failed || "errors" in failed) throw new Error(JSON.stringify(failed))
+      expect(failed.status).toBe("failed")
+      expect(failed.results[1]).toMatchObject({ index: 1, passed: false, score: 0.4 })
+      expect(failed.results[1]!.message).toContain("below threshold 0.8")
+      expect(failed.results[1]!.message).toContain("misses rubric")
+
+      score = 0.9
+      const defaulted = await ctx.builder.agentTests.create(agent.spec.id, {
+        name: "default-judge",
+        task: "Refund order 42",
+        assertions: [{ type: "judge", rubric: "The answer confirms the refund.", provider: provider.id }],
+      })
+      if (!defaulted || "errors" in defaulted) throw new Error(JSON.stringify(defaulted))
+      const usedDefault = await ctx.builder.agentTests.run(agent.spec.id, {
+        caseID: defaulted.id,
+        candidate: { agent: { draft: true } },
+        model: "scripted",
+      })
+      if (!usedDefault || "errors" in usedDefault) throw new Error(JSON.stringify(usedDefault))
+      expect(usedDefault.status).toBe("passed")
+      expect(seen.at(-1)).toMatchObject({ model: "default-judge" })
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("judge assertions validate provider references and block provider removal", async () => {
+    await using ctx = await setup()
+    const agent = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "validated", prompt: "Help." }))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    const unknownID = "prv_00000000-0000-7000-8000-000000000099"
+    const unknown = await ctx.builder.agentTests.create(agent.spec.id, {
+      name: "unknown-provider",
+      task: "Do it",
+      assertions: [{ type: "judge", rubric: "Check it", provider: unknownID }],
+    })
+    expect(unknown).toEqual({
+      errors: [{ path: ["assertions", 0, "provider"], message: `Unknown model provider '${unknownID}'` }],
+    })
+
+    const created = await ctx.builder.providers.create(
+      Provider.CreateInput.parse({ name: "Judge", models: ["judge-model"], apiKey: "sk-judge-key" }),
+    )
+    if (!("provider" in created)) throw new Error(JSON.stringify(created))
+    const provider = created.provider
+    const badModel = await ctx.builder.agentTests.create(agent.spec.id, {
+      name: "bad-model",
+      task: "Do it",
+      assertions: [{ type: "judge", rubric: "Check it", provider: provider.id, model: "other-model" }],
+    })
+    expect(badModel).toEqual({
+      errors: [
+        { path: ["assertions", 0, "model"], message: "Model 'other-model' is not available in provider 'Judge'" },
+      ],
+    })
+
+    const saved = await ctx.builder.agentTests.create(agent.spec.id, {
+      name: "judge-case",
+      task: "Do it",
+      assertions: [{ type: "judge", rubric: "Check it", provider: provider.id }],
+    })
+    if (!saved || "errors" in saved) throw new Error(JSON.stringify(saved))
+    expect(await ctx.builder.providers.remove(provider.id)).toEqual({
+      errors: [{ path: ["id"], message: "Used by agent tests: judge-case" }],
+    })
   })
 
   test("removing an agent clears its cases and runs", async () => {
