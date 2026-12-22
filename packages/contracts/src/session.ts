@@ -14,6 +14,11 @@ export const Info = z.object({
   /** The agent version pinned when the session started; absent on sessions stored before this was recorded. */
   agentVersion: z.number().int().positive().optional(),
   /**
+   * The label routing split that picked the pinned agent version when the session started. Absent when label routing
+   * was not active or on sessions stored before this was recorded.
+   */
+  label: z.string().optional(),
+  /**
    * The signed-in user who created it; only that user or an admin may see, change, continue or delete it. Absent on
    * sessions stored before this was recorded, which only admins may use.
    */

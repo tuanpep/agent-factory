@@ -67,6 +67,10 @@ export const LabelTarget = z.object({
 })
 export type LabelTarget = z.infer<typeof LabelTarget>
 
+/** Relative routing weights by label for new sessions; only labels with a positive weight receive traffic. */
+export const LabelRouting = z.record(Label, z.number().int().positive())
+export type LabelRouting = z.infer<typeof LabelRouting>
+
 /** A prompt reference: a bare ID follows `production`; otherwise follow a label or pin an exact version. */
 export const PromptRef = z.union([
   Id.Prompt,
@@ -252,8 +256,7 @@ function validateInput(
   ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
 ) {
   refuseMcpRefs(input, ctx)
-  for (const issue of boundViolations(input))
-    ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+  for (const issue of boundViolations(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
 }
 
 export const Input = inputFields.extend({ changelog: z.string().trim().max(500).optional() }).superRefine(validateInput)
@@ -277,6 +280,11 @@ export const PromoteInput = z.object({
   version: z.number().int().positive(),
   expectedVersion: z.number().int().positive().nullable().optional(),
   reason: z.string().trim().max(500).optional(),
+  /**
+   * Routing weight for new-session traffic splitting. Omitted keeps the current weight; `0` removes the label from
+   * routing; a positive integer sets its relative share.
+   */
+  weight: z.number().int().nonnegative().optional(),
 })
 export type PromoteInput = z.infer<typeof PromoteInput>
 
@@ -325,6 +333,8 @@ export const Detail = z.object({
   /** Non-blocking compile findings, such as clamped limits or oversized stored fields. */
   warnings: z.array(FieldError).optional(),
   maintainers: z.array(Registry.Maintainer).optional(),
+  /** Label routing weights for new sessions, when any are set. */
+  routing: LabelRouting.optional(),
 })
 export type Detail = z.infer<typeof Detail>
 
@@ -337,6 +347,8 @@ export const Draft = z.object({
   errors: z.array(FieldError).default([]),
   labels: z.record(Label, z.number().int().positive()).optional(),
   maintainers: z.array(Registry.Maintainer).optional(),
+  /** Label routing weights for new sessions, when any are set. */
+  routing: LabelRouting.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
