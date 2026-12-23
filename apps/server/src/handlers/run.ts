@@ -115,7 +115,9 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       /** Only the user who started the run, or an admin, may cancel it. Others are told it does not exist. */
       .post(Api.routes.run.cancel.path, async (c) => {
         const run = await engine.store.get(c.req.param("runID"))
-        if (!run || !Access.canManage(run.userID ?? null, Middleware.actorOf(c)) || !engine.cancel(run.id))
+        const allowed = run && Access.canManage(run.userID ?? null, Middleware.actorOf(c))
+        // A run whose process died is cancelled too, before any sweep has continued it.
+        if (!allowed || !(engine.cancel(run.id) || (await engine.cancelOrphan(run.id))))
           return Http.error("not_found", "No running run with that ID")
         return Http.empty()
       })

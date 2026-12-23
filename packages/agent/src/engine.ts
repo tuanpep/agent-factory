@@ -193,6 +193,8 @@ type Launch = {
   delegated?: { usage: TokenUsage.Info; children: Set<string> }
   settings: Behavior
   recovery?: Recovery
+  /** The run does nothing until this resolves, and fails if it rejects. */
+  after?: Promise<void>
 }
 
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
@@ -210,6 +212,16 @@ type Taken =
   | { kind: "closed"; ending: Ending }
   | { kind: "skipped" }
 
+/** How a run that is not continued ends. */
+type Closing = { status: "failed" | "interrupted" | "aborted"; stopReason: Run.StopReason; answer: string }
+
+const PROCESS_ENDED: Closing = {
+  status: "interrupted",
+  stopReason: "process_ended",
+  answer: "The run stopped because its process ended.",
+}
+const CANCELLED_RUN: Closing = { status: "aborted", stopReason: "cancelled", answer: "The run was cancelled." }
+
 /** One `recover` sweep's shared state, so a resumed parent and the sweep continue the same child once. */
 type Recovery = {
   resume: boolean
@@ -218,8 +230,9 @@ type Recovery = {
   resumed: string[]
   interrupted: string[]
   refused: { runID: string; errors: Agent.RecoveryErrors }[]
+  /** Left as they were: another worker has to continue them. */
+  incompatible: string[]
   seen: Set<string>
-  taking: Map<string, Promise<Taken>>
 }
 
 /** Who answers or lists waits. */
@@ -304,6 +317,8 @@ export function create(options: Options) {
   // Runs that ended while the store was failing: their outcome is recorded by a later `recover`.
   const unrecorded = new Map<string, Store.Outcome>()
   const live = (runID: string) => active.has(runID) || unrecorded.has(runID)
+  // Orphans being taken over: adopted, perhaps, but not yet going on here.
+  const taking = new Map<string, Promise<Taken>>()
   // Delegation bookkeeping, kept while a run is active.
   const depths = new Map<string, number>()
   const children = new Map<string, Set<string>>()
@@ -334,7 +349,7 @@ export function create(options: Options) {
   }
 
   function publish(runID: string, input: Event.Input) {
-    return queue(runID, async () => notify(await options.store.append(runID, input)))
+    return queue(runID, async () => notify(await options.store.append(runID, input, owner)))
   }
 
   /** Records the outcome, then tells listeners. The run stops being live in the same task as its last event. */
@@ -456,25 +471,24 @@ export function create(options: Options) {
       )
     }
     const handoff = call.mode === "handoff"
+    // Linked to this call before the child may do anything, so a restart finds it instead of delegating again.
+    const announce = (child: Run.Info) =>
+      publish(call.runID, {
+        type: "subagent.started",
+        step: call.step,
+        callID: call.callID,
+        childRunID: child.id,
+        agent: child.agent,
+      })
     const { info: child, done } = await begin(
       { task: call.prompt, agentID: call.agentID, parentRunID: call.runID },
       runSettings.get(call.runID),
-      { ...(handoff ? { handoff: true } : {}), ...(target ? { agent: target } : {}) },
+      { announce, ...(handoff ? { handoff: true } : {}), ...(target ? { agent: target } : {}) },
     )
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
     if (call.signal?.aborted) stop()
     call.signal?.addEventListener("abort", stop, { once: true })
-    await publish(call.runID, {
-      type: "subagent.started",
-      step: call.step,
-      callID: call.callID,
-      childRunID: child.id,
-      agent: child.agent,
-    }).catch((cause: unknown) => {
-      stop()
-      throw cause
-    })
     const outcome = await done
     call.signal?.removeEventListener("abort", stop)
     childUsage.set(call.runID, TokenUsage.add(childUsage.get(call.runID) ?? TokenUsage.empty(), outcome.usage))
@@ -559,6 +573,8 @@ export function create(options: Options) {
 
   /** Gets a child to its final result: awaits it when live, adopts and resumes it when orphaned, or closes it. */
   async function continueChild(childRunID: string, recovery: Recovery | undefined): Promise<Ending | undefined> {
+    // A sweep may be taking it over right now: what it comes to is read below.
+    await taking.get(childRunID)?.catch(() => undefined)
     const live = active.get(childRunID)
     if (live?.done) return endingOf(await live.done)
     const info = await options.store.get(childRunID)
@@ -569,6 +585,7 @@ export function create(options: Options) {
     const owners = await options.store.orphans(now() - leaseMs)
     const found = owners.find((entry) => entry.runID === childRunID)
     if (!found) {
+      if (taking.has(childRunID)) return continueChild(childRunID, recovery)
       const raced = active.get(childRunID)
       if (raced?.done) return endingOf(await raced.done)
       const latest = await options.store.get(childRunID)
@@ -589,8 +606,8 @@ export function create(options: Options) {
       resumed: [],
       interrupted: [],
       refused: [],
+      incompatible: [],
       seen: new Set(),
-      taking: new Map(),
     }
   }
 
@@ -632,7 +649,7 @@ export function create(options: Options) {
   async function begin(
     input: StartInput,
     inheritedSettings?: Behavior,
-    mode?: { handoff?: boolean; agent?: Agent.Info },
+    mode?: { handoff?: boolean; agent?: Agent.Info; announce?: (info: Run.Info) => Promise<void> },
   ) {
     if (input.task === undefined && input.inputs === undefined)
       throw new globalThis.Error("A run needs a task or inputs")
@@ -746,17 +763,22 @@ export function create(options: Options) {
       void nameSession(session.id, fallback, info, agent, settings.model).catch((cause: unknown) =>
         console.error(cause),
       )
-    return {
-      info,
-      done: launch(info, agent, {
-        tools,
-        parent,
-        history,
-        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-        ...(input.tainted ? { tainted: true } : {}),
-        settings,
-      }),
-    }
+    // Live at once, so whoever hears of it can follow it, but it does nothing until it has been announced.
+    const announced = mode?.announce ? Promise.withResolvers<void>() : undefined
+    const done = launch(info, agent, {
+      tools,
+      parent,
+      history,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(input.tainted ? { tainted: true } : {}),
+      settings,
+      ...(announced ? { after: announced.promise } : {}),
+    })
+    await mode?.announce?.(info).then(announced!.resolve, (cause: unknown) => {
+      announced!.reject(cause)
+      throw cause
+    })
+    return { info, done }
   }
 
   function checkInput(agent: Agent.Info, input: StartInput, files: readonly Input.FileInfo[]) {
@@ -938,7 +960,7 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     agent: Agent.Info,
-    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery }: Launch,
+    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, after }: Launch,
   ) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
@@ -968,6 +990,8 @@ export function create(options: Options) {
       },
       { once: true },
     )
+    // A child taken over after its parent was cancelled.
+    if (parent && active.get(parent.runID)?.controller.signal.aborted) controller.abort()
     const guards = mergedGuards(options.guards, agent.guards)
     const systemPrompt = async () => {
       const prompt = agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM
@@ -999,7 +1023,8 @@ export function create(options: Options) {
       )
       return section ? `${prompt}\n\n${section}` : prompt
     }
-    const done = systemPrompt()
+    const done = Promise.resolve(after)
+      .then(systemPrompt)
       .then((prompt) =>
         Loop.execute({
           runID: info.id,
@@ -1055,7 +1080,7 @@ export function create(options: Options) {
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
-          checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot),
+          checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot, owner),
           publishEphemeral: (event) => publishEphemeral(info.id, event),
           publish: (event) => publish(info.id, event),
           takeQueued: () => queued.splice(0),
@@ -1159,17 +1184,34 @@ export function create(options: Options) {
 
   /** Takes one orphan once per sweep, resuming it from its checkpoint or closing it as interrupted. */
   function takeOrphan(runID: string, stale: string, recovery: Recovery): Promise<Taken> {
-    const prior = recovery.taking.get(runID)
+    const prior = taking.get(runID)
     if (prior) return prior
-    const pending = takeOrphanNow(runID, stale, recovery).finally(() => recovery.taking.delete(runID))
-    recovery.taking.set(runID, pending)
+    const pending = takeOrphanNow(runID, stale, recovery).finally(() => taking.delete(runID))
+    taking.set(runID, pending)
     return pending
   }
 
+  /**
+   * Whether this process understands everything stored of a run and of what it delegated. Reading throws for stored
+   * forms this version cannot parse, which leaves the run as it is too.
+   */
+  async function understands(runID: string): Promise<boolean> {
+    const checkpoint = await options.store.lastCheckpoint(runID)
+    if ((checkpoint?.format ?? 0) > Loop.CHECKPOINT_FORMAT) return false
+    await options.store.waits({ runID })
+    await options.store.writes(runID)
+    for (const child of await options.store.children(runID))
+      if (child.status === "running" && !(await understands(child.id))) return false
+    return true
+  }
+
+  function markResumed(recovery: Recovery, runID: string) {
+    recovery.seen.add(runID)
+    if (!recovery.resumed.includes(runID) && !recovery.interrupted.includes(runID)) recovery.resumed.push(runID)
+  }
+
   async function takeOrphanNow(runID: string, stale: string, recovery: Recovery): Promise<Taken> {
-    if (recovery.seen.has(runID)) {
-      const live = active.get(runID)
-      if (live?.done) return { kind: "resumed", done: live.done }
+    const current = async (): Promise<Taken> => {
       const latest = await options.store.get(runID)
       return latest && latest.status !== "running"
         ? { kind: "final", ending: endingOfInfo(latest) }
@@ -1177,22 +1219,27 @@ export function create(options: Options) {
     }
     const live = active.get(runID)
     if (live?.done) {
-      recovery.seen.add(runID)
-      if (!recovery.resumed.includes(runID) && !recovery.interrupted.includes(runID)) recovery.resumed.push(runID)
+      markResumed(recovery, runID)
       return { kind: "resumed", done: live.done }
     }
+    if (recovery.seen.has(runID)) return current()
     // Everything is read before the run is claimed, so a failing read leaves it an orphan for the next sweep.
-    const info = (await options.store.get(runID))!
+    const info = await options.store.get(runID)
     if (!info) return { kind: "skipped" }
     if (info.status !== "running") return { kind: "final", ending: endingOfInfo(info) }
+    const parentID = info.parentRunID
+    const parentInfo = parentID === null ? undefined : await options.store.get(parentID)
+    // A running parent that is not here is another worker's to continue, and its child with it.
+    if (parentID !== null && !active.has(parentID) && parentInfo?.status === "running") return { kind: "skipped" }
+    if (!(await understands(runID))) {
+      recovery.incompatible.push(runID)
+      return { kind: "skipped" }
+    }
     // A run restarted while it only waited for a reply has not done anything that could have ended its process.
     const resumes = (await options.store.events(runID)).filter(
       (event) => event.type === "run.resumed" && !event.waiting,
     ).length
     const exhausted = resumes >= recovery.maxResumes
-    const checkpoint = await options.store.lastCheckpoint(runID)
-    const messages = (await options.store.messages(runID)) ?? checkpoint?.messages ?? []
-    const parentID = info.parentRunID
     const parentActive = () => parentID !== null && active.has(parentID) && !active.get(parentID)?.finishing
     const linked = parentID === null || (parentActive() && (await parentAwaitsChild(parentID, runID)))
     // Draft definitions are not retained, so a draft run cannot be restored and is closed instead.
@@ -1201,105 +1248,169 @@ export function create(options: Options) {
       !draft &&
       recovery.resume &&
       !exhausted &&
-      checkpoint !== undefined &&
+      (await options.store.lastCheckpoint(runID)) !== undefined &&
       (parentID === null || (parentActive() && linked))
-    // A resumed parent's in-memory child totals are gone; recover the children that finished before the crash.
-    const finishedChildren = resumable
-      ? (await options.store.children(runID)).filter((child) => child.status !== "running")
-      : []
-    const delegated = resumable
-      ? {
-          usage: finishedChildren.reduce((sum, child) => TokenUsage.add(sum, child.usage), TokenUsage.empty()),
-          children: new Set(finishedChildren.map((child) => child.id)),
-        }
-      : undefined
+    // Whoever gave the run its authority must still have it before it costs or changes anything more.
+    const refusal = resumable ? await options.authorize?.(info) : undefined
+    const resolved =
+      resumable && refusal === undefined
+        ? options.agents.recover
+          ? await options.agents.recover(info)
+          : options.agents.get(info.agentID)
+        : undefined
     // Another process may have found the same orphan, and only one may continue or close it.
     if (!(await options.store.adopt(runID, stale, owner))) {
       const raced = active.get(runID)
       if (raced?.done) {
-        recovery.seen.add(runID)
-        if (!recovery.resumed.includes(runID) && !recovery.interrupted.includes(runID)) recovery.resumed.push(runID)
+        markResumed(recovery, runID)
         return { kind: "resumed", done: raced.done }
       }
-      const latest = await options.store.get(runID)
-      return latest && latest.status !== "running"
-        ? { kind: "final", ending: endingOfInfo(latest) }
-        : { kind: "skipped" }
+      return current()
     }
     recovery.seen.add(runID)
-    // Best effort: the run is this process's now, so a failure here must not leave it unattended.
-    await recoverWrites(info).catch((cause: unknown) => console.error(`Could not check run ${runID}'s writes.`, cause))
     const refuse = async (errors: Agent.RecoveryErrors): Promise<Taken> => {
-      const outcome: Store.Outcome = {
-        status: "failed",
-        stopReason: "error",
-        answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
-        ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
-        steps: info.steps,
-        toolCalls: info.toolCalls,
-        toolErrors: info.toolErrors,
-        usage: info.usage,
-        messages,
-      }
-      unrecorded.set(runID, outcome)
-      await close(runID, outcome)
+      const outcome = await closeAdopted(
+        info,
+        {
+          status: "failed",
+          stopReason: "error",
+          answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+        },
+        recovery,
+      )
       recovery.refused.push({ runID, errors })
       return { kind: "closed", ending: endingOf(outcome) }
     }
-    if (resumable) {
-      const resolved = options.agents.recover ? await options.agents.recover(info) : options.agents.get(info.agentID)
-      if (resolved && "errors" in resolved) return refuse(resolved.errors)
-      if (resolved) {
-        // A spec that names a provider but no model ran on the provider's first one, which may have changed since.
-        const agent =
-          info.snapshot && resolved.provider && !resolved.model ? { ...resolved, model: info.model } : resolved
-        const own = snapshot(options, agent)
-        if (info.snapshot && own.model.id !== info.model)
-          return refuse([{ path: ["model"], message: `Model '${info.model}' is no longer available` }])
-        const parent: Parent | undefined =
-          parentID === null
-            ? undefined
-            : {
-                runID: parentID,
-                rules: rulesets.get(parentID),
-                depth: depths.get(parentID) ?? 0,
-              }
-        const inherited = parentID === null ? undefined : runSettings.get(parentID)
-        const settings = inherited ? { ...inherited, model: own.model } : own
-        const done = launch(info, agent, {
-          tools: toolsFor(agent),
-          ...(parent ? { parent } : {}),
-          resume: checkpoint,
-          ...(delegated ? { delegated } : {}),
-          settings,
-          recovery,
-        })
-        recovery.resumed.push(runID)
-        return { kind: "resumed", done }
-      }
+    if (refusal !== undefined) return refuse([{ path: ["access"], message: refusal }])
+    if (resolved && "errors" in resolved) return refuse(resolved.errors)
+    if (resumable && resolved) {
+      // A spec that names a provider but no model ran on the provider's first one, which may have changed since.
+      const agent =
+        info.snapshot && resolved.provider && !resolved.model ? { ...resolved, model: info.model } : resolved
+      const own = snapshot(options, agent)
+      if (info.snapshot && own.model.id !== info.model)
+        return refuse([{ path: ["model"], message: `Model '${info.model}' is no longer available` }])
+      // Best effort: the run is this process's now, so a failure here must not leave it unattended.
+      await recoverWrites(info).catch((cause: unknown) =>
+        console.error(`Could not check run ${runID}'s writes.`, cause),
+      )
+      // Read again now that nobody else can change them: the process this was taken from may have got further.
+      const [checkpoint, children] = await Promise.all([
+        options.store.lastCheckpoint(runID),
+        // The in-memory child totals are gone; recover the children that finished before the crash.
+        options.store.children(runID),
+      ]).catch(async (cause: unknown) => {
+        await options.store.adopt(runID, owner, stale)
+        recovery.seen.delete(runID)
+        throw cause
+      })
+      const finished = children.filter((child) => child.status !== "running")
+      const parent: Parent | undefined =
+        parentID === null
+          ? undefined
+          : {
+              runID: parentID,
+              rules: rulesets.get(parentID),
+              depth: depths.get(parentID) ?? 0,
+            }
+      const inherited = parentID === null ? undefined : runSettings.get(parentID)
+      const done = launch(info, agent, {
+        tools: toolsFor(agent),
+        ...(parent ? { parent } : {}),
+        resume: checkpoint,
+        delegated: { usage: usageOf(finished), children: new Set(finished.map((child) => child.id)) },
+        settings: inherited ? { ...inherited, model: own.model } : own,
+        recovery,
+      })
+      recovery.resumed.push(runID)
+      return { kind: "resumed", done }
     }
-    const outcome: Store.Outcome = {
-      status: "interrupted",
-      stopReason: "process_ended",
-      answer:
-        recovery.resume && draft
-          ? "The run stopped because its process ended. Draft runs are not resumed."
-          : recovery.resume && exhausted
-            ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
-            : "The run stopped because its process ended.",
-      ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
-      steps: info.steps,
-      toolCalls: info.toolCalls,
-      toolErrors: info.toolErrors,
-      usage: info.usage,
-      messages,
-    }
-    // It is this process's now, so no sweep would find it again.
-    unrecorded.set(runID, outcome)
-    await closeWrites(info).catch((cause: unknown) => console.error(`Could not settle run ${runID}'s writes.`, cause))
-    await close(runID, outcome)
+    const closing: Closing =
+      parentInfo?.status === "aborted"
+        ? CANCELLED_RUN
+        : {
+            ...PROCESS_ENDED,
+            ...(recovery.resume && draft
+              ? { answer: "The run stopped because its process ended. Draft runs are not resumed." }
+              : recovery.resume && exhausted
+                ? { answer: `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.` }
+                : {}),
+          }
+    const outcome = await closeAdopted(info, closing, recovery)
     recovery.interrupted.push(runID)
     return { kind: "closed", ending: endingOf(outcome) }
+  }
+
+  const usageOf = (runs: readonly Run.Info[]) =>
+    runs.reduce((sum, run) => TokenUsage.add(sum, run.usage), TokenUsage.empty())
+
+  /**
+   * Ends a run this process holds without continuing it. What it delegated ends first, so the usage it records holds
+   * theirs, and what it spent up to its last checkpoint is kept.
+   */
+  async function closeAdopted(info: Run.Info, closing: Closing, recovery?: Recovery): Promise<Store.Outcome> {
+    const delegated = await options.store.children(info.id)
+    for (const child of delegated.filter((child) => child.status === "running"))
+      await closeChild(child, closing.status === "aborted" ? CANCELLED_RUN : PROCESS_ENDED, recovery)
+    const checkpoint = await options.store.lastCheckpoint(info.id)
+    const outcome: Store.Outcome = {
+      ...closing,
+      ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
+      steps: checkpoint?.steps ?? info.steps,
+      toolCalls: checkpoint?.toolCalls ?? info.toolCalls,
+      toolErrors: checkpoint?.toolErrors ?? info.toolErrors,
+      usage: TokenUsage.add(checkpoint?.usage ?? info.usage, usageOf(await options.store.children(info.id))),
+      messages: (await options.store.messages(info.id)) ?? checkpoint?.messages ?? [],
+    }
+    // It is this process's now, so no sweep would find it again.
+    unrecorded.set(info.id, outcome)
+    await recoverWrites(info).catch((cause: unknown) => console.error(`Could not check run ${info.id}'s writes.`, cause))
+    await closeWrites(info).catch((cause: unknown) => console.error(`Could not settle run ${info.id}'s writes.`, cause))
+    await close(info.id, outcome)
+    return outcome
+  }
+
+  /** Ends what a run being closed had delegated. A child another live process holds is left to its own sweep. */
+  async function closeChild(child: Run.Info, closing: Closing, recovery?: Recovery) {
+    const live = active.get(child.id)
+    if (live?.done) {
+      live.controller.abort()
+      return void (await live.done)
+    }
+    const stale = await staleOwner(child.id)
+    if (stale === undefined || !(await options.store.adopt(child.id, stale, owner))) return
+    recovery?.seen.add(child.id)
+    await closeAdopted(child, closing, recovery)
+    recovery?.interrupted.push(child.id)
+  }
+
+  /** The owner of a running run whose lease has expired. */
+  async function staleOwner(runID: string): Promise<string | undefined> {
+    const leaseMs = snapshot(options).leaseMs ?? options.leaseMs ?? 30_000
+    return (await options.store.orphans(now() - leaseMs)).find((entry) => entry.runID === runID)?.owner
+  }
+
+  function cancel(runID: string) {
+    const run = active.get(runID)
+    if (!run || run.finishing) return false
+    run.controller.abort()
+    return true
+  }
+
+  /**
+   * Cancels an orphan that no process has recovered yet: it is taken over and ended, with its children and pending
+   * waits, without being continued. False when the run has ended or a live process holds it.
+   */
+  async function cancelOrphan(runID: string): Promise<boolean> {
+    await heartbeat()
+    // A sweep in this process may be taking it over, or have just started it.
+    await taking.get(runID)?.catch(() => undefined)
+    const stale = await staleOwner(runID)
+    if (stale === undefined) return cancel(runID)
+    const info = await options.store.get(runID)
+    if (!info || !(await options.store.adopt(runID, stale, owner))) return cancel(runID)
+    await closeAdopted(info, CANCELLED_RUN)
+    return true
   }
 
   /**
@@ -1581,12 +1692,9 @@ export function create(options: Options) {
     /** True until the run's last event is out. */
     isActive: live,
 
-    cancel(runID: string) {
-      const run = active.get(runID)
-      if (!run || run.finishing) return false
-      run.controller.abort()
-      return true
-    },
+    /** Cancels a run going on in this process, and its children. */
+    cancel,
+    cancelOrphan,
 
     /** Queues a follow-up message for a running run to append before its next step. False when it is not running. */
     send(runID: string, message: string) {
@@ -1630,11 +1738,17 @@ export function create(options: Options) {
         return 1 + depthOf(parentID, new Set(trail).add(runID))
       }
       const ordered = [...orphans].sort((left, right) => depthOf(left.runID) - depthOf(right.runID))
-      for (const { runID, owner: stale } of ordered) await takeOrphan(runID, stale, ctx)
+      // One run this process cannot read or restore stays an orphan, and must not stop the others.
+      for (const { runID, owner: stale } of ordered)
+        await takeOrphan(runID, stale, ctx).catch((cause: unknown) => {
+          console.error(`Could not recover run ${runID}; it is left for a later sweep or another worker.`, cause)
+          ctx.incompatible.push(runID)
+        })
       return {
         resumed: ctx.resumed,
         interrupted: ctx.interrupted,
         ...(ctx.refused.length ? { refused: ctx.refused } : {}),
+        ...(ctx.incompatible.length ? { incompatible: ctx.incompatible } : {}),
       }
     },
   }

@@ -12,6 +12,7 @@ import type { Wait } from "@xone/contracts/wait"
 
 import type { Loop } from "./loop"
 import type { Model } from "./model"
+import { Wait as Waits } from "./wait"
 
 /** A session still has running runs; cancel or wait for them before deleting it. */
 export class SessionActiveError extends Error {
@@ -181,8 +182,10 @@ export interface Store {
   /**
    * Stamps the event with the next `seq` and the time, and stores it. Refused on a run that was adopted and has
    * finished: the process it was taken from may still be running it, and must add nothing after `run.finished`.
+   * With `owner`, throws `Wait.Superseded` unless it still owns the run, so a process that lost a run publishes
+   * nothing into it.
    */
-  append(runID: string, input: Event.Input): Promise<Event.Info>
+  append(runID: string, input: Event.Input, owner?: string): Promise<Event.Info>
   /**
    * Records the outcome and appends `run.finished`, in one step. Finishing a finished run changes nothing and answers
    * with the event it already has, so a caller may retry. Undefined when `owner` does not own the run: another
@@ -212,8 +215,8 @@ export interface Store {
    */
   orphans(staleBefore: number): Promise<{ runID: string; owner: string }[]>
   /**
-   * Takes over an orphan: compare-and-swap. The run becomes `to`'s only if `from` still owns it, so when two
-   * processes find the same orphan only one wins. Returns whether this call took it.
+   * Takes over an orphan: compare-and-swap. The run becomes `to`'s only if it is still running and `from` still owns
+   * it, so when two processes find the same orphan only one wins. Returns whether this call took it.
    */
   adopt(runID: string, from: string, to: string): Promise<boolean>
   createSession(input: {
@@ -239,8 +242,11 @@ export interface Store {
   listSessions(query?: ListSessionsQuery): Promise<SessionPage>
   /** A session's runs, oldest first. */
   runs(sessionID: string): Promise<Run.Info[]>
-  /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
-  checkpoint(runID: string, snapshot: Loop.Checkpoint): Promise<void>
+  /**
+   * Stores what is needed to resume a run. Only the latest snapshot is kept. With `owner`, throws `Wait.Superseded`
+   * and stores nothing unless it holds the running run.
+   */
+  checkpoint(runID: string, snapshot: Loop.Checkpoint, owner?: string): Promise<void>
   lastCheckpoint(runID: string): Promise<Loop.Checkpoint | undefined>
   /**
    * Stores a write as `requested`, in one step with the checks. The same call with the same arguments keeps its
@@ -373,8 +379,9 @@ export function memory(): Store {
       })
       return insert(input)
     },
-    async append(runID, input) {
+    async append(runID, input, owner) {
       const run = entry(runID)
+      if (owner !== undefined && run.owner !== owner) throw new Waits.Superseded()
       if (run.adopted && run.info.status !== "running") throw new Error(`Run ${runID} was taken over and has finished`)
       return push(runID, input)
     },
@@ -432,7 +439,7 @@ export function memory(): Store {
         .map((run) => ({ runID: run.info.id, owner: run.owner })),
     async adopt(runID, from, to) {
       const run = runs.get(runID)
-      if (!run || run.owner !== from) return false
+      if (!run || run.owner !== from || run.info.status !== "running") return false
       run.owner = to
       run.adopted = true
       return true
@@ -513,7 +520,10 @@ export function memory(): Store {
       return { items: matching.slice(offset, offset + limit), total: matching.length, counts }
     },
     runs: async (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
-    checkpoint: async (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),
+    async checkpoint(runID, snapshot, owner) {
+      if (owner !== undefined && !holds(runID, owner)) throw new Waits.Superseded()
+      entry(runID).checkpoint = structuredClone(snapshot)
+    },
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
     async requestWrite(owner, { scope, ...input }) {
       if (!holds(input.runID, owner)) return undefined

@@ -1542,9 +1542,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         title === undefined ? undefined : Redact.text(title, values),
       )
     },
-    append: async (runID, input) => {
+    append: async (runID, input, owner) => {
       const values = await runSecretValues(runID)
-      return options.runs.append(runID, Redact.value(input, values) as Event.Input)
+      return options.runs.append(runID, Redact.value(input, values) as Event.Input, owner)
     },
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
@@ -1552,9 +1552,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (event) scheduleScoring(runID)
       return event
     },
-    checkpoint: async (runID, snapshot) => {
+    checkpoint: async (runID, snapshot, owner) => {
       const values = await runSecretValues(runID)
-      return options.runs.checkpoint(runID, Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1])
+      const safe = Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1]
+      return options.runs.checkpoint(runID, safe, owner)
     },
     createSession: (input) => {
       const values = redactionValues()

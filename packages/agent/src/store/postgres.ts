@@ -10,6 +10,7 @@ import { SQL } from "bun"
 import type { Loop } from "../loop"
 import type { Model } from "../model"
 import { Store } from "../store"
+import { Wait as Waits } from "../wait"
 import { Database } from "./database"
 import { Migrations } from "./migrations"
 
@@ -128,7 +129,7 @@ export function connect(sql: SQL): Store.Store {
         await insertRun(tx, input, info)
         return info
       }),
-    append: (runID, input) => insertEvent(sql, runID, input, true),
+    append: (runID, input, owner) => insertEvent(sql, runID, input, true, owner),
     finish: (runID, owner, outcome) =>
       sql.begin(async (tx) => {
         const rows: { owner: string; status: string; info: string }[] =
@@ -226,7 +227,8 @@ export function connect(sql: SQL): Store.Store {
     },
     async adopt(runID, from, to) {
       const rows: unknown[] =
-        await sql`UPDATE run SET owner = ${to}, adopted = TRUE WHERE id = ${runID} AND owner = ${from} RETURNING id`
+        await sql`UPDATE run SET owner = ${to}, adopted = TRUE
+          WHERE id = ${runID} AND owner = ${from} AND status = 'running' RETURNING id`
       return rows.length === 1
     },
     async createSession(input) {
@@ -309,9 +311,12 @@ export function connect(sql: SQL): Store.Store {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE session_id = ${sessionID} ORDER BY id`
       return rows.map(readInfo)
     },
-    async checkpoint(runID, snapshot) {
-      await sql`INSERT INTO run_checkpoint (run_id, snapshot) VALUES (${runID}, ${json(snapshot)}::text::json)
-        ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot`
+    async checkpoint(runID, snapshot, owner) {
+      if (owner === undefined) return putCheckpoint(sql, runID, snapshot)
+      await sql.begin(async (tx) => {
+        if (!(await lockRun(tx, runID, owner))) throw new Waits.Superseded()
+        await putCheckpoint(tx, runID, snapshot)
+      })
     },
     async lastCheckpoint(runID) {
       const rows: { snapshot: string }[] =
@@ -374,10 +379,7 @@ export function connect(sql: SQL): Store.Store {
         if (!(await lockRun(tx, wait.runID, owner))) return false
         await tx`INSERT INTO run_wait (id, run_id, status, data)
           VALUES (${wait.id}, ${wait.runID}, ${wait.status}, ${json(wait)}::text::json)`
-        if (checkpoint)
-          await tx`INSERT INTO run_checkpoint (run_id, snapshot)
-            VALUES (${wait.runID}, ${json(checkpoint)}::text::json)
-            ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot`
+        if (checkpoint) await putCheckpoint(tx, wait.runID, checkpoint)
         return true
       }),
     async getWait(id) {
@@ -452,6 +454,11 @@ function readWait(row: { data: string }) {
   return Wait.Info.parse(JSON.parse(row.data))
 }
 
+async function putCheckpoint(sql: SQL, runID: string, snapshot: Loop.Checkpoint) {
+  await sql`INSERT INTO run_checkpoint (run_id, snapshot) VALUES (${runID}, ${json(snapshot)}::text::json)
+    ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot`
+}
+
 /** Holds the run's row, so no `adopt` or `finish` lands between the ownership check and the write. */
 async function lockRun(sql: SQL, runID: string, owner: string) {
   const rows: unknown[] = await sql`SELECT id FROM run
@@ -493,17 +500,31 @@ function readWrite(row: { data: string }) {
 }
 
 /** Takes the next `seq` and stores the event in one statement; the run's row lock makes other writers wait. */
-/** `guarded` refuses an adopted run that has finished. The row lock makes a racing `finish` commit first and be seen. */
-async function insertEvent(sql: SQL, runID: string, input: Event.Input, guarded = false): Promise<Event.Info> {
+/**
+ * `guarded` refuses an adopted run that has finished, and `owner` a run it no longer owns. The row lock makes a racing
+ * `finish` or `adopt` commit first and be seen.
+ */
+async function insertEvent(
+  sql: SQL,
+  runID: string,
+  input: Event.Input,
+  guarded = false,
+  owner?: string,
+): Promise<Event.Info> {
   const time = new Date().toISOString()
   const rows: { seq: number }[] = await sql`WITH next AS (
       UPDATE run SET last_seq = last_seq + 1
-      WHERE id = ${runID} AND NOT (${guarded}::boolean AND adopted AND status <> 'running') RETURNING last_seq
+      WHERE id = ${runID} AND NOT (${guarded}::boolean AND adopted AND status <> 'running')
+        AND (${owner ?? null}::text IS NULL OR owner = ${owner ?? null}::text) RETURNING last_seq
     )
     INSERT INTO run_event (run_id, seq, type, time, data)
     SELECT ${runID}::text, next.last_seq, ${input.type}::text, ${time}::text, ${json(input)}::text::json FROM next
     RETURNING run_event.seq::int AS seq`
-  if (!rows[0]) throw new Error(`Unknown run ${runID}, or it was taken over and has finished`)
+  if (!rows[0]) {
+    const found: { owner: string }[] = await sql`SELECT owner FROM run WHERE id = ${runID}`
+    if (owner !== undefined && found[0] && found[0].owner !== owner) throw new Waits.Superseded()
+    throw new Error(`Unknown run ${runID}, or it was taken over and has finished`)
+  }
   return { ...input, runID, seq: rows[0].seq, time } as Event.Info
 }
 
