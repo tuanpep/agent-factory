@@ -231,6 +231,7 @@ test("every API route has an explicit access policy", () => {
     "auth.ssoCallback",
     "auth.ssoProviders",
     "auth.ssoStart",
+    "channel.events",
     "connection.oauthCallback",
     "health.get",
     "trigger.webhook",
