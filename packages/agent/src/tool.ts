@@ -5,6 +5,7 @@ import type { z } from "zod"
 import type { Event } from "@xone/contracts/event"
 import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Memory } from "@xone/contracts/memory"
+import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
@@ -62,6 +63,8 @@ export interface Info<Input = unknown> {
   input: z.ZodType<Input>
   /** Applies run-specific input before computing permission resources and executing the tool. */
   prepareInput?: (input: Input, context: PrepareContext) => PreparedInput<Input>
+  /** The connections a call of this run would use, by reference. Reads records only: nothing is decrypted or sent. */
+  connections?: (run: { runID: string; userID?: string }) => Promise<Target[]>
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
   execute: (input: Input, context: Context) => Promise<Result>
@@ -95,6 +98,11 @@ export interface Info<Input = unknown> {
   remoteName?: string
   /** MCP tools only: a copy that calls the given remote tool name while keeping this tool's adapted name. */
   rebindRemote?: (remoteName: string) => Info
+}
+
+/** A connection a call would use, and whether it can be used now. */
+export type Target = PermissionContract.ConnectionRef & {
+  state: "connected" | "missing" | "disabled" | "unauthorized" | "outdated"
 }
 
 /** An error whose message the model can act on. Any other throw is reported as unexpected. */

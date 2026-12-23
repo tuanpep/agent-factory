@@ -88,6 +88,11 @@ export interface Options {
   leaseMs?: number
   /** `recover` closes a run as `interrupted` once it has been resumed this many times. Defaults to 3. */
   maxResumes?: number
+  /**
+   * Why a run's user, agent or other authority may no longer make tool calls, or undefined while it still may. Asked
+   * before each approval and again right before each call is sent. `approvedBy` is who allowed the call.
+   */
+  authorize?: (run: Run.Info, approvedBy?: string) => Promise<string | undefined>
   /** Content guards applied at the loop's stages in list order. */
   guards?: readonly Guard.Guard[]
   /**
@@ -286,6 +291,8 @@ export function create(options: Options) {
   const children = new Map<string, Set<string>>()
   const childUsage = new Map<string, TokenUsage.Info>()
   const rulesets = new Map<string, PermissionContract.Ruleset>()
+  /** Today's rules of each live run. See `rulesNow`. */
+  const currentRules = new Map<string, () => PermissionContract.Ruleset | undefined>()
   const runSettings = new Map<string, Behavior>()
   // Final outcomes of `handoff` task calls, read by the loop to end the parent run.
   const handoffs = new Map<string, Map<string, Loop.Handoff>>()
@@ -856,6 +863,41 @@ export function create(options: Options) {
     }
   }
 
+  /**
+   * Today's rules for a run. A run keeps its release's rules, as it keeps its prompt and tools; only a draft, which is
+   * not a release, is read again. Base rules changed since the run started also apply where they are stricter,
+   * and a child is never looser than its parent. Undefined when the agent, or a parent's, is gone.
+   */
+  function rulesNow(
+    agent: Agent.Info,
+    started: PermissionContract.Ruleset,
+    parentRunID: string | undefined,
+  ): PermissionContract.Ruleset | undefined {
+    const registry = options.agents as ResolvingRegistry
+    const draft = agent.target?.kind === "draft"
+    const registered = (draft ? undefined : registry.get(agent.id)) ?? registry.get(agent.id, "draft")
+    if (!registered) return undefined
+    const base = snapshot(options, registered).ruleset
+    const merged = PermissionPolicy.merge(base, (draft ? registered : agent).permission)
+    const changed = Object.entries(base).filter(([key, rule]) => JSON.stringify(rule) !== JSON.stringify(started[key]))
+    const own = changed.reduce<PermissionContract.Ruleset>((rules, [key, rule]) => {
+      const held = rules[key] ?? rules["*"] ?? "allow"
+      return { ...rules, ...PermissionPolicy.strictest({ [key]: held }, { [key]: rule }) }
+    }, merged)
+    const parent = parentRunID === undefined ? undefined : currentRules.get(parentRunID)
+    if (!parent) return own
+    const inherited = parent()
+    return inherited && PermissionPolicy.strictest(inherited, own)
+  }
+
+  /** What a run may do now. See `Loop.Options.authority`. */
+  async function authorityOf(run: Run.Info, approvedBy?: string) {
+    const refusal = await options.authorize?.(run, approvedBy)
+    if (refusal !== undefined) return { refusal }
+    const ruleset = currentRules.get(run.id)?.()
+    return ruleset ? { ruleset } : { refusal: "The agent of this run is no longer available." }
+  }
+
   /** Runs the loop for a stored run and closes it when the loop ends. */
   function launch(
     info: Run.Info,
@@ -867,6 +909,7 @@ export function create(options: Options) {
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
     const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
     rulesets.set(info.id, rules)
+    currentRules.set(info.id, () => rulesNow(agent, settings.ruleset, parent?.runID))
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
     if (delegated) childUsage.set(info.id, delegated.usage)
@@ -938,6 +981,7 @@ export function create(options: Options) {
             unattendedOnAsk,
           ),
           connection: connection.scoped(settings.permissionTimeoutMs, info.userID, unattendedOnAsk),
+          authority: (approvedBy) => authorityOf(info, approvedBy),
           maxSteps: agent.maxSteps,
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
@@ -1003,7 +1047,9 @@ export function create(options: Options) {
           ...(controller.signal.aborted && outcome.status !== "aborted" ? cancelled(outcome) : outcome),
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
-        ;[depths, children, childUsage, rulesets, runSettings, handoffs].forEach((map) => map.delete(info.id))
+        ;[depths, children, childUsage, rulesets, currentRules, runSettings, handoffs].forEach((map) =>
+          map.delete(info.id),
+        )
         if (parent) children.get(parent.runID)?.delete(info.id)
         await close(info.id, total).catch((cause: unknown) => {
           console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)

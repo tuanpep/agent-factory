@@ -29,6 +29,24 @@ export interface AskInput {
   tainted?: boolean
   /** The tool's effect, used when no rule matches the tool or `*`. */
   effect?: "read" | "idempotent" | "unsafe"
+  pin?: PermissionContract.Request["pin"]
+  connections?: PermissionContract.ConnectionRef[]
+  attempt?: number
+  /**
+   * What the request, its event and `list` carry in place of `arguments` and `resources`, which may hold secrets and
+   * are only decided on.
+   */
+  shown?: { arguments: string; resources: string[] }
+  /** Today's rules, when they may differ from the run's: the stricter of the two decides. */
+  current?: PermissionContract.Ruleset
+  /** Ask even where the rules, a saved approval or an `always` grant would allow. A `deny` still denies. */
+  confirm?: boolean
+  /** Judges an edit before it is recorded: whether it changes the call, and what of it may be stored. */
+  review?: (edited: string) => Promise<{ changed: boolean; recorded: string }>
+  /** The edit that made this request, recorded again when the edited call is approved. */
+  priorEdit?: { original: string; edited: string }
+  /** Called when a person allows the call. */
+  approved?: (repliedBy: string | undefined) => void
 }
 
 export interface QuestionInput {
@@ -73,6 +91,7 @@ export function create(options: Options): Gate {
         message?: string,
         remember?: boolean,
         edit?: PermissionContract.Edit,
+        repliedBy?: string,
       ) => void
     }
   >()
@@ -92,6 +111,23 @@ export function create(options: Options): Gate {
     return approved !== undefined && input.resources.every((resource) => approved.has(resource))
   }
 
+  /** What the rules, saved approvals and this run's `always` grants say about a call right now. */
+  async function decide(
+    input: AskInput,
+    ruleset: PermissionContract.Ruleset,
+    agentID: string | null,
+    locked: boolean,
+    userID: string | undefined,
+  ): Promise<PermissionContract.Action> {
+    const saved = locked ? [] : ((await options.saved?.list()) ?? [])
+    const under = (rules: PermissionContract.Ruleset) =>
+      locked
+        ? PermissionPolicy.evaluateAll(rules, input.tool, input.resources, input.effect)
+        : PermissionPolicy.evaluateSaved(rules, saved, agentID, input.tool, input.resources, userID, input.effect)
+    const action = input.current ? PermissionPolicy.stricter(under(ruleset), under(input.current)) : under(ruleset)
+    return action === "ask" && !locked && granted(input) ? "allow" : action
+  }
+
   async function ask(
     input: AskInput,
     ruleset: PermissionContract.Ruleset,
@@ -104,23 +140,14 @@ export function create(options: Options): Gate {
   ): Promise<Decision> {
     // A locked tool still follows direct allow/deny/ask rules, but saved approvals never cover it.
     const locked = noRemember.includes(input.tool)
-    const action = locked
-      ? PermissionPolicy.evaluateAll(ruleset, input.tool, input.resources, input.effect)
-      : PermissionPolicy.evaluateSaved(
-          ruleset,
-          (await options.saved?.list()) ?? [],
-          agentID,
-          input.tool,
-          input.resources,
-          userID,
-          input.effect,
-        )
+    const action = await decide(input, ruleset, agentID, locked, userID)
     if (action === "deny") return { allowed: false, reason: "denied" }
-    if (action === "allow" || (!locked && granted(input))) return { allowed: true }
+    if (action === "allow" && !input.confirm) return { allowed: true }
     // Cancelled while the rules were read: `release` has run already and would not find this request.
     if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
-    const request = { id: Id.create("permission"), ...input }
+    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, ...asked } = input
+    const request = { id: Id.create("permission"), ...asked, ...shown }
     // Register before publishing: a listener may reply synchronously, inside publish.
     const answer = new Promise<{
       reply: PermissionContract.Reply
@@ -128,6 +155,7 @@ export function create(options: Options): Gate {
       message?: string
       remember: boolean
       edit?: PermissionContract.Edit
+      repliedBy?: string
     }>((resolve) => {
       const timer = setTimeout(() => settle("reject", true), timeoutMs ?? options.timeoutMs)
       const settle = (
@@ -136,6 +164,7 @@ export function create(options: Options): Gate {
         message?: string,
         remember?: boolean,
         edit?: PermissionContract.Edit,
+        repliedBy?: string,
       ) => {
         clearTimeout(timer)
         pending.delete(request.id)
@@ -146,6 +175,7 @@ export function create(options: Options): Gate {
           remember: reply === "always" && remember === true && options.saved !== undefined,
           ...(reply === "reject" && message ? { message } : {}),
           ...(reply !== "reject" && edit ? { edit } : {}),
+          ...(repliedBy ? { repliedBy } : {}),
         })
       }
       pending.set(request.id, { request, settle })
@@ -160,9 +190,23 @@ export function create(options: Options): Gate {
     // An unattended run cannot wait for a person: reject immediately with feedback for the model.
     const autoRejected = onAsk === "reject" && pending.has(request.id)
     if (autoRejected) pending.get(request.id)?.settle("reject", false, UNATTENDED_REJECTION)
-    const answered = await answer
+    const { edit, ...answered } = await answer
+    const judged = edit
+      ? ((await review?.(edit.arguments)) ?? {
+          changed: !sameJson(input.arguments, edit.arguments),
+          recorded: edit.arguments,
+        })
+      : undefined
+    // An edit that changes the call replaces it, so this reply covers neither the old call nor the new one.
+    const changed = judged?.changed === true
     // A locked tool asks every time: its `always` neither saves a rule nor covers the rest of the run.
-    const { remember, edit, ...result } = locked ? { ...answered, remember: false } : answered
+    const { remember: wanted, ...result } = answered
+    const remember = wanted && !locked && !changed
+    const recorded = changed
+      ? { original: request.arguments, edited: judged.recorded }
+      : result.reply === "reject"
+        ? undefined
+        : priorEdit
     await options.publish(input.runID, {
       type: "permission.replied",
       requestID: request.id,
@@ -170,18 +214,21 @@ export function create(options: Options): Gate {
       ...result,
       ...(autoRejected ? { unattended: true } : {}),
       ...(remember ? { remembered: true } : {}),
-      ...(edit ? { edit: { original: input.arguments, edited: edit.arguments } } : {}),
+      ...(changed && review ? { invalidated: true } : {}),
+      ...(recorded ? { edit: recorded } : {}),
     })
     if (remember) await save(input, agentID, userID)
-    if (result.reply === "always" && !locked) {
+    if (result.reply === "always" && !locked && !changed) {
       const tools = always.get(input.runID) ?? new Map<string, Set<string>>()
-      const approved = tools.get(input.tool) ?? new Set<string>()
-      input.resources.forEach((resource) => approved.add(resource))
-      always.set(input.runID, tools.set(input.tool, approved))
+      const approvedResources = tools.get(input.tool) ?? new Set<string>()
+      input.resources.forEach((resource) => approvedResources.add(resource))
+      always.set(input.runID, tools.set(input.tool, approvedResources))
     }
-    return result.reply === "reject"
-      ? { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
-      : { allowed: true, ...(edit ? { arguments: edit.arguments } : {}) }
+    if (result.reply === "reject")
+      return { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
+    if (changed) return { allowed: true, arguments: edit!.arguments }
+    approved?.(result.repliedBy)
+    return { allowed: true }
   }
 
   async function askQuestion(
@@ -266,6 +313,7 @@ export function create(options: Options): Gate {
     return {
       ...base,
       ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID, onAsk),
+      standing: (input) => decide(input, ruleset, agentID, noRemember.includes(input.tool), userID),
       askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onAsk),
       reconfirm: (tool) =>
         scopedGate(
@@ -283,6 +331,8 @@ export function create(options: Options): Gate {
   const gate: Gate = {
     ask: (input, signal) => ask(input, options.ruleset, null, [], signal),
 
+    standing: (input) => decide(input, options.ruleset, null, false, undefined),
+
     askQuestion: (input, signal) => askQuestion(input, signal, options.timeoutMs),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
@@ -299,9 +349,10 @@ export function create(options: Options): Gate {
       message?: string,
       remember?: boolean,
       edit?: PermissionContract.Edit,
+      repliedBy?: string,
     ) {
       const entry = pending.get(requestID)
-      entry?.settle(reply, false, message, remember, edit)
+      entry?.settle(reply, false, message, remember, edit, repliedBy)
       return entry !== undefined
     },
 
@@ -336,7 +387,28 @@ export function create(options: Options): Gate {
   return gate
 }
 
+/** True when two argument strings are the same JSON value, whatever their spacing and key order. */
+function sameJson(a: string, b: string): boolean {
+  const canonical = (raw: string) => {
+    try {
+      return JSON.stringify(JSON.parse(raw), (_, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+          : value,
+      )
+    } catch {
+      return raw
+    }
+  }
+  return canonical(a) === canonical(b)
+}
+
 export interface Gate {
+  /**
+   * What would be decided without asking anyone, for checking again that a call may still be sent. `allow` includes
+   * this run's `always` grants.
+   */
+  standing(input: AskInput): Promise<PermissionContract.Action>
   /** `signal` is the run's: once aborted, nobody is asked any more. */
   ask(input: AskInput, signal?: AbortSignal): Promise<Decision>
   /** Asks a person a question with the gate's timeout; resolves with no answer and `timedOut` when nobody replies. */
@@ -364,7 +436,8 @@ export interface Gate {
   reconfirm(tool: string): Gate
   /**
    * Returns false when no request with that ID is waiting. `remember` with `always` saves the grant for the run's
-   * agent beyond this run. `edit` with `once` or `always` replaces the call's arguments before it runs.
+   * agent beyond this run. An `edit` that changes the arguments grants nothing: `ask` resolves with them, and the
+   * caller checks and asks about the edited call. `repliedBy` is the user answering.
    */
   reply(
     requestID: string,
@@ -372,6 +445,7 @@ export interface Gate {
     message?: string,
     remember?: boolean,
     edit?: PermissionContract.Edit,
+    repliedBy?: string,
   ): boolean
   /** Returns false when no question with that ID is waiting. */
   answerQuestion(requestID: string, answer: string): boolean

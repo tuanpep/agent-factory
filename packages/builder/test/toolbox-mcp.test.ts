@@ -444,3 +444,37 @@ test("restarted builders keep published MCP snapshots and refuse live definition
   expect(second.builder.agents.get(agentID)?.errors[0]?.message).toContain("MCP tool 'echo_ping' changed on the server")
   expect(second.builder.catalogTools().some((tool) => tool.name === "echo_ping")).toBe(false)
 })
+
+test("a toolbox MCP call edited after approval is asked about again, and a rule change stops it", async () => {
+  await using remote = httpMcp({ names: () => ["add"] })
+  await using ctx = await setup({
+    script: [{ calls: [{ name: "echo_add", arguments: { amount: 42 } }] }, { text: "Done." }],
+  })
+  const created = await createToolbox(ctx.builder, mcpInput(remote.url))
+  await publishToolbox(ctx.builder, created.id)
+  const saved = await ctx.builder.agents.create(
+    AgentSpec.Input.parse({ name: "adder", tools: [{ toolbox: created.id, version: 2 }] }),
+    admin,
+  )
+  if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
+  const settings = ctx.builder.settings.get()
+  await ctx.builder.settings.update({ ...settings, permission: { echo_add: "ask" } })
+
+  const asked: { id: string; arguments: string }[] = []
+  ctx.builder.engine.subscribeAll((event) => {
+    if (event.type !== "permission.asked") return
+    asked.push(event.request)
+    if (asked.length === 1)
+      ctx.builder.engine.permission.reply(event.request.id, "once", undefined, false, { arguments: '{"amount":43}' })
+    else
+      void ctx.builder.settings
+        .update({ ...ctx.builder.settings.get(), permission: { echo_add: "deny" } })
+        .then(() => ctx.builder.engine.permission.reply(event.request.id, "once"))
+  })
+  const run = await ctx.builder.engine.run({ task: "add", agentID: saved.spec.id })
+
+  expect(asked.map((request) => JSON.parse(request.arguments))).toEqual([{ amount: 42 }, { amount: 43 }])
+  expect(remote.called).toEqual([])
+  const events = await ctx.builder.engine.store.events(run.runID)
+  expect(events.find((event) => event.type === "tool.finished")).toMatchObject({ approval: "denied", isError: true })
+})

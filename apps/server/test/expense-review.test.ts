@@ -169,6 +169,30 @@ describe("approval and the ticket write", () => {
     expect(ctx.tickets.writes).toHaveLength(1)
   })
 
+  test("an edited amount needs a new approval, and replaying the old one writes nothing", async () => {
+    const ctx = await setup([turns.ticket(), turns.report(), turns.submit()])
+    const run = await ctx.launch()
+    const asked = async (count: number) => {
+      const events = await ctx.follow(run.id, {
+        until: (event) => event.type === "permission.asked" && event.request.attempt === count,
+      })
+      const last = events.at(-1)
+      if (last?.type !== "permission.asked") throw new Error("No approval was asked for")
+      return last.request
+    }
+    const first = await asked(1)
+    await ctx.reviewer.permission.reply(first.id, "once", undefined, undefined, { arguments: '{"amount":43}' })
+    const second = await asked(2)
+
+    await expect(ctx.reviewer.permission.reply(first.id, "once")).rejects.toMatchObject({ status: 404 })
+    expect(ctx.tickets.writes).toEqual([])
+
+    await ctx.reviewer.permission.reply(second.id, "once")
+    const events = await ctx.follow(run.id)
+    expect(ctx.tickets.writes.map((write) => write.body)).toEqual([{ amount: 43 }])
+    expect(ExpenseReview.confirmations(events)).toHaveLength(1)
+  })
+
   test("a lost ticket response is not retried and is never a confirmed ticket", async () => {
     const ctx = await setup([turns.ticket(), turns.report(), turns.submit()])
     ctx.tickets.hold()
@@ -290,7 +314,6 @@ describe("releases", () => {
 describe("not yet available", () => {
   test.todo("Chat and Studio render the run's decision and missing-report warning (apps: neither reads them)")
   test.todo("restart during approval keeps the request and accepts one reply (engine: pending approvals are in memory)")
-  test.todo("an edited amount needs a new approval (permission gate: an edit runs under the reply that made it)")
   test.todo("a lost response is recorded as unknown until verified (contracts and engine: no effect status)")
   test.todo("a reviewer other than the requester approves (access: only the run's user or an admin may reply)")
   test.todo("the policy is selected from trusted attributes (builder: an agent lists fixed knowledge bases)")
