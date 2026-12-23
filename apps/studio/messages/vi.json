@@ -707,6 +707,10 @@
           "created": "Tạo khóa trợ lý",
           "revoked": "Thu hồi khóa trợ lý"
         },
+        "binding": {
+          "created": "Tạo liên kết tích hợp",
+          "revoked": "Thu hồi liên kết tích hợp"
+        },
         "provider": {
           "created": "Tạo nhà cung cấp",
           "updated": "Cập nhật nhà cung cấp",

@@ -17,6 +17,7 @@ import { Event } from "./event"
 import { Guardrail } from "./guardrail"
 import { Evaluation } from "./evaluation"
 import { Health } from "./health"
+import { Integration } from "./integration"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
 import { McpEndpoint } from "./mcp-endpoint"
@@ -609,6 +610,23 @@ export const routes = {
       response: Trigger.KeyResult,
     },
     revoke: { method: "POST", path: "/api/agents/:agentID/keys/:keyID/revoke", response: Trigger.Key },
+  },
+  /** Bindings that let an external caller start one published version and read its own runs. */
+  integration: {
+    list: { method: "GET", path: "/api/agents/:agentID/bindings", response: z.array(Integration.Binding) },
+    create: {
+      method: "POST",
+      path: "/api/agents/:agentID/bindings",
+      body: Integration.BindingInput,
+      response: Integration.Binding,
+    },
+    revoke: {
+      method: "POST",
+      path: "/api/agents/:agentID/bindings/:bindingID/revoke",
+      response: Integration.Binding,
+    },
+    /** A bound agent key reads the run one of its own requests started. */
+    status: { method: "GET", path: "/api/integration/requests/:requestID", response: Integration.Status },
   },
   provider: {
     list: { method: "GET", path: "/api/providers", response: z.array(Provider.Detail) },

@@ -165,6 +165,11 @@ export interface StartInput {
   triggerID?: string
   /** Where the run started from. Server-set; a subagent run inherits its parent's origin. */
   origin?: Run.Origin
+  /**
+   * The integration request that starts it, bound to the run in the same write: a second start with the same identity
+   * throws `Store.DuplicateRequestError`. Only for runs without a session.
+   */
+  request?: Store.RequestInput
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
   /** Start tainted because the task came from an untrusted source such as a webhook body. */
@@ -734,6 +739,7 @@ export function create(options: Options) {
     const pins = toolPins(agent)
     const snapshotted = snapshotOf(agent, input.label)
     const parts = agent.parts ?? []
+    if (input.request && session) throw new ConflictError("A run with a request ID cannot continue a session")
     const run = {
       id: Id.create("run"),
       task,
@@ -745,6 +751,7 @@ export function create(options: Options) {
       ...(userID ? { userID } : {}),
       ...(input.triggerID ? { triggerID: input.triggerID } : {}),
       ...(origin ? { origin } : {}),
+      ...(input.request ? { request: input.request } : {}),
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
@@ -967,7 +974,8 @@ export function create(options: Options) {
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
     const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
     rulesets.set(info.id, rules)
-    const scope = (parent && scopes.get(parent.runID)) ?? info.sessionID ?? info.id
+    // An integration caller's runs share one scope, so an unresolved write is not sent again by its next run.
+    const scope = (parent && scopes.get(parent.runID)) ?? info.request?.caller ?? info.sessionID ?? info.id
     scopes.set(info.id, scope)
     currentRules.set(info.id, () => rulesNow(agent, settings.ruleset, parent?.runID))
     runSettings.set(info.id, settings)
@@ -1356,7 +1364,9 @@ export function create(options: Options) {
     })
     // It is this process's now, so no sweep would find it again.
     unrecorded.set(info.id, outcome)
-    await recoverWrites(info).catch((cause: unknown) => console.error(`Could not check run ${info.id}'s writes.`, cause))
+    await recoverWrites(info).catch((cause: unknown) =>
+      console.error(`Could not check run ${info.id}'s writes.`, cause),
+    )
     await closeWrites(info).catch((cause: unknown) => console.error(`Could not settle run ${info.id}'s writes.`, cause))
     await close(info.id, outcome)
     return outcome

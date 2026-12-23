@@ -94,6 +94,15 @@ const STEPS = [
    );
    CREATE INDEX run_wait_run ON run_wait (run_id, id);
    CREATE INDEX run_wait_pending ON run_wait (id) WHERE status = 'pending';`,
+  // What each integration request identity was bound to. No reference to the run: a deleted run is never run again.
+  `CREATE TABLE run_request (
+     caller     TEXT COLLATE "C" NOT NULL,
+     request_id TEXT COLLATE "C" NOT NULL,
+     digest     TEXT NOT NULL,
+     run_id     TEXT COLLATE "C" NOT NULL,
+     PRIMARY KEY (caller, request_id)
+   );
+   CREATE INDEX run_request_digest ON run_request (caller, digest, run_id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -113,8 +122,30 @@ export function connect(sql: SQL): Store.Store {
   return {
     async create(input) {
       const info = Store.initial(input)
-      await insertRun(sql, input, info)
+      const request = input.request
+      if (!request) {
+        await insertRun(sql, input, info)
+        return info
+      }
+      // A concurrent insert of the same identity waits here for the first to commit, then inserts nothing.
+      await sql.begin(async (tx) => {
+        const bound: unknown[] = await tx`INSERT INTO run_request (caller, request_id, digest, run_id)
+          VALUES (${request.caller}, ${request.id}, ${request.digest}, ${input.id})
+          ON CONFLICT DO NOTHING RETURNING run_id`
+        if (!bound.length) throw new Store.DuplicateRequestError("This request ID is already bound to a run")
+        await insertRun(tx, input, info)
+      })
       return info
+    },
+    async request(caller, id) {
+      const rows: { run_id: string; digest: string }[] = await sql`SELECT run_id, digest FROM run_request
+        WHERE caller = ${caller} AND request_id = ${id}`
+      return rows[0] && { runID: rows[0].run_id, digest: rows[0].digest }
+    },
+    async requestRuns(caller, digest) {
+      const rows: { run_id: string }[] = await sql`SELECT run_id FROM run_request
+        WHERE caller = ${caller} AND digest = ${digest} ORDER BY run_id`
+      return rows.map((row) => row.run_id)
     },
     continueSession: (input, previousRunID, title) =>
       sql.begin(async (tx) => {
@@ -226,8 +257,7 @@ export function connect(sql: SQL): Store.Store {
       return rows.map(({ runID, owner }) => ({ runID, owner }))
     },
     async adopt(runID, from, to) {
-      const rows: unknown[] =
-        await sql`UPDATE run SET owner = ${to}, adopted = TRUE
+      const rows: unknown[] = await sql`UPDATE run SET owner = ${to}, adopted = TRUE
           WHERE id = ${runID} AND owner = ${from} AND status = 'running' RETURNING id`
       return rows.length === 1
     },

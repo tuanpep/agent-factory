@@ -47,6 +47,7 @@ import { settingsHandlers } from "./handlers/settings"
 import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
+import { integrationHandlers } from "./handlers/integration"
 import { usageHandlers } from "./handlers/usage"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
@@ -305,6 +306,7 @@ export function create(
       .route("/", knowledgeHandlers(app))
       .route("/", agentHandlers(app, identity))
       .route("/", triggerHandlers(app, identity))
+      .route("/", integrationHandlers(app))
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))

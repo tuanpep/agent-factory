@@ -1,6 +1,7 @@
 import type { Builder } from "@xone/builder/builder"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Api } from "@xone/contracts/api"
+import { Integration } from "@xone/contracts/integration"
 import { Trigger } from "@xone/contracts/trigger"
 import { Hono } from "hono"
 
@@ -66,6 +67,7 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
         timestamp: c.req.header(Trigger.WEBHOOK_TIMESTAMP_HEADER),
         signature: c.req.header(Trigger.WEBHOOK_SIGNATURE_HEADER),
         rawBody: input.raw,
+        requestID: c.req.header(Integration.REQUEST_ID_HEADER),
       })
       if ("error" in outcome) {
         const headers =
@@ -74,7 +76,7 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
             : { "Retry-After": String(Math.max(1, Math.ceil(outcome.retryAfterSeconds))) }
         return Http.error(outcome.error, outcome.message, undefined, headers)
       }
-      const response = Http.json(outcome.run, 201)
+      const response = Http.json(outcome.run, outcome.replayed ? 200 : 201)
       response.headers.set("Cache-Control", "no-store")
       return response
     })

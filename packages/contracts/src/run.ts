@@ -264,6 +264,8 @@ export const Info = z.object({
    * which keep the interactive wait behavior.
    */
   origin: Origin.optional(),
+  /** The bound integration caller and request identity that started it. Its writes hold each other back across runs. */
+  request: z.object({ caller: z.string(), id: z.string() }).optional(),
   /** Tool definitions the run resolved, kept so recovery can recompile them. */
   pins: z.array(Toolbox.ToolPin).optional(),
   /** The agent, skills, prompts and policies the run resolved, with their exact versions and hashes. */

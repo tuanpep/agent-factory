@@ -232,10 +232,20 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
         taskMessageQueue: taskMessages,
       },
     )
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: runnable(app, caller).map((spec) => tool(spec)),
-    }))
+    server.setRequestHandler(ListToolsRequestSchema, async () => {
+      // Looked up on every call, so a binding made or revoked during the session counts at once.
+      const bound = await boundTo(app, caller)
+      if (bound) return { tools: bound.tool ? [bound.tool] : [] }
+      return { tools: runnable(app, caller).map((spec) => tool(spec)) }
+    })
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+      const bound = await boundTo(app, caller)
+      if (bound) {
+        if (!bound.tool || request.params.name !== bound.tool.name)
+          return toolError(`Unknown tool '${request.params.name}'. Call tools/list for the available tools.`)
+        if (request.params.task) return toolError("This tool does not support MCP tasks. Send the request ID again.")
+        return boundCall(app, caller, request.params.arguments, extra.signal)
+      }
       const spec = runnable(app, caller).find(
         (candidate) => McpEndpoint.toolName(candidate.name) === request.params.name,
       )
@@ -318,6 +328,78 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     })
     return server
   }
+}
+
+/**
+ * For an agent key that was ever bound: its one tool, or none when the binding is revoked, does not allow starting or
+ * its version cannot run. Undefined for every other caller, who is served as before.
+ */
+async function boundTo(app: Builder.Info, caller: Caller): Promise<{ tool?: McpEndpoint.Tool } | undefined> {
+  if (!caller.agentKey) return undefined
+  const binding = await app.integrations
+    .authorize({ kind: "agent_key", keyID: caller.agentKey.id as never }, "start")
+    .catch((cause: unknown) => {
+      if (cause instanceof Access.ForbiddenError) return "refused" as const
+      throw cause
+    })
+  if (binding === undefined) return undefined
+  if (binding === "refused") return {}
+  const spec = (await app.agents.version(binding.agentID, binding.version))?.spec
+  return spec ? { tool: McpEndpoint.boundTool(binding, spec.description) } : {}
+}
+
+/**
+ * A bound call. Nobody is asked anything through the client, and a dropped connection leaves the run going, since the
+ * same request ID fetches it again. Answers with the typed status of the run.
+ */
+async function boundCall(
+  app: Builder.Info,
+  caller: Caller,
+  args: unknown,
+  signal: AbortSignal,
+): Promise<CallToolResult> {
+  const input = McpEndpoint.BoundCallInput.safeParse(args ?? {})
+  if (!input.success)
+    return toolError(
+      input.error.issues.map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; "),
+    )
+  const keyID = caller.agentKey!.id as never
+  const started = await app.integrations
+    .start(
+      { transport: "mcp", ...caller },
+      { task: labelled(input.data.task), requestID: input.data.requestID, payload: { task: input.data.task } },
+    )
+    .catch((cause: unknown) => (cause instanceof Error ? cause : new Error("The run could not start.")))
+  if (started instanceof Error) return toolError(started.message)
+  await finished(app.engine, started.run.id, signal)
+  const status = await app.integrations
+    .status({ kind: "agent_key", keyID }, input.data.requestID)
+    // A binding may start runs without letting the caller read them.
+    .catch((cause: unknown) => {
+      if (cause instanceof Access.ForbiddenError) return undefined
+      throw cause
+    })
+  if (!status) return { content: [{ type: "text", text: "The request was accepted." }] }
+  const run = status.outcome && (await app.engine.store.get(status.runID))
+  return {
+    content: [{ type: "text", text: run?.answer || `The run is ${status.status}.` }],
+    structuredContent: { ...status },
+    ...(status.status === "completed" && !status.unresolved ? {} : { isError: true }),
+  }
+}
+
+/** Waits until the run has finished or the caller stops waiting. It never answers or cancels anything. */
+async function finished(engine: Engine.Engine, runID: string, signal: AbortSignal) {
+  const ended = Promise.withResolvers<void>()
+  if (signal.aborted) return
+  const abort = () => ended.resolve()
+  signal.addEventListener("abort", abort, { once: true })
+  const unsubscribe = await engine.subscribe(runID, 0, (event) => {
+    if (event.type === "run.finished") ended.resolve()
+  })
+  await ended.promise
+  signal.removeEventListener("abort", abort)
+  unsubscribe()
 }
 
 /**
