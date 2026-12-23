@@ -564,6 +564,36 @@ describe("a continued session", () => {
     expect(JSON.stringify(ctx.requests)).not.toContain(task)
   })
 
-  // AGE-6 owns this: `Engine.QueuedInputError`, mapped to 400 in `handlers/run.ts`.
-  test.todo("a request joining a running session with a selector, structured inputs or files is refused")
+  test("a request joining a running session with a selector, structured inputs or files is refused", async () => {
+    await using ctx = await world()
+    const { client } = ctx.maintainer
+    const gate = Promise.withResolvers<void>()
+    ctx.held.gate = gate.promise
+    const inputs = { reference: "REF-1" }
+    const plainSession = (await client.session.create({ agentID: ctx.agents.plain.id })).id
+    const intakeSession = (await client.session.create({ agentID: ctx.agents.intake.id })).id
+    const attachments = [await ctx.upload(client, intakeSession, PDF)]
+    const running = [
+      await client.run.create({ sessionID: plainSession, task: TASK }),
+      await client.run.create({ sessionID: intakeSession, task: TASK, inputs }),
+    ]
+    const task = "REFUSED-TEXT"
+
+    // The caller may make each of these; only the run still going is in the way.
+    for (const request of [
+      { sessionID: plainSession, version: 1 },
+      { sessionID: plainSession, draft: true, inputs: { amount: 1 } },
+      { sessionID: intakeSession, inputs },
+      { sessionID: intakeSession, inputs, attachments },
+    ])
+      await expect(client.run.create({ task, ...request })).rejects.toMatchObject(invalid("only be plain text"))
+    const joined = await client.run.create({ sessionID: plainSession, task: "QUEUED-TEXT" })
+    expect(joined.id).toBe(running[0]!.id)
+
+    gate.resolve()
+    for (const run of running) await finish(ctx, client, run)
+    expect((await ctx.app.engine.store.list()).length).toBe(2)
+    expect(JSON.stringify(ctx.requests)).not.toContain(task)
+    expect(JSON.stringify(ctx.requests)).toContain("QUEUED-TEXT")
+  })
 })

@@ -550,6 +550,15 @@ conversation transfer all of these follow the agent the session is now with.
   tool error over MCP and a failed entry in the cron sweep. Publish the agent to make them work.
 - Naming a `version` or `label` other than the one the session is pinned to answers `409 conflict` on that field.
 - Bad input, a file the agent does not accept or one from another session answers `400`.
+- A message to a session whose run is still going joins that run, so it must be plain text: a version, label, draft,
+  inputs or files answer `400`.
+
+### How a run ended
+
+A finished run and its `run.finished` event carry `stopReason`, which says which limit or event stopped the run
+(`tokens`, `cost` and `quota` share the status `budget_exceeded`). It is about the run only, never the business result
+in `output`. `tool.finished` carries `notRun` when a call never ran. `Client.run.events` delivers each stored event
+once and in order, and fetches any it missed.
 
 ### Session pinning
 

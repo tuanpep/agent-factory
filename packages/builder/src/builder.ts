@@ -10373,7 +10373,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     consumers.forEach(recompileAgent)
   }
 
-  /** Validates a trigger's mapped inputs against the agent's declaration once, before starting its run. */
+  /** See `Info.admitRun`. */
   async function admitRun(caller: RunCaller, request: RunRequest): Promise<Admission> {
     const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
     const person = "actor" in caller ? caller : undefined

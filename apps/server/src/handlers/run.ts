@@ -147,8 +147,8 @@ function refusal(cause: unknown) {
   if (cause instanceof Access.SelectorConflictError) return conflict(cause.field, cause.message)
   if (cause instanceof Access.NotPublishedError) return conflict("agentID", cause.message)
   if (cause instanceof Access.SessionNotFoundError) return Http.error("not_found", cause.message)
-  // The caller's to fix: bad input, a session's agent mismatch, or a previous run still going.
-  // AGE-6's `Engine.QueuedInputError` (a selector, inputs or files sent to a running session) belongs in this 400 list.
+  // The caller's to fix: bad input, a session's agent mismatch, a previous run still going, or anything but plain text
+  // sent to one (`Engine.QueuedInputError`, a `ConflictError`).
   if (
     cause instanceof Engine.InputError ||
     cause instanceof Engine.ConflictError ||
