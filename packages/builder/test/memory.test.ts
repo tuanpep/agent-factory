@@ -578,6 +578,11 @@ describe("agent memory", () => {
     )
     if (!("item" in ceilingPolicy)) throw new Error(JSON.stringify(ceilingPolicy))
     await ctx.builder.ceiling.set({ policyID: ceilingPolicy.item.id })
+    // A deny added to the settings after the publish still holds for that version under the new ceiling.
+    const released = ctx.builder.engine.agents.get(plain.id)!
+    expect(PermissionPolicy.evaluate(released.permission ?? {}, "memory_save")).toBe("deny")
+    expect(PermissionPolicy.evaluate(released.permission ?? {}, "memory_search")).toBe("deny")
+    await ctx.builder.agents.publish(plain.id, {}, adminActor)
     const capped = ctx.builder.engine.agents.get(plain.id)!
     expect(PermissionPolicy.evaluate(capped.permission ?? {}, "memory_save")).toBe("deny")
     expect(PermissionPolicy.evaluate(capped.permission ?? {}, "memory_search")).toBe("ask")

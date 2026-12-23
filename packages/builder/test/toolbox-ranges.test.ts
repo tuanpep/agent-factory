@@ -143,10 +143,15 @@ describe("toolbox version ranges", () => {
     ])
     expect(pinOf(ctx.builder, ranged.id).toolboxVersion).toBe(10)
 
+    const republish = () => ctx.builder.agents.publish(ranged.id, {}, adminActor)
     await ctx.builder.toolboxes.yank(id, 10, adminActor)
+    // The published version keeps its exact build; the range moves off it at the next publish.
+    expect(pinOf(ctx.builder, ranged.id).toolboxVersion).toBe(10)
+    await republish()
     expect(pinOf(ctx.builder, ranged.id).toolboxVersion).toBe(8)
     expect(ctx.builder.agents.get(ranged.id)?.warnings).toBeUndefined()
     await ctx.builder.toolboxes.yank(id, 8, adminActor)
+    await republish()
     expect(pinOf(ctx.builder, ranged.id).toolboxVersion).toBe(6)
 
     const exact = await agent(ctx.builder, {
@@ -220,7 +225,7 @@ describe("toolbox version ranges", () => {
     })
   })
 
-  test("publishing a compatible patch moves range pins without editing the agent spec", async () => {
+  test("a compatible patch moves range pins at the next publish, without editing the agent spec", async () => {
     await using ctx = await setup([{ text: "Done." }])
     const first = await publishNative(ctx.builder, {
       name: "core",
@@ -236,6 +241,8 @@ describe("toolbox version ranges", () => {
     expect(pinOf(ctx.builder, saved.id).toolboxVersion).toBe(4)
 
     await publishNext(ctx.builder, first.id, ["get_current_time"], "One zero one.")
+    expect(pinOf(ctx.builder, saved.id).toolboxVersion).toBe(4)
+    await ctx.builder.agents.publish(saved.id, {}, adminActor)
     expect(pinOf(ctx.builder, saved.id).toolboxVersion).toBe(6)
     expect(ctx.builder.agents.get(saved.id)?.spec.tools[0]).toEqual({ toolbox: first.id, version: "^1.0" })
     const run = await ctx.builder.engine.run({ task: "hello", agentID: saved.id })

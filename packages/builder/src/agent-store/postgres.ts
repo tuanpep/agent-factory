@@ -3,6 +3,7 @@ export * as PostgresAgentStore from "./postgres"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Release } from "@xone/contracts/release"
 import { Change } from "@xone/contracts/change"
 import { SQL } from "bun"
 
@@ -311,6 +312,8 @@ const STEPS = [
       updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
     );
    CREATE INDEX agent_change_request_agent ON agent_change_request (agent_id, created_at, id);`,
+  // The release frozen with a version. Earlier versions keep NULL: a manifest is never rebuilt for them.
+  `ALTER TABLE agent_version ADD COLUMN release JSON;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -332,6 +335,7 @@ interface VersionRow {
   hash: string
   changelog: string | null
   author: string
+  release: string | null
   created_at: Date | string
 }
 
@@ -386,6 +390,7 @@ const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
   changelog: row.changelog,
   author: row.author,
   createdAt: iso(row.created_at),
+  ...(row.release ? { release: Release.Info.parse(JSON.parse(row.release)) } : {}),
 })
 
 const readDraft = (row: InstructionDraftRow): AgentStore.InstructionDraftRecord => ({
@@ -490,14 +495,14 @@ export function connect(sql: SQL): AgentStore.Store {
     },
     async versions(agentID) {
       const rows: VersionRow[] =
-        await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at
-          FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
+        await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at,
+          release::text AS release FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
       return rows.map(readVersion)
     },
     async version(agentID, version) {
       const rows: VersionRow[] =
-        await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at
-          FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
+        await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at,
+          release::text AS release FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
       return rows[0] ? readVersion(rows[0]) : undefined
     },
     publish: (agentID, options) =>
@@ -523,10 +528,12 @@ export function connect(sql: SQL): AgentStore.Store {
           changelog: options.changelog ?? null,
           author: options.author,
           createdAt: new Date().toISOString(),
+          ...AgentStore.releaseOf(row.revision, spec, options),
         }
-        await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at)
+        await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at, release)
           VALUES (${record.agentID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
-            ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz)`
+            ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz,
+            ${record.release ? JSON.stringify(record.release) : null}::text::json)`
         await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, 'latest', ${record.version})
           ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         return record

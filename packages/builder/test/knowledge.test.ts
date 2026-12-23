@@ -494,7 +494,7 @@ test("ingests documents, searches keyword passages and exposes them through agen
     adminActor,
   )
   expect(renamed).toMatchObject({ base: { name: "travel-2026", description: "New rules" } })
-  expect(ctx.builder.engine.agents.get(saved.spec.id)?.prompt).toContain("- travel-2026: New rules")
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.prompt).toContain("- travel-2026: Travel rules")
 
   // Removing a referenced base is refused; removing the document releases its blobs and updates the count.
   expect(await ctx.builder.knowledge.remove(travel.id, adminActor)).toEqual({

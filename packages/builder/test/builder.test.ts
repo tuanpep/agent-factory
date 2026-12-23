@@ -511,13 +511,17 @@ describe("registry", () => {
     })
   })
 
-  test("an edit reaches every agent using the item; a used item cannot be deleted", async () => {
+  test("an edit reaches each agent when it is next published; a used item cannot be deleted", async () => {
     await using ctx = await setup()
     const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "Be brief." } })
     const a = await agent(ctx.builder, { name: "a", prompts: [voice.id] })
     const b = await agent(ctx.builder, { name: "b", prompts: [voice.id] })
     await ctx.builder.registry.update(voice.id, item({ kind: "prompt", name: "tone", spec: { body: "Be kind." } }))
-    expect([a, b].map((spec) => ctx.builder.engine.agents.get(spec.id)?.prompt)).toEqual(["Be kind.", "Be kind."])
+    const prompts = () => [a, b].map((spec) => ctx.builder.engine.agents.get(spec.id)?.prompt)
+    expect(prompts()).toEqual(["Be brief.", "Be brief."])
+    await ctx.builder.agents.publish(a.id, {}, adminActor)
+    await ctx.builder.agents.publish(b.id, {}, adminActor)
+    expect(prompts()).toEqual(["Be kind.", "Be kind."])
     expect(ctx.builder.agents.get(a.id)?.effective?.promptComponents).toEqual([
       { kind: "block", id: voice.id, name: "tone" },
     ])
@@ -1266,6 +1270,7 @@ describe("version history", () => {
         changelog: "Initial",
         author: persona.id,
         createdAt: expect.any(String),
+        release: { compiler: 1, digest: expect.any(String), revision: 1 },
       },
     ])
     expect(await ctx.builder.agents.version(worker.id, 1)).toEqual({ ...versions[0]!, spec: worker })
@@ -1300,7 +1305,7 @@ describe("version history", () => {
     expect(await ctx.builder.agents.diff(worker.id, 1, 99)).toBeUndefined()
   })
 
-  test("with registry.autoPromote on, agents keep resolving the newest published content", async () => {
+  test("with registry.autoPromote on, a publish picks up the newest content and nothing else does", async () => {
     await using ctx = await setup()
     expect(ctx.builder.settings.get().registry.autoPromote).toBe(true)
     const voice = await created(ctx.builder, {
@@ -1314,7 +1319,7 @@ describe("version history", () => {
       voice.id,
       item({ kind: "prompt", name: "voice", spec: { body: "Second." }, changelog: "Change" }),
     )
-    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Second.")
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("First.")
     expect((await ctx.builder.registry.versions(voice.id))?.map((entry) => entry.version)).toEqual([1, 2])
     const updated = await ctx.builder.agents.update(
       worker.id,
@@ -1323,6 +1328,7 @@ describe("version history", () => {
     )
     expect(updated).toMatchObject({ spec: { prompt: "Own prompt" } })
     expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Own prompt")
+    expect(ctx.builder.engine.agents.get(worker.id)?.prompt).toContain("Second.")
     expect((await ctx.builder.agents.versions(worker.id))?.map((entry) => entry.version)).toEqual([1, 2])
   })
 
@@ -1465,7 +1471,7 @@ describe("version history", () => {
     })
   })
 
-  test("sessions pin the agent version and policies while other parts follow labels", async () => {
+  test("sessions and versions keep the parts they were published with", async () => {
     await using ctx = await setup({
       script: [{ text: "One." }, { text: "Two." }, { text: "By version." }, { text: "By label." }, { text: "Fresh." }],
     })
@@ -1526,11 +1532,11 @@ describe("version history", () => {
     const second = await ctx.builder.engine.run({ task: "second", sessionID: session.id })
     expect(second.status).toBe("completed")
     expect(ctx.scripted.requests[1]!.messages[0]!.content).toContain("Own one.")
-    expect(ctx.scripted.requests[1]!.messages[0]!.content).toContain("Voice two.")
+    expect(ctx.scripted.requests[1]!.messages[0]!.content).toContain("Voice one.")
     expect(ctx.scripted.requests[1]!.messages[0]!.content).not.toContain("Own two.")
     expect((await ctx.builder.engine.store.get(second.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual([
       ["agent", 1],
-      ["prompt", 2],
+      ["prompt", 1],
       ["policy", 1],
     ])
 
@@ -1540,8 +1546,8 @@ describe("version history", () => {
     expect((await ctx.builder.engine.store.get(byVersion.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual(
       [
         ["agent", 1],
-        ["prompt", 2],
-        ["policy", 2],
+        ["prompt", 1],
+        ["policy", 1],
       ],
     )
 
@@ -1550,8 +1556,8 @@ describe("version history", () => {
     expect(ctx.scripted.requests[3]!.messages[0]!.content).toContain("Own one.")
     expect((await ctx.builder.engine.store.get(byLabel.runID))?.parts?.map((pin) => [pin.kind, pin.version])).toEqual([
       ["agent", 1],
-      ["prompt", 2],
-      ["policy", 2],
+      ["prompt", 1],
+      ["policy", 1],
     ])
 
     const fresh = await ctx.builder.engine.createSession({ agentID: writer.id })
@@ -1567,7 +1573,7 @@ describe("version history", () => {
     ])
   })
 
-  test("a session keeps its pinned policy rules after a policy promotion", async () => {
+  test("a policy promotion reaches new runs only once the agent is published again", async () => {
     await using ctx = await setup({
       script: [
         { calls: [{ name: "get_current_time", arguments: {} }] },
@@ -1599,6 +1605,7 @@ describe("version history", () => {
     expect(
       oldEvents.find((event) => event.type === "tool.finished" && event.tool === "get_current_time"),
     ).toMatchObject({ isError: false, approval: "allowed" })
+    await ctx.builder.agents.publish(worker.id, {}, adminActor)
     const newRun = await ctx.builder.engine.run({ task: "new", agentID: worker.id })
     expect(newRun.status).toBe("completed")
     const newEvents = await ctx.builder.engine.store.events(newRun.runID)
@@ -1692,6 +1699,9 @@ describe("version history", () => {
     })
 
     await ctx.builder.registry.promote(voice.id, "production", { version: 2 }, adminActor)
+    expect(ctx.builder.engine.agents.get(follower.id)?.prompt).toBe("First.")
+    await ctx.builder.agents.publish(follower.id, {}, adminActor)
+    await ctx.builder.agents.promote(follower.id, "production", { version: 2 })
     expect(ctx.builder.engine.agents.get(follower.id)?.prompt).toBe("Second.")
     expect(ctx.builder.engine.agents.get(follower.id)?.parts).toContainEqual({
       kind: "prompt",
@@ -1716,7 +1726,7 @@ describe("version history", () => {
     ])
   })
 
-  test("a label move recompiles only the agents that follow it, including rollback", async () => {
+  test("a label move reaches the next publish of the agents that follow it, including rollback", async () => {
     await using ctx = await setup()
     const voice = await created(ctx.builder, { kind: "prompt", name: "voice", spec: { body: "One." } })
     await ctx.builder.registry.promote(voice.id, "staging", { version: 1 }, adminActor)
@@ -1731,10 +1741,16 @@ describe("version history", () => {
     const production = await agent(ctx.builder, { name: "production", prompts: [voice.id] })
     expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("One.")
     expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("Two.")
+    const republish = async () => {
+      for (const { id } of [staging, production]) await ctx.builder.agents.publish(id, {}, adminActor)
+    }
     await ctx.builder.registry.promote(voice.id, "production", { version: 1, reason: "Roll back" }, adminActor)
+    expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("Two.")
+    await republish()
     expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("One.")
     expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("One.")
     await ctx.builder.registry.promote(voice.id, "staging", { version: 2 }, adminActor)
+    await republish()
     expect(ctx.builder.engine.agents.get(staging.id)?.prompt).toBe("Two.")
     expect(ctx.builder.engine.agents.get(production.id)?.prompt).toBe("One.")
   })
@@ -1828,6 +1844,8 @@ describe("version history", () => {
       version: 2,
       hash: Hash.sha256({ rules: { "*": "deny" }, noRemember: [] }),
     })
+    expect(ctx.builder.engine.agents.get(explicit.id)?.permission).toMatchObject({ "*": "deny" })
+    await ctx.builder.agents.publish(explicit.id, {}, adminActor)
     expect(ctx.builder.engine.agents.get(explicit.id)?.permission).toMatchObject({ "*": "ask" })
   })
 

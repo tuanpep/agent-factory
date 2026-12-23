@@ -31,6 +31,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
   `${env:NAME}` in header values is filled from `env`, only for names in platform settings `registry.allowEnv` (never in a URL),
   so secrets never reach the store. The registry never starts a command: a stored stdio server is recorded as an error.
 - Every write compiles first: a definition that cannot run is refused and stored nowhere.
+- `release.ts` and `Builder`'s `freeze`/`compileNode` own release manifests. A published version runs from its manifest:
+  anything new that changes behavior is pinned there (and bumps `Release.COMPILER` when old manifests would read
+  differently). Current platform settings may only narrow it. Never rewrite a stored manifest or hash, and never put a
+  secret value, or a digest of one, in it.
 
 ## Tests
 

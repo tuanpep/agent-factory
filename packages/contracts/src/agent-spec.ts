@@ -10,6 +10,7 @@ import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
+import { Release } from "./release"
 import { Scoring } from "./scoring"
 import { Toolbox } from "./toolbox"
 
@@ -312,6 +313,8 @@ const versionFields = {
   author: z.string(),
   createdAt: z.string(),
   deprecatedAt: z.string().nullable().optional(),
+  /** Null: published before releases existed, so this version has no manifest and follows live labels. */
+  release: Release.Summary.nullable().optional(),
 }
 
 /** One published version of an agent in a history list, without its spec snapshot. */
