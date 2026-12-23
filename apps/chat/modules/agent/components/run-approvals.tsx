@@ -29,11 +29,12 @@ export function RunApprovals({
       ...(item.permission?.state === "pending"
         ? [
             <RunApproval
-              key={`permission:${key}`}
+              key={item.permission.request.id}
               tool={item.tool}
               agentName={run.agent}
               resources={item.permission.request.resources}
-              arguments={item.arguments}
+              arguments={item.permission.request.arguments}
+              edited={(item.permission.request.attempt ?? 1) > 1}
               onReply={replyTo(item.permission.request.id, onReply)}
             />,
           ]

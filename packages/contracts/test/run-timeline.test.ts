@@ -23,6 +23,7 @@ describe("what a call did", () => {
     ["a result", done, false, null, "confirmed"],
     ["no result yet", {}, false, null, "proposed"],
     ["no result when the run ended", {}, true, "noResult", "unknown"],
+    ["a failed read", { output: "Error: boom", isError: true, effect: "read" as const }, true, "readFailed", "none"],
     ["an error", { output: "Error: boom", isError: true }, true, "failed", "unknown"],
     ["a policy denial", { ...done, isError: true, approval: "denied" as const }, true, "blocked", "denied"],
     ["a rejection", { ...done, approval: "rejected" as const }, true, "declined", "denied"],

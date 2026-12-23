@@ -13,7 +13,7 @@ import {
 } from "@mantine/core";
 import { IconCheck, IconChecks, IconX } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { prettyJson } from "./run-call";
 
@@ -28,12 +28,15 @@ export function RunApproval({
   agentName,
   resources,
   arguments: args,
+  edited = false,
   onReply,
 }: {
   tool: string;
   agentName: string;
   resources: readonly string[];
   arguments: string;
+  /** The person changed the call, so it is asked about again. */
+  edited?: boolean;
   onReply?: (
     reply: RunApprovalReply,
     message?: string,
@@ -50,6 +53,13 @@ export function RunApproval({
   const [error, setError] = useState<string | null>(null);
   const hasWildcard = resources.some((resource) => /[?*]/.test(resource));
   const changed = editedArguments.trim() !== args.trim();
+  const prompt = useRef<HTMLDivElement>(null);
+
+  // Editing replaced the prompt that held focus. Never take focus from anything else.
+  useEffect(() => {
+    if (edited && document.activeElement === document.body)
+      prompt.current?.focus();
+  }, [edited]);
 
   async function reply(value: RunApprovalReply) {
     if (!onReply) return;
@@ -71,7 +81,9 @@ export function RunApproval({
     await onReply(
       value,
       message || undefined,
-      value === "always" && remember && !hasWildcard ? true : undefined,
+      value === "always" && remember && !hasWildcard && !changed
+        ? true
+        : undefined,
       edit,
     ).catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -84,6 +96,8 @@ export function RunApproval({
       p="md"
       bg="var(--mantine-color-orange-light)"
       withBorder={false}
+      ref={prompt}
+      tabIndex={-1}
       role="group"
       aria-label={t("approval.title")}
     >
@@ -97,6 +111,7 @@ export function RunApproval({
             resources: resources.join(", ") || t("approval.noResources"),
           })}
         </Text>
+        {edited && <Text size="sm">{t("approval.edited")}</Text>}
         <Stack gap={4}>
           <Group justify="space-between" gap="xs">
             <Text size="xs" fw={500}>
@@ -141,6 +156,10 @@ export function RunApproval({
               </Code>
             )
           )}
+          {onReply && args.includes("***") && (
+            <Text size="xs">{t("approval.hiddenValue")}</Text>
+          )}
+          {changed && <Text size="xs">{t("approval.editNote")}</Text>}
         </Stack>
         {onReply && (
           <>
@@ -153,7 +172,7 @@ export function RunApproval({
                 disabled={sending !== null && sending !== "once"}
                 onClick={() => void reply("once")}
               >
-                {t("approval.approve")}
+                {t(changed ? "approval.checkEdit" : "approval.approve")}
               </Button>
               <Button
                 size="xs"
@@ -191,14 +210,16 @@ export function RunApproval({
                   label={t("approval.savedScope", { agent: agentName })}
                   checked={remember}
                   onChange={(event) => setRemember(event.currentTarget.checked)}
-                  disabled={sending !== null || hasWildcard}
+                  disabled={sending !== null || hasWildcard || changed}
                 />
                 <Button
                   size="xs"
                   variant="default"
                   leftSection={<IconChecks size={14} aria-hidden />}
                   loading={sending === "always"}
-                  disabled={sending !== null && sending !== "always"}
+                  disabled={
+                    changed || (sending !== null && sending !== "always")
+                  }
                   onClick={() => void reply("always")}
                 >
                   {t("approval.approveAlways")}

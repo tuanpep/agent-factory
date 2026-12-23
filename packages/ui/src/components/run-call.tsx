@@ -42,7 +42,7 @@ import classes from "./run-call.module.css";
 import type { RunStatusValue } from "./run-status";
 
 export type RunCallState =
-  "running" | "waiting" | "done" | "unknown" | "notRun" | "rejected";
+  "running" | "waiting" | "done" | "failed" | "unknown" | "notRun" | "rejected";
 
 /** What was decided about a call that had to be approved. */
 export type RunDecision =
@@ -128,6 +128,7 @@ const stateColor: Record<RunCallState, string> = {
   unknown: "orange",
   notRun: "gray",
   done: "green",
+  failed: "red",
   rejected: "red",
 };
 
@@ -136,6 +137,7 @@ const stateIcon = {
   unknown: IconHelpCircle,
   notRun: IconBan,
   done: IconCheck,
+  failed: IconAlertTriangle,
   rejected: IconX,
 };
 

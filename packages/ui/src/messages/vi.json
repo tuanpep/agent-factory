@@ -65,7 +65,8 @@
       "notRun": "Không được chạy",
       "failed": "Thất bại, không rõ đã có tác động hay chưa",
       "noResult": "Không ghi nhận kết quả, không rõ đã có tác động hay chưa",
-      "interrupted": "Bị gián đoạn, không rõ đã có tác động hay chưa"
+      "interrupted": "Bị gián đoạn, không rõ đã có tác động hay chưa",
+      "readFailed": "Thất bại"
     },
     "sources": "Nguồn",
     "showPassage": "Hiện đoạn trích",
@@ -102,7 +103,11 @@
       "feedbackPlaceholder": "Cho trợ lý biết lý do (không bắt buộc)",
       "invalidArguments": "Tham số phải là JSON hợp lệ.",
       "editArguments": "Sửa tham số",
-      "previewArguments": "Xem trước"
+      "previewArguments": "Xem trước",
+      "edited": "Bạn đã sửa tham số. Chưa có gì được gửi. Cho phép để gửi đúng nội dung đang hiển thị.",
+      "hiddenValue": "*** là giá trị được ẩn. Hãy giữ nguyên.",
+      "editNote": "Nội dung sửa sẽ được kiểm tra trước, sau đó bạn sẽ được hỏi lại để cho phép.",
+      "checkEdit": "Kiểm tra nội dung sửa"
     },
     "arguments": "Tham số",
     "output": "Kết quả",
@@ -163,7 +168,8 @@
       "done": "Xong",
       "unknown": "Không rõ kết quả",
       "notRun": "Không được chạy",
-      "rejected": "Đã từ chối"
+      "rejected": "Đã từ chối",
+      "failed": "Thất bại"
     },
     "unanswered": "Bị gián đoạn",
     "steps": "Các bước"

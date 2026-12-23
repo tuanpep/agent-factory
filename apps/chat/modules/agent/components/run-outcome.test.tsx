@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { Event } from "@xone/contracts/event";
 import { Run } from "@xone/contracts/run";
 import { BaseProviders } from "@xone/ui/components/providers";
@@ -160,4 +160,38 @@ it("shows an older run without the new fields as before", () => {
     issues: [],
     sources: [],
   });
+});
+
+it("asks about the edited call, not the one the model made", () => {
+  const { running, events } = recorded("deniedTicket");
+  const index = events.findIndex((event) => event.type === "permission.asked");
+  const asked = events[index];
+  if (asked?.type !== "permission.asked") throw new Error("No approval asked");
+  const request = {
+    ...asked.request,
+    id: `${asked.request.id}-2`,
+    arguments: '{"amount":43}',
+    attempt: 2,
+  };
+  const edited: Event.Streamed[] = [
+    ...events.slice(0, index + 1),
+    {
+      ...asked,
+      seq: asked.seq + 1,
+      type: "permission.replied" as const,
+      requestID: asked.request.id,
+      callID: asked.request.callID,
+      reply: "once" as const,
+      timedOut: false,
+      invalidated: true,
+    },
+    { ...asked, seq: asked.seq + 2, request },
+  ];
+  render(card(edited.reduce<RunView>(applyEvent, fromInfo(running))));
+  const prompt = screen.getByRole("group", {
+    name: "Approval needed",
+  }).textContent;
+  expect(prompt).toContain('"amount": 43');
+  expect(prompt).not.toContain("42");
+  expect(prompt).toContain("Nothing has been sent yet");
 });

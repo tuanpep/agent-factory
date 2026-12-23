@@ -35,7 +35,7 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 - A call Chat newly makes also goes into `apps/chat/lib/api-access.ts`, or Chat answers it with 404.
 - A change to what the server sends starts in `packages/contracts` (the shape in `src/*.ts`, the route in
   `src/api.ts`), so server, client and both sites agree. Adding an event type also needs handling in
-  `apps/chat/modules/agent/lib/run-state.ts`.
+  `packages/contracts/src/run-timeline.ts`.
 - The API requires a session: cookie `__Host-xone_session` when Secure (`xone_session` when not, and the legacy
   `xone_session` name is still read for one release) for the sites, or a personal access token (`xone_pat_…`) from
   `/api/tokens` for clients. Personal access tokens carry scopes `read`, `write`, `admin` (`GET`/`HEAD` need `read`,
@@ -94,7 +94,7 @@ Adapted from opencode's guide.
 ### Events
 
 - Event types are `<domain>.<fact>` in past tense or state: `tool.called`, `permission.replied`, `run.finished`.
-- Events record facts only. Derive views by folding them (`apps/chat/modules/agent/lib/run-state.ts`).
+- Events record facts only. Derive views by folding them (`packages/contracts/src/run-timeline.ts`).
 - Every event has a per-run `seq` starting at 1. The store assigns it.
 
 ## UI

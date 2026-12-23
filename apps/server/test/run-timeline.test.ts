@@ -130,7 +130,15 @@ function scrub(run: Run.Info, events: Event.Streamed[], artifacts: Artifact.Info
   return {
     run: rest,
     events: events.map((event) => {
-      if (event.type !== "tool.finished") return event
+      if (event.type === "permission.replied") {
+        const { repliedBy: _repliedBy, ...kept } = event
+        return kept
+      }
+      if (event.type === "permission.asked") {
+        const { pin: _pin, connections: _connections, ...request } = event.request
+        return { ...event, request }
+      }
+      if (event.type !== "tool.finished" && event.type !== "tool.called") return event
       const { pin: _pin, ...kept } = event
       return kept
     }),
@@ -291,6 +299,39 @@ describe("one run reads the same live, after a reconnect and after a reload", ()
     })
     expect(said).toMatchObject({ status: "aborted" })
     expect(said.timeline).toEqual([`${TICKET_TOOL}: unknown`])
+  })
+
+  test("an edited ticket waits for a new approval, which shows the edited amount", async () => {
+    const { ctx, run, live } = await review([turns.ticket(), turns.report(), turns.submit()], {
+      until: (event) => event.type === "permission.asked",
+    })
+    const pending = (view: RunTimeline.Info) => {
+      const call = view.trace.find((item) => item.kind === "tool")
+      if (call?.kind !== "tool" || call.permission?.state !== "pending") throw new Error("Nothing waits for approval")
+      return call.permission.request
+    }
+    await ctx.reviewer.permission.reply(pending(live.view).id, "once", undefined, undefined, {
+      arguments: '{"amount":43}',
+    })
+    const asked = await follow(ctx.requester.client, live.view, {
+      until: (event) => event.type === "permission.asked" || event.type === "permission.replied",
+    })
+    // The first reply approved nothing, so nothing says that it did.
+    expect(asked.view.trace.find((item) => item.kind === "tool")).toMatchObject({ permission: null })
+    const again = await follow(ctx.requester.client, asked.view, {
+      until: (event) => event.type === "permission.asked",
+    })
+    expect(pending(again.view)).toMatchObject({ arguments: '{"amount":43}', attempt: 2 })
+    expect(RunTimeline.waiting(again.view)).toBe("approval")
+    expect(ctx.tickets.writes).toEqual([])
+
+    await ctx.reviewer.permission.reply(pending(again.view).id, "once")
+    const done = await follow(ctx.requester.client, again.view)
+    const call = done.view.trace.find((item) => item.kind === "tool")
+    expect(call).toMatchObject({ permission: { state: "once", edit: { edited: '{"amount":43}' } } })
+    expect(reads(done.view, []).timeline).toContain(`${TICKET_TOOL}: confirmed`)
+    expect(ctx.tickets.writes.map((write) => write.body)).toEqual([{ amount: 43 }])
+    expect(reads((await reload(ctx.requester.client, run.id)).view, [])).toEqual(reads(done.view, []))
   })
 
   test("a waiting approval is proposed, not done", async () => {

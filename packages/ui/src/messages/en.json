@@ -65,7 +65,8 @@
       "notRun": "Not run",
       "failed": "Failed, effect unknown",
       "noResult": "No result recorded, effect unknown",
-      "interrupted": "Interrupted, effect unknown"
+      "interrupted": "Interrupted, effect unknown",
+      "readFailed": "Failed"
     },
     "sources": "Sources",
     "showPassage": "Show passage",
@@ -102,7 +103,11 @@
       "feedbackPlaceholder": "Tell the agent why (optional)",
       "invalidArguments": "Arguments must be valid JSON.",
       "editArguments": "Edit arguments",
-      "previewArguments": "Preview"
+      "previewArguments": "Preview",
+      "edited": "You changed the arguments. Nothing has been sent yet. Allow it to send exactly what is shown.",
+      "hiddenValue": "*** is a hidden value. Leave it as it is.",
+      "editNote": "Your edit is checked first, then you are asked to allow the edited call.",
+      "checkEdit": "Check edited call"
     },
     "arguments": "Arguments",
     "output": "Result",
@@ -163,7 +168,8 @@
       "done": "Done",
       "unknown": "Outcome unknown",
       "notRun": "Not run",
-      "rejected": "Rejected"
+      "rejected": "Rejected",
+      "failed": "Failed"
     },
     "unanswered": "Interrupted",
     "steps": "Steps"

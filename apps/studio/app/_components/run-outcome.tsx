@@ -93,11 +93,11 @@ function PendingAsks({ view }: { view: RunTimeline.Info }) {
     if (item.permission?.state === "pending")
       return (
         <RunApproval
-          key={key}
+          key={item.permission.request.id}
           tool={item.tool}
           agentName={view.agent}
           resources={item.permission.request.resources}
-          arguments={item.arguments}
+          arguments={item.permission.request.arguments}
         />
       );
     if (item.input?.state === "pending")

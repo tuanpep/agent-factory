@@ -57,6 +57,8 @@ export type Item =
       callID: string
       tool: string
       arguments: string
+      /** What running it means for the world, when the server could tell. */
+      effect?: Event.Of<"tool.called">["effect"]
       /** An ask can outlive its run without receiving a reply. */
       permission:
         | { state: "pending"; request: Permission.Request }
@@ -216,12 +218,13 @@ export type Call = Extract<Item, { kind: "tool" }>
 
 /**
  * Why a call must not be read as having succeeded. `failed`, `noResult` and `interrupted` leave open whether it took
- * effect: events say neither whether a tool writes nor whether a failure was a timeout.
+ * effect: events do not say whether a failure was a timeout. `readFailed` had no effect to lose track of.
  */
-export type Problem = "declined" | "blocked" | "notConnected" | "notRun" | "failed" | "noResult" | "interrupted"
+export type Problem =
+  "declined" | "blocked" | "notConnected" | "notRun" | "readFailed" | "failed" | "noResult" | "interrupted"
 
-/** Where a call's effect stands. Only `confirmed` happened, and only `denied` and `notRun` certainly did not. */
-export type Effect = "proposed" | "confirmed" | "denied" | "notRun" | "unknown"
+/** Where a call's effect stands. Only `confirmed` happened; `denied`, `notRun` and `none` certainly did not. */
+export type Effect = "proposed" | "confirmed" | "denied" | "notRun" | "none" | "unknown"
 
 // Events stored before `notRun` record a call that never ran as a successful result; only its text says otherwise.
 const NOT_RUN = [
@@ -254,7 +257,8 @@ export function problem(call: Call, ended: boolean): Problem | null {
   if (call.notRun) return "notRun"
   if (call.output === undefined) return over ? "noResult" : null
   if (NOT_RUN.includes(call.output)) return "notRun"
-  return call.isError ? "failed" : null
+  if (!call.isError) return null
+  return call.effect === "read" ? "readFailed" : "failed"
 }
 
 export function effect(call: Call, ended: boolean): Effect {
@@ -265,6 +269,8 @@ export function effect(call: Call, ended: boolean): Effect {
       return "denied"
     case "notRun":
       return "notRun"
+    case "readFailed":
+      return "none"
     case "failed":
     case "noResult":
     case "interrupted":
@@ -275,12 +281,13 @@ export function effect(call: Call, ended: boolean): Effect {
 }
 
 /** Where one tool call stands. A rejection outranks the error result that follows it. */
-export type ToolState = "running" | "waiting" | "done" | "unknown" | "notRun" | "rejected"
+export type ToolState = "running" | "waiting" | "done" | "failed" | "unknown" | "notRun" | "rejected"
 
 export function toolState(call: Call, ended = false): ToolState {
   if (!ended && !call.interrupted && waitingOn(call)) return "waiting"
   const found = effect(call, ended)
   if (found === "proposed") return "running"
+  if (found === "none") return "failed"
   return found === "confirmed" ? "done" : found === "denied" ? "rejected" : found
 }
 
@@ -300,7 +307,7 @@ export function problems(run: Info) {
     const found = problem(item, ended)
     if (!found) return []
     // A failure's own words matter: they may be all that says what happened.
-    const detail = found === "failed" ? item.output?.slice(0, DETAIL_LENGTH) : undefined
+    const detail = found === "failed" || found === "readFailed" ? item.output?.slice(0, DETAIL_LENGTH) : undefined
     return [{ id: `${item.step}:${item.callID}`, tool: item.tool, problem: found, ...(detail ? { detail } : {}) }]
   })
 }
@@ -494,6 +501,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
             callID: event.callID,
             tool: event.tool,
             arguments: event.arguments,
+            ...(event.effect ? { effect: event.effect } : {}),
             permission: null,
           },
         ],
@@ -520,14 +528,17 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
           next.trace,
           (item) => item.permission?.state === "pending" && item.permission.request.id === event.requestID,
           () => ({
-            permission: {
-              state: event.reply,
-              timedOut: event.timedOut,
-              ...(event.unattended ? { unattended: true } : {}),
-              ...(event.message ? { message: event.message } : {}),
-              ...(event.remembered ? { remembered: true } : {}),
-              ...(event.edit ? { edit: event.edit } : {}),
-            },
+            // An edit that changed the call approved nothing: the edited call is asked about next.
+            permission: event.invalidated
+              ? null
+              : {
+                  state: event.reply,
+                  timedOut: event.timedOut,
+                  ...(event.unattended ? { unattended: true } : {}),
+                  ...(event.message ? { message: event.message } : {}),
+                  ...(event.remembered ? { remembered: true } : {}),
+                  ...(event.edit ? { edit: event.edit } : {}),
+                },
           }),
         ),
       }

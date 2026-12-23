@@ -7,7 +7,7 @@ parsing and framing.
 
 - Browser-safe only. No `node:*`, no `Bun.*`, no filesystem, no env. It must run in a browser bundle.
 - Depends on `zod` only. Imports no other `@xone/*` package.
-- Adding an event type to `src/event.ts` requires handling it in `apps/chat/modules/agent/lib/run-state.ts`. Name
+- Adding an event type to `src/event.ts` requires handling it in `packages/contracts/src/run-timeline.ts`. Name
   it `<domain>.<fact>`.
 - A new route goes in `src/api.ts` first. The server handler and the client method read it from there.
 - Schemas are the source of types: `export type Info = z.infer<typeof Info>`.
