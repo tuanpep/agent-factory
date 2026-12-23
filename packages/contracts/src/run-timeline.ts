@@ -6,6 +6,7 @@ import type { Knowledge } from "./knowledge"
 import type { Permission } from "./permission"
 import type { Presentation } from "./presentation"
 import type { Run } from "./run"
+import type { ContextBudget } from "./context-budget"
 import type { TokenUsage } from "./token-usage"
 import type { Wait } from "./wait"
 
@@ -43,6 +44,8 @@ export interface Info {
   toolCalls: number
   toolErrors: number
   usage: TokenUsage.Info | null
+  /** What each step's request held and left out, when the model's context window is known. */
+  context?: ContextBudget.Selection[]
 }
 
 export type Item =
@@ -730,6 +733,19 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
       return {
         ...next,
         trace: [...next.trace, { kind: "compacted", removedMessages: event.removedMessages }],
+      }
+    case "context.selected":
+      return {
+        ...next,
+        context: [
+          ...(next.context ?? []),
+          {
+            step: event.step,
+            windowTokens: event.windowTokens,
+            entries: event.entries,
+            ...(event.overflow ? { overflow: event.overflow } : {}),
+          },
+        ],
       }
     case "model.retried":
       return {

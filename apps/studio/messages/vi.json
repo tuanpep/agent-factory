@@ -3563,6 +3563,28 @@
       "failed": "Không xóa được kết nối"
     }
   },
+  "RunContext": {
+    "title": "Ngữ cảnh của mô hình",
+    "step": "Bước {step}: {count, plural, =0 {không bỏ mục nào} other {bỏ # mục}} (cửa sổ {max} token)",
+    "overflow": "Chưa gửi: nội dung bắt buộc không vừa cửa sổ {max} token",
+    "category": "Loại",
+    "sent": "Token đã gửi",
+    "leftOut": "Token bị bỏ",
+    "omitted": "Bị bỏ vì hết chỗ: {source} ({label}, khoảng {tokens} token)",
+    "unavailable": "Nguồn bạn không được mở",
+    "categories": {
+      "instructions": "Chỉ dẫn",
+      "tools": "Định nghĩa công cụ",
+      "task": "Yêu cầu",
+      "response": "Chừa cho câu trả lời",
+      "history": "Lượt trước",
+      "preferences": "Tùy chọn đã lưu",
+      "knowledge": "Kiến thức",
+      "skills": "Kỹ năng",
+      "attachments": "Tệp đính kèm",
+      "tool_results": "Kết quả công cụ"
+    }
+  },
   "RunDetail": {
     "answer": "Câu trả lời",
     "reconnecting": "Đang kết nối lại… Lượt chạy có thể vẫn tiếp tục.",

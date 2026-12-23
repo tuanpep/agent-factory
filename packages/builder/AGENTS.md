@@ -32,7 +32,7 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `run-audit.ts` projects one run and its delegated runs for audit on every read. It stores nothing and never adds the
   task, inputs, model text, tool arguments or output; a new field must hold none of them.
 - `evidence.ts` checks stored citations against the viewer's current access before they are served; new places that
-  serve runs or events must go through it. Stored records are never rewritten.
+  serve runs or events must go through it, `context.selected` references included. Stored records are never rewritten.
 - `artifacts.ts` owns generated file writes, scoped reads and cleanup. A file past retention is refused by every read
   at once, not only after the sweep removes it; signed links never outlive it. `artifact-store.ts` owns the metadata port;
   `file-store/s3.ts` stores the bytes. Artifact cleanup never touches skill attachments or ready files.

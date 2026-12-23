@@ -112,3 +112,34 @@ describe("AgentSpec fallbacks", () => {
     )
   })
 })
+
+describe("AgentSpec prompt sections", () => {
+  test("marks the skill listing so the context record counts it apart", () => {
+    const spec = Info.parse({
+      id: "agt_00000000-0000-7000-8000-000000000001",
+      name: "assistant",
+      prompt: "Follow the rules.",
+      skills: ["skl_00000000-0000-7000-8000-000000000001"],
+    })
+    const result = AgentSpec.compile(
+      spec,
+      {
+        agent: () => undefined,
+        item: () => ({
+          kind: "skill",
+          id: "skl_00000000-0000-7000-8000-000000000001",
+          name: "travel",
+          description: "Travel rules",
+          spec: { body: "Body", files: [] },
+        }),
+        toolbox: () => ({ error: "Unknown toolbox" }),
+        readFile: async () => "",
+      } as unknown as AgentSpec.Catalog,
+      { maxSteps: 5, policy: {}, noRemember: [] },
+    )
+    if ("errors" in result) throw new Error(JSON.stringify(result.errors))
+    const [section] = result.agent.promptSections!
+    expect(section).toMatchObject({ category: "skills" })
+    expect(result.agent.prompt).toContain(section!.text)
+  })
+})

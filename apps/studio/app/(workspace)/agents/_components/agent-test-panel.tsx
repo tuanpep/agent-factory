@@ -20,6 +20,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { FormSection } from "@/app/_components/form-section";
+import { RunContext } from "@/app/_components/run-context";
 import { RunOutcome, type RunActions } from "@/app/_components/run-outcome";
 import { useRunEvents } from "@/app/_lib/use-run-events";
 import classes from "./agent-editor.module.css";
@@ -193,6 +194,7 @@ export function AgentTestPanel({
                 reconnecting={session.reconnecting}
                 actions={actions}
               />
+              <RunContext events={session.events} />
               {session.queued
                 .filter((message) => message.runID === run.id)
                 .map((message, index) => (
@@ -393,5 +395,10 @@ function Earlier({ run }: { run: Run.Info }) {
     run.id,
     run.status === "running",
   );
-  return <RunOutcome run={run} events={events} reconnecting={reconnecting} />;
+  return (
+    <>
+      <RunOutcome run={run} events={events} reconnecting={reconnecting} />
+      <RunContext events={events} />
+    </>
+  );
 }

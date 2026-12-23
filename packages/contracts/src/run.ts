@@ -41,6 +41,8 @@ export const StopReason = z.enum([
   "cancelled",
   "process_ended",
   "refusal",
+  /** The mandatory content did not fit the model's context window. */
+  "context",
   "error",
 ])
 export type StopReason = z.infer<typeof StopReason>

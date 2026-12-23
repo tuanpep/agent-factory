@@ -3,6 +3,7 @@ export * as Event from "./event"
 import { z } from "zod"
 
 import { Connection } from "./connection"
+import { ContextBudget } from "./context-budget"
 import { Knowledge } from "./knowledge"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
@@ -178,6 +179,15 @@ export const Info = z.discriminatedUnion("type", [
   }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
+  /** What a step's request holds and what was left out, recorded when the model's context window is known. */
+  z.object({
+    ...base,
+    type: z.literal("context.selected"),
+    step: z.number().int(),
+    windowTokens: z.number().int().positive(),
+    entries: z.array(ContextBudget.Entry),
+    overflow: z.literal(true).optional(),
+  }),
   z.object({
     ...base,
     type: z.literal("model.retried"),

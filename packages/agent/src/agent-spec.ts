@@ -465,6 +465,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       name: spec.name,
       description: spec.description,
       prompt: included.map((part) => part.text).join("\n\n"),
+      ...sectionsOf(included),
       tools: visible,
       ...(deferred.length ? { deferred } : {}),
       // The base is the ceiling: effect defaults for omitted tools, explicit rules over those, policies and the
@@ -484,4 +485,12 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       subagents,
     }),
   }
+}
+
+/** The skill and knowledge listings, which the context inspector accounts under their own categories. */
+function sectionsOf(parts: readonly PromptPart[]): Pick<Agent.Info, "promptSections"> {
+  const sections = parts.flatMap(({ text, label }) =>
+    label.kind === "skills" || label.kind === "knowledge" ? [{ category: label.kind, text }] : [],
+  )
+  return sections.length ? { promptSections: sections } : {}
 }

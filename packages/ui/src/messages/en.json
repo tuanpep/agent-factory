@@ -81,7 +81,8 @@
       "guard": "Blocked by a guardrail",
       "cancelled": "Stopped: cancelled",
       "process_ended": "Interrupted: the process ended",
-      "refusal": "The model refused to answer"
+      "refusal": "The model refused to answer",
+      "context": "Stopped: the required content does not fit the model's context"
     },
     "waiting": {
       "approval": "Waiting for approval",

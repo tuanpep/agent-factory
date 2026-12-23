@@ -20,6 +20,8 @@ type Price = {
   outputPerMTok: number
   cachedPerMTok?: number
   cacheWritePerMTok?: number
+  /** The model's context window, when the provider records one. */
+  contextTokens?: number
 }
 
 /** One model endpoint a run can call: what Studio stores for a provider, with its write-only key. */
@@ -155,6 +157,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         permissionTimeoutMs: settings.permissionTimeoutSeconds * 1000,
         unattendedOnAsk: settings.unattended?.onAsk ?? "reject",
         compaction: settings.compaction,
+        context: windowOf(settings),
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,
         quotas: settings.quotas,
@@ -176,6 +179,17 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     flushEphemeral: options.flushEphemeral,
   })
   return { config, engine, modelFor }
+}
+
+/**
+ * The window every model that may get the request can hold: the smallest one recorded for the selected model and its
+ * fallbacks. Undefined when none is recorded.
+ */
+function windowOf(settings: Settings) {
+  const sizes = [settings.provider, ...(settings.fallbacks ?? [])].flatMap((entry) =>
+    entry?.price?.contextTokens === undefined ? [] : [entry.price.contextTokens],
+  )
+  return sizes.length ? { windowTokens: Math.min(...sizes), responseTokens: settings.maxTokens } : undefined
 }
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */

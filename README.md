@@ -684,7 +684,32 @@ A finished run and its `run.finished` event carry `stopReason`, which says which
 (`tokens`, `cost` and `quota` share the status `budget_exceeded`). It is about the run only, never the business result
 in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. `tool.finished`
 carries `notRun` when a call never ran. `Client.run.events` delivers each stored event once and in order, and fetches
-any it missed.
+any it missed. `context` means the mandatory content did not fit the model's context window, so nothing was sent.
+
+### Context budget
+
+When the model's provider records a context window (`pricing.<model>.contextTokens`; the smallest recorded one among
+the selected model and its fallbacks), every step's request is chosen to fit it. Without one, everything is sent as
+before. Sizes are estimates, about four characters a token, and an image counts as 1600.
+
+Room is reserved first for the mandatory content: the instructions, the tool definitions, the current task and later
+messages, the latest step's tool calls, and `maxTokens` for the reply. If that does not fit, the run ends as `failed`
+with stop reason `context` before any model call. Compaction runs as usual, sooner when the window is smaller than
+`compaction.triggerTokens`, and keeps the current task word for word. What is left is filled in this order, so the
+last is left out first:
+
+1. the latest tool results (skills, then knowledge, then others)
+2. files attached to the task
+3. pinned saved preferences
+4. a compaction summary and the run's earlier steps, then their results (same order as above)
+5. other saved preferences
+6. earlier turns of the session, newest first
+
+A tool call and its result are never separated: a result without room is replaced by a note, as is a file. Only the
+request is trimmed; the run and its session keep everything. Each step records a `context.selected` event with, for
+every candidate, its category, a source reference (an ID or position), whether and why it was included, and its
+estimated size, never its content. A knowledge reference is withheld from a viewer who may no longer read the source.
+Studio's agent test panel shows these figures per step.
 
 ### Session pinning
 
