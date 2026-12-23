@@ -1833,6 +1833,53 @@ one behave as before.
 A bound MCP call never elicits approvals, does not support MCP tasks or `?session=true`, and a dropped connection
 leaves the run going. Branching, joining and retries belong to the caller.
 
+## Messaging channel
+
+One messaging channel can continue Chat conversations. The server speaks one generic signed-HTTP protocol
+(`packages/contracts/src/channel.ts`); a vendor's product is reached through a small relay that speaks it. No binding
+exists by default, only an admin makes one, and it needs `XONE_PUBLIC_URL` (replies link to Chat) and the secret
+keyring.
+
+| Method And Path                                        | Purpose                                                  |
+| ------------------------------------------------------ | -------------------------------------------------------- |
+| `GET`/`POST /api/channels`                             | List or create bindings (admin).                         |
+| `POST /api/channels/:channelID/disable` and `/enable`  | Stop or restart all traffic of one binding (admin).      |
+| `GET`/`POST /api/channels/:channelID/senders`          | List or add sender mappings `{ senderID, userID }` (admin). |
+| `DELETE /api/channels/:channelID/senders/:senderID`    | Remove a mapping (admin).                                |
+| `POST /api/channels/:channelID/events`                 | Signed events from the channel (public).                 |
+
+A binding is `{ name, agentID, workspaceID, outboundURL, inboundSecret, outboundSecret, approvals }`. Both secrets are
+at least 32 characters, sealed with the keyring and write-only; to change one, disable the binding and make a new one.
+
+**Inbound.** Send `{ type: "message", eventID, workspaceID, threadID, senderID, text }` or
+`{ type: "action", eventID, workspaceID, threadID, senderID, actionID }` with `X-Xone-Channel-Timestamp` (unix seconds)
+and `X-Xone-Channel-Signature` (hex HMAC-SHA256 of `timestamp.body` with the inbound secret). A forged request, one more
+than five minutes off, an unknown binding and a disabled one all answer `404`, before anything is stored. A verified
+event is stored once under its binding, workspace and event ID; the answer is `accepted`, `duplicate` or `ignored`.
+
+- A sender is heard only while an admin's mapping names an enabled user. Anyone else gets nothing: no run, no reply.
+- A thread belongs to the first mapped user who wrote in it and to one Chat session of theirs; other users are ignored
+  there. Messages start ordinary runs with that user's rights, pinned like any session. A message that arrives while the
+  thread's run is still going or waiting is held and started afterwards.
+
+**Outbound.** Messages are `{ key, workspaceID, threadID, text, link, actions? }`, posted to `outboundURL` with the same
+two headers (signed with the outbound secret) and `Idempotency-Key: key`. The channel must show a key once, answer
+`2xx` (ideally `{ key, reference }`), and answer `GET <outboundURL>/<key>` (signature over `timestamp.key`) with
+`{ key, reference }`, or `404` only when it never took the key. Replies wait in an outbox. A send whose answer was lost,
+or that a stopped process left unfinished, is looked up before it is sent again; after 20 tries (a little over an hour)
+it is given up, and the run stays in Chat. The outbound URL goes through the same network rules as tools: an internal
+address needs `egress.approvedInternalHosts`, and redirects are not followed.
+
+**Pending requests.** Nothing is approved automatically and typed text never approves anything. With `approvals: "link"`
+(the default) the channel is told that a request is waiting and given the Chat link. With `"actions"`, the mapped user's
+own tool approval, when its arguments can be shown whole, also carries `once` and `reject` action IDs. Each is bound to
+that sender, thread, wait and attempt, works once, and expires after 15 minutes or with the wait. Questions,
+connections, reviews and anything an admin must decide are answered in Chat.
+
+**Stopping.** `POST /api/channels/:channelID/disable` refuses new events and sends nothing, including replies already
+owed (they go out if the binding is enabled again). Runs, sessions and pending waits are untouched, so their users carry
+on in Chat. Removing a sender mapping does the same for one person.
+
 ## Network access
 
 The server and both sites refuse requests whose `Host` is not on the list in `XONE_ALLOWED_HOSTS` (comma-separated; a

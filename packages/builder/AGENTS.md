@@ -59,6 +59,11 @@ live registry, and wires the engine to it. Any save or settings update recompile
   starts through `integrations.start` and a new read path for agent keys goes through `integrations.authorize` and
   `project`. A caller that was ever bound never falls back to unbound access.
 
+- `channels.ts` is the messaging channel: verify, then claim the event, then dispatch through `admitRun` with the
+  event as the run's request identity. Replies are derived from stored runs and waits into the `channel-store` outbox.
+  A new channel adapter implements `ChannelPort.Port` in `channel/`; it must be able to look a delivery up, and it
+  reports `NotSent` only when the channel certainly took nothing. A channel action never carries admin rights.
+
 ## Tests
 
 `bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` to also run the store tests against PostgreSQL.

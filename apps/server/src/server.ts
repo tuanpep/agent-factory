@@ -9,6 +9,9 @@ import { MemoryStore } from "@xone/builder/memory-store"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { AuditStore } from "@xone/builder/audit-store"
 import { Builder } from "@xone/builder/builder"
+import { HttpChannel } from "@xone/builder/channel/http"
+import { ChannelStore } from "@xone/builder/channel-store"
+import { Channels } from "@xone/builder/channels"
 import { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
@@ -32,6 +35,7 @@ import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
 import { authHandlers } from "./handlers/auth"
+import { channelHandlers } from "./handlers/channel"
 import { healthHandlers } from "./handlers/health"
 import { knowledgeHandlers } from "./handlers/knowledge"
 import { memoryHandlers } from "./handlers/memory"
@@ -63,8 +67,8 @@ export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads and manifest imports, which may carry files as large as a skill upload. */
 const UPLOAD =
   /^\/api\/(registry\/(?:[^/]+\/files|import)|agents\/import|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
-/** Inbound webhook calls get a much smaller JSON body cap than the rest of the API. */
-const WEBHOOK = /^\/api\/triggers\/webhook\/[^/]+$/
+/** Inbound webhook and channel calls get a much smaller JSON body cap than the rest of the API. */
+const WEBHOOK = /^\/api\/(triggers\/webhook\/[^/]+|channels\/[^/]+\/events)$/
 
 const limit = (maxSize: number) =>
   bodyLimit({ maxSize, onError: () => Http.error("bad_request", `Request body is larger than ${maxSize} bytes`, 413) })
@@ -88,6 +92,7 @@ type Application = {
   rateLimit: RateLimit.Store
   mailer?: Mailer.Port
   publicUrl?: string
+  channels: Channels.Service
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
@@ -96,6 +101,8 @@ type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwne
   rateLimit?: RateLimit.Store
   mailer?: Mailer.Port
   publicUrl?: string
+  /** Messaging channel bindings and their inbox and outbox. Defaults to memory. */
+  channelStore?: ChannelStore.Store
 }
 
 type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
@@ -112,6 +119,7 @@ export async function compose(
     rateLimit = RateLimit.memory(),
     mailer,
     publicUrl,
+    channelStore = ChannelStore.memory(),
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
@@ -235,7 +243,31 @@ export async function compose(
   }
   const builder = await Builder.create(config, builderOptions)
   holder.builder = builder
-  return { builder, artifacts, identity: liveIdentity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl }
+  const channels = Channels.create({
+    store: channelStore,
+    builder,
+    port: HttpChannel.create({ approvedInternalHosts: () => settings().egress.approvedInternalHosts }),
+    box: secretBox,
+    audit,
+    rateLimit,
+    actor: async (userID) => {
+      const account = await identity.user(userID)
+      return account && !account.disabled && !account.service ? Access.actor(account) : undefined
+    },
+    chatURL: publicUrl?.trim(),
+  })
+  return {
+    builder,
+    artifacts,
+    identity: liveIdentity,
+    resolveSecret,
+    secretBox,
+    audit,
+    rateLimit,
+    mailer,
+    publicUrl,
+    channels,
+  }
 }
 
 /**
@@ -243,7 +275,7 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl }: Application,
+  { builder: app, artifacts, identity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl, channels }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -307,6 +339,7 @@ export function create(
       .route("/", agentHandlers(app, identity))
       .route("/", triggerHandlers(app, identity))
       .route("/", integrationHandlers(app))
+      .route("/", channelHandlers(channels))
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))

@@ -727,6 +727,8 @@ export function create(options: Options) {
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model, context: own.context } : own
     const tools = toolsFor(agent)
     if (!mode?.handoff && previous?.status === "running") {
+      // A queued message is not stored, so it cannot carry a request identity.
+      if (input.request) throw stillRunning()
       const running = active.get(previous.id)
       if (!running || running.finishing || !running.done) throw stillRunning()
       if (!isPlainText(input)) throw new QueuedInputError()
@@ -745,7 +747,6 @@ export function create(options: Options) {
     const pins = toolPins(agent)
     const snapshotted = snapshotOf(agent, input.label)
     const parts = agent.parts ?? []
-    if (input.request && session) throw new ConflictError("A run with a request ID cannot continue a session")
     const run = {
       id: Id.create("run"),
       task,
@@ -990,8 +991,9 @@ export function create(options: Options) {
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
     const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
     rulesets.set(info.id, rules)
-    // An integration caller's runs share one scope, so an unresolved write is not sent again by its next run.
-    const scope = (parent && scopes.get(parent.runID)) ?? info.request?.caller ?? info.sessionID ?? info.id
+    // A conversation's runs share one scope, as do an integration caller's, so an unresolved write is not sent again by
+    // its next run.
+    const scope = (parent && scopes.get(parent.runID)) ?? info.sessionID ?? info.request?.caller ?? info.id
     scopes.set(info.id, scope)
     currentRules.set(info.id, () => rulesNow(agent, settings.ruleset, parent?.runID))
     runSettings.set(info.id, settings)

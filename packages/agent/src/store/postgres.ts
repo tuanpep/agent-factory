@@ -118,6 +118,14 @@ export async function open(url: string): Promise<Store.Store> {
 }
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
+/** Binds a request identity to the run being stored in the same transaction. */
+async function bindRequest(tx: SQL, request: Store.RequestInput, runID: string) {
+  const bound: unknown[] = await tx`INSERT INTO run_request (caller, request_id, digest, run_id)
+    VALUES (${request.caller}, ${request.id}, ${request.digest}, ${runID})
+    ON CONFLICT DO NOTHING RETURNING run_id`
+  if (!bound.length) throw new Store.DuplicateRequestError("This request ID is already bound to a run")
+}
+
 export function connect(sql: SQL): Store.Store {
   return {
     async create(input) {
@@ -129,10 +137,7 @@ export function connect(sql: SQL): Store.Store {
       }
       // A concurrent insert of the same identity waits here for the first to commit, then inserts nothing.
       await sql.begin(async (tx) => {
-        const bound: unknown[] = await tx`INSERT INTO run_request (caller, request_id, digest, run_id)
-          VALUES (${request.caller}, ${request.id}, ${request.digest}, ${input.id})
-          ON CONFLICT DO NOTHING RETURNING run_id`
-        if (!bound.length) throw new Store.DuplicateRequestError("This request ID is already bound to a run")
+        await bindRequest(tx, request, input.id)
         await insertRun(tx, input, info)
       })
       return info
@@ -157,6 +162,8 @@ export function connect(sql: SQL): Store.Store {
           RETURNING id`
         if (!claimed.length) return undefined
         const info = Store.initial(input)
+        // Throwing rolls the session back.
+        if (input.request) await bindRequest(tx, input.request, input.id)
         await insertRun(tx, input, info)
         return info
       }),
