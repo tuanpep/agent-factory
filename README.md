@@ -589,6 +589,39 @@ Versions published before releases keep their hashes, report `release: null` and
 results carry `identity`: the draft revision or version tested, the release `digest` and the case hash. A result counts
 only for the identity it names.
 
+### Routing prompts and models
+
+An agent may declare `routing`, so that one definition follows a different policy for each region:
+
+```json
+{
+  "routing": {
+    "rules": [
+      { "id": "eu", "when": [{ "field": "user.region", "in": ["eu"] }], "prompts": ["prm_…"], "profile": "eu-models" }
+    ],
+    "default": { "prompts": ["prm_…"] }
+  }
+}
+```
+
+Rules are read in order and the first one whose conditions all hold is used; `default` applies when none does. A
+condition may only look at `user.region` and `user.role` (from the run user's account), `run.origin` (set by the server)
+and `input.<name>`, a declared single-value input. Nothing written in a task or payload is a `user.` or `run.` value. An
+input is public: route on it only where any caller may choose either branch. Only an admin sets a region, with
+`PATCH /api/users/:userID` `{ "region": "eu" }`.
+
+A choice adds published prompt blocks after the agent's own and may name a model profile from the platform settings
+`modelProfiles` (`{ id, provider, model, fallbacks }`). Without one the agent's own model is used, which it still has to
+declare. A choice has no tools, policies or permissions. Saving refuses unknown blocks, profiles and inputs, duplicate
+rule IDs, two conditions on one field and a rule that an earlier one leaves no case for.
+
+Publishing pins every choice in the release. A run records `snapshot.route` (`rule`, `revision` of the rules and
+`profile`) beside the prompt versions in `parts`, never the attributes or values that matched. Removing a profile, or a
+model the release pinned from it, refuses new runs that select it; other choices still run, and drafts naming a removed
+profile cannot run until edited. A run resumed after its process died is refused, not moved, when its model was revoked
+or its user would now be routed elsewhere. A message joining a running run selects nothing; each new run of a session
+selects again. Agents with routing cannot be exported as manifests yet.
+
 ### Preview of a saved draft
 
 `GET /api/agents/:agentID/preview` says what a run of the saved draft would use for the signed-in person: the model,
@@ -604,6 +637,10 @@ carries the draft `revision`, the identity of each dependency and a `fingerprint
 `?expectedDraftRevision=` answers `409` when the draft has moved on. The context estimate counts about four characters a
 token and leaves out the `ask_user` definition, recalled memory, history, the task and attachments. Studio shows the
 preview on the agent's effective configuration tab.
+
+For a routing agent the preview carries `route` and describes the chosen prompts and model. It routes as a run started
+the same way would, with the caller's region and role; `?inputs=` (a JSON object) supplies inputs, and `?region=` and
+`?role=` try another user's.
 
 ### How a run ended
 
@@ -1047,7 +1084,7 @@ field is the agent's name at the time, for display.
 | `DELETE /api/auth/identities`                                        | Unlink an external identity; refused when it would remove the last sign-in method.                                                                                                                                                       |
 | `GET /api/users`                                               | Admin: list users (`Auth.User`, never password hashes).                                                                                                                                                               |
 | `POST /api/users/invite`                                       | Admin: create a passwordless account and return a one-time 48h invite link (`Auth.IssuedLink`). Answers `201`.                                                                                                        |
-| `PATCH /api/users/:userID`                                     | Admin: update name, role or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                                                                             |
+| `PATCH /api/users/:userID`                                     | Admin: update name, role, region or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                                                                             |
 | `POST /api/users/:userID/reset-link`                           | Admin: issue a one-time 48h password-reset link (`Auth.IssuedLink`).                                                                                                                                                  |
 | `GET /api/secrets`                                             | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                                                                     |
 | `PUT /api/secrets/:name`                                       | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                                                                              |

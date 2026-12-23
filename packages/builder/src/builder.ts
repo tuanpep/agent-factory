@@ -2260,8 +2260,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     admitRun,
     agents: {
-      preview: (id, actor, expectedDraftRevision, routing) =>
-        previewAgent(id, actor, expectedDraftRevision, routing),
+      preview: (id, actor, expectedDraftRevision, routing) => previewAgent(id, actor, expectedDraftRevision, routing),
       runnable(id, actor) {
         const spec = specs.get(id)
         if (!spec) return undefined
@@ -12073,7 +12072,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const info = providerRecords.get(target.provider)?.info
         if (!info) return [{ path: [...at, "provider"], message: `Unknown model provider '${target.provider}'` }]
         if (info.models.includes(target.model)) return []
-        return [{ path: [...at, "model"], message: `Model '${target.model}' is not available in provider '${info.name}'` }]
+        return [
+          { path: [...at, "model"], message: `Model '${target.model}' is not available in provider '${info.name}'` },
+        ]
       })
     })
   }

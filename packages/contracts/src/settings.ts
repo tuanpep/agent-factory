@@ -94,7 +94,10 @@ export const Info = z.object({
     .array(ModelChoice.Profile)
     .max(50)
     .default([])
-    .refine((profiles) => new Set(profiles.map((profile) => profile.id)).size === profiles.length, "IDs must be unique"),
+    .refine(
+      (profiles) => new Set(profiles.map((profile) => profile.id)).size === profiles.length,
+      "IDs must be unique",
+    ),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.

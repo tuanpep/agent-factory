@@ -99,7 +99,9 @@ export function ModelProfilesSection({
                 }))}
                 value={profile.provider}
                 onChange={(value) => {
-                  const provider = providers.find((entry) => entry.id === value);
+                  const provider = providers.find(
+                    (entry) => entry.id === value,
+                  );
                   if (provider)
                     update(index, {
                       provider: provider.id,

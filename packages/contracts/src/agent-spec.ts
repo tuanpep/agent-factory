@@ -510,7 +510,7 @@ export const UpdateChangeInput = inputFields
   .extend({ ...changeFields, changelog: z.string().trim().max(500).optional() })
   .superRefine((input, ctx) => {
     refuseMcpRefs(input, ctx)
-  for (const issue of routingIssues(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+    for (const issue of routingIssues(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
     for (const issue of boundViolations({ ...input, description: input.description ?? "" }))
       ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
   })
@@ -527,7 +527,10 @@ function declaredInput(schema: Record<string, unknown> | undefined, name: string
   return Inputs.formFields(schema).find((field) => field.name === name)
 }
 
-function valueProblem(predicate: ModelChoice.Predicate, schema: Record<string, unknown> | undefined): string | undefined {
+function valueProblem(
+  predicate: ModelChoice.Predicate,
+  schema: Record<string, unknown> | undefined,
+): string | undefined {
   const all = (test: (value: string | number | boolean) => boolean) => predicate.in.every(test)
   if (predicate.field === "user.role")
     return all((value) => value === "admin" || value === "contributor") ? undefined : "Use admin or contributor"

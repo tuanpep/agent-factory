@@ -382,7 +382,12 @@ describe("releases", () => {
 
 describe("a regional policy", () => {
   test("is selected by the region an admin set, never by one the request claims", async () => {
-    const ctx = await setup([turns.say("Checked."), turns.say("Checked."), turns.say("Checked."), turns.say("Checked.")])
+    const ctx = await setup([
+      turns.say("Checked."),
+      turns.say("Checked."),
+      turns.say("Checked."),
+      turns.say("Checked."),
+    ])
     const { admin, requester } = ctx
     const block = async (name: string, body: string) =>
       (await admin.client.registry.create({ kind: "prompt", name, spec: { body } })).id

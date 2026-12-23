@@ -217,8 +217,7 @@ function EditUserForm({ user }: { user: Auth.User }) {
     const found = validateUpdateUser({
       ...draft,
       // Sent only when edited, so saving a name never clears or rewrites a region.
-      region:
-        draft.region === (user.region ?? "") ? undefined : draft.region,
+      region: draft.region === (user.region ?? "") ? undefined : draft.region,
     });
     if ("issues" in found) {
       setIssues(found.issues);

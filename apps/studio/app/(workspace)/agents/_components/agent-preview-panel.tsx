@@ -202,7 +202,9 @@ function Preview({ agentID, revision, dirty }: Omit<Props, "allowed">) {
       )}
       {preview &&
         (preview.route ||
-          preview.problems.some((problem) => problem.path[0] === "routing")) && (
+          preview.problems.some(
+            (problem) => problem.path[0] === "routing",
+          )) && (
           <Section title={t("routing.title")}>
             {preview.route && (
               <Text size="sm">

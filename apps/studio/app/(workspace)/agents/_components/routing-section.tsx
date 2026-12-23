@@ -66,8 +66,7 @@ export function RoutingSection({
     (profile) => profile.id,
   );
   const update = (next: Routing | undefined) => onChange({ routing: next });
-  const setRules = (rules: RoutingRule[]) =>
-    update({ ...routing!, rules });
+  const setRules = (rules: RoutingRule[]) => update({ ...routing!, rules });
   const fields = [
     "user.region",
     "user.role",
@@ -252,9 +251,7 @@ export function RoutingSection({
                           in: predicateValues(typeOf(predicate.field), values),
                         })
                       }
-                      error={
-                        issueAt(issues, `${at}.in`) ?? issueAt(issues, at)
-                      }
+                      error={issueAt(issues, `${at}.in`) ?? issueAt(issues, at)}
                       disabled={disabled}
                     />
                     <ActionIcon

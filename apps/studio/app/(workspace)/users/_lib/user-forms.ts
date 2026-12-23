@@ -38,8 +38,7 @@ export function validateUpdateUser(
     name: form.name.trim(),
     role: form.role,
     disabled: form.disabled,
-    region:
-      form.region === undefined ? undefined : form.region.trim() || null,
+    region: form.region === undefined ? undefined : form.region.trim() || null,
   });
   return parsed.success
     ? { input: parsed.data }
