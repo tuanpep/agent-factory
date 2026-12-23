@@ -87,6 +87,7 @@ import { AgentPreviewPanel } from "./agent-preview-panel";
 import { ScoresPanel } from "./scores-panel";
 import { AgentTestsPanel } from "./tests-panel";
 import { AgentTestPanel } from "./agent-test-panel";
+import { useDraftSession } from "./use-draft-session";
 import { InputSection } from "./input-section";
 import { OutputSection } from "./output-section";
 import { TriggersPanel } from "./triggers-panel";
@@ -214,6 +215,12 @@ export function AgentEditor({
     { draft: baseline, changelog: "" },
     { disabled: readOnly },
   );
+  // Held here so that the side panel and the Test tab show one session, and switching tabs loses nothing.
+  const testSession = useDraftSession({
+    agentID: versioned ? id : undefined,
+    revision: release.revision,
+    dirty: guard.dirty,
+  });
   const hasRelease = release.hash !== undefined;
   const loadVersions = useCallback(
     () =>
@@ -572,9 +579,8 @@ export function AgentEditor({
           label: t("tabs.test"),
           content: id ? (
             <AgentTestPanel
-              agentID={id}
+              session={testSession}
               blocker={testBlocker}
-              revision={release.revision}
               onReload={reloadDraft}
             />
           ) : null,
@@ -831,10 +837,9 @@ export function AgentEditor({
         {id && showTestAside && (
           <aside className={classes.test} aria-label={t("test.title")}>
             <AgentTestPanel
-              agentID={id}
+              session={testSession}
               side
               blocker={testBlocker}
-              revision={release.revision}
               onReload={reloadDraft}
             />
           </aside>

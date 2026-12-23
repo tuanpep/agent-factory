@@ -2,13 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { isAllowed } from "../../../lib/api-access";
-import {
-  connectionSecretName,
-  ConnectionApiError,
-  isOAuthUnsupported,
-  saveConnectionSecret,
-  startOAuth,
-} from "./connections";
+import { ConnectFlow } from "@xone/contracts/connect-flow";
 
 const request = {
   toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
@@ -58,7 +52,7 @@ function calls(fetch: ReturnType<typeof vi.fn>) {
 
 describe("connection helpers", () => {
   it("names a per-user secret scoped to the toolbox and auth scheme", () => {
-    expect(connectionSecretName(request)).toBe(
+    expect(ConnectFlow.secretName(request)).toBe(
       "XONE_CONN_TBX_00000000_0000_7000_8000_000000000001_ORDERS_AUTH",
     );
   });
@@ -69,7 +63,9 @@ describe("connection helpers", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    expect(await startOAuth(request)).toBe("https://auth.example.com/start");
+    expect(await ConnectFlow.startOAuth(request)).toBe(
+      "https://auth.example.com/start",
+    );
     expect(calls(fetch)[0]).toMatchObject({
       path: "/api/connections/oauth/start",
       method: "POST",
@@ -82,12 +78,14 @@ describe("connection helpers", () => {
   });
 
   it("recognizes a non-OAuth scheme answer", async () => {
-    const cause = new ConnectionApiError(
+    const cause = new ConnectFlow.RequestError(
       400,
       "authSchemeID: OAuth start needs an authorization-code auth scheme",
     );
-    expect(isOAuthUnsupported(cause)).toBe(true);
-    expect(isOAuthUnsupported(new ConnectionApiError(500, "down"))).toBe(false);
+    expect(ConnectFlow.isOAuthUnsupported(cause)).toBe(true);
+    expect(
+      ConnectFlow.isOAuthUnsupported(new ConnectFlow.RequestError(500, "down")),
+    ).toBe(false);
   });
 
   it("stores the credential secret and creates a personal connection", async () => {
@@ -98,12 +96,12 @@ describe("connection helpers", () => {
       .mockResolvedValueOnce(Response.json(metadata));
     vi.stubGlobal("fetch", fetch);
 
-    expect(await saveConnectionSecret(request, "orders-secret-value")).toEqual(
-      metadata,
-    );
+    expect(
+      await ConnectFlow.saveSecret(request, "orders-secret-value"),
+    ).toEqual(metadata);
     const seen = calls(fetch);
     expect(seen[0]).toMatchObject({
-      path: `/api/secrets/${encodeURIComponent(connectionSecretName(request))}`,
+      path: `/api/secrets/${encodeURIComponent(ConnectFlow.secretName(request))}`,
       method: "PUT",
       body: { value: "orders-secret-value" },
     });
@@ -118,7 +116,7 @@ describe("connection helpers", () => {
         toolboxID: request.toolboxID,
         authSchemeID: request.authSchemeID,
         scope: "personal",
-        secret: connectionSecretName(request),
+        secret: ConnectFlow.secretName(request),
       },
     });
   });
@@ -131,13 +129,13 @@ describe("connection helpers", () => {
       .mockResolvedValueOnce(Response.json(metadata));
     vi.stubGlobal("fetch", fetch);
 
-    expect(await saveConnectionSecret(request, "orders-secret-value")).toEqual(
-      metadata,
-    );
+    expect(
+      await ConnectFlow.saveSecret(request, "orders-secret-value"),
+    ).toEqual(metadata);
     expect(calls(fetch)[2]).toMatchObject({
       path: `/api/connections/${metadata.id}`,
       method: "PATCH",
-      body: { secret: connectionSecretName(request) },
+      body: { secret: ConnectFlow.secretName(request) },
     });
   });
 });

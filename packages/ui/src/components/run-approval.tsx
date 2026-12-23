@@ -13,9 +13,10 @@ import {
 } from "@mantine/core";
 import { IconCheck, IconChecks, IconX } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { prettyJson } from "./run-call";
+import { useAnswerFocus } from "./use-answer-focus";
 
 export type RunApprovalReply = "once" | "always" | "reject";
 
@@ -53,16 +54,22 @@ export function RunApproval({
   const [error, setError] = useState<string | null>(null);
   const hasWildcard = resources.some((resource) => /[?*]/.test(resource));
   const changed = editedArguments.trim() !== args.trim();
-  const prompt = useRef<HTMLDivElement>(null);
+  const { ref: prompt, answered } = useAnswerFocus();
 
   // Editing replaced the prompt that held focus. Never take focus from anything else.
   useEffect(() => {
-    if (edited && document.activeElement === document.body)
+    const active = document.activeElement;
+    if (
+      edited &&
+      (active === document.body ||
+        active === prompt.current?.closest("[data-run-focus]"))
+    )
       prompt.current?.focus();
-  }, [edited]);
+  }, [edited, prompt]);
 
   async function reply(value: RunApprovalReply) {
     if (!onReply) return;
+    answered();
     setSending(value);
     setError(null);
     let edit: { arguments: string } | undefined;
@@ -98,6 +105,7 @@ export function RunApproval({
       withBorder={false}
       ref={prompt}
       tabIndex={-1}
+      data-run-prompt
       role="group"
       aria-label={t("approval.title")}
     >

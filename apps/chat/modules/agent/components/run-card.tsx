@@ -52,7 +52,14 @@ export function RunCard({
   const questions = RunTimeline.questions(run);
 
   return (
-    <Stack component="article" id={`run-${run.runID}`} gap="md">
+    <Stack
+      component="article"
+      id={`run-${run.runID}`}
+      gap="md"
+      // Where the keyboard goes once the person has answered what the run asked.
+      tabIndex={-1}
+      data-run-focus
+    >
       <Stack gap={4} align="end" className={classes.message}>
         <VisuallyHidden>{t("you")}</VisuallyHidden>
         <Paper

@@ -3,7 +3,9 @@
 import { Button, Group, Paper, Stack, Text, TextInput } from "@mantine/core";
 import { IconMessageCircle } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
+
+import { useAnswerFocus } from "./use-answer-focus";
 
 /** A question the agent asked. Without `onAnswer` it cannot be answered here. */
 export function RunQuestion({
@@ -21,10 +23,12 @@ export function RunQuestion({
   const [answer, setAnswer] = useState("");
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { ref, answered } = useAnswerFocus();
 
   async function submit(value: string) {
     const trimmed = value.trim();
     if (!trimmed || !onAnswer) return;
+    answered();
     setSending(trimmed);
     setError(null);
     await onAnswer(trimmed).catch((cause: unknown) => {
@@ -34,7 +38,7 @@ export function RunQuestion({
   }
 
   return (
-    <QuestionFrame agentName={agentName} question={question}>
+    <QuestionFrame agentName={agentName} question={question} prompt={ref}>
       {onAnswer && choices && choices.length > 0 && (
         <Group gap="sm">
           {choices.map((choice) => (
@@ -118,10 +122,13 @@ export function RunQuestionRecord({
 function QuestionFrame({
   agentName,
   question,
+  prompt,
   children,
 }: {
   agentName: string;
   question: string;
+  /** Set while the question waits for an answer. */
+  prompt?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const t = useTranslations("RunOutcome.question");
@@ -132,6 +139,9 @@ function QuestionFrame({
       withBorder={false}
       role="group"
       aria-label={t("title")}
+      ref={prompt}
+      tabIndex={prompt ? -1 : undefined}
+      data-run-prompt={prompt ? true : undefined}
     >
       <Stack gap="sm">
         <Text size="sm" fw={600}>

@@ -160,7 +160,16 @@
     },
     "connection": {
       "title": "Connect {toolbox}",
-      "prompt": "This run needs your {toolbox} connection to continue."
+      "prompt": "This run needs your {toolbox} connection to continue.",
+      "connect": "Connect",
+      "useKey": "Use API key or token",
+      "credential": "Credential",
+      "save": "Save connection",
+      "cancel": "Cancel",
+      "saved": "Connection saved. If the run keeps waiting, stop it and send the message again.",
+      "openSignIn": "Open sign-in in a new tab",
+      "afterSignIn": "After signing in, come back here. If the run keeps waiting, stop it and send the message again.",
+      "minLength": "Enter a credential of at least 8 characters."
     },
     "callState": {
       "running": "Running",

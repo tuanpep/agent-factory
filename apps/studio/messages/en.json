@@ -1338,13 +1338,35 @@
       "title": "Test draft",
       "description": "Run the saved draft without changing production.",
       "task": "Task",
+      "followUp": "Follow-up",
       "taskPlaceholder": "Ask the draft agent something",
+      "queuePlaceholder": "Add a message for the running run",
       "run": "Test",
+      "send": "Send",
+      "queue": "Send to this run",
+      "queued": "Sent to the running run",
+      "cancel": "Stop run",
+      "addFiles": "Add files",
+      "uploading": "Uploading",
+      "uploadFailed": "Upload failed: {reason}",
+      "retryUpload": "Try uploading {name} again",
+      "removeFile": "Remove {name}",
+      "revision": "Revision {revision}",
+      "sessionTitle": "Draft test · revision {revision}",
+      "newSession": "Start a new session",
+      "unsaved": "Save your changes to test them.",
+      "restoring": "Loading the test session",
       "failed": "Could not run the draft",
       "retry": "Try again",
       "changedTitle": "The draft changed",
-      "changedHint": "It was saved again since you opened it, so nothing ran. Reload the draft, then test it.",
-      "reload": "Reload draft"
+      "changedHint": "Revision {current} was saved elsewhere. This page still shows revision {revision}. Reload to review it; nothing is sent for you.",
+      "reload": "Reload draft",
+      "behindTitle": "This session tests an older revision",
+      "behindHint": "The editor now shows revision {revision}. Start a new session to test it. Files must be added again.",
+      "draftUnread": "Could not read the saved draft.",
+      "uncertain": "The server did not confirm this. Check the runs above before sending it again.",
+      "notQueued": "Your message was not sent. {reason}",
+      "replaced": "A new session was started."
     },
     "manifest": {
       "open": "Import manifest",
@@ -3255,6 +3277,8 @@
     "reconnecting": "Reconnecting… The run may still be active.",
     "files": "Files from this run",
     "filesFailed": "Could not load files from this run.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "run": "Run",
+    "waitsInServer": "This wait lives in the running server. A server restart ends it, and you then run again."
   }
 }

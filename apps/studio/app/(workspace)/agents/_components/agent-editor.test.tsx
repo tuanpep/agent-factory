@@ -35,6 +35,8 @@ vi.mock("@/app/_lib/client", () => ({
       update: (...args: unknown[]) => mocks.update(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
       get: (...args: unknown[]) => mocks.get(...args),
+      // The test panel reads the saved draft: these tests show revision 3 or none.
+      draft: async () => ({ revision: 3, spec: {} }),
     },
     toolbox: {
       version: (...args: unknown[]) => mocks.toolboxVersion(...args),
@@ -742,8 +744,8 @@ it("declares an expense result and review file and blocks save and test while th
   fireEvent.click(screen.getByRole("switch", { name: "Required file" }));
 
   fill(screen.getByRole("textbox", { name: "Task" }), "Review this expense");
-  click("Test");
-  expect(screen.getByText(/Fix this before testing.*Add at least one option/)).toBeInTheDocument();
+  // Unsaved edits are never tested.
+  expect(screen.getByRole("button", { name: "Test" })).toBeDisabled();
   click("Save");
   expect(save.requests).toHaveLength(0);
   const choices = screen.getByRole("textbox", { name: "Choices" });
@@ -768,7 +770,7 @@ it("declares an expense result and review file and blocks save and test while th
   });
 });
 
-it("refuses to test a draft whose stored result schema cannot compile", () => {
+it("refuses to test a draft whose stored result schema cannot compile", async () => {
   mocks.search = "tab=test";
   const stored = AgentSpec.Info.parse({
     ...spec(),
@@ -776,9 +778,20 @@ it("refuses to test a draft whose stored result schema cannot compile", () => {
   });
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
-  renderEditor({ detail: detail({ spec: stored }) });
+  const draftRecord = AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision: 3,
+    hash: "d".repeat(64),
+    spec: stored,
+    errors: [],
+    labels: {},
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+  renderEditor({ detail: detail({ spec: stored }), draftRecord });
 
   fireEvent.change(screen.getByRole("textbox", { name: "Task" }), { target: { value: "Go" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Test" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Test" }));
 
   expect(screen.getByText(/Fix this before testing.*must describe an object/)).toBeInTheDocument();

@@ -160,7 +160,16 @@
     },
     "connection": {
       "title": "Kết nối {toolbox}",
-      "prompt": "Lượt chạy này cần kết nối {toolbox} của bạn để tiếp tục."
+      "prompt": "Lượt chạy này cần kết nối {toolbox} của bạn để tiếp tục.",
+      "connect": "Kết nối",
+      "useKey": "Dùng API key hoặc token",
+      "credential": "Thông tin xác thực",
+      "save": "Lưu kết nối",
+      "cancel": "Hủy",
+      "saved": "Đã lưu kết nối. Nếu lượt chạy vẫn chờ, hãy dừng và gửi lại tin nhắn.",
+      "openSignIn": "Mở trang đăng nhập trong thẻ mới",
+      "afterSignIn": "Đăng nhập xong hãy quay lại đây. Nếu lượt chạy vẫn chờ, hãy dừng và gửi lại tin nhắn.",
+      "minLength": "Nhập thông tin xác thực dài ít nhất 8 ký tự."
     },
     "callState": {
       "running": "Đang chạy",
