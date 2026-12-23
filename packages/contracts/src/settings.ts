@@ -2,6 +2,8 @@ export * as Settings from "./settings"
 
 import { z } from "zod"
 
+import { Memory } from "./memory"
+
 import { Auth } from "./auth"
 import { Id } from "./id"
 import { Permission } from "./permission"
@@ -170,6 +172,15 @@ export const Info = z.object({
       retentionDays: z.number().int().positive().optional(),
       /** Maximum active entries kept in one namespace; older extras are invalidated. */
       maxEntriesPerNamespace: z.number().int().positive().optional(),
+      /** Allowlisted preference keys with their value type and retention; empty allows any preference. */
+      preferenceKeys: z
+        .array(Memory.PreferenceKey)
+        .max(100)
+        .default([])
+        .refine(
+          (keys) => new Set(keys.map((entry) => entry.key)).size === keys.length,
+          "Preference keys must be unique",
+        ),
     })
     .prefault({}),
   /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */

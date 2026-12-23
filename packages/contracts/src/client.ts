@@ -192,14 +192,21 @@ export function create(options: Options = {}) {
     memory: {
       list: async (query: Memory.ListQuery = {}) =>
         read(await send(Api.routes.memory.list, { query: defined(query) }), Api.routes.memory.list.response),
-      approve: async (memoryID: string) =>
-        read(await send(Api.routes.memory.approve, { params: { memoryID } }), Api.routes.memory.approve.response),
+      approve: async (memoryID: string, options: { expectedRevision?: number } = {}) =>
+        read(
+          await send(Api.routes.memory.approve, {
+            params: { memoryID },
+            query: defined({ expectedRevision: options.expectedRevision?.toString() }),
+          }),
+          Api.routes.memory.approve.response,
+        ),
       discard: async (memoryID: string) => void (await send(Api.routes.memory.discard, { params: { memoryID } })),
       update: async (memoryID: string, input: z.input<typeof Api.routes.memory.update.body>) =>
         read(
           await send(Api.routes.memory.update, { params: { memoryID }, body: input }),
           Api.routes.memory.update.response,
         ),
+      purge: async () => void (await send(Api.routes.memory.purge)),
       versions: async (memoryID: string) =>
         read(await send(Api.routes.memory.versions, { params: { memoryID } }), Api.routes.memory.versions.response),
       remove: async (memoryID: string, options: { purge?: boolean } = {}) =>

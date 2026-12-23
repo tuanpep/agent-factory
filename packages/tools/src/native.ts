@@ -20,6 +20,8 @@ export interface Options extends Files.Options {
   knownSecrets?: Notes.Options["knownSecrets"]
   /** Per-user memory opt-out check used by the core memory tools. */
   isOptedOut?: Notes.Options["isOptedOut"]
+  /** When a run's turn began; the memory tools refuse to write back what was removed since then. */
+  memoryStartedAt?: Notes.Options["startedAt"]
   /** Knowledge base retrieval behind the core knowledge tools. */
   knowledge?: Knowledge.Store
 }
@@ -40,6 +42,7 @@ export function tools(options: ToolOptions): Tool.Info[] {
       ...(options.redactMemory ? { redact: options.redactMemory } : {}),
       ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
       ...(options.isOptedOut ? { isOptedOut: options.isOptedOut } : {}),
+      ...(options.memoryStartedAt ? { startedAt: options.memoryStartedAt } : {}),
     }),
     ...Knowledge.tools({ store: options.knowledge }),
     ...Time.tools(),

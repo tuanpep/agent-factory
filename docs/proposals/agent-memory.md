@@ -19,6 +19,10 @@ Shared memory is supported and model proposals can require review; tainted write
 [guard pipeline](../../packages/agent/src/loop.ts), not just in a prompt. Memory-specific evals exist in the repository;
 no eval or live run was executed for this review.
 
+Preference control (AGE-20) since then: an optional key allowlist with per-key retention, expected revisions on
+edits, one guarded write path for people, tools and extraction, run-start checks on the memory tools, and owner consent
+before a copy into shared memory. See [Saved preferences](../../README.md#saved-preferences).
+
 ## Original baseline before memory v2
 
 | Piece   | Then                                                                                                   | Original gap                                                                                                                             |

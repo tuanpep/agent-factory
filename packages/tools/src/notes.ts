@@ -11,12 +11,20 @@ export interface SaveOptions {
   source?: Memory.Source
   topic?: string
   expiresAt?: string
+  /** When the writing run started: deletions, corrections and opt-outs since then refuse the write. */
+  asOf?: string
+  /** The personal namespace the content came from, when writing elsewhere. */
+  subject?: string
 }
 
 /** Storage behind the core memory tools. Namespaces isolate users and agents. */
 export interface Store {
   save(namespace: string, text: string, options?: SaveOptions): Promise<Memory.Info>
-  update?(namespace: string, id: string, input: Memory.UpdateInput): Promise<Memory.Info | undefined>
+  update?(
+    namespace: string,
+    id: string,
+    input: Memory.UpdateInput & Pick<SaveOptions, "asOf" | "subject">,
+  ): Promise<Memory.Info | undefined>
   list(
     namespace: string,
     options?: { query?: string; limit?: number; status?: Memory.Status | "all" },
@@ -32,6 +40,8 @@ export interface Options {
   knownSecrets?: readonly string[] | (() => readonly string[])
   /** Per-user opt-out: when true, every memory tool refuses to run for that user. */
   isOptedOut?: (userID: string) => Promise<boolean> | boolean
+  /** When the conversation turn behind a run began, so a run cannot save again what was removed while it ran. */
+  startedAt?: (runID: string) => Promise<string | undefined>
 }
 
 const textInput = z
@@ -78,6 +88,14 @@ export function tools(options: Options = {}) {
     if (!store) throw new Tool.Error("Long-term memory is not configured.")
     return store
   }
+  /** The commit checks for a write by this run: what was current when it started, and whose content it is. */
+  const limitsFor = async (context: Tool.Context) => {
+    const asOf = await options.startedAt?.(context.runID)
+    const subject = context.userID
+      ? Memory.namespace(settingsFor(context), { userID: context.userID, agentID: context.agentID })
+      : undefined
+    return { ...(asOf === undefined ? {} : { asOf }), ...(subject === undefined ? {} : { subject }) }
+  }
   const requireEnabled = async (context: Tool.Context) => {
     if (context.userID && options.isOptedOut && (await options.isOptedOut(context.userID)))
       throw new Tool.Error("Long-term memory is turned off for this user.")
@@ -118,6 +136,7 @@ export function tools(options: Options = {}) {
             kind: input.kind ?? "fact",
             status: "pending",
             source: sourceFor(context),
+            ...(await limitsFor(context)),
             ...(input.topic ? { topic: redact(input.topic, context) } : {}),
             ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
           })
@@ -137,6 +156,7 @@ export function tools(options: Options = {}) {
           kind: input.kind ?? "fact",
           ...(context.tainted ? { status: "pending" as const } : {}),
           source: sourceFor(context),
+          ...(await limitsFor(context)),
           ...(input.topic ? { topic: redact(input.topic, context) } : {}),
           ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
         })
@@ -178,8 +198,8 @@ export function tools(options: Options = {}) {
               limit,
               status: "active",
             })
-          ).filter((entry) => entry.status === undefined || entry.status === "active")
-          lines.push(...sharedEntries.map((entry) => `[shared] ${entry.id}: ${entry.text}`))
+          ).filter((entry) => (entry.status ?? "active") === "active" && !Memory.expired(entry))
+          lines.push(...sharedEntries.map((entry) => `[shared] ${entry.id}: ${Memory.promptText(entry)}`))
         }
         const remaining = Math.max(0, limit - lines.length)
         if (personalNamespace && personalNamespace !== sharedNamespace && remaining > 0) {
@@ -189,8 +209,8 @@ export function tools(options: Options = {}) {
               limit: remaining,
               status: "active",
             })
-          ).filter((entry) => entry.status === undefined || entry.status === "active")
-          lines.push(...personalEntries.map((entry) => `${entry.id}: ${entry.text}`))
+          ).filter((entry) => (entry.status ?? "active") === "active" && !Memory.expired(entry))
+          lines.push(...personalEntries.map((entry) => `${entry.id}: ${Memory.promptText(entry)}`))
         }
         if (!lines.length) return "No matching memories."
         return lines.join("\n")
@@ -244,8 +264,14 @@ export function tools(options: Options = {}) {
           })
           return pendingResult("Updated", record.status, context.tainted === true, shared)
         }
+        // Deleting is always allowed; writing content is checked against what changed since the run started.
+        const limits = changes.status === "invalid" ? {} : await limitsFor(context)
         if (personalNamespace && personalNamespace !== sharedNamespace) {
-          const record = await memory.update(personalNamespace, input.id, { ...changes, source: sourceFor(context) })
+          const record = await memory.update(personalNamespace, input.id, {
+            ...changes,
+            ...limits,
+            source: sourceFor(context),
+          })
           if (record) return publish(record, false)
         }
         if (sharedNamespace) {
@@ -253,6 +279,7 @@ export function tools(options: Options = {}) {
             throw new Tool.Error("Shared memories can only be changed by maintainers.")
           const record = await memory.update(sharedNamespace, input.id, {
             ...changes,
+            ...limits,
             status: "pending",
             source: sourceFor(context),
           })

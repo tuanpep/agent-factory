@@ -256,7 +256,12 @@ export const routes = {
      */
     list: { method: "GET", path: "/api/memory", query: Memory.ListQuery, response: z.array(Memory.Info) },
     /** Promotes a pending memory written after untrusted output to active. */
-    approve: { method: "POST", path: "/api/memory/:memoryID/approve", response: Memory.Info },
+    approve: {
+      method: "POST",
+      path: "/api/memory/:memoryID/approve",
+      query: Memory.ApproveQuery,
+      response: Memory.Info,
+    },
     /** Deletes a pending memory without approving it. */
     discard: { method: "POST", path: "/api/memory/:memoryID/discard" },
     /** Per-user memory preference: opting out stops recall and memory tools for this account. */
@@ -281,6 +286,8 @@ export const routes = {
       body: Memory.OwnUpdateInput,
       response: Memory.Info,
     },
+    /** Permanently deletes every memory the signed-in user owns, with all revisions. Opting out stays as it was. */
+    purge: { method: "DELETE", path: "/api/memory" },
     /** Every stored revision of one owned memory, oldest first. */
     versions: {
       method: "GET",

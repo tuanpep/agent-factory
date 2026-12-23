@@ -215,8 +215,9 @@ describe("AgentSpec.Info", () => {
       embedding: "text-embedding-3-small",
       retentionDays: 30,
       maxEntriesPerNamespace: 200,
+      preferenceKeys: [],
     })
-    expect(Settings.Info.parse({}).memory).toEqual({})
+    expect(Settings.Info.parse({}).memory).toEqual({ preferenceKeys: [] })
     expect(Settings.Info.safeParse({ memory: { retentionDays: 0 } }).success).toBe(false)
     expect(Settings.Info.safeParse({ memory: { maxEntriesPerNamespace: -1 } }).success).toBe(false)
   })

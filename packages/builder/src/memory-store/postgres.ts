@@ -74,6 +74,13 @@ const STEPS = [
     INSERT INTO memory_revocation (namespace, revoked_at)
     SELECT namespace, max(updated_at) FROM memory
     WHERE status = 'invalid' AND source->>'by' IN ('user', 'agent') GROUP BY namespace;`,
+  // Who revoked, so a run's own memory tool is not stopped by what it did itself; and consent to share an entry.
+  `ALTER TABLE memory_revocation ADD COLUMN person_revoked_at TIMESTAMPTZ;
+    UPDATE memory_revocation SET person_revoked_at = revoked_at;
+    ALTER TABLE memory_revocation ADD COLUMN agent_revoked_at TIMESTAMPTZ;
+    ALTER TABLE memory_revocation ADD COLUMN agent_revoked_run TEXT;
+    ALTER TABLE memory ADD COLUMN shareable BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE memory_version ADD COLUMN shareable BOOLEAN NOT NULL DEFAULT FALSE;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "memory", steps: STEPS }
@@ -96,6 +103,7 @@ interface MemoryRow {
   source: string | object
   revision: number
   pinned: boolean
+  shareable: boolean
   topic: string | null
   expires_at: Date | string | null
   created_at: Date | string
@@ -103,7 +111,6 @@ interface MemoryRow {
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString()
-const normalizeText = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase()
 const agentSource: Memory.Source = { by: "agent" }
 const json = (value: unknown) => JSON.stringify(value)
 
@@ -122,6 +129,7 @@ function readMemory(row: MemoryRow): Record {
     source: readSource(row.source),
     revision: row.revision,
     pinned: Boolean(row.pinned),
+    shareable: Boolean(row.shareable),
     ...(row.topic === null ? {} : { topic: row.topic }),
     ...(row.expires_at === null ? {} : { expiresAt: iso(row.expires_at) }),
     createdAt: iso(row.created_at),
@@ -137,15 +145,15 @@ function visibility(options: ListOptions) {
 }
 
 export function connect(sql: SQL): Store {
-  const columns = sql`id, namespace, text, kind, status, source::text AS source, revision, pinned, topic,
+  const columns = sql`id, namespace, text, kind, status, source::text AS source, revision, pinned, shareable, topic,
     expires_at, created_at, updated_at`
-  const versionColumns = sql`id, text, kind, status, source::text AS source, revision, pinned, topic, expires_at,
-    created_at, updated_at`
+  const versionColumns = sql`id, text, kind, status, source::text AS source, revision, pinned, shareable, topic,
+    expires_at, created_at, updated_at`
   const insertVersion = async (executor: SQL, record: Record) => {
     await executor`INSERT INTO memory_version
-      (id, revision, text, kind, status, source, pinned, topic, expires_at, created_at, updated_at)
+      (id, revision, text, kind, status, source, pinned, shareable, topic, expires_at, created_at, updated_at)
       VALUES (${record.id}, ${record.revision}, ${record.text}, ${record.kind}, ${record.status},
-        ${json(record.source)}::text::json, ${record.pinned}, ${record.topic ?? null},
+        ${json(record.source)}::text::json, ${record.pinned}, ${record.shareable}, ${record.topic ?? null},
         ${record.expiresAt ?? null}::timestamptz, ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
   }
   const findInNamespace = async (executor: SQL, namespace: string, id: string, lock = false) => {
@@ -156,26 +164,40 @@ export function connect(sql: SQL): Store {
   }
   const insertHead = async (executor: SQL, record: Record) => {
     await executor`INSERT INTO memory
-      (id, namespace, text, kind, status, source, revision, pinned, topic, expires_at, created_at, updated_at)
+      (id, namespace, text, kind, status, source, revision, pinned, shareable, topic, expires_at, created_at,
+        updated_at)
       VALUES (${record.id}, ${record.namespace}, ${record.text}, ${record.kind}, ${record.status},
-        ${json(record.source)}::text::json, ${record.revision}, ${record.pinned}, ${record.topic ?? null},
+        ${json(record.source)}::text::json, ${record.revision}, ${record.pinned}, ${record.shareable},
+        ${record.topic ?? null},
         ${record.expiresAt ?? null}::timestamptz, ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
   }
   /**
    * Runs a write while holding the owner's lock (a user across all their namespaces, or a shared namespace), so a
-   * deletion or opt-out cannot commit between a check and the write it allows.
+   * deletion or opt-out cannot commit between a check and the write it allows. A write carrying content from a
+   * personal namespace holds its owner's lock too, always taken in the same order.
    */
-  const locked = <T>(namespace: string, work: (tx: SQL) => Promise<T>) =>
+  const locked = <T>(namespace: string, work: (tx: SQL) => Promise<T>, subject?: string) =>
     Database.transaction(sql, async (tx) => {
-      const userID = MemoryStore.userOf(namespace)
-      const owner = userID === undefined ? namespace : `user:${userID}`
-      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`xone.memory:${owner}`}, 0))`
+      const owners = [namespace, ...(subject === undefined ? [] : [subject])].map((scope) => {
+        const userID = MemoryStore.userOf(scope)
+        return userID === undefined ? scope : `user:${userID}`
+      })
+      for (const owner of [...new Set(owners)].toSorted())
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`xone.memory:${owner}`}, 0))`
       return work(tx)
     })
-  const revocation = async (executor: SQL, namespace: string): Promise<MemoryStore.Revocation> => {
+  interface RevocationRow {
+    opted_out: boolean | null
+    revoked_at: Date | string | null
+    person_revoked_at: Date | string | null
+    agent_revoked_at: Date | string | null
+    agent_revoked_run: string | null
+  }
+  const scopeRevocation = async (executor: SQL, namespace: string): Promise<MemoryStore.Revocation> => {
     const userID = MemoryStore.userOf(namespace) ?? null
-    const rows: { opted_out: boolean | null; revoked_at: Date | string | null }[] = await executor`SELECT
-        p.opted_out, GREATEST(p.revoked_at, r.revoked_at) AS revoked_at
+    const rows: RevocationRow[] = await executor`SELECT
+        p.opted_out, GREATEST(p.revoked_at, r.revoked_at) AS revoked_at,
+        GREATEST(p.revoked_at, r.person_revoked_at) AS person_revoked_at, r.agent_revoked_at, r.agent_revoked_run
       FROM (SELECT 1) AS one
       LEFT JOIN memory_user_pref p ON p.user_id = ${userID}
       LEFT JOIN memory_revocation r ON r.namespace = ${namespace}`
@@ -183,13 +205,35 @@ export function connect(sql: SQL): Store {
     return {
       optedOut: row.opted_out ?? false,
       ...(row.revoked_at === null ? {} : { revokedAt: iso(row.revoked_at) }),
+      ...(row.person_revoked_at === null ? {} : { personRevokedAt: iso(row.person_revoked_at) }),
+      ...(row.agent_revoked_at === null
+        ? {}
+        : {
+            agentRevoked: {
+              at: iso(row.agent_revoked_at),
+              ...(row.agent_revoked_run === null ? {} : { runID: row.agent_revoked_run }),
+            },
+          }),
     }
   }
-  const revoke = async (executor: SQL, namespace: string) => {
-    await executor`INSERT INTO memory_revocation (namespace, revoked_at)
-      VALUES (${namespace}, ${new Date().toISOString()}::timestamptz)
+  const revocation = async (executor: SQL, namespace: string, subject?: string) => {
+    const state = await scopeRevocation(executor, namespace)
+    if (subject === undefined || subject === namespace) return state
+    return MemoryStore.mergeRevocations(state, await scopeRevocation(executor, subject))
+  }
+  const revoke = async (executor: SQL, namespace: string, writer?: Memory.Source) => {
+    const at = new Date().toISOString()
+    const agent = writer?.by === "agent"
+    await executor`INSERT INTO memory_revocation
+        (namespace, revoked_at, person_revoked_at, agent_revoked_at, agent_revoked_run)
+      VALUES (${namespace}, ${at}::timestamptz, ${agent ? null : at}::timestamptz, ${agent ? at : null}::timestamptz,
+        ${agent ? (writer.runID ?? null) : null})
       ON CONFLICT (namespace) DO UPDATE SET
-        revoked_at = GREATEST(memory_revocation.revoked_at, EXCLUDED.revoked_at)`
+        revoked_at = GREATEST(memory_revocation.revoked_at, EXCLUDED.revoked_at),
+        person_revoked_at = GREATEST(memory_revocation.person_revoked_at, EXCLUDED.person_revoked_at),
+        agent_revoked_at = COALESCE(EXCLUDED.agent_revoked_at, memory_revocation.agent_revoked_at),
+        agent_revoked_run = CASE WHEN EXCLUDED.agent_revoked_at IS NULL THEN memory_revocation.agent_revoked_run
+          ELSE EXCLUDED.agent_revoked_run END`
   }
   const writePreferences = async (executor: SQL, userID: string, optedOut: boolean) => {
     await executor`INSERT INTO memory_user_pref (user_id, opted_out, updated_at, revoked_at)
@@ -204,66 +248,77 @@ export function connect(sql: SQL): Store {
     },
     async save(namespace, raw, options = {}) {
       const text = Memory.redact(raw)
-      return locked(namespace, async (tx) => {
-        MemoryStore.admitSave(await revocation(tx, namespace), options)
-        const rows: MemoryRow[] = await tx<MemoryRow[]>`SELECT ${columns} FROM memory
+      return locked(
+        namespace,
+        async (tx) => {
+          MemoryStore.admitSave(await revocation(tx, namespace, options.subject), options)
+          const rows: MemoryRow[] = await tx<MemoryRow[]>`SELECT ${columns} FROM memory
           WHERE namespace = ${namespace} AND status <> 'invalid' ORDER BY updated_at DESC, id DESC`
-        const duplicate = rows.map(readMemory).find((record) => normalizeText(record.text) === normalizeText(text))
-        if (duplicate) return duplicate
-        const now = new Date().toISOString()
-        const record: Record = {
-          id: Id.create("memory"),
-          namespace,
-          text,
-          kind: options.kind ?? "fact",
-          status: options.status ?? "active",
-          source: options.source ?? agentSource,
-          revision: 1,
-          ...(options.topic === undefined ? {} : { topic: options.topic }),
-          ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
-          pinned: options.pinned ?? false,
-          createdAt: now,
-          updatedAt: now,
-        }
-        await insertHead(tx, record)
-        await insertVersion(tx, record)
-        return record
-      })
+          const duplicate = rows.map(readMemory).find((record) => MemoryStore.sameEntry(record, text, options.topic))
+          if (duplicate) return duplicate
+          const now = new Date().toISOString()
+          const record: Record = {
+            id: Id.create("memory"),
+            namespace,
+            text,
+            kind: options.kind ?? "fact",
+            status: options.status ?? "active",
+            source: options.source ?? agentSource,
+            revision: 1,
+            ...(options.topic === undefined ? {} : { topic: options.topic }),
+            ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
+            pinned: options.pinned ?? false,
+            shareable: false,
+            createdAt: now,
+            updatedAt: now,
+          }
+          await insertHead(tx, record)
+          await insertVersion(tx, record)
+          return record
+        },
+        options.subject,
+      )
     },
     async update(namespace, id, input: UpdateInput) {
-      return locked(namespace, async (tx) => {
-        const current = await findInNamespace(tx, namespace, id, true)
-        if (!current) return undefined
-        MemoryStore.admitUpdate(await revocation(tx, namespace), current, input)
-        if (MemoryStore.revokes(current, input)) await revoke(tx, namespace)
-        const now = new Date().toISOString()
-        const next: Record = {
-          ...current,
-          ...(input.text === undefined ? {} : { text: Memory.redact(input.text) }),
-          ...(input.kind === undefined ? {} : { kind: input.kind }),
-          ...(input.status === undefined ? {} : { status: input.status }),
-          ...(input.source === undefined ? {} : { source: input.source }),
-          ...(input.topic === undefined ? {} : input.topic === null ? { topic: undefined } : { topic: input.topic }),
-          ...(input.expiresAt === undefined
-            ? {}
-            : input.expiresAt === null
-              ? { expiresAt: undefined }
-              : { expiresAt: input.expiresAt }),
-          ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
-          revision: current.revision + 1,
-          updatedAt: now,
-        }
-        if (next.topic === undefined) delete next.topic
-        if (next.expiresAt === undefined) delete next.expiresAt
-        await tx`UPDATE memory SET
+      return locked(
+        namespace,
+        async (tx) => {
+          const current = await findInNamespace(tx, namespace, id, true)
+          if (!current) return undefined
+          MemoryStore.admitUpdate(await revocation(tx, namespace, input.subject), current, input)
+          if (MemoryStore.revokes(current, input)) await revoke(tx, namespace, input.source)
+          const now = new Date().toISOString()
+          const next: Record = {
+            ...current,
+            ...(input.text === undefined ? {} : { text: Memory.redact(input.text) }),
+            ...(input.kind === undefined ? {} : { kind: input.kind }),
+            ...(input.status === undefined ? {} : { status: input.status }),
+            ...(input.source === undefined ? {} : { source: input.source }),
+            ...(input.topic === undefined ? {} : input.topic === null ? { topic: undefined } : { topic: input.topic }),
+            ...(input.expiresAt === undefined
+              ? {}
+              : input.expiresAt === null
+                ? { expiresAt: undefined }
+                : { expiresAt: input.expiresAt }),
+            ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+            shareable: MemoryStore.sharedConsent(current, input),
+            revision: current.revision + 1,
+            updatedAt: now,
+          }
+          if (next.topic === undefined) delete next.topic
+          if (next.expiresAt === undefined) delete next.expiresAt
+          await tx`UPDATE memory SET
           text = ${next.text}, kind = ${next.kind}, status = ${next.status},
           source = ${json(next.source)}::text::json, revision = ${next.revision}, pinned = ${next.pinned},
+          shareable = ${next.shareable},
           topic = ${next.topic ?? null}, expires_at = ${next.expiresAt ?? null}::timestamptz,
           updated_at = ${next.updatedAt}::timestamptz
           WHERE namespace = ${namespace} AND id = ${id}`
-        await insertVersion(tx, next)
-        return next
-      })
+          await insertVersion(tx, next)
+          return next
+        },
+        input.subject,
+      )
     },
     async versions(namespace, id) {
       const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${versionColumns} FROM memory_version
@@ -318,7 +373,8 @@ export function connect(sql: SQL): Store {
     async listOwned(userID, options = {}) {
       if (options.runID !== undefined) {
         const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT
-            v.id, m.namespace, v.text, v.kind, v.status, v.source::text AS source, v.revision, v.pinned, v.topic,
+            v.id, m.namespace, v.text, v.kind, v.status, v.source::text AS source, v.revision, v.pinned,
+            v.shareable, v.topic,
             v.expires_at, v.created_at, v.updated_at
           FROM memory_version v JOIN memory m ON m.id = v.id
           WHERE (m.namespace = ${`user:${userID}`} OR starts_with(m.namespace, ${`user:${userID}/`}))
@@ -364,16 +420,18 @@ export function connect(sql: SQL): Store {
       await locked(`user:${userID}`, (tx) => writePreferences(tx, userID, input.optedOut))
       return { optedOut: input.optedOut }
     },
-    async purgeUser(userID) {
+    async purgeUser(userID, options = {}) {
       return locked(`user:${userID}`, async (tx) => {
         const rows: unknown[] = await tx`DELETE FROM memory
           WHERE namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`})
           RETURNING id`
-        await writePreferences(tx, userID, false)
+        const current: { opted_out: boolean }[] = await tx`SELECT opted_out FROM memory_user_pref
+          WHERE user_id = ${userID}`
+        await writePreferences(tx, userID, options.keepOptOut === true && (current[0]?.opted_out ?? false))
         return rows.length
       })
     },
-    revocation: (namespace) => revocation(sql, namespace),
+    revocation: (namespace, subject) => revocation(sql, namespace, subject),
     async all() {
       const rows = await sql<MemoryRow[]>`SELECT ${columns} FROM memory ORDER BY updated_at DESC, id DESC`
       return rows.map(readMemory)

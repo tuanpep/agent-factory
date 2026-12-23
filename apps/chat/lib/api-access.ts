@@ -86,6 +86,7 @@ const allowed = [
   memory.update,
   memory.versions,
   memory.remove,
+  memory.purge,
   memory.export,
   memory.preferences,
   memory.updatePreferences,
