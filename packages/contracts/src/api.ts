@@ -27,6 +27,7 @@ import { Preferences } from "./preferences"
 import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Run } from "./run"
+import { RunAudit } from "./run-audit"
 import { Score } from "./score"
 import { Search } from "./search"
 import { Secret } from "./secret"
@@ -1074,6 +1075,13 @@ export const routes = {
      */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
+    /**
+     * The run and what it delegated, explained without inputs or payloads. Only the run's user or an admin; anyone else
+     * gets `404`.
+     */
+    audit: { method: "GET", path: "/api/runs/:runID/audit", response: RunAudit.Info },
+    /** The same as a JSON attachment. Access is decided again here, whatever was read before. */
+    auditExport: { method: "GET", path: "/api/runs/:runID/audit/export", response: RunAudit.Info },
     /** The records of the run's writes, oldest first. */
     writes: { method: "GET", path: "/api/runs/:runID/writes", response: z.array(Run.Write) },
     /**

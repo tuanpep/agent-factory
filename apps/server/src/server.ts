@@ -319,7 +319,7 @@ export function create(
       .route("/", settingsHandlers(app))
       .route("/", usageHandlers(app))
       .route("/", toolboxHandlers(app, identity))
-      .route("/", auditHandlers(app))
+      .route("/", auditHandlers(app, identity))
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
         if (cause instanceof Access.ForbiddenError) return Http.error("forbidden", cause.message)

@@ -46,6 +46,7 @@ import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
 import { Release as ReleaseContract } from "@xone/contracts/release"
+import type { RunAudit as RunAuditContract } from "@xone/contracts/run-audit"
 import type { Run } from "@xone/contracts/run"
 import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
@@ -91,6 +92,7 @@ import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
 import { Routing } from "./routing"
 import { ReleaseGate } from "./release-gate"
+import { RunAudit } from "./run-audit"
 import { Sampling } from "./sampling"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
@@ -944,6 +946,11 @@ export interface Info extends Host.Info {
       actor: Auth.Actor,
     ): Promise<Toolbox.Check[] | { errors: Toolbox.FieldError[] } | undefined>
   }
+  /**
+   * One run and what it delegated, explained without its inputs or payloads, as the actor may read it now. Undefined
+   * when there is no such run or it is not theirs.
+   */
+  auditRun(runID: string, actor: Auth.Actor): Promise<RunAuditContract.Info | undefined>
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
   /** Scores recorded for finished runs, oldest first. */
@@ -3820,6 +3827,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         .map(([name, tools]) => ({ name, count: tools.length }))
         .toSorted((left, right) => left.name.localeCompare(right.name))
     },
+    auditRun: (runID, actor) =>
+      RunAudit.read(
+        {
+          runs,
+          release: (agentID, version) => versionRecordOfAgent(agentID, version)?.release,
+          scores: (id) => scoreStore.listByRun(id),
+          evaluations: (id) => sampling.listByRun(id),
+          secrets: runSecretValues,
+        },
+        runID,
+        actor,
+      ),
     auditToolboxCalls: async (query = {}) => {
       await refreshConnections()
       const runUsers = new Map<string, string | null>()

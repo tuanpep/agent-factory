@@ -1311,6 +1311,8 @@ field is the agent's name at the time, for display.
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
 | `GET /api/runs/:runID/writes`                                  | The run's write records, oldest first. Its user or an admin only.                                                                                                                                                     |
 | `POST /api/runs/:runID/writes/:writeID/review`                 | Record once whether an unknown write was applied: `{ outcome, reference?, url? }`.                                                                                                                                    |
+| `GET /api/runs/:runID/audit`                                   | The run and its delegated runs, explained without inputs or payloads. Its user or an admin only. |
+| `GET /api/runs/:runID/audit/export`                            | The same as a JSON attachment; access is decided again on each export. |
 | `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Xone session.          |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
@@ -1472,6 +1474,20 @@ window and a 10-minute block per email, and twenty failures per 10-minute window
 successful attempt clears that email's counter; IP failures keep counting across accounts. Blocked requests answer
 `429 rate_limited` with a `Retry-After` header. `POST /api/auth/forgot-password` still answers `200` when throttled. MFA
 code attempts are throttled per account too, and blocked sign-ins are recorded in the auth audit.
+
+### Run audit
+
+Studio's **Audit → Runs** view shows one run as `GET /api/runs/:runID/audit` returns it, and downloads it from
+`.../audit/export`. It joins the stored run, its release, events, waits, write records, usage, scores and sampled
+evaluations, with the runs it delegated nested under it. Nothing is stored for it: each read and export is built then,
+and only for the run's user or an admin, so an export after access was taken away is refused even if the page is open.
+An agent key has no audit.
+
+It never carries the task, input values, model text, messages, tool arguments or output, decision data, or the text of
+a score's or evaluation's explanation. Inputs are described by the task's length and the input names that read as
+identifiers. Totals are the run's recorded usage, which already holds what delegated runs used; `own` is the run without
+them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated`, `partial`, `missing`, `unpriced`,
+`pending`), so a missing figure is never shown as zero. A run with no score is not scored, which is not a pass.
 
 ### Auth audit
 

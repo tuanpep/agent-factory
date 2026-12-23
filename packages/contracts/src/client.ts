@@ -949,6 +949,10 @@ export function create(options: Options = {}) {
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
       cancel: async (runID: string) => void (await send(Api.routes.run.cancel, { params: { runID } })),
+      audit: async (runID: string) =>
+        read(await send(Api.routes.run.audit, { params: { runID } }), Api.routes.run.audit.response),
+      auditExport: async (runID: string) =>
+        read(await send(Api.routes.run.auditExport, { params: { runID } }), Api.routes.run.auditExport.response),
       writes: async (runID: string) =>
         read(await send(Api.routes.run.writes, { params: { runID } }), Api.routes.run.writes.response),
       review: async (runID: string, writeID: string, input: z.input<typeof Api.routes.run.review.body>) =>

@@ -261,6 +261,8 @@ export const MATRIX: Record<string, Policy> = {
   "run.download": "authenticated",
   "run.events": "authenticated",
   "run.cancel": "authenticated",
+  "run.audit": "authenticated",
+  "run.auditExport": "authenticated",
   "run.writes": "authenticated",
   "run.review": "authenticated",
   "run.input": "authenticated",
